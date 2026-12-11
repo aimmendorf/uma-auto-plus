@@ -485,6 +485,61 @@ class QueueStopResumeTest {
             assertTrue(alert.contains("The queue stopped after run 19 of 20:"), "leading halt summary must be preserved")
             assertTrue(alert.contains("continue the queue."), "trailing nextAction resume guidance must be preserved")
         }
+
+        @Test
+        fun `controlled bot queue stops log the saved report body with stop turn and send a Discord halt alert`() {
+            val now = 1_700_000_005_000L
+            for ((key, turn, resumable, expectedText) in listOf(
+                listOf("STOP_BEFORE_FINALS", 73, true, "you enabled Stop before Finals, and the career reached turn 73."),
+                listOf("STOP_AT_DATE", 49, true, "you enabled Stop at Date, and the bot stopped on turn 49."),
+                listOf("CAREER_SCENARIO_UNPROVEN", null, true, "select a preset for it on Home, discarding any saved queue there"),
+                listOf("PURCHASE_PROMPT", null, false, "the game opened a Carat purchase or age check"),
+            )) {
+                val reasonKey = key as String
+                val reasonTurn = turn as Int?
+                val queueStateActive = resumable as Boolean
+                val needle = expectedText as String
+                val ledger =
+                    SessionLedger("s-bot-stop-$reasonKey", 1_700_000_000_000L, "1.10.0", 42).apply {
+                        queueEnabled = true
+                        totalRuns = 3
+                        startFromRun = 1
+                        completedRuns = 1
+                        this.reasonKey = reasonKey
+                        this.reasonTurn = reasonTurn
+                        addRun(RunRecord(1, 0L, 1L, "TASK_RESULT_COMPLETE", "Oguri_Cap", "URA Finale", "COMPLETED", 75))
+                        addRun(RunRecord(2, 2L, 3L, "TASK_RESULT_MANUALLY_STOPPED", null, null, null, reasonTurn))
+                    }
+                val savedFacts = ledger.facts(stopRequested = true, stopByBot = true, serviceRunning = true, queueStateActive = queueStateActive)
+                val savedVerdict = classifySessionEnd(savedFacts)
+                assertEquals(SessionEnd.STOPPED_BY_BOT, savedVerdict.end)
+                val savedBody = queueReportText(ledger.report(savedVerdict, now).toJson()).body
+                val stopBody =
+                    StartModule.queueHaltReportBody(
+                        ledger = ledger,
+                        stopRequested = true,
+                        stopByBot = true,
+                        serviceRunning = true,
+                        queueStateActive = queueStateActive,
+                        now = now,
+                    )
+                assertEquals(savedBody, stopBody, "controlled bot stop ($reasonKey) must build the exact saved report body")
+                assertTrue(stopBody.contains(needle), "expected '$needle' in '$stopBody'")
+                assertEquals("[QUEUE] $savedBody", StartModule.formatQueueHaltLogLine(stopBody))
+                val discord = StartModule.formatQueueHaltDiscordAlert("12:00:00", 1, 3, 1, "Stopping bot.", stopBody)
+                assertTrue(discord.contains("\n- $savedBody\n```"), "Discord alert for $reasonKey must include saved report body")
+            }
+
+            val botStopArm =
+                start
+                    .substringAfter("queueStopRequested && stopReason != null -> {")
+                    .substringBefore("queueStopRequested -> {")
+            assertTrue(botStopArm.contains("ledger.reasonKey = queueStopKey.orEmpty()"), "bot-stop arm must populate ledger.reasonKey before building stopBody")
+            assertTrue(botStopArm.contains("ledger.reasonTurn = queueStopTurn"), "bot-stop arm must populate ledger.reasonTurn for turn stops before building stopBody")
+            assertTrue(botStopArm.contains("val stopBody =\n                                    queueHaltReportBody("), "bot-stop arm must build stopBody via queueHaltReportBody")
+            assertTrue(botStopArm.contains("MessageLog.w(TAG, formatQueueHaltLogLine(stopBody))"), "bot-stop arm must log stopBody")
+            assertTrue(botStopArm.contains("notifyQueueHalted(completedRuns, totalRuns, unrun, stopReason, stopBody)"), "bot-stop arm must send a Discord halt alert")
+        }
     }
 
     @Nested

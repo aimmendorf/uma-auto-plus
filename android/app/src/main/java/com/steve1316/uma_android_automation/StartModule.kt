@@ -4347,11 +4347,26 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                             queueStopRequested && stopReason != null -> {
                                 // A controlled internal stop rather than a user Stop or failure. stopReason is always
                                 // developer-authored prose, never exception text, so it is safe to show verbatim.
+                                ledger.reasonKey = queueStopKey.orEmpty()
+                                if (ledger.reasonKey in setOf("STOP_BEFORE_FINALS", "STOP_AT_DATE")) {
+                                    ledger.reasonTurn = queueStopTurn
+                                }
+                                val stopBody =
+                                    queueHaltReportBody(
+                                        ledger = ledger,
+                                        stopRequested = queueStopRequested,
+                                        stopByBot = true,
+                                        serviceRunning = BotService.isRunning,
+                                        queueStateActive = loadQueueState(context) != null,
+                                    )
+                                val unrun = (totalRuns - maxOf(queueCurrentRun, completedRuns)).coerceAtLeast(0)
                                 sendQueueProgressEvent(completedRuns, totalRuns, "queueHalted", message = stopReason)
                                 MessageLog.w(TAG, "\n[QUEUE] ========================================")
                                 MessageLog.w(TAG, "[QUEUE] Queue halted after $completedRuns of ${runsPhrase(totalRuns)}.")
                                 MessageLog.w(TAG, "[QUEUE] Reason: $stopReason")
+                                MessageLog.w(TAG, formatQueueHaltLogLine(stopBody))
                                 MessageLog.w(TAG, "[QUEUE] ========================================\n")
+                                notifyQueueHalted(completedRuns, totalRuns, unrun, stopReason, stopBody)
                             }
                             queueStopRequested -> {
                                 // Only the app's Stop button sets this flag, so the
