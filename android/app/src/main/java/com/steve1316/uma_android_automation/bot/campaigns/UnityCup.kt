@@ -303,7 +303,7 @@ class UnityCup(game: Game) : Campaign(game) {
 
             val sourceBitmap: Bitmap = game.imageUtils.getSourceBitmap()
             when {
-                handleDialogs() is DialogHandlerResult.Handled -> {}
+                consumeUnityCupShowdownDialog(handleDialogs(), ::resetOpponentSelection) -> {}
 
                 // Go to opponent selection screen.
                 ButtonUnityCupRace.click(game.imageUtils, sourceBitmap = sourceBitmap) -> {
@@ -519,3 +519,25 @@ internal fun isUnityCupShowdownEntry(
         seeAllResults() ||
         watchMainRace() ||
         raceEndLogo()
+
+/**
+ * Consumes one [DialogHandlerResult] inside [UnityCup.handleRaceEventsUnityCup]. Handled dialogs
+ * take the loop branch; recognized unhandled dialogs reset selection state and escalate with the
+ * same [IllegalStateException] as [com.steve1316.uma_android_automation.bot.Task.tryHandleAllDialogs]
+ * before the loop can fall through to blind taps; [DialogHandlerResult.NoDialogDetected] returns
+ * false so button checks run.
+ */
+internal fun consumeUnityCupShowdownDialog(
+    result: DialogHandlerResult,
+    onUnhandled: () -> Unit,
+): Boolean =
+    when (result) {
+        is DialogHandlerResult.Handled -> true
+        is DialogHandlerResult.Unhandled -> {
+            onUnhandled()
+            throw IllegalStateException("Unhandled dialog: ${result.dialog.name}")
+        }
+        is DialogHandlerResult.Deferred,
+        DialogHandlerResult.NoDialogDetected,
+        -> false
+    }

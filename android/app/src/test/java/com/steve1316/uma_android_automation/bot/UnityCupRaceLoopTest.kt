@@ -3,10 +3,14 @@ package com.steve1316.uma_android_automation.bot
 import com.steve1316.uma_android_automation.CareerLaunchNavigator
 import com.steve1316.uma_android_automation.bot.campaigns.UnityCupMatchupAction
 import com.steve1316.uma_android_automation.bot.campaigns.UnityCupShowdownAbortGuard
+import com.steve1316.uma_android_automation.bot.campaigns.consumeUnityCupShowdownDialog
 import com.steve1316.uma_android_automation.bot.campaigns.decideUnityCupMatchupAction
 import com.steve1316.uma_android_automation.bot.campaigns.isUnityCupShowdownEntry
+import com.steve1316.uma_android_automation.components.DialogPurchaseDailyRaceTicket
+import com.steve1316.uma_android_automation.components.DialogUnityCupConfirmation
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -22,7 +26,7 @@ class UnityCupRaceLoopTest {
         val loop = unityCup.substringAfter("while (true) {").substringBefore("\n    }\n")
         val timeoutIdx = loop.indexOf("if (System.currentTimeMillis() - startTime > executionTimeThresholdMs ||")
         val bitmapIdx = loop.indexOf("val sourceBitmap: Bitmap = game.imageUtils.getSourceBitmap()")
-        val dialogsIdx = loop.indexOf("handleDialogs() is DialogHandlerResult.Handled")
+        val dialogsIdx = loop.indexOf("consumeUnityCupShowdownDialog(handleDialogs(),")
         val seeAllIdx = loop.indexOf("ButtonUnityCupSeeAllRaceResults.check(")
         assertTrue(timeoutIdx >= 0, "Unity Cup race loop must check executionTimeThresholdMs and cumulative cap at the top of while (true)")
         assertTrue(
@@ -356,6 +360,43 @@ class UnityCupRaceLoopTest {
         assertTrue(
             entryGate.contains("opponentLaurel = { LabelUnityCupOpponentSelectionLaurel.check(game.imageUtils) }"),
             "showdown entry gate must require LabelUnityCupOpponentSelectionLaurel alongside ButtonSelectOpponent",
+        )
+    }
+
+    @Test
+    fun `unhandled dialog inside Unity Cup showdown loop escalates immediately without falling through to blind taps`() {
+        var resetCount = 0
+        assertTrue(
+            consumeUnityCupShowdownDialog(DialogHandlerResult.Handled(DialogUnityCupConfirmation)) { resetCount++ },
+            "handled dialog consumes the showdown tick",
+        )
+        assertEquals(0, resetCount)
+
+        assertFalse(
+            consumeUnityCupShowdownDialog(DialogHandlerResult.NoDialogDetected) { resetCount++ },
+            "no dialog detected continues to button checks",
+        )
+        assertFalse(
+            consumeUnityCupShowdownDialog(DialogHandlerResult.Deferred(DialogUnityCupConfirmation)) { resetCount++ },
+            "deferred dialog returns false without throwing, matching Task.tryHandleAllDialogs",
+        )
+        assertEquals(0, resetCount)
+
+        val err =
+            assertThrows(IllegalStateException::class.java) {
+                consumeUnityCupShowdownDialog(DialogHandlerResult.Unhandled(DialogPurchaseDailyRaceTicket)) { resetCount++ }
+            }
+        assertEquals("Unhandled dialog: ${DialogPurchaseDailyRaceTicket.name}", err.message)
+        assertEquals(1, resetCount, "unhandled dialog escalation must clear opponent selection state first")
+
+        val loop = unityCup.substringAfter("while (true) {").substringBefore("\n    }\n")
+        assertTrue(
+            loop.contains("consumeUnityCupShowdownDialog(handleDialogs(), ::resetOpponentSelection) -> {}"),
+            "showdown loop must route handleDialogs() through consumeUnityCupShowdownDialog so Unhandled never falls through to game.tap",
+        )
+        assertFalse(
+            loop.contains("handleDialogs() is DialogHandlerResult.Handled"),
+            "showdown loop must not ignore DialogHandlerResult.Unhandled",
         )
     }
 
