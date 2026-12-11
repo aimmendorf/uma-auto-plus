@@ -703,6 +703,20 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             stopByPlayer: Boolean,
         ): Boolean = enableRunQueue && !isMiscQueue && stopByPlayer && (runIndex > 1 || careerAlreadyInSlot)
 
+        /**
+         * True when a failed or stopped cold-start navigation left a career occupying the game's
+         * single slot (an existing resumed career, or a new career after Start Career was tapped
+         * without a pre-career launch refusal or TP-short bounce).
+         */
+        internal fun coldStartFailureConfirmedCareer(
+            resumeReEntersCareer: Boolean,
+            navResult: NavigationResult,
+        ): Boolean = navigationLeftCareer(resumeReEntersCareer || navResult.careerResumed, navResult)
+
+        /** True when a failed or stopped cold-start launch started a new career whose slot ownership clears any prior career-end key. */
+        internal fun coldStartFailureLaunchedNewCareer(navResult: NavigationResult): Boolean =
+            navResult.careerLaunched || (navResult.careerStartTapped && navResult.reasonKey !in PRE_CAREER_LAUNCH_REFUSAL_KEYS)
+
         /** A Stop landing inside launch navigation comes back as an error; report the player's own Stop as MANUALLY_STOPPED. */
         fun resultForStoppedRun(result: TaskResult, botStopReason: String?): TaskResult =
             if (botStopReason == null && result is TaskResult.Error) {
@@ -3560,6 +3574,9 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                                     queueHaltCareerInFlight = navigationLeftCareer(resumeReEntersCareer || navResult.careerResumed, navResult)
                                 }
                                 queueStopRequested = true
+                                coldStartConfirmedCareer = coldStartFailureConfirmedCareer(resumeReEntersCareer, navResult)
+                                if (navResult.careerResumed) resumeReEntersCareer = true
+                                if (coldStartFailureLaunchedNewCareer(navResult)) runCatching { clearPersistedCareerEndKey(context) }
                             } else {
                                 coldStartConfirmedCareer = navResult.careerLaunched || navResult.careerResumed
                                 // Resume re-entered a career already in the slot, so the first run carries it on.
@@ -3615,6 +3632,8 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                                 saveQueueState(context, active = true, currentRun = i, totalRuns = totalRuns, phase = PHASE_CAREER, completedRuns = completedRuns)
                             }
                             runLaunchStopped = true
+                        } else if (enableRunQueue && !loopIsMiscQueue && careerAlreadyInSlot && i == 1) {
+                            saveQueueState(context, active = true, currentRun = i, totalRuns = totalRuns, phase = PHASE_CAREER, completedRuns = completedRuns)
                         }
                         MessageLog.i(TAG, "[QUEUE] Queue stop requested before run $i. Exiting queue.")
                         break

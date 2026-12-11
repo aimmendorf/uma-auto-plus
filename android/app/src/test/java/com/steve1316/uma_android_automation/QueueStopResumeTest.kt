@@ -1170,5 +1170,58 @@ class QueueStopResumeTest {
                 "Game.start must pass careerLaunched into CareerLaunchNavigator.navigate",
             )
         }
+
+        @Test
+        fun `first cold launch stopped or failed after Start Career tap confirms the open career so loop top saves run 1 PHASE_CAREER`() {
+            // Player Stop after Start Career was tapped on the first cold launch:
+            val stoppedAfterTap = NavigationResult(success = false, lastDetectedState = "STOPPED", careerStartTapped = true)
+            assertTrue(StartModule.coldStartFailureConfirmedCareer(resumeReEntersCareer = false, navResult = stoppedAfterTap))
+            assertTrue(StartModule.coldStartFailureLaunchedNewCareer(stoppedAfterTap))
+            val inFlightOnStop =
+                StartModule.runEnteredWithCareerInFlight(
+                    runCareerInFlight = false,
+                    runIndex = 1,
+                    startFromRun = 1,
+                    coldStartConfirmedCareer = StartModule.coldStartFailureConfirmedCareer(false, stoppedAfterTap),
+                )
+            assertTrue(inFlightOnStop)
+            assertTrue(
+                StartModule.loopTopStopKeepsResumeRecord(
+                    enableRunQueue = true,
+                    isMiscQueue = false,
+                    runIndex = 1,
+                    careerAlreadyInSlot = inFlightOnStop,
+                    stopByPlayer = true,
+                ),
+                "player Stop after cold-start Start Career tap must preserve run 1 PHASE_CAREER at loop top",
+            )
+
+            // Player Stop before Start Career was tapped (or after a TP-restore refusal): no career confirmed.
+            val stoppedBeforeTap = NavigationResult(success = false, lastDetectedState = "STOPPED", careerStartTapped = false)
+            assertFalse(StartModule.coldStartFailureConfirmedCareer(resumeReEntersCareer = false, navResult = stoppedBeforeTap))
+            assertFalse(StartModule.coldStartFailureLaunchedNewCareer(stoppedBeforeTap))
+            val tpRefused = NavigationResult(success = false, lastDetectedState = "TP_RESTORE_DIALOG", reasonKey = "TP_EMPTY", careerStartTapped = true)
+            assertFalse(StartModule.coldStartFailureConfirmedCareer(resumeReEntersCareer = false, navResult = tpRefused))
+            assertFalse(StartModule.coldStartFailureLaunchedNewCareer(tpRefused))
+
+            val coldStartFail =
+                start
+                    .substringAfter("val navResult = navigateWithDeadline(coldStartReuse, coldStartNavigator")
+                    .substringAfter("} else if (!navResult.success) {")
+                    .substringBefore("} else {")
+            assertTrue(
+                coldStartFail.contains("coldStartConfirmedCareer = coldStartFailureConfirmedCareer(resumeReEntersCareer, navResult)"),
+                "cold-start failure/stop branch must propagate careerStartTapped/careerResumed into coldStartConfirmedCareer",
+            )
+            assertTrue(
+                coldStartFail.contains("if (coldStartFailureLaunchedNewCareer(navResult)) runCatching { clearPersistedCareerEndKey(context) }"),
+                "cold-start post-tap failure must clear any stale persisted career-end key",
+            )
+            val loopTop = start.substringAfter("for (i in startFromRun..totalRuns) {").substringBefore("queueSkipRequested = false")
+            assertTrue(
+                loopTop.contains("} else if (enableRunQueue && !loopIsMiscQueue && careerAlreadyInSlot && i == 1) {"),
+                "non-Stop cold-start failure after Start Career tap must also persist run 1 PHASE_CAREER at loop top",
+            )
+        }
     }
 }
