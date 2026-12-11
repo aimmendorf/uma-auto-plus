@@ -285,8 +285,8 @@ class QueueStopResumeTest {
             val logLine = StartModule.formatQueueHaltLogLine(haltBody)
             assertEquals("[QUEUE] $savedBody", logLine, "log line must print the saved report body")
 
-            val unrun = (ledger.totalRuns - ledger.haltRun).coerceAtLeast(0)
-            val discord = StartModule.formatQueueHaltDiscordAlert("12:00:00", ledger.completedRuns, ledger.totalRuns, unrun, "raw reason", haltBody)
+            val counts = StartModule.queueHaltCounts(ledger.haltRun, ledger.completedRuns, ledger.totalRuns)
+            val discord = StartModule.formatQueueHaltDiscordAlert("12:00:00", counts.doneRuns, ledger.totalRuns, counts.unrun, "raw reason", haltBody)
             assertTrue(discord.contains("\n- $savedBody\n```"), "Discord alert must print the saved report body, got: $discord")
 
             for (needle in expectedSubstrings) {
@@ -539,6 +539,41 @@ class QueueStopResumeTest {
             assertTrue(botStopArm.contains("val stopBody =\n                                    queueHaltReportBody("), "bot-stop arm must build stopBody via queueHaltReportBody")
             assertTrue(botStopArm.contains("MessageLog.w(TAG, formatQueueHaltLogLine(stopBody))"), "bot-stop arm must log stopBody")
             assertTrue(botStopArm.contains("notifyQueueHalted(completedRuns, totalRuns, unrun, stopReason, stopBody)"), "bot-stop arm must send a Discord halt alert")
+        }
+
+        @Test
+        fun `queueHaltCounts reports completedRuns as doneRuns on breakpoints and in-run halts instead of reachedRuns`() {
+            // Breakpoint on run 1 of 3: run 1 was reached (2 not started), 0 runs completed.
+            val breakpointRun1 = StartModule.queueHaltCounts(queueHaltRun = 1, completedRuns = 0, totalRuns = 3)
+            assertEquals(StartModule.QueueHaltCounts(reachedRuns = 1, doneRuns = 0, unrun = 2), breakpointRun1)
+            val alert =
+                StartModule.formatQueueHaltDiscordAlert(
+                    "12:00:00",
+                    breakpointRun1.doneRuns,
+                    3,
+                    breakpointRun1.unrun,
+                    "run 1 hit a breakpoint",
+                    "Run 1 stopped at a breakpoint.",
+                )
+            assertTrue(alert.contains("QUEUE HALTED after 0 of 3 runs (2 not started)."), alert)
+
+            // Resumed queue at run 3 of 5 (priorCompletedRuns = 2): run 3 halts mid-career -> 2 done, 2 not started.
+            assertEquals(
+                StartModule.QueueHaltCounts(reachedRuns = 3, doneRuns = 2, unrun = 2),
+                StartModule.queueHaltCounts(queueHaltRun = 3, completedRuns = 2, totalRuns = 5),
+            )
+            // Pre-loop halt on a fresh queue: 0 reached, 0 done, all 3 not started.
+            assertEquals(
+                StartModule.QueueHaltCounts(reachedRuns = 0, doneRuns = 0, unrun = 3),
+                StartModule.queueHaltCounts(queueHaltRun = 0, completedRuns = 0, totalRuns = 3),
+            )
+
+            val haltBlock = start.substringAfter("if (halt != null) {").substringBefore("} else if (pausedAfterRun != null) {")
+            assertTrue(
+                haltBlock.contains("val (_, doneRuns, unrun) = queueHaltCounts(queueHaltRun, completedRuns, totalRuns)"),
+                "halt block must derive doneRuns and unrun through queueHaltCounts",
+            )
+            assertFalse(start.contains("queueHaltFinishLost"), "obsolete queueHaltFinishLost approximation must be gone")
         }
     }
 

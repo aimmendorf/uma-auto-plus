@@ -87,6 +87,12 @@ import java.time.format.DateTimeFormatter
  * Loaded into the React PackageList via MainApplication's instantiation of the StartPackage.
  */
 class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaModule(reactContext), ActivityEventListener {
+    internal data class QueueHaltCounts(
+        val reachedRuns: Int,
+        val doneRuns: Int,
+        val unrun: Int,
+    )
+
     companion object {
         private val TAG = "[${MainActivity.loggerTag}]StartModule"
         private var reactContext: ReactApplicationContext? = null
@@ -981,6 +987,24 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
         internal const val DISCORD_MESSAGE_LIMIT = 2000
 
         private const val DISCORD_REASON_CAP_ON_OVERFLOW = 300
+
+        /**
+         * Derives the queue-halt headline numbers. [reachedRuns] tracks the slot index reached so
+         * `unrun` counts slots never started, while [doneRuns] is [completedRuns] (seeded from
+         * `priorCompletedRuns` on resume) so an interrupted run is never counted as finished.
+         */
+        internal fun queueHaltCounts(
+            queueHaltRun: Int,
+            completedRuns: Int,
+            totalRuns: Int,
+        ): QueueHaltCounts {
+            val reachedRuns = if (queueHaltRun > 0) queueHaltRun else completedRuns
+            return QueueHaltCounts(
+                reachedRuns = reachedRuns,
+                doneRuns = completedRuns,
+                unrun = (totalRuns - reachedRuns).coerceAtLeast(0),
+            )
+        }
 
         internal fun formatQueueHaltLogLine(reportBody: String): String = "[QUEUE] $reportBody"
 
@@ -3395,8 +3419,6 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                 var queueHaltCareerInFlight = false
                 var lastCareerFinished = false
                 var currentRunCareerEndKey: CareerEndKey? = null
-                // The halted run's career was played to its end but the game kept it: that run is not among the finished ones.
-                var queueHaltFinishLost = false
                 // True when a stop ended a run mid-career: that career is still in the slot, so the saved run is kept for Start to re-enter.
                 var stopLeftCareer = false
                 // True when a stop ended a run's own launch and the record now points Start at that run's launch again.
@@ -3435,7 +3457,6 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     queueHaltResultCode = TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED.name
                     queueHaltRun = run
                     queueHaltCareerInFlight = true
-                    queueHaltFinishLost = true
                     lastCareerFinished = false
                     completedRuns--
                     clearPersistedCareerEndCredit(context, currentRunCareerEndKey, run)
@@ -4301,11 +4322,11 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         // Do NOT clear the persisted queue state: the queue did not finish, and any
                         // saved record tells Start where to pick up (PHASE_CAREER continues the
                         // interrupted run; PHASE_LAUNCHING starts the next owed run).
-                        // Count from the halted run index, not this session's completions: runs
-                        // before startFromRun finished in an earlier session and are still done.
+                        // Reached runs count from the halted run index for "$unrun not started";
+                        // doneRuns comes straight from completedRuns (seeded from priorCompletedRuns
+                        // on resume) so a breakpoint or error on run 1 reports 0 completed runs.
                         val reachedRuns = if (queueHaltRun > 0) queueHaltRun else completedRuns
-                        val doneRuns = if (queueHaltFinishLost) completedRuns else reachedRuns
-                        val unrun = (totalRuns - reachedRuns).coerceAtLeast(0)
+                        val (_, doneRuns, unrun) = queueHaltCounts(queueHaltRun, completedRuns, totalRuns)
                         val haltBody =
                             queueHaltReportBody(
                                 ledger = ledger,
