@@ -422,6 +422,30 @@ internal fun stepLegacySelectAfterAutoSelect(
 }
 
 /**
+ * True when a `ButtonNo` dialog's body OCR belongs to the career-launch "Restore TP?" prompt
+ * rather than the career-end sparks-reroll prompt ("You need N more TP to reroll Sparks. Restore TP?").
+ * Excluding the reroll prompt (and any pre-Home career-end or resumed-career TP prompt lacking
+ * explicit career-start wording) prevents a restart on an unfinalized career's sparks-reroll
+ * dialog from returning `TP_EMPTY` and reporting the career slot as empty.
+ */
+internal fun isLaunchTpRestorePrompt(
+    ocrBody: String,
+    launchFlowEntered: Boolean,
+    finalizeToHomeMode: Boolean,
+    previousCareerCompleteMode: Boolean,
+    resumeInProgressCareerMode: Boolean,
+): Boolean {
+    val upper = ocrBody.uppercase()
+    if (!Regex("\\bTP\\b").containsMatchIn(upper)) return false
+    if (Regex("\\b(REROLL|SPARKS?)\\b").containsMatchIn(upper)) return false
+    if ((finalizeToHomeMode || previousCareerCompleteMode) && !launchFlowEntered) return false
+    if (resumeInProgressCareerMode && !launchFlowEntered) {
+        return Regex("\\b(CAREER|START|PLAYTHROUGH)\\b").containsMatchIn(upper)
+    }
+    return true
+}
+
+/**
  * Logo checks on Scenario Select for a carousel the bot has [knownCards] logos for: a full cycle with room for two cards a game update
  * added before their logos exist here, plus one re-check for a misread or a chevron tap that did not page.
  */
@@ -2614,7 +2638,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                         scale = 2.0,
                         debugName = "nav_tp_dialog_ocr",
                     )
-                if (Regex("\\bTP\\b").containsMatchIn(body.uppercase())) {
+                if (isLaunchTpRestorePrompt(body, launchFlowEntered, finalizeToHomeMode, previousCareerCompleteMode, resumeInProgressCareerMode)) {
                     MessageLog.i(TAG, "[NAV] Restore-TP confirmation detected: \"${body.replace("\n", " ").take(70)}\"")
                     return LaunchScreenState.TP_RESTORE_DIALOG
                 }
