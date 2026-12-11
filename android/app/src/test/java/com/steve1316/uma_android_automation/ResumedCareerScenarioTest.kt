@@ -694,6 +694,228 @@ class ResumedCareerScenarioTest {
         }
     }
 
+    @Nested
+    @DisplayName("Grandmasters turn-1 locked Tree slot and top-band scenario proof")
+    inner class GrandmastersTurnOneProof {
+        private fun loadPng(resourcePath: String): com.steve1316.uma_android_automation.utils.FixturePng {
+            val stream = requireNotNull(javaClass.classLoader?.getResourceAsStream(resourcePath)) { "missing fixture $resourcePath" }
+            return stream.use { com.steve1316.uma_android_automation.utils.FixturePng.read(it) }
+        }
+
+        private fun assetPng(relativePath: String): com.steve1316.uma_android_automation.utils.FixturePng {
+            var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
+            repeat(8) {
+                for (candidate in listOf(File(dir, "android/app/src/main/assets/images/$relativePath"), File(dir, "src/main/assets/images/$relativePath"))) {
+                    if (candidate.isFile) return candidate.inputStream().use { com.steve1316.uma_android_automation.utils.FixturePng.read(it) }
+                }
+                dir = dir?.parentFile
+            }
+            throw AssertionError("missing asset $relativePath")
+        }
+
+        private fun bestGrayNcc(
+            haystack: com.steve1316.uma_android_automation.utils.FixturePng,
+            needle: com.steve1316.uma_android_automation.utils.FixturePng,
+            step: Int = 2,
+        ): Double {
+            fun luma(argb: Int): Double {
+                val r = (argb ushr 16) and 0xFF
+                val g = (argb ushr 8) and 0xFF
+                val b = argb and 0xFF
+                return 0.299 * r + 0.587 * g + 0.114 * b
+            }
+            val nw = needle.width
+            val nh = needle.height
+            val n = nw * nh
+            val tmpl = DoubleArray(n)
+            var tMean = 0.0
+            for (y in 0 until nh) {
+                for (x in 0 until nw) {
+                    val v = luma(needle.getRGB(x, y))
+                    tmpl[y * nw + x] = v
+                    tMean += v
+                }
+            }
+            tMean /= n
+            var tVar = 0.0
+            for (i in 0 until n) {
+                val d = tmpl[i] - tMean
+                tmpl[i] = d
+                tVar += d * d
+            }
+            var best = -1.0
+            for (oy in 0..(haystack.height - nh) step step) {
+                for (ox in 0..(haystack.width - nw) step step) {
+                    var sMean = 0.0
+                    for (y in 0 until nh) {
+                        for (x in 0 until nw) {
+                            sMean += luma(haystack.getRGB(ox + x, oy + y))
+                        }
+                    }
+                    sMean /= n
+                    var num = 0.0
+                    var sVar = 0.0
+                    for (y in 0 until nh) {
+                        for (x in 0 until nw) {
+                            val sd = luma(haystack.getRGB(ox + x, oy + y)) - sMean
+                            num += sd * tmpl[y * nw + x]
+                            sVar += sd * sd
+                        }
+                    }
+                    val denom = kotlin.math.sqrt(sVar * tVar)
+                    if (denom > 1e-6) {
+                        val score = num / denom
+                        if (score > best) best = score
+                    }
+                }
+            }
+            return best
+        }
+
+        @Test
+        fun `Grandmasters turn 1 proves Grandmasters from top-band chrome while Tree is still a padlocked question mark`() {
+            val turn1Bottom = loadPng("fixtures/grandmasters/main_turn1_bottom_row.png")
+            val treeTemplate = assetPng("components/button/tree_grandmasters.png")
+            val gcRacesTemplate = assetPng("components/button/races_grandconcert.png")
+            val treeScore = bestGrayNcc(turn1Bottom, treeTemplate)
+            val gcRacesScore = bestGrayNcc(turn1Bottom, gcRacesTemplate)
+            val bar = scenarioButtonConfidence(0.8)
+            assertTrue(treeScore < bar, "turn-1 padlocked '?' slot does not match ButtonTreeGrandmasters ($treeScore < $bar)")
+            assertTrue(gcRacesScore >= bar, "turn-1 padlocked 4-button Races slot cross-matches ButtonRacesGrandConcert ($gcRacesScore >= $bar) at 1080p")
+
+            // Without the top-band Grandmasters marker, turn 1 either trips CAREER_SCENARIO_UNPROVEN
+            // (when Races misses on a phone) or cross-matches Grand Concert via the shared narrow Races slot.
+            assertTrue(careerScenarioUnproven(gm, emptySet(), emptySet()))
+            assertEquals(gc, foreignCareerScenario(gm, setOf(gc), setOf(gc)))
+
+            val positives =
+                listOf(
+                    "fixtures/grandmasters/main_turn1_top.png",
+                    "fixtures/grandmasters/main_turn_predebut.png",
+                    "fixtures/grandmasters/main_wisdom_ready_8slots.png",
+                    "fixtures/grandmasters/main_x2_badges.png",
+                    "fixtures/grandmasters/main_raceday_wisdom_ready.png",
+                    "fixtures/grandmasters/main_gm_phase_5turns.png",
+                    "fixtures/grandmasters/main_gm_finale_race_day.png",
+                )
+            for (path in positives) {
+                val img = loadPng(path)
+                val sampler = com.steve1316.uma_android_automation.utils.SparkPixelSampler { x, y -> img.getRGB(x, y) }
+                assertTrue(
+                    com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(sampler, img.width, img.height),
+                    "$path must prove Grandmasters via top-band coral-red header and sub-calendar box",
+                )
+            }
+
+            // Tall-phone top cutout (1080x2316 with inset 94): passes both when screenTopInset is set and when fallback offset scan runs.
+            val turn1Top = loadPng("fixtures/grandmasters/main_turn1_top.png")
+            val tallSampler =
+                com.steve1316.uma_android_automation.utils.SparkPixelSampler { x, y ->
+                    val shifted = y - 94
+                    if (shifted in 0 until turn1Top.height) turn1Top.getRGB(x.coerceIn(0, turn1Top.width - 1), shifted) else 0xFF000000.toInt()
+                }
+            val savedInset = com.steve1316.uma_android_automation.utils.screenTopInset
+            try {
+                com.steve1316.uma_android_automation.utils.screenTopInset = 94
+                assertTrue(com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(tallSampler, 1080, 2316))
+                com.steve1316.uma_android_automation.utils.screenTopInset = 0
+                assertTrue(com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(tallSampler, 1080, 2316))
+            } finally {
+                com.steve1316.uma_android_automation.utils.screenTopInset = savedInset
+            }
+
+            val campaignSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt")
+            val onScreen = campaignSrc.substring(campaignSrc.indexOf("private fun scenariosOnScreen()"), campaignSrc.indexOf("private fun checkReEnteredCareerScenario()"))
+            assertTrue(
+                onScreen.contains("if (GrandmastersScenario.KEY !in matched &&") &&
+                    onScreen.contains("grandmastersCareerScreenMarkersPresent(SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }, bitmap.width, bitmap.height)") &&
+                    onScreen.contains("matched.add(GrandmastersScenario.KEY)"),
+                "scenariosOnScreen must prove Grandmasters via grandmastersCareerScreenMarkersPresent when ButtonTreeGrandmasters is locked on turns 1-2",
+            )
+            for (rawTemplates in listOf(emptySet(), setOf(gc))) {
+                val detectedOnTurn1 =
+                    com.steve1316.uma_android_automation.bot.resolveDetectedCareerScenarios(
+                        buildSet {
+                            addAll(rawTemplates)
+                            val turn1Sampler = com.steve1316.uma_android_automation.utils.SparkPixelSampler { x, y -> turn1Top.getRGB(x, y) }
+                            if (com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(turn1Sampler, turn1Top.width, turn1Top.height)) {
+                                add(gm)
+                            }
+                        },
+                    )
+                assertEquals(setOf(gm), detectedOnTurn1)
+                assertFalse(careerScenarioUnproven(gm, detectedOnTurn1, emptySet()))
+                assertNull(foreignCareerScenario(gm, detectedOnTurn1, emptySet()))
+                assertEquals(hcForeignStop(ura, detectedOnTurn1), gm)
+            }
+        }
+
+        private fun hcForeignStop(configured: String, seen: Set<String>): String? =
+            foreignCareerScenario(configured, seen, seen)
+
+        @Test
+        fun `URA Finale, Unity Cup, Trackblazer, and Grand Concert turn-1 and portrait fixtures never match Grandmasters markers`() {
+            val namedNegatives =
+                listOf(
+                    "fixtures/trainingselection/career_menu_after_back.png",
+                    "fixtures/resumedscenario/trackblazer_predebut_negative.png",
+                    "fixtures/grandconcert/career_main_turn1.png",
+                    "fixtures/grandconcert/career_scheduled.png",
+                )
+            for (path in namedNegatives) {
+                val img = loadPng(path)
+                val sampler = com.steve1316.uma_android_automation.utils.SparkPixelSampler { x, y -> img.getRGB(x, y) }
+                assertFalse(
+                    com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(sampler, img.width, img.height),
+                    "non-Grandmasters career screen $path must not match Grandmasters markers",
+                )
+            }
+
+            // Unity Cup's green scenario theme (measured on components/icon/unitycup_tutorial_header.png) must never match.
+            val ucHeader = assetPng("components/icon/unitycup_tutorial_header.png")
+            val ucGreen = ucHeader.getRGB(ucHeader.width - 10, ucHeader.height / 2)
+            val syntheticUnityCupTop =
+                com.steve1316.uma_android_automation.utils.SparkPixelSampler { x, y ->
+                    if (x in 780..860 && y in 110..160) 0xFFFFFFFF.toInt() else ucGreen
+                }
+            assertFalse(
+                com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(syntheticUnityCupTop, 1080, 1920),
+                "Unity Cup lime-green top-band theme must never match Grandmasters markers",
+            )
+
+            var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
+            var fixturesRoot: File? = null
+            repeat(8) {
+                val candidate = File(dir, "android/app/src/test/resources/fixtures")
+                val alt = File(dir, "src/test/resources/fixtures")
+                if (candidate.isDirectory) fixturesRoot = candidate
+                else if (alt.isDirectory) fixturesRoot = alt
+                dir = dir?.parentFile
+            }
+            val root = requireNotNull(fixturesRoot) { "fixtures directory not found" }
+            var checkedNegatives = 0
+            root.walkTopDown()
+                .filter { it.isFile && it.extension.equals("png", ignoreCase = true) }
+                .sortedBy { it.path }
+                .forEach { file ->
+                    val rel = file.relativeTo(root).path.replace('\\', '/')
+                    if (rel.startsWith("grandmasters/")) return@forEach
+                    val img = file.inputStream().use { com.steve1316.uma_android_automation.utils.FixturePng.read(it) }
+                    if (img.width < 500 || img.height < img.width) return@forEach
+                    val sampler =
+                        com.steve1316.uma_android_automation.utils.SparkPixelSampler { x, y ->
+                            img.getRGB(x.coerceIn(0, img.width - 1), y.coerceIn(0, img.height - 1))
+                        }
+                    assertFalse(
+                        com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(sampler, img.width, img.height),
+                        "non-Grandmasters fixture $rel must not match Grandmasters markers",
+                    )
+                    checkedNegatives++
+                }
+            assertTrue(checkedNegatives >= 100, "expected full-screen negative fixture sweep to cover >= 100 captures, got $checkedNegatives")
+        }
+    }
+
     private fun source(relative: String): String {
         var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
         repeat(8) {

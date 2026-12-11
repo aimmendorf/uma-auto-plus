@@ -6,6 +6,8 @@ Captured on Global at 1080x1920 during a full Grandmasters career, with trainer-
 - `scenario_select_grand_concert.png`: Scenario Select carousel on the 4th card (Grand Concert), used as a negative control for the Grandmasters card template.
 - `final_confirmation_gm.png`: Final Confirmation screen for a Grandmasters career launch.
 - `quick_mode_settings_gm.png`: Quick Mode Settings dialog shown at Grandmasters career start.
+- `main_turn1_top.png`: Top-band crop (1080x280) of a Grandmasters turn-1 career main screen (`11 turn(s) left`, coral-red calendar and Goal header, warm reddish `?` sub-calendar box before the Fragments panel unlocks).
+- `main_turn1_bottom_row.png`: Bottom action-row crop (1080x260) of the same Grandmasters turn-1 career main screen showing the padlocked grey `?` slot where the Tree button unlocks on turn 3, plus padlocked Races.
 - `main_turn_predebut.png`: First Grandmasters career main screen (Junior Year Pre-Debut, Fragments sidebar, 4-button bottom row with Tree button).
 - `continue_career_gm.png`: Continue Career resume dialog showing the Grandmasters logo, Cancel, Resume, and Delete Data (never tapped).
 - `special_race_gr_main.png`: Standalone Growth Race special race day main screen (Skills + pink GR Race Day button).

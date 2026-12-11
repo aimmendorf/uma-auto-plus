@@ -158,6 +158,63 @@ private fun gmScaleX(x: Int, width: Int): Int = (x * width / 1080.0).toInt().coe
 private fun gmScaleY(y: Int, band: ScreenBand, width: Int, height: Int): Int =
     gameY(y.toDouble(), band, width, height).toInt().coerceIn(0, height - 1)
 
+private fun isGmHeaderCoralBar(r: Int, g: Int, b: Int): Boolean =
+    r >= 205 && r - g >= 95 && r - b >= 95 && abs(g - b) <= 25
+
+private fun isGmGoalCoralFill(r: Int, g: Int, b: Int): Boolean =
+    r >= 200 && r - g >= 100 && r - b >= 100 && abs(g - b) <= 25
+
+private fun isGmSubCalendarWarmFill(r: Int, g: Int, b: Int): Boolean =
+    r >= 150 && r - g >= 55 && r - b >= 70 && g >= b && g - b <= 35
+
+private fun grandmastersTopHeaderAt(
+    sampler: SparkPixelSampler,
+    width: Int,
+    height: Int,
+    canonicalYOffset: Int,
+): Boolean {
+    val scale = width / 1080.0
+    fun yAt(y1080: Int): Int = ((y1080 + canonicalYOffset) * scale).toInt()
+    if (yAt(235) >= height) return false
+    val (br, bg, bb) = gmMeanRgb(sampler, gmScaleX(115, width), yAt(78), width, height)
+    if (!isGmHeaderCoralBar(br, bg, bb)) return false
+    val (gr, gg, gb) = gmMeanRgb(sampler, gmScaleX(295, width), yAt(165), width, height)
+    if (!isGmGoalCoralFill(gr, gg, gb)) return false
+    val (sr, sg, sb) = gmMeanRgb(sampler, gmScaleX(42, width), yAt(230), width, height)
+    if (!isGmSubCalendarWarmFill(sr, sg, sb)) return false
+    val (wr, wg, wb) = gmMeanRgb(sampler, gmScaleX(820, width), yAt(135), width, height)
+    return wr >= 235 && wg >= 235 && wb >= 235
+}
+
+/**
+ * True when the Grandmasters top-band career chrome is present: the coral-red calendar header strip,
+ * the coral-red Goal/EX badge beside an undimmed white Goal card, and the warm coral/reddish
+ * sub-calendar pill ("?" on turns 1-2 before the Insight Tree unlocks, "Until GR"/"Until WBC"/
+ * "Until SWBC" or "FINISHED" on turns 3-78). Proves Grandmasters on turns 1-2 while the bottom-row
+ * Tree slot is still a padlocked grey "?" shared with Grand Concert and Trackblazer, without
+ * matching URA Finale (orange header, no sub-calendar pill), Unity Cup (green header), Trackblazer
+ * (gold header), or Grand Concert (lavender header).
+ */
+fun grandmastersCareerScreenMarkersPresent(
+    screen: SparkPixelSampler,
+    width: Int = 1080,
+    height: Int = 1920,
+): Boolean {
+    if (width < 500 || height < 250) return false
+    val mapped = screen.onScreen(ScreenBand.TOP, width, height)
+    if (grandmastersTopHeaderAt(mapped, width, height, canonicalYOffset = 0)) return true
+    val ref16x9Height = (width * 1920L / 1080L).toInt()
+    if (height > ref16x9Height && screenTopInset == 0) {
+        val maxCanonicalOffset = (((height - ref16x9Height) * 1080.0 / width).toInt()).coerceAtMost(180)
+        var offset = 8
+        while (offset <= maxCanonicalOffset) {
+            if (grandmastersTopHeaderAt(screen, width, height, canonicalYOffset = offset)) return true
+            offset += 8
+        }
+    }
+    return false
+}
+
 /** Counts Red (Darley), Blue (Godolphin), and Yellow (Byerley) HSV pixels inside a box (step=2). */
 private fun countGoddessHsv(
     sampler: SparkPixelSampler,

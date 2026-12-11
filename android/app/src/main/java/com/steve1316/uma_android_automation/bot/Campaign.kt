@@ -116,6 +116,7 @@ import com.steve1316.uma_android_automation.utils.onScreen
 import com.steve1316.uma_android_automation.utils.SkipFixOutcome
 import com.steve1316.uma_android_automation.utils.SparkPixelSampler
 import com.steve1316.uma_android_automation.utils.grandConcertCareerScreenMarkersPresent
+import com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent
 import com.steve1316.uma_android_automation.utils.PagedHelpGeometry
 import com.steve1316.uma_android_automation.utils.miscNextBackSwapStreak
 import com.steve1316.uma_android_automation.utils.pagedHelpDialogPresent
@@ -835,6 +836,14 @@ abstract class Campaign(game: Game) : Task(game) {
             grandConcertCareerScreenMarkersPresent(SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }, bitmap.width, bitmap.height)
         ) {
             matched.add(GrandConcertScenario.KEY)
+        }
+        // On turns 1-2 of Grandmasters the bottom-row Tree slot is still a padlocked grey "?"
+        // before the Insight Tree unlocks; fall back to the Grandmasters top-band header chrome so
+        // a hand-started or resumed turn-1 Grandmasters career is proven instead of stopped.
+        if (GrandmastersScenario.KEY !in matched &&
+            grandmastersCareerScreenMarkersPresent(SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }, bitmap.width, bitmap.height)
+        ) {
+            matched.add(GrandmastersScenario.KEY)
         }
         return resolveDetectedCareerScenarios(matched)
     }
