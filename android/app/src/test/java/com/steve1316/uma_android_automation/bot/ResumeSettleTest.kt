@@ -388,6 +388,43 @@ class ResumeSettleTest {
             )
         }
 
+        @Test
+        fun `unsettled turn-committing dialog aborts Game start before navigation can hand it to DialogHandler`() {
+            for (title in TURN_COMMIT_DIALOG_TITLES) {
+                assertTrue(
+                    hasUnsettledResumeCommitDialog(ResumeScreen(dialogTitle = title, cancel = true)),
+                    "$title still showing with Cancel after settle must abort before navigation",
+                )
+                assertTrue(
+                    hasUnsettledResumeCommitDialog(ResumeScreen(dialogTitle = title, cancel = false)),
+                    "$title still showing when Cancel missed template detection must also abort before navigation",
+                )
+            }
+            assertTrue(hasUnsettledResumeCommitDialog(ResumeScreen(dialogTitle = "Purchase Alarm Clock", cancel = true, allowAlarmClockPurchase = false)))
+            assertEquals(false, hasUnsettledResumeCommitDialog(ResumeScreen(dialogTitle = "Purchase Alarm Clock", cancel = true, allowAlarmClockPurchase = true)))
+            assertTrue(hasUnsettledResumeCommitDialog(ResumeScreen(dialogTitle = "Confirmation", learn = true, cancel = false)))
+            assertEquals(false, hasUnsettledResumeCommitDialog(ResumeScreen(dialogTitle = "Confirmation", learn = false, cancel = true)))
+            assertTrue(hasUnsettledResumeCommitDialog(ResumeScreen(grandConcertDialog = true, cancel = false)))
+            assertEquals(false, hasUnsettledResumeCommitDialog(ResumeScreen(dialogTitle = "Options", grandConcertDialog = true, cancel = true)))
+            assertEquals(false, hasUnsettledResumeCommitDialog(ResumeScreen(dialogTitle = "Continue Career", cancel = true)))
+            assertEquals(false, hasUnsettledResumeCommitDialog(ResumeScreen(raceList = true, back = true)))
+
+            val read = game.substringAfter("private fun readResumeScreen(): ResumeScreen {").substringBefore("\n    }\n")
+            assertTrue(
+                read.contains("DialogUtils.check(imageUtils, sourceBitmap = bitmap, customConfidence = DialogUtils.HOME_DIALOG_BANNER_CONFIDENCE)"),
+                "readResumeScreen must use HOME_DIALOG_BANNER_CONFIDENCE (0.8) to match isOnTrainingMenu",
+            )
+            val start = game.substring(game.indexOf("fun start(): TaskResult"))
+            val settle = start.indexOf("if (!isMiscTask) settleResumedCareer(")
+            val unsettledGuard = start.indexOf("if (hasUnsettledResumeCommitDialog(postSettleScreen)) {")
+            val nav = start.indexOf("navigator.navigate(")
+            assertTrue(unsettledGuard in (settle + 1) until nav, "unsettled commit-dialog guard must run after settleResumedCareer and before navigator.navigate")
+            val guardBlock = start.substring(unsettledGuard, start.indexOf("} else if (isOnCareerEndScreen()) {", unsettledGuard))
+            assertTrue(guardBlock.contains("return TaskResult.Error("))
+            assertTrue(guardBlock.contains("reasonKey = \"STUCK_ON_SCREEN\""))
+            assertTrue(guardBlock.contains("careerStarted = true"))
+        }
+
         private fun source(relative: String): String = File(kotlinRoot(), relative).readText().replace("\r\n", "\n")
 
         private fun kotlinRoot(): File {

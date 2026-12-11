@@ -57,6 +57,19 @@ internal fun isUnobstructedTrainingMenu(
     raceDayRibbonVisible: () -> Boolean,
 ): Boolean = !dialogVisible && (trainingVisible() || restVisible() || raceDayRibbonVisible())
 
+/**
+ * True when a turn-committing confirmation or cancelable startup dialog is still visible after
+ * [settleResumedCareer] returns (either because repeated Cancel presses failed to dismiss it or
+ * because Cancel failed template detection). Handing such a frame to navigation or the campaign
+ * loop would let [DialogHandler] press OK and spend the turn or enter the race.
+ */
+internal fun hasUnsettledResumeCommitDialog(screen: ResumeScreen): Boolean =
+    resumeSettleStep(screen)?.action == ResumeSettleAction.CANCEL ||
+        screen.dialogTitle in TURN_COMMIT_DIALOG_TITLES ||
+        (screen.dialogTitle == "Purchase Alarm Clock" && !screen.allowAlarmClockPurchase) ||
+        (screen.dialogTitle == "Confirmation" && screen.learn) ||
+        (screen.grandConcertDialog && screen.dialogTitle != "Options")
+
 internal fun settleResumedCareer(readScreen: () -> ResumeScreen, press: (ResumeSettleStep) -> Boolean, settle: () -> Unit, onTrainingMenu: () -> Boolean): Int {
     var presses = 0
     while (presses < MAX_RESUME_SETTLE_ACTIONS) {
