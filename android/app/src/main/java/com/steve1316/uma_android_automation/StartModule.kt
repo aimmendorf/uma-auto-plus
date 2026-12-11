@@ -3069,6 +3069,12 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
         return careerEnd?.seq
     }
 
+    private fun refreshOpenLedger(ledger: SessionLedger, completedRuns: Int, phase: String? = null) {
+        ledger.completedRuns = completedRuns
+        if (phase != null) ledger.phase = phase
+        QueueLedger.refreshOpenSession(context, ledger.sessionId, ledger.openJson())
+    }
+
     /** The career-end flow reads the sparks after [recordRun]: adds the kept set to run [run] when it followed that run's own career end. */
     private fun attachCareerEndSparks(ledger: SessionLedger, run: Int, runCareerEndSeq: Long?) {
         val kept = sparksForRun(runCareerEndSeq, lastCareerEndSparks) ?: return
@@ -3498,13 +3504,14 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     queueHaltCareerInFlight = true
                     lastCareerFinished = false
                     completedRuns--
+                    ledger.completedRuns = completedRuns
+                    ledger.phase = StartModule.PHASE_CAREER
                     clearPersistedCareerEndCredit(context, currentRunCareerEndKey, run)
                     ledger.markFinishLost(run)?.let {
                         StatusBoard.runUpdated(it)
-                        QueueLedger.refreshOpenSession(context, ledger.sessionId, ledger.openJson())
                     }
+                    QueueLedger.refreshOpenSession(context, ledger.sessionId, ledger.openJson())
                     saveQueueState(context, active = true, currentRun = run, totalRuns = totalRuns, phase = PHASE_CAREER, completedRuns = completedRuns)
-                    ledger.phase = StartModule.PHASE_CAREER
                 }
 
                 // Rotation cycle parsed above (before the resume block). The cold-start snapshot for
@@ -3959,6 +3966,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         // breakpointed run is in the ledger's run records with its own result.
                         TaskResultCode.TASK_RESULT_COMPLETE -> {
                             completedRuns++
+                            refreshOpenLedger(ledger, completedRuns)
                             if (runsCareerFinalizeForScenario(runScenario)) {
                                 markPersistedCareerEndCredited(context, i, currentRunCareerEndKey)
                             }
@@ -4102,6 +4110,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         // Daily Races and Team Trials do not play a career or own the career slot;
                         // never run career-end finalization (which could see a player's career and
                         // trigger CAREER_NOT_FINISHED) or revoke an unrelated career's credit.
+                        refreshOpenLedger(ledger, completedRuns, StartModule.PHASE_LAUNCHING)
                         if (enableRunQueue) clearQueueState(context)
                     } else if (postCareerAction == PostCareerAction.FINALIZE_TO_HOME) {
                         MessageLog.i(TAG, "[QUEUE] Career complete. Finishing the career-end flow through to the home screen...")
@@ -4110,6 +4119,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         attachCareerEndSparks(ledger, i, runCareerEndSeq)
                         if (finalFinalizeReachedHome(finalizeResult.success, finalizeResult.lastDetectedState)) {
                             MessageLog.i(TAG, "[QUEUE] Career-end flow finished; the game is parked on the home screen.")
+                            refreshOpenLedger(ledger, completedRuns, StartModule.PHASE_LAUNCHING)
                             if (shouldClearQueueStateAfterFinalFinalize(enableRunQueue, finalizeResult.success, finalizeResult.lastDetectedState)) clearQueueState(context)
                             if (runsDailyExtrasAfterFinalize(runScenario)) runDailyExtrasAfterCareer()
                         } else if (enableRunQueue && finalizeResult.reasonKey == "CAREER_NOT_FINISHED") {

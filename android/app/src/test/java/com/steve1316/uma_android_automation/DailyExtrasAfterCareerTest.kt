@@ -107,6 +107,68 @@ class DailyExtrasAfterCareerTest {
     }
 
     @Test
+    fun `final completion refreshes open-session completedRuns and post-career phase before Daily Extras so a process kill keeps all finished runs`() {
+        // Reproduce a kill during Daily Extras on run 3 of 3 after career finalize reached Home and cleared resume state.
+        val ledger =
+            SessionLedger("s-daily-extras-kill", startedAt = 1_000L, appVersion = "1.10.0", pid = 1234).apply {
+                queueEnabled = true
+                totalRuns = 3
+                startFromRun = 1
+                completedRuns = 2
+                currentRun = 3
+                phase = StartModule.PHASE_CAREER
+                addRun(RunRecord(run = 1, startedAt = 1_100L, endedAt = 2_000L, resultCode = "TASK_RESULT_COMPLETE", trainee = "Oguri_Cap", scenario = "Grandmasters", outcome = "COMPLETED", turn = 77))
+                addRun(RunRecord(run = 2, startedAt = 2_100L, endedAt = 3_000L, resultCode = "TASK_RESULT_COMPLETE", trainee = "Oguri_Cap", scenario = "Grandmasters", outcome = "COMPLETED", turn = 77))
+                addRun(RunRecord(run = 3, startedAt = 3_100L, endedAt = 4_000L, resultCode = "TASK_RESULT_COMPLETE", trainee = "Oguri_Cap", scenario = "Grandmasters", outcome = "COMPLETED", turn = 77))
+            }
+        // Without refreshing completedRuns and phase before clearQueueState / runDailyExtrasAfterCareer,
+        // processEndedReport reconstructs 2 of 3 completed with careerInFlight = true and resumable = false.
+        val staleReport = processEndedReport(ledger.openJson(now = 4_500L), exit = null, lastSeenAt = 5_000L, resumable = false)
+        assertEquals(2, staleReport.completedRuns)
+        assertTrue(staleReport.careerInFlight)
+
+        // With completedRuns synced on TASK_RESULT_COMPLETE and phase switched out of PHASE_CAREER on Home reach,
+        // a kill during Daily Extras keeps all 3 completed runs and reports no career in flight.
+        ledger.completedRuns = 3
+        ledger.phase = StartModule.PHASE_LAUNCHING
+        val freshReport = processEndedReport(ledger.openJson(now = 4_600L), exit = null, lastSeenAt = 5_000L, resumable = false)
+        assertEquals(3, freshReport.completedRuns)
+        assertFalse(freshReport.careerInFlight)
+
+        val refreshHelper = body(start, "private fun refreshOpenLedger(")
+        assertTrue(
+            refreshHelper.contains("ledger.completedRuns = completedRuns") &&
+                refreshHelper.contains("if (phase != null) ledger.phase = phase") &&
+                refreshHelper.contains("QueueLedger.refreshOpenSession(context, ledger.sessionId, ledger.openJson())"),
+            "refreshOpenLedger must sync completedRuns and optional phase before refreshing the open-session snapshot",
+        )
+
+        val completeCase = start.substringAfter("TaskResultCode.TASK_RESULT_COMPLETE -> {").substringBefore("TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE -> {")
+        assertTrue(
+            completeCase.contains("refreshOpenLedger(ledger, completedRuns)"),
+            "TASK_RESULT_COMPLETE must sync ledger.completedRuns and refresh the open-session snapshot before FINALIZE_TO_HOME",
+        )
+
+        val finalize = start.indexOf("} else if (postCareerAction == PostCareerAction.FINALIZE_TO_HOME) {")
+        val branch = block(start, finalize, 20)
+        val success = branch.indexOf("if (finalFinalizeReachedHome(finalizeResult.success, finalizeResult.lastDetectedState)) {")
+        val clearCall = branch.indexOf("if (shouldClearQueueStateAfterFinalFinalize(enableRunQueue, finalizeResult.success, finalizeResult.lastDetectedState)) clearQueueState(context)")
+        val extrasCall = branch.indexOf("runDailyExtrasAfterCareer()")
+        val refreshIdx = branch.indexOf("refreshOpenLedger(ledger, completedRuns, StartModule.PHASE_LAUNCHING)", success)
+        assertTrue(
+            refreshIdx in success until clearCall && clearCall < extrasCall,
+            "final-run finalize success must clear PHASE_CAREER and refresh the open-session snapshot before clearing queue state and running Daily Extras",
+        )
+
+        val haltNotFinished = start.substringAfter("fun haltCareerNotFinished(run: Int) {").substringBefore("saveQueueState(context, active = true, currentRun = run")
+        assertTrue(
+            haltNotFinished.contains("ledger.completedRuns = completedRuns") &&
+                haltNotFinished.indexOf("ledger.completedRuns = completedRuns") < haltNotFinished.indexOf("QueueLedger.refreshOpenSession("),
+            "haltCareerNotFinished must sync decremented completedRuns into ledger before refreshing the open-session snapshot",
+        )
+    }
+
+    @Test
     fun `a stop after the career runs it once its end flow succeeded, before the queue pauses`() {
         val stop = start.indexOf("if (runFinished && stopAfterCareerRequested) {")
         val branch = block(start, stop, 24)
