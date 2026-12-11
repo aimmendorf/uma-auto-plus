@@ -317,6 +317,14 @@ internal fun applyLaunchStateLatch(
     current: LaunchLatchUpdate,
     previousCareerScreensAhead: Boolean = false,
 ): LaunchLatchUpdate {
+    if (detectedState == CareerLaunchNavigator.LaunchScreenState.TP_RESTORE_DIALOG ||
+        (detectedState == CareerLaunchNavigator.LaunchScreenState.RECOVER_TP_QUANTITY && launchFlowEntered)
+    ) {
+        // Reaching a TP-short prompt after clicking Start Career proves the game rejected that
+        // Start Career tap instead of starting a career; clear careerStartTapped until Start Career
+        // is clicked again after TP is restored.
+        return current.copy(careerStartTapped = false)
+    }
     val isLatchState =
         detectedState == CareerLaunchNavigator.LaunchScreenState.PRE_RUN_CONFIRMATION ||
             detectedState == CareerLaunchNavigator.LaunchScreenState.CINEMATIC_INTRO ||
@@ -815,6 +823,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 LaunchScreenState.PRE_RUN_CONFIRMATION,
                 LaunchScreenState.TP_RESTORE_DIALOG,
                 LaunchScreenState.RECOVER_TP_QUANTITY,
+                LaunchScreenState.VETERAN_UMAMUSUME_MAX,
                 -> true
                 else -> false
             }
@@ -5242,6 +5251,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
      * [TP_RESTORE_CARATS_NOT_ALLOWED_REASON].
      */
     private fun handleTpRestoreDialog(): TransitionResult {
+        careerStartTapped = false
         val restoreWithItems = SettingsHelper.getBooleanSetting("runQueue", "enableTpRestoreWithItems", false)
         val declineResult = {
             ButtonNo.click(iu)

@@ -161,8 +161,55 @@ class StartAfterMidLaunchStopTest {
 
         @Test
         fun `a navigation that stopped on a setup screen leaves no career in the slot`() {
-            for (state in listOf("SCENARIO_SELECT", "TRAINEE_SELECT_SCREEN", "LEGACY_SELECT_SCREEN", "SUPPORT_DECK_SCREEN", "PRE_RUN_CONFIRMATION")) {
+            val navigatorSetupStates =
+                CareerLaunchNavigator.LaunchScreenState.entries
+                    .filter { CareerLaunchNavigator.isPreCareerSetupState(it) }
+                    .map { it.name }
+                    .toSet()
+            assertEquals(navigatorSetupStates, CAREER_SETUP_SCREENS, "QueueSkip.CAREER_SETUP_SCREENS must match CareerLaunchNavigator.isPreCareerSetupState")
+            for (state in CAREER_SETUP_SCREENS) {
                 assertFalse(navigationLeftCareer(careerExpected = true, nav = failedOn(state)), state)
+            }
+        }
+
+        @Test
+        fun `TP restore prompts clear careerStartTapped after a rejected Start Career tap and pre-career refusals claim no career`() {
+            val tappedBeforeTpPrompt =
+                LaunchLatchUpdate(
+                    careerLaunchInitiated = true,
+                    newCareerLaunched = true,
+                    careerLaunchScreenSeen = true,
+                    careerStartTapped = true,
+                )
+            val onTpDialog =
+                applyLaunchStateLatch(
+                    detectedState = CareerLaunchNavigator.LaunchScreenState.TP_RESTORE_DIALOG,
+                    rosterSelectionPending = false,
+                    finalizeToHomeMode = false,
+                    launchFlowEntered = true,
+                    current = tappedBeforeTpPrompt,
+                )
+            assertFalse(onTpDialog.careerStartTapped, "TP_RESTORE_DIALOG proves Start Career was bounced for low TP")
+            val onTpQuantity =
+                applyLaunchStateLatch(
+                    detectedState = CareerLaunchNavigator.LaunchScreenState.RECOVER_TP_QUANTITY,
+                    rosterSelectionPending = false,
+                    finalizeToHomeMode = false,
+                    launchFlowEntered = true,
+                    current = tappedBeforeTpPrompt,
+                )
+            assertFalse(onTpQuantity.careerStartTapped, "RECOVER_TP_QUANTITY during launch proves Start Career has not started a career yet")
+
+            for (key in PRE_CAREER_LAUNCH_REFUSAL_KEYS) {
+                for (tapped in listOf(false, true)) {
+                    assertFalse(
+                        navigationLeftCareer(
+                            careerExpected = true,
+                            nav = NavigationResult(success = false, lastDetectedState = "TP_RESTORE_DIALOG", reasonKey = key, careerStartTapped = tapped),
+                        ),
+                        "$key (careerStartTapped=$tapped) must never claim a career in flight",
+                    )
+                }
             }
         }
 
