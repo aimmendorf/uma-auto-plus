@@ -984,6 +984,31 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             return queueReportText(report.toJson()).body
         }
 
+        internal fun resolveQueueStateActive(
+            ledger: SessionLedger,
+            readQueueStateActive: () -> Boolean,
+        ): Boolean {
+            ledger.observedQueueStateActive?.let { return it }
+            val active =
+                try {
+                    readQueueStateActive()
+                } catch (_: Throwable) {
+                    false
+                }
+            ledger.observedQueueStateActive = active
+            return active
+        }
+
+        internal fun safeQueueHaltReportBody(
+            fallback: String = "The queue stopped.",
+            build: () -> String,
+        ): String =
+            try {
+                build()
+            } catch (_: Throwable) {
+                fallback
+            }
+
         internal const val DISCORD_MESSAGE_LIMIT = 2000
 
         private const val DISCORD_REASON_CAP_ON_OVERFLOW = 300
@@ -3067,7 +3092,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     stopRequested = queueStopRequested,
                     stopByBot = queueStopReason != null,
                     serviceRunning = BotService.isRunning,
-                    queueStateActive = loadQueueState(context) != null,
+                    queueStateActive = resolveQueueStateActive(ledger) { loadQueueState(context) != null },
                 )
             val verdict = classifySessionEnd(facts)
             if (verdict.end == SessionEnd.STOPPED_BY_BOT) ledger.reasonKey = queueStopKey.orEmpty()
@@ -4327,14 +4352,17 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         // on resume) so a breakpoint or error on run 1 reports 0 completed runs.
                         val reachedRuns = if (queueHaltRun > 0) queueHaltRun else completedRuns
                         val (_, doneRuns, unrun) = queueHaltCounts(queueHaltRun, completedRuns, totalRuns)
+                        val queueStateActive = resolveQueueStateActive(ledger) { loadQueueState(context) != null }
                         val haltBody =
-                            queueHaltReportBody(
-                                ledger = ledger,
-                                stopRequested = queueStopRequested,
-                                stopByBot = queueStopReason != null,
-                                serviceRunning = BotService.isRunning,
-                                queueStateActive = loadQueueState(context) != null,
-                            )
+                            safeQueueHaltReportBody {
+                                queueHaltReportBody(
+                                    ledger = ledger,
+                                    stopRequested = queueStopRequested,
+                                    stopByBot = queueStopReason != null,
+                                    serviceRunning = BotService.isRunning,
+                                    queueStateActive = queueStateActive,
+                                )
+                            }
                         // The JS-facing message is queueHaltDetail (only ever set, and only ever
                         // safe, for a breakpoint) or a plain numeric summary - never $halt, which
                         // can carry raw navigation-exception text and is for MessageLog/Discord
@@ -4372,14 +4400,17 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                                 if (ledger.reasonKey in setOf("STOP_BEFORE_FINALS", "STOP_AT_DATE")) {
                                     ledger.reasonTurn = queueStopTurn
                                 }
+                                val queueStateActive = resolveQueueStateActive(ledger) { loadQueueState(context) != null }
                                 val stopBody =
-                                    queueHaltReportBody(
-                                        ledger = ledger,
-                                        stopRequested = queueStopRequested,
-                                        stopByBot = true,
-                                        serviceRunning = BotService.isRunning,
-                                        queueStateActive = loadQueueState(context) != null,
-                                    )
+                                    safeQueueHaltReportBody {
+                                        queueHaltReportBody(
+                                            ledger = ledger,
+                                            stopRequested = queueStopRequested,
+                                            stopByBot = true,
+                                            serviceRunning = BotService.isRunning,
+                                            queueStateActive = queueStateActive,
+                                        )
+                                    }
                                 val unrun = (totalRuns - maxOf(queueCurrentRun, completedRuns)).coerceAtLeast(0)
                                 sendQueueProgressEvent(completedRuns, totalRuns, "queueHalted", message = stopReason)
                                 MessageLog.w(TAG, "\n[QUEUE] ========================================")

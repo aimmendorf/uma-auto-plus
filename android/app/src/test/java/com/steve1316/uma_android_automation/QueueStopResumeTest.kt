@@ -536,7 +536,12 @@ class QueueStopResumeTest {
                     .substringBefore("queueStopRequested -> {")
             assertTrue(botStopArm.contains("ledger.reasonKey = queueStopKey.orEmpty()"), "bot-stop arm must populate ledger.reasonKey before building stopBody")
             assertTrue(botStopArm.contains("ledger.reasonTurn = queueStopTurn"), "bot-stop arm must populate ledger.reasonTurn for turn stops before building stopBody")
-            assertTrue(botStopArm.contains("val stopBody =\n                                    queueHaltReportBody("), "bot-stop arm must build stopBody via queueHaltReportBody")
+            assertTrue(
+                botStopArm.contains("val stopBody =") &&
+                    botStopArm.contains("safeQueueHaltReportBody {") &&
+                    botStopArm.contains("queueHaltReportBody("),
+                "bot-stop arm must build stopBody via safeQueueHaltReportBody + queueHaltReportBody",
+            )
             assertTrue(botStopArm.contains("MessageLog.w(TAG, formatQueueHaltLogLine(stopBody))"), "bot-stop arm must log stopBody")
             assertTrue(botStopArm.contains("notifyQueueHalted(completedRuns, totalRuns, unrun, stopReason, stopBody)"), "bot-stop arm must send a Discord halt alert")
         }
@@ -574,6 +579,51 @@ class QueueStopResumeTest {
                 "halt block must derive doneRuns and unrun through queueHaltCounts",
             )
             assertFalse(start.contains("queueHaltFinishLost"), "obsolete queueHaltFinishLost approximation must be gone")
+        }
+
+        @Test
+        fun `halt alert and saved report share one queue-state snapshot and guard halt body formatting against throws`() {
+            val ledger =
+                newLedger(
+                    haltEnd = SessionEnd.NAVIGATION_FAILED_BETWEEN_RUNS,
+                    haltRun = 1,
+                    completedRuns = 1,
+                    reasonKey = "TP_EMPTY",
+                    haltCareerInFlight = false,
+                )
+            var reads = 0
+            // First read sees the saved queue state; a second read simulating a transient SQLite failure must never run.
+            val firstActive =
+                StartModule.resolveQueueStateActive(ledger) {
+                    reads++
+                    true
+                }
+            val secondActive =
+                StartModule.resolveQueueStateActive(ledger) {
+                    reads++
+                    false
+                }
+            assertTrue(firstActive)
+            assertTrue(secondActive, "writeSessionReport must reuse the queue-state snapshot already observed by the halt branch")
+            assertEquals(1, reads, "loadQueueState must be evaluated once and shared through ledger.observedQueueStateActive")
+
+            val now = 1_700_000_005_000L
+            val haltBody = StartModule.queueHaltReportBody(ledger, false, false, true, firstActive, now)
+            val savedBody = queueReportText(ledger.report(classifySessionEnd(ledger.facts(false, false, true, secondActive)), now).toJson()).body
+            assertEquals(savedBody, haltBody)
+            assertTrue(savedBody.contains("within 24 hours"))
+
+            // Throw inside readQueueStateActive or build falls back cleanly instead of escaping to unexpectedError.
+            val errorLedger = newLedger(haltEnd = SessionEnd.RUN_HALTED, haltRun = 1)
+            assertFalse(StartModule.resolveQueueStateActive(errorLedger) { throw AssertionError("simulated read error") })
+            assertEquals(
+                "The queue stopped.",
+                StartModule.safeQueueHaltReportBody { throw AssertionError("simulated body failure") },
+            )
+
+            val haltBlock = start.substringAfter("if (halt != null) {").substringBefore("} else if (pausedAfterRun != null) {")
+            assertTrue(haltBlock.contains("resolveQueueStateActive(ledger) { loadQueueState(context) != null }"))
+            assertTrue(haltBlock.contains("safeQueueHaltReportBody {"))
         }
     }
 

@@ -480,6 +480,9 @@ internal class SessionLedger(val sessionId: String, val startedAt: Long, val app
     /** Set when the post-career Rewards and Club step stopped after Home was reached: the stop's reason key. */
     @Volatile var dailyExtrasStopKey: String? = null
 
+    /** Caches the queue-state active snapshot read for the halt log/Discord alert so [StartModule.writeSessionReport] agrees even on a transient SQLite failure. */
+    @Volatile var observedQueueStateActive: Boolean? = null
+
     private val runs = mutableListOf<RunRecord>()
 
     @Synchronized
