@@ -359,6 +359,68 @@ internal fun launchPickedScenarioName(
         ""
     }
 
+/** Maximum consecutive missed ButtonNext clicks on a confirmed Legacy Select screen before failing the launch. */
+internal const val LEGACY_NEXT_MAX_RETRIES = 3
+
+/** Outcome of the post-Auto-Select step on Legacy Select. */
+internal enum class LegacyPostAutoSelectOutcome {
+    /** Next clicked cleanly; wait and continue the launch loop. */
+    ADVANCED,
+
+    /** Legacy Select is no longer confirmed on screen (e.g. after Sparks capture); re-detect without clicking Next or halting. */
+    REDETECT_SCREEN,
+
+    /** Legacy Select is still on screen but Next did not click yet; wait and retry Next within the retry cap. */
+    RETRY_NEXT,
+
+    /** Next failed across the retry cap on a confirmed Legacy Select screen; halt safely. */
+    FAILED,
+}
+
+/**
+ * Decides whether to send the fixed-coordinate Sparks close tap (538, 1774).
+ * That coordinate lands directly on the bottom nav bar's Home tab on Legacy Select, so a close tap
+ * is allowed only when the Sparks view was proven open and Legacy Select is not already visible.
+ */
+internal fun shouldTapLegacySparksClose(
+    sparksViewProvenOpen: Boolean,
+    legacySelectVisible: Boolean,
+): Boolean = sparksViewProvenOpen && !legacySelectVisible
+
+/**
+ * Pure decision for `handleLegacySelectScreen()` once Auto-Select has already run:
+ * 1. Runs optional passive lineage capture (fail-open).
+ * 2. Re-verifies Legacy Select on a fresh capture after capture ran, returning [LegacyPostAutoSelectOutcome.REDETECT_SCREEN]
+ *    when Legacy Select is not confirmed so Next is never clicked on Home or another screen.
+ * 3. Clicks Next; on a miss, re-verifies Legacy Select: if the screen already moved away, returns
+ *    [LegacyPostAutoSelectOutcome.REDETECT_SCREEN]; if Legacy Select is still on screen, retries up to
+ *    [maxNextRetries] times before returning [LegacyPostAutoSelectOutcome.FAILED].
+ */
+internal fun stepLegacySelectAfterAutoSelect(
+    runLineageCapture: Boolean,
+    captureLineage: () -> Unit,
+    isLegacySelectVisible: () -> Boolean,
+    clickNext: () -> Boolean,
+    priorNextFailures: Int,
+    maxNextRetries: Int = LEGACY_NEXT_MAX_RETRIES,
+): LegacyPostAutoSelectOutcome {
+    if (runLineageCapture) {
+        try {
+            captureLineage()
+        } catch (_: Exception) {
+            // Passive lineage capture is observational and fail-open; re-detect Legacy Select below.
+        }
+        if (!isLegacySelectVisible()) return LegacyPostAutoSelectOutcome.REDETECT_SCREEN
+    }
+    if (clickNext()) return LegacyPostAutoSelectOutcome.ADVANCED
+    if (!isLegacySelectVisible()) return LegacyPostAutoSelectOutcome.REDETECT_SCREEN
+    return if (priorNextFailures + 1 < maxNextRetries) {
+        LegacyPostAutoSelectOutcome.RETRY_NEXT
+    } else {
+        LegacyPostAutoSelectOutcome.FAILED
+    }
+}
+
 /**
  * Logo checks on Scenario Select for a carousel the bot has [knownCards] logos for: a full cycle with room for two cards a game update
  * added before their logos exist here, plus one re-check for a misread or a chevron tap that did not page.
@@ -1169,6 +1231,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
     // The Auto-Select button stays visible after a successful run - without this guard the
     // navigator would re-enter Legacy Select handling each iteration instead of clicking Next.
     private var legacyAutoSelectAlreadyDone: Boolean = false
+    private var legacyNextClickFailures: Int = 0
 
     /** The Home tab was tapped once this navigation: Home showed no CAREER button, or an unknown screen showed the tab unselected. */
     private var homeTabRetried: Boolean = false
@@ -1526,6 +1589,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         autoFillAlreadyDone = false
         skipToggleAlreadyDone = false
         legacyAutoSelectAlreadyDone = false
+        legacyNextClickFailures = 0
         homeTabRetried = false
         traineeSelectBacks = 0
         lineageCaptureAttempted = false
@@ -10349,29 +10413,62 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             // Passive lineage capture: on the populated summary, before Next. Observational and
             // fail-open - any failure is swallowed here so the launch always proceeds to Next, it
             // runs at most once, and it is off unless enableLineageCapture is set.
+            var captureEligible = false
             if (!lineageCaptureAttempted && SettingsHelper.getBooleanSetting("runQueue", "enableLineageCapture", false)) {
                 lineageCaptureAttempted = true
                 // The Sparks view it opens and closes by fixed points is measured on 1080x1920 only.
                 if (SharedData.displayWidth != 1080 || SharedData.displayHeight != 1920) {
                     MessageLog.i(TAG, "[LINEAGE] Passive lineage capture is skipped on a ${SharedData.displayWidth}x${SharedData.displayHeight} screen.")
                 } else {
-                    try {
-                        captureLineageTelemetry()
-                    } catch (e: Exception) {
-                        MessageLog.w(TAG, "[LINEAGE] Passive lineage capture failed; continuing the launch unchanged. $e")
-                    }
+                    captureEligible = true
                 }
             }
-            MessageLog.i(TAG, "[NAV] Legacy Auto-Select already done this session. Clicking Next to advance...")
-            if (ButtonNext.click(iu)) {
-                waitSafe(2.0)
-                return TransitionResult.Continue
+            return when (
+                stepLegacySelectAfterAutoSelect(
+                    runLineageCapture = captureEligible,
+                    captureLineage = {
+                        try {
+                            captureLineageTelemetry()
+                        } catch (e: Exception) {
+                            MessageLog.w(TAG, "[LINEAGE] Passive lineage capture failed; continuing the launch unchanged. $e")
+                        }
+                    },
+                    isLegacySelectVisible = { isLegacySelectVisible() },
+                    clickNext = {
+                        MessageLog.i(TAG, "[NAV] Legacy Auto-Select already done this session. Clicking Next to advance...")
+                        ButtonNext.click(iu)
+                    },
+                    priorNextFailures = legacyNextClickFailures,
+                )
+            ) {
+                LegacyPostAutoSelectOutcome.ADVANCED -> {
+                    legacyNextClickFailures = 0
+                    waitSafe(2.0)
+                    TransitionResult.Continue
+                }
+                LegacyPostAutoSelectOutcome.REDETECT_SCREEN -> {
+                    legacyNextClickFailures = 0
+                    MessageLog.w(TAG, "[NAV] Legacy Select is no longer confirmed on screen before Next; re-detecting screen.")
+                    TransitionResult.Continue
+                }
+                LegacyPostAutoSelectOutcome.RETRY_NEXT -> {
+                    legacyNextClickFailures++
+                    MessageLog.w(
+                        TAG,
+                        "[NAV] Legacy Select still on screen after ButtonNext miss ($legacyNextClickFailures/$LEGACY_NEXT_MAX_RETRIES). Waiting to retry Next...",
+                    )
+                    waitSafe(1.5)
+                    TransitionResult.Continue
+                }
+                LegacyPostAutoSelectOutcome.FAILED -> {
+                    legacyNextClickFailures = 0
+                    TransitionResult.Failed(
+                        reason = "LEGACY_SELECT_SCREEN detected after Auto-Select but ButtonNext click failed.",
+                        transition = "LEGACY_SELECT_SCREEN -> SUPPORT_DECK_SCREEN",
+                        recommendedAction = "Manually click Next on the Legacy Select screen and restart the queue.",
+                    )
+                }
             }
-            return TransitionResult.Failed(
-                reason = "LEGACY_SELECT_SCREEN detected after Auto-Select but ButtonNext click failed.",
-                transition = "LEGACY_SELECT_SCREEN -> SUPPORT_DECK_SCREEN",
-                recommendedAction = "Manually click Next on the Legacy Select screen and restart the queue.",
-            )
         }
 
         MessageLog.i(TAG, "[NAV] On Legacy Select screen. Clicking Auto-Select...")
@@ -10455,7 +10552,6 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         var rows = readLegacySparkRows(SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }, bitmap.height)
         if (rows.none { it.kind == SparkRowKind.STAT }) {
             MessageLog.w(TAG, "[LINEAGE] The Sparks view did not open (no factor rows found); skipping capture.")
-            returnFromLegacySparksView()
             return
         }
 
@@ -10495,7 +10591,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         )
         OutcomeCorpus.append(context, serializeLineageEvent(event), OutcomeCorpus.LINEAGE_PATH)
 
-        returnFromLegacySparksView()
+        returnFromLegacySparksView(sparksViewProvenOpen = true)
     }
 
     /** OCR each factor-row name of one accepted ancestor block against [bitmap], pairing it with the
@@ -10515,18 +10611,31 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         return LineageAncestorObservation(portraitObserved = block.statRow?.portraitOnRail ?: false, factors = factors)
     }
 
-    /** Best-effort return from the Sparks view to Legacy Select. Bounded; if it cannot confirm the
-     * return, the launch loop's own state detection re-converges - the caller proceeds regardless. */
-    private fun returnFromLegacySparksView() {
+    private fun isLegacySelectVisible(bitmap: Bitmap = iu.getSourceBitmap()): Boolean =
+        ButtonAutoSelect.check(iu, sourceBitmap = bitmap) || LabelLegacySelectTitle.check(iu, sourceBitmap = bitmap)
+
+    /** Best-effort return from the Sparks view to Legacy Select. Only taps Close when the Sparks
+     * view was proven open and Legacy Select is not already visible, because (538, 1774) lands on
+     * the Home tab when Legacy Select is on screen. */
+    private fun returnFromLegacySparksView(sparksViewProvenOpen: Boolean): Boolean {
+        if (!sparksViewProvenOpen) return false
         for (attempt in 0 until 3) {
-            CoordinateTap.tap(gestureUtils, lineageCloseButtonX, lineageCloseButtonY, "legacy_sparks_close")
+            val beforeBitmap = iu.getSourceBitmap()
+            if (!shouldTapLegacySparksClose(sparksViewProvenOpen = true, legacySelectVisible = isLegacySelectVisible(beforeBitmap))) {
+                return true
+            }
+            if (!ButtonClose.click(iu, sourceBitmap = beforeBitmap)) {
+                val stillInSparks = readLegacySparkRows(SparkPixelSampler { x, y -> beforeBitmap.getPixel(x, y) }, beforeBitmap.height).isNotEmpty()
+                if (!stillInSparks) break
+                CoordinateTap.tap(gestureUtils, lineageCloseButtonX, lineageCloseButtonY, "legacy_sparks_close")
+            }
             waitSafe(1.2)
-            val bitmap = iu.getSourceBitmap()
-            if (ButtonAutoSelect.check(iu, sourceBitmap = bitmap) || LabelLegacySelectTitle.check(iu, sourceBitmap = bitmap)) {
-                return
+            if (isLegacySelectVisible()) {
+                return true
             }
         }
         MessageLog.w(TAG, "[LINEAGE] Could not confirm return to Legacy Select after closing the Sparks view; the launch loop will re-detect the screen.")
+        return false
     }
 
     private fun handlePreRunConfirmation(): TransitionResult {
