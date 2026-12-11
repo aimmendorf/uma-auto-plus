@@ -10,6 +10,7 @@ import com.steve1316.uma_android_automation.bot.campaigns.decideUnityCupMatchupA
 import com.steve1316.uma_android_automation.bot.campaigns.isUnityCupShowdownEntry
 import com.steve1316.uma_android_automation.components.DialogPurchaseDailyRaceTicket
 import com.steve1316.uma_android_automation.components.DialogUnityCupConfirmation
+import com.steve1316.uma_android_automation.components.LabelUnityCupOpponentSelectionLaurel
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -158,8 +159,8 @@ class UnityCupRaceLoopTest {
             "handleRaceEvents must dispatch ButtonUnityCupRaceFinal to handleRaceEventsUnityCup, not ordinary racing",
         )
         val entryGate = unityCup.substringAfter("private fun handleRaceEventsUnityCup(): Boolean {").substringBefore("bHasCheckedDateThisTurn = false")
-        assertTrue(entryGate.contains("ButtonSelectOpponent.check(game.imageUtils)"), "re-entry gate must admit opponent selection")
-        assertTrue(entryGate.contains("ButtonUnityCupSeeAllRaceResults.check(game.imageUtils)"), "re-entry gate must admit See All Race Results")
+        assertTrue(entryGate.contains("ButtonSelectOpponent.check(game.imageUtils, sourceBitmap = entryBitmap)"), "re-entry gate must admit opponent selection")
+        assertTrue(entryGate.contains("ButtonUnityCupSeeAllRaceResults.check(game.imageUtils, sourceBitmap = entryBitmap)"), "re-entry gate must admit See All Race Results")
         val specificCheck = unityCup.substringAfter("override fun checkCampaignSpecificConditions(): Boolean {").substringBefore("private fun analyzeOpponentRacePrediction(")
         assertTrue(specificCheck.contains("showdownAbortGuard.isExhausted()"))
 
@@ -344,6 +345,66 @@ class UnityCupRaceLoopTest {
             ),
         )
         assertFalse(laurelChecked, "opponent laurel check short-circuits when Select Opponent is absent")
+        assertFalse(
+            isUnityCupShowdownEntry(
+                unityCupRace = false,
+                unityCupFinal = false,
+                selectOpponent = { false },
+                opponentLaurel = { false },
+                seeAllResults = { false },
+                watchMainRace = { false },
+                raceEndLogo = { false },
+            ),
+            "empty screen must fail the showdown entry gate",
+        )
+        assertTrue(
+            isUnityCupShowdownEntry(
+                unityCupRace = true,
+                unityCupFinal = false,
+                selectOpponent = { false },
+                opponentLaurel = { false },
+                seeAllResults = { false },
+                watchMainRace = { false },
+                raceEndLogo = { false },
+            ),
+            "Unity Cup Race button alone passes the showdown entry gate",
+        )
+        assertTrue(
+            isUnityCupShowdownEntry(
+                unityCupRace = false,
+                unityCupFinal = true,
+                selectOpponent = { false },
+                opponentLaurel = { false },
+                seeAllResults = { false },
+                watchMainRace = { false },
+                raceEndLogo = { false },
+            ),
+            "Unity Cup Final button alone passes the showdown entry gate",
+        )
+        assertTrue(
+            isUnityCupShowdownEntry(
+                unityCupRace = false,
+                unityCupFinal = false,
+                selectOpponent = { false },
+                opponentLaurel = { false },
+                seeAllResults = true.let { { it } },
+                watchMainRace = { false },
+                raceEndLogo = { false },
+            ),
+            "See All Race Results alone passes the showdown entry gate",
+        )
+        assertTrue(
+            isUnityCupShowdownEntry(
+                unityCupRace = false,
+                unityCupFinal = false,
+                selectOpponent = { false },
+                opponentLaurel = { false },
+                seeAllResults = { false },
+                watchMainRace = { true },
+                raceEndLogo = { false },
+            ),
+            "Watch Main Race alone passes the showdown entry gate",
+        )
         assertTrue(
             isUnityCupShowdownEntry(
                 unityCupRace = false,
@@ -357,11 +418,29 @@ class UnityCupRaceLoopTest {
             "post-showdown standings still pass the showdown entry gate",
         )
 
+        assertEquals(
+            0.8,
+            LabelUnityCupOpponentSelectionLaurel.template.confidence,
+            "laurel check must fix confidence at 0.8 to match findAll even when debug templateMatchConfidence is higher",
+        )
+
         val entryGate = unityCup.substringAfter("private fun handleRaceEventsUnityCup(): Boolean {").substringBefore("return false")
+        assertTrue(entryGate.contains("val entryBitmap: Bitmap = game.imageUtils.getSourceBitmap()"), "entry gate must capture one shared entryBitmap")
         assertTrue(entryGate.contains("isUnityCupShowdownEntry("), "handleRaceEventsUnityCup must delegate its entry gate to isUnityCupShowdownEntry")
-        assertTrue(
-            entryGate.contains("opponentLaurel = { LabelUnityCupOpponentSelectionLaurel.check(game.imageUtils) }"),
-            "showdown entry gate must require LabelUnityCupOpponentSelectionLaurel alongside ButtonSelectOpponent",
+        for (control in listOf(
+            "ButtonUnityCupRace.check(game.imageUtils, sourceBitmap = entryBitmap)",
+            "ButtonUnityCupRaceFinal.check(game.imageUtils, sourceBitmap = entryBitmap)",
+            "ButtonSelectOpponent.check(game.imageUtils, sourceBitmap = entryBitmap)",
+            "LabelUnityCupOpponentSelectionLaurel.check(game.imageUtils, sourceBitmap = entryBitmap)",
+            "ButtonUnityCupSeeAllRaceResults.check(game.imageUtils, sourceBitmap = entryBitmap)",
+            "ButtonUnityCupWatchMainRace.check(game.imageUtils, sourceBitmap = entryBitmap)",
+            "IconUnityCupRaceEndLogo.check(game.imageUtils, sourceBitmap = entryBitmap)",
+        )) {
+            assertTrue(entryGate.contains(control), "entry gate must evaluate $control on the shared entryBitmap")
+        }
+        assertFalse(
+            entryGate.contains(".check(game.imageUtils)"),
+            "entry gate must not perform separate per-control screen captures across transition frames",
         )
     }
 

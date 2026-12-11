@@ -221,16 +221,17 @@ class UnityCup(game: Game) : Campaign(game) {
         // returns before its Next-exit, the career loop re-enters here on the standings screen, and
         // without this the gate would reject it (no race-start button present) and strand the screen
         // as "unknown" until the 25-cycle career abort - the exact death seen on 2026-07-08.
-        val hasUnityCupRace = ButtonUnityCupRace.check(game.imageUtils)
-        val hasUnityCupFinal = ButtonUnityCupRaceFinal.check(game.imageUtils)
+        val entryBitmap: Bitmap = game.imageUtils.getSourceBitmap()
+        val hasUnityCupRace = ButtonUnityCupRace.check(game.imageUtils, sourceBitmap = entryBitmap)
+        val hasUnityCupFinal = ButtonUnityCupRaceFinal.check(game.imageUtils, sourceBitmap = entryBitmap)
         if (!isUnityCupShowdownEntry(
                 unityCupRace = hasUnityCupRace,
                 unityCupFinal = hasUnityCupFinal,
-                selectOpponent = { ButtonSelectOpponent.check(game.imageUtils) },
-                opponentLaurel = { LabelUnityCupOpponentSelectionLaurel.check(game.imageUtils) },
-                seeAllResults = { ButtonUnityCupSeeAllRaceResults.check(game.imageUtils) },
-                watchMainRace = { ButtonUnityCupWatchMainRace.check(game.imageUtils) },
-                raceEndLogo = { IconUnityCupRaceEndLogo.check(game.imageUtils) },
+                selectOpponent = { ButtonSelectOpponent.check(game.imageUtils, sourceBitmap = entryBitmap) },
+                opponentLaurel = { LabelUnityCupOpponentSelectionLaurel.check(game.imageUtils, sourceBitmap = entryBitmap) },
+                seeAllResults = { ButtonUnityCupSeeAllRaceResults.check(game.imageUtils, sourceBitmap = entryBitmap) },
+                watchMainRace = { ButtonUnityCupWatchMainRace.check(game.imageUtils, sourceBitmap = entryBitmap) },
+                raceEndLogo = { IconUnityCupRaceEndLogo.check(game.imageUtils, sourceBitmap = entryBitmap) },
             )
         ) {
             return false
