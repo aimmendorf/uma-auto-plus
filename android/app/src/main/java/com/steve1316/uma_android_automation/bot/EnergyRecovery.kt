@@ -133,6 +133,27 @@ internal fun dismissPartnerDialog(
     return false
 }
 
+/** Polls after tapping a Pal row's Event Progress pill so a modal still fading into the outing scene is not mistaken for an unselectable completed row. */
+internal const val EVENT_PROGRESS_CLOSE_POLLS = 4
+
+/**
+ * Waits up to [maxPolls] checks for the Recreation modal to leave the screen after tapping an
+ * Event Progress row. Returns true as soon as [isPopupStillOpen] reads false, and false only when
+ * the modal stays visible across every check (a completed unselectable Pal row).
+ */
+internal fun awaitEventProgressPopupClosed(
+    isPopupStillOpen: () -> Boolean,
+    waitSettle: () -> Unit,
+    maxPolls: Int = EVENT_PROGRESS_CLOSE_POLLS,
+): Boolean {
+    require(maxPolls >= 1) { "maxPolls must be >= 1" }
+    repeat(maxPolls) { index ->
+        if (index > 0) waitSettle()
+        if (!isPopupStillOpen()) return true
+    }
+    return false
+}
+
 /**
  * Whether an outing really started, so energy must not judge the recovery: the handler said so, or, after a back-out, the main screen did not come
  * back (its event is on screen). A declined outing (already completed, the held final outing, a partner back-out, a budget gate) leaves the main

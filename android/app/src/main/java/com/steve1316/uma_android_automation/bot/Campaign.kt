@@ -3452,10 +3452,20 @@ abstract class Campaign(game: Game) : Task(game) {
                     }
                 } else if (LabelEventProgress.click(game.imageUtils)) {
                     // Legacy support cards or situations where the dialog doesn't apply.
+                    val closeCheckWait = maxOf(game.dialogWaitDelay, 0.5)
+                    game.wait(closeCheckWait)
                     game.waitForLoading()
-                    // A completed Pal row keeps its "Event Progress" pill but ignores taps; verify the popup closed before declaring success, or the campaign
-                    // loops on the open popup.
-                    if (LabelRecreationUmamusume.check(game.imageUtils)) {
+                    // A completed Pal row keeps its "Event Progress" pill but ignores taps; poll for the close transition before declaring it completed,
+                    // or a modal still fading into the outing scene latches recreationDateCompleted and stops scheduled outings for the rest of the career.
+                    if (
+                        !awaitEventProgressPopupClosed(
+                            isPopupStillOpen = { LabelRecreationUmamusume.check(game.imageUtils) },
+                            waitSettle = {
+                                game.wait(closeCheckWait)
+                                game.waitForLoading()
+                            },
+                        )
+                    ) {
                         MessageLog.w(
                             TAG,
                             "[RECREATION_DATE] Popup still open after tapping Event Progress - the date row is not selectable. Treating the date as completed.",

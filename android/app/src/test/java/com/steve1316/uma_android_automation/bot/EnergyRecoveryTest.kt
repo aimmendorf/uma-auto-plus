@@ -610,6 +610,70 @@ class EnergyRecoveryTest {
         }
 
         @Test
+        fun `Event Progress tap polls for modal close so a fading Recreation popup does not mark the Pal chain completed`() {
+            // Immediate close after initial post-tap settle needs zero extra waits.
+            var immediateWaits = 0
+            assertTrue(
+                awaitEventProgressPopupClosed(
+                    isPopupStillOpen = { false },
+                    waitSettle = { immediateWaits++ },
+                ),
+            )
+            assertEquals(0, immediateWaits)
+
+            // Modal still visible on polls 1 and 2 while fading into the outing cutscene, gone on poll 3 -> started (true).
+            var openFramesLeft = 2
+            var fadeWaits = 0
+            assertTrue(
+                awaitEventProgressPopupClosed(
+                    isPopupStillOpen = {
+                        if (openFramesLeft > 0) {
+                            openFramesLeft--
+                            true
+                        } else {
+                            false
+                        }
+                    },
+                    waitSettle = { fadeWaits++ },
+                ),
+            )
+            assertEquals(2, fadeWaits, "waits between open reads until the Recreation modal finishes closing")
+
+            // Genuinely completed Pal row stays open across every poll -> unselectable (false).
+            var stuckChecks = 0
+            var stuckWaits = 0
+            assertFalse(
+                awaitEventProgressPopupClosed(
+                    isPopupStillOpen = {
+                        stuckChecks++
+                        true
+                    },
+                    waitSettle = { stuckWaits++ },
+                ),
+            )
+            assertEquals(EVENT_PROGRESS_CLOSE_POLLS, stuckChecks)
+            assertEquals(EVENT_PROGRESS_CLOSE_POLLS - 1, stuckWaits)
+
+            val campaign = sourceFile("bot/Campaign.kt").readText().replace("\r\n", "\n")
+            val handler = campaign.indexOf("open fun handleRecreationDate(")
+            val eventProgressBranch =
+                campaign.substring(
+                    campaign.indexOf("} else if (LabelEventProgress.click(game.imageUtils)) {", handler),
+                    campaign.indexOf("Failed to find a way to start the recreation date", handler),
+                )
+            assertTrue(
+                eventProgressBranch.contains("val closeCheckWait = maxOf(game.dialogWaitDelay, 0.5)") &&
+                    eventProgressBranch.indexOf("game.wait(closeCheckWait)") < eventProgressBranch.indexOf("!awaitEventProgressPopupClosed("),
+                "Event Progress tap must settle before polling LabelRecreationUmamusume so an immediate post-tap frame cannot latch completion",
+            )
+            assertTrue(
+                eventProgressBranch.contains("!awaitEventProgressPopupClosed(") &&
+                    eventProgressBranch.contains("isPopupStillOpen = { LabelRecreationUmamusume.check(game.imageUtils) }"),
+                "handleRecreationDate must poll awaitEventProgressPopupClosed before latching recreationDateCompleted and recreationChainComplete",
+            )
+        }
+
+        @Test
         fun `success goes through the turn check and the stop uses the campaign breakpoint`() {
             assertTrue(body.contains("recoverEnergyAndConfirmTurn("))
             assertTrue(body.contains("turnMoved = { turnMovedSince(day, energyBefore.takeUnless { outingOpened }, moodBefore).also { moved = it } }"))
