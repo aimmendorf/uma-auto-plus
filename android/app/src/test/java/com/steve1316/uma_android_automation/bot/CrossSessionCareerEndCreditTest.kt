@@ -163,7 +163,8 @@ class CrossSessionCareerEndCreditTest {
     @Test
     fun `credited key without creditedRun cannot be revoked or relabeled by a scoped run`() {
         val unownedCredited =
-            parseCareerEndKey("""{"trainee":"King_Halo","scenario":"URA Finale","fans":180000,"atMs":$now,"credited":true}""")!!
+            parseCareerEndKey("""{"trainee":"King_Halo","scenario":"URA Finale","fans":180000,"atMs":${finishedCareer.atMs},"credited":true}""")!!
+        assertTrue(careerEndKeysMatchIdentity(unownedCredited, finishedCareer), "parsed key must match finishedCareer identity so the test exercises the ownership guard")
         assertTrue(unownedCredited.credited)
         assertNull(unownedCredited.creditedRun)
         assertTrue(careerEndKeyAlreadyCredited(unownedCredited, currentRun = 1, resumedQueue = true))
