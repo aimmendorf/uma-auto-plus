@@ -978,6 +978,10 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             return queueReportText(report.toJson()).body
         }
 
+        internal const val DISCORD_MESSAGE_LIMIT = 2000
+
+        private const val DISCORD_REASON_CAP_ON_OVERFLOW = 300
+
         internal fun formatQueueHaltLogLine(reportBody: String): String = "[QUEUE] $reportBody"
 
         internal fun formatQueueHaltDiscordAlert(
@@ -987,9 +991,48 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             unrun: Int,
             reason: String,
             reportBody: String,
-        ): String =
-            "```diff\n- $time QUEUE HALTED after $completedRuns of ${runsPhrase(totalRuns)} " +
-                "($unrun not started).\n- Reason: $reason\n- $reportBody\n```"
+            maxChars: Int = DISCORD_MESSAGE_LIMIT,
+        ): String {
+            val safeReason = reason.replace("```", "'''")
+            val safeBody = reportBody.replace("```", "'''")
+            val full =
+                "```diff\n- $time QUEUE HALTED after $completedRuns of ${runsPhrase(totalRuns)} " +
+                    "($unrun not started).\n- Reason: $safeReason\n- $safeBody\n```"
+            if (full.length <= maxChars) return full
+
+            val cappedReason =
+                if (safeReason.length > DISCORD_REASON_CAP_ON_OVERFLOW) {
+                    safeReason.take(DISCORD_REASON_CAP_ON_OVERFLOW - 3).trimEnd() + "..."
+                } else {
+                    safeReason
+                }
+            val prefix =
+                "```diff\n- $time QUEUE HALTED after $completedRuns of ${runsPhrase(totalRuns)} " +
+                    "($unrun not started).\n- Reason: $cappedReason\n- "
+            val suffix = "\n```"
+            val bodyBudget = (maxChars - prefix.length - suffix.length).coerceAtLeast(0)
+            if (bodyBudget == 0) {
+                return (prefix.take((maxChars - suffix.length).coerceAtLeast(0)) + suffix).take(maxChars)
+            }
+            val clippedBody =
+                if (safeBody.length <= bodyBudget) {
+                    safeBody
+                } else if (bodyBudget <= 32) {
+                    safeBody.take(bodyBudget)
+                } else {
+                    val marker = " ... "
+                    val rawTailLen = minOf(300, bodyBudget / 3).coerceAtLeast(1)
+                    val tailBase = (safeBody.length - rawTailLen).coerceAtLeast(0)
+                    val spaceInTail = safeBody.indexOf(' ', tailBase)
+                    val tailStart = if (spaceInTail in tailBase..(safeBody.length - 40)) spaceInTail + 1 else tailBase
+                    val tail = safeBody.substring(tailStart)
+                    val maxHeadLen = (bodyBudget - tail.length - marker.length).coerceAtLeast(1)
+                    val spaceInHead = safeBody.lastIndexOf(' ', maxHeadLen)
+                    val headEnd = if (spaceInHead >= maxHeadLen - 40 && spaceInHead > 0) spaceInHead else maxHeadLen
+                    (safeBody.substring(0, headEnd) + marker + tail).take(bodyBudget)
+                }
+            return prefix + clippedBody + suffix
+        }
 
         /** Endings that leave the run's career unfinished in the game's slot after an error inside it. */
         private val RETRYABLE_RUN_RESULTS =

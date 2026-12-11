@@ -436,6 +436,55 @@ class QueueStopResumeTest {
             assertFalse(haltBlock.contains("if (queueHaltFinishLost) {"), "halt log must not carry a separate three-way text branch")
             assertFalse(haltBlock.contains("abandoned in-game") || haltBlock.contains("handled in-game"))
         }
+
+        @Test
+        fun `Discord halt alert stays within the 2000-character message limit on a 20-run queue with 19 skipped rotation runs`() {
+            val ledger =
+                newLedger(
+                    haltEnd = SessionEnd.NAVIGATION_FAILED_BETWEEN_RUNS,
+                    haltRun = 19,
+                    totalRuns = 20,
+                    completedRuns = 0,
+                    reasonKey = "GRAND_CONCERT_SCREEN_UNSUPPORTED",
+                    haltCareerInFlight = false,
+                )
+            for (r in 1..19) {
+                ledger.addRun(
+                    RunRecord(
+                        run = r,
+                        startedAt = 1_700_000_000_000L + r * 1_000L,
+                        endedAt = 1_700_000_000_500L + r * 1_000L,
+                        resultCode = "TASK_RESULT_SKIPPED_BY_QUEUE",
+                        trainee = "Matikanetannhauser",
+                        scenario = "Grand Concert",
+                        outcome = null,
+                        turn = null,
+                        traineeName = "[Clippety-Tippety-Clop] Matikanetannhauser",
+                        reasonKey = "TRAINEE_IN_DECK",
+                    ),
+                )
+            }
+            val fullBody =
+                StartModule.queueHaltReportBody(
+                    ledger = ledger,
+                    stopRequested = false,
+                    stopByBot = false,
+                    serviceRunning = true,
+                    queueStateActive = true,
+                    now = 1_700_000_050_000L,
+                )
+            assertTrue(fullBody.length > 5000, "19 skipped runs produce an uncapped report body > 5000 chars, got ${fullBody.length}")
+            assertEquals("[QUEUE] $fullBody", StartModule.formatQueueHaltLogLine(fullBody), "local log line keeps the full report body")
+
+            val longReason = "Auto-navigation failed with ```triple-backtick``` detail: " + "x".repeat(450)
+            val alert = StartModule.formatQueueHaltDiscordAlert("12:34:56", 0, 20, 1, longReason, fullBody)
+            assertTrue(alert.length <= StartModule.DISCORD_MESSAGE_LIMIT, "Discord alert must be <= 2000 chars, got ${alert.length}")
+            assertTrue(alert.startsWith("```diff\n- 12:34:56 QUEUE HALTED after 0 of 20 runs (1 not started)."))
+            assertTrue(alert.endsWith("\n```"), "Discord alert must close its diff code fence cleanly")
+            assertEquals(2, Regex("```").findAll(alert).count(), "embedded triple backticks must be sanitized so fences stay balanced")
+            assertTrue(alert.contains("The queue stopped after run 19 of 20:"), "leading halt summary must be preserved")
+            assertTrue(alert.contains("continue the queue."), "trailing nextAction resume guidance must be preserved")
+        }
     }
 
     @Nested
