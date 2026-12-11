@@ -803,6 +803,7 @@ class QueueReportTextTest {
                 assertFalse(all.contains("rotation", ignoreCase = true), "${report.getString("reasonKey")}: $all")
                 assertFalse(all.contains("Rotate Trainees", ignoreCase = true), "${report.getString("reasonKey")}: $all")
                 assertFalse(all.contains("saved queue", ignoreCase = true), "${report.getString("reasonKey")}: $all")
+                assertFalse(all.contains("extra career", ignoreCase = true), "${report.getString("reasonKey")}: $all")
             }
         }
     }

@@ -202,7 +202,7 @@ private fun singleRunText(code: String?): ReportText =
 internal fun runWords(code: String?): String? = if (code == "TASK_RESULT_COMPLETE") null else singleRunText(code).reason
 
 internal fun runWords(run: RunRecord): String? {
-    if (run.finishLost) return keyText(CAREER_NOT_FINISHED, JSONObject()).reason.replaceFirstChar { it.uppercase() }
+    if (run.finishLost) return singleRunKeyText(CAREER_NOT_FINISHED, JSONObject()).reason.replaceFirstChar { it.uppercase() }
     val key = run.reasonKey ?: return runWords(run.resultCode)
     val skipped = run.resultCode == "TASK_RESULT_SKIPPED_BY_QUEUE"
     val why = keyText(key, runRecordJson(run).put("reasonRotation", skipped))
@@ -300,7 +300,12 @@ private fun withFinalizeStop(text: ReportText, r: JSONObject): ReportText {
             JSONObject().apply {
                 r.optString("finalizeStopScreen").trim().takeIf { it.isNotEmpty() && !r.isNull("finalizeStopScreen") }?.let { put("reasonScreen", it) }
             }
-        val why = keyText(r.optString("finalizeStopKey"), screenObj)
+        val why =
+            if (r.optBoolean("queueEnabled")) {
+                keyText(r.optString("finalizeStopKey"), screenObj)
+            } else {
+                singleRunKeyText(r.optString("finalizeStopKey"), screenObj)
+            }
         if (r.optString("finalizeStopKey") == CAREER_NOT_FINISHED) return ReportText("Career not finished", "The career was played to its end, but ${why.reason}", "Press Start in UMA Auto+.")
         return ReportText(text.title, "${text.reason} The bot then stopped before the game was back on its home screen: ${why.reason}", why.fix?.let { "$it." } ?: text.nextAction)
     }
@@ -428,7 +433,11 @@ internal val REPORT_REASON_KEYS =
             ),
         "SCENARIO_UNSUPPORTED" to KeyText("the selected scenario is not one this version of UMA Auto+ plays.", "Select another preset on Home, or check for an UMA Auto+ update"),
         CAREER_NOT_FINISHED to
-            KeyText("the game's daily reset or another interruption stopped the career's Finish. The career is kept, and Start finishes it.", null),
+            KeyText(
+                "the game's daily reset or another interruption stopped the career's Finish. The career is kept, and Start finishes it. " +
+                    "Finishing it by hand instead can make the queue play an extra career.",
+                null,
+            ),
         "CAREER_RUN_ERROR" to
             KeyText("the run ended with an error while its career was still in progress. The career is kept, and Start continues it.", null),
         "CONNECTION_LOST" to KeyText("the game lost its connection to its server and did not reconnect in time.", "Check the device's internet connection and clear the error in the game"),
@@ -508,6 +517,8 @@ private val SINGLE_RUN_REASON_OVERRIDES: Map<String, KeyText> =
                     "a scenario the bot does not support yet. The career is kept.",
                 "Check the career's scenario in the game: select a preset for it on Home, or finish the career in the game",
             ),
+        CAREER_NOT_FINISHED to
+            KeyText("the game's daily reset or another interruption stopped the career's Finish. The career is kept, and Start finishes it.", null),
     )
 
 private fun singleRunKeyText(key: String, r: JSONObject): KeyText = SINGLE_RUN_REASON_OVERRIDES[key] ?: keyText(key, r)

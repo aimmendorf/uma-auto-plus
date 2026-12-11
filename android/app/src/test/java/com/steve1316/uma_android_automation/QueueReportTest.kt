@@ -527,7 +527,8 @@ class QueueReportTest {
             assertEquals(SessionEnd.RUN_HALTED, report.kind)
             assertEquals("CAREER_NOT_FINISHED", report.reasonKey)
             assertEquals(
-                "The queue stopped during run 1 of 3: the game's daily reset or another interruption stopped the career's Finish. The career is kept, and Start finishes it.",
+                "The queue stopped during run 1 of 3: the game's daily reset or another interruption stopped the career's Finish. " +
+                    "The career is kept, and Start finishes it. Finishing it by hand instead can make the queue play an extra career.",
                 queueReportText(report.toJson()).reason,
             )
 

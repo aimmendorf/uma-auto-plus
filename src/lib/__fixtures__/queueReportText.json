@@ -1788,7 +1788,7 @@
             },
             "text": {
                 "title": "Queue paused",
-                "reason": "The queue stopped during run 2 of 2: the game's daily reset or another interruption stopped the career's Finish. The career is kept, and Start finishes it.",
+                "reason": "The queue stopped during run 2 of 2: the game's daily reset or another interruption stopped the career's Finish. The career is kept, and Start finishes it. Finishing it by hand instead can make the queue play an extra career.",
                 "nextAction": "Press Start in UMA Auto+ within 24 hours, with Run Queue on and the same number of runs, to continue the queue."
             }
         },

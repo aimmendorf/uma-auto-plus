@@ -299,13 +299,16 @@ class CareerNotFinishedTest {
         }
 
         @Test
-        fun `the player reads why, and that Start finishes it`() {
+        fun `the player reads why, that Start finishes it, and that finishing a queued career by hand can run an extra career`() {
             val halted = JSONObject().put("kind", "RUN_HALTED").put("queueEnabled", true).put("totalRuns", 2).put("runReached", 2).put("resumable", true).put("reasonKey", "CAREER_NOT_FINISHED")
             val text = queueReportText(halted)
             assertTrue(text.reason.startsWith("The queue stopped during run 2 of 2: the game's daily reset"))
-            assertTrue(text.reason.endsWith("Start finishes it."))
+            assertTrue(text.reason.contains("The career is kept, and Start finishes it."))
+            assertTrue(text.reason.endsWith("Finishing it by hand instead can make the queue play an extra career."))
             val single = JSONObject().put("kind", "SINGLE_RUN_ENDED").put("queueEnabled", false).put("totalRuns", 1).put("finalizeStopKey", "CAREER_NOT_FINISHED")
-            assertEquals("Career not finished", queueReportText(single).title)
+            val singleText = queueReportText(single)
+            assertEquals("Career not finished", singleText.title)
+            assertTrue(singleText.reason.endsWith("The career is kept, and Start finishes it."))
         }
 
         @Test
