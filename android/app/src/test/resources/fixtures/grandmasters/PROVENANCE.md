@@ -38,3 +38,4 @@ Captured on Global at 1080x1920 during a full Grandmasters career, with trainer-
 - `absorb_confirm_blue.png`: Absorb Confirmation dialog over the Insight Tree.
 - `race_details_gr.png`: Growth Race Race Details dialog with Predictions and Cancel/Race buttons (negative control for Insight Tree and Absorb Confirm probes).
 - `complete_career_confirm.png`: Career-end Finish this Career playthrough confirmation dialog (negative control for Absorb Confirm probe).
+- `recreation_dialog_list_crop.png`: Modal Recreation dialog scroll-list well crop (1080x755) showing the rounded dialog list corners and partner rows used to verify dialog scroll-list bounding-region anchors.

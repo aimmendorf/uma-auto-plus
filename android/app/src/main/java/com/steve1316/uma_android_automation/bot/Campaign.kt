@@ -69,6 +69,8 @@ import com.steve1316.uma_android_automation.components.ButtonUnityCupRaceFinal
 import com.steve1316.uma_android_automation.components.ButtonViewResults
 import com.steve1316.uma_android_automation.components.DialogInterface
 import com.steve1316.uma_android_automation.components.DialogUtils
+import com.steve1316.uma_android_automation.components.IconDialogScrollListBottomRight
+import com.steve1316.uma_android_automation.components.IconDialogScrollListTopLeft
 import com.steve1316.uma_android_automation.components.IconGoalRibbon
 import com.steve1316.uma_android_automation.components.IconInfirmaryEventHeader
 import com.steve1316.uma_android_automation.components.IconOneFreePerDayTooltip
@@ -3428,6 +3430,8 @@ abstract class Campaign(game: Game) : Task(game) {
                                     game,
                                     fallbackComponent = ButtonEventProgressChevron,
                                     bForceComponentDetection = true,
+                                    listTopLeftComponent = IconDialogScrollListTopLeft,
+                                    listBottomRightComponent = IconDialogScrollListBottomRight,
                                     onEntry = { _, entry ->
                                         MessageLog.i(TAG, "[INFO] Found entry: $entry at ${entry.bbox.cx}, ${entry.bbox.cy}")
                                         game.tap(entry.bbox.cx.toDouble(), entry.bbox.cy.toDouble())

@@ -1,6 +1,7 @@
 package com.steve1316.uma_android_automation.bot
 
 import com.steve1316.uma_android_automation.types.Mood
+import com.steve1316.uma_android_automation.utils.FixturePng
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -674,6 +675,55 @@ class EnergyRecoveryTest {
         }
 
         @Test
+        fun `partner selection dialog uses dialog scroll-list corner anchors so lower partner rows stay inside the list bbox`() {
+            val crop = loadFixturePng("fixtures/grandmasters/recreation_dialog_list_crop.png")
+            val defaultTopLeft = loadAssetPng("components/icon/scroll_list_top_left.png")
+            val defaultBottomRight = loadAssetPng("components/icon/scroll_list_bottom_right.png")
+            val dialogTopLeft = loadAssetPng("components/icon/dialog_scroll_list_top_left.png")
+            val dialogBottomRight = loadAssetPng("components/icon/dialog_scroll_list_bottom_right.png")
+
+            // Default full-screen scroll-list corners false-match Row 1's pill/card border above the 0.80 bar,
+            // collapsing bboxList to Row 1 alone so ScrollList.detectEntries drops lower partner rows once Row 1 is complete.
+            val badTl = bestGrayNccMatch(crop, defaultTopLeft, minX = 0, maxXExclusive = crop.width / 2)
+            val badBr = bestGrayNccMatch(crop, defaultBottomRight, minX = crop.width / 2, maxXExclusive = crop.width)
+            assertTrue(badTl.score >= 0.80 && badBr.score >= 0.80, "default corners cross-match inside the dialog row (${badTl.score}, ${badBr.score})")
+            val badY0 = badTl.centerY - (defaultTopLeft.height / 2)
+            val badY1 = badBr.centerY + (defaultBottomRight.height / 2)
+            val badHeight = kotlin.math.abs(badY1 - badY0)
+            assertTrue(badHeight < 250, "default corners collapse the modal list height to Row 1 ($badHeight px)")
+            assertTrue(
+                badY0 + badHeight + 150 < 410,
+                "collapsed bbox + 150px padding (${badY0 + badHeight + 150}) excludes Row 2 (~415) and Row 3 (~640)",
+            )
+
+            // Dialog scroll-list corners match the modal list well corners and admit every visible partner row.
+            val goodTl = bestGrayNccMatch(crop, dialogTopLeft, minX = 0, maxXExclusive = crop.width / 2)
+            val goodBr = bestGrayNccMatch(crop, dialogBottomRight, minX = crop.width / 2, maxXExclusive = crop.width)
+            assertTrue(goodTl.score >= 0.98 && goodBr.score >= 0.98, "dialog corners match modal list well (${goodTl.score}, ${goodBr.score})")
+            val goodX0 = goodTl.centerX - (dialogTopLeft.width / 2)
+            val goodY0 = goodTl.centerY - (dialogTopLeft.height / 2)
+            val goodX1 = goodBr.centerX + (dialogBottomRight.width / 2)
+            val goodY1 = goodBr.centerY + (dialogBottomRight.height / 2)
+            val goodWidth = kotlin.math.abs(goodX1 - goodX0)
+            val goodHeight = kotlin.math.abs(goodY1 - goodY0)
+            assertTrue(goodWidth >= 1000 && goodHeight >= 700, "dialog corners span the full modal scroll well (${goodWidth}x$goodHeight)")
+            assertTrue(goodY0 + goodHeight + 150 >= 755, "full modal scroll well admits Row 2 and Row 3 chevrons")
+
+            val campaign = sourceFile("bot/Campaign.kt").readText().replace("\r\n", "\n")
+            val handler = campaign.indexOf("open fun handleRecreationDate(")
+            val scrollCall =
+                campaign.substring(
+                    campaign.indexOf("ScrollList.processWithFallback(", handler),
+                    campaign.indexOf("if (bResult && dateRowTapped)", handler),
+                )
+            assertTrue(
+                scrollCall.contains("listTopLeftComponent = IconDialogScrollListTopLeft") &&
+                    scrollCall.contains("listBottomRightComponent = IconDialogScrollListBottomRight"),
+                "handleRecreationDate must pass IconDialogScrollListTopLeft and IconDialogScrollListBottomRight to ScrollList.processWithFallback",
+            )
+        }
+
+        @Test
         fun `success goes through the turn check and the stop uses the campaign breakpoint`() {
             assertTrue(body.contains("recoverEnergyAndConfirmTurn("))
             assertTrue(body.contains("turnMoved = { turnMovedSince(day, energyBefore.takeUnless { outingOpened }, moodBefore).also { moved = it } }"))
@@ -707,6 +757,111 @@ class EnergyRecoveryTest {
             val pass = campaign.substring(campaign.indexOf("val actionExecuted = executeAction(action, cachedScheduledRaceDay)"))
             assertTrue(pass.substringBefore("return actionExecuted").trimEnd().endsWith("decisionTracer?.emit()"))
         }
+    }
+
+    private data class NccMatch(
+        val score: Double,
+        val centerX: Int,
+        val centerY: Int,
+    )
+
+    private fun loadFixturePng(resourcePath: String): FixturePng {
+        val stream = requireNotNull(javaClass.classLoader?.getResourceAsStream(resourcePath)) { "missing fixture $resourcePath" }
+        return stream.use { FixturePng.read(it) }
+    }
+
+    private fun loadAssetPng(relativePath: String): FixturePng {
+        var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
+        repeat(8) {
+            for (candidate in listOf(File(dir, "android/app/src/main/assets/images/$relativePath"), File(dir, "src/main/assets/images/$relativePath"))) {
+                if (candidate.isFile) return candidate.inputStream().use { FixturePng.read(it) }
+            }
+            dir = dir?.parentFile
+        }
+        throw AssertionError("missing asset $relativePath")
+    }
+
+    private fun bestGrayNccMatch(
+        haystack: FixturePng,
+        needle: FixturePng,
+        minX: Int,
+        maxXExclusive: Int,
+    ): NccMatch {
+        fun luma(argb: Int): Double {
+            val r = (argb ushr 16) and 0xFF
+            val g = (argb ushr 8) and 0xFF
+            val b = argb and 0xFF
+            return 0.299 * r + 0.587 * g + 0.114 * b
+        }
+        val hw = haystack.width
+        val hh = haystack.height
+        val hayLuma = DoubleArray(hw * hh)
+        for (y in 0 until hh) {
+            val row = y * hw
+            for (x in 0 until hw) {
+                hayLuma[row + x] = luma(haystack.getRGB(x, y))
+            }
+        }
+        val nw = needle.width
+        val nh = needle.height
+        val n = nw * nh
+        val tmpl = DoubleArray(n)
+        var tMean = 0.0
+        for (y in 0 until nh) {
+            for (x in 0 until nw) {
+                val v = luma(needle.getRGB(x, y))
+                tmpl[y * nw + x] = v
+                tMean += v
+            }
+        }
+        tMean /= n
+        var tVar = 0.0
+        for (i in 0 until n) {
+            val d = tmpl[i] - tMean
+            tmpl[i] = d
+            tVar += d * d
+        }
+        var bestScore = -1.0
+        var bestOx = minX
+        var bestOy = 0
+        val lastOx = (maxXExclusive - nw).coerceAtLeast(minX)
+        for (oy in 0..(hh - nh)) {
+            for (ox in minX..lastOx) {
+                var sMean = 0.0
+                for (y in 0 until nh) {
+                    val hRow = (oy + y) * hw + ox
+                    for (x in 0 until nw) {
+                        sMean += hayLuma[hRow + x]
+                    }
+                }
+                sMean /= n
+                var num = 0.0
+                var sVar = 0.0
+                for (y in 0 until nh) {
+                    val hRow = (oy + y) * hw + ox
+                    val tRow = y * nw
+                    for (x in 0 until nw) {
+                        val sd = hayLuma[hRow + x] - sMean
+                        num += sd * tmpl[tRow + x]
+                        sVar += sd * sd
+                    }
+                }
+                val denom = kotlin.math.sqrt(sVar * tVar)
+                if (denom > 1e-6) {
+                    val score = num / denom
+                    if (score > bestScore) {
+                        bestScore = score
+                        bestOx = ox
+                        bestOy = oy
+                    }
+                }
+            }
+        }
+        return NccMatch(
+            score = bestScore,
+            centerX = bestOx + (nw / 2),
+            centerY = bestOy + (nh / 2),
+        )
     }
 
     private fun sourceFile(relative: String): File = File(kotlinRoot(), relative).also { require(it.isFile) { "missing ${it.path}" } }
