@@ -40,34 +40,14 @@ class UnityCup(game: Game) : Campaign(game) {
     /** Flag indicating if the tutorial has been disabled. */
     private var tutorialDisabled = false
 
-    /** Flag indicating if the bot is currently in the finals. */
-    private var bIsFinals: Boolean = false
-
-    /** The index of the currently selected opponent. */
-    private var selectedOpponentIndex: Int = 0
-
-    /** Flag indicating if the opponent selection should be overridden. */
-    private var bOverrideOpponentSelection: Boolean = false
-
-    /**
-     * Best weighted prediction score seen across the three opponents this cycle, and its index; the fallback races
-     * [bestPredictionIndex] since a showdown loss costs team rank and stats. Reset when a new selection begins.
-     */
-    private var bestPredictionScore: Int = -1
-    private var bestPredictionIndex: Int = 0
+    /** Tracks opponent selection, prediction fallback, and finals mode for one showdown cycle. */
+    private val opponentSelection = UnityCupOpponentSelectionState()
 
     /**
      * Bounds consecutive Unity Cup showdown aborts so a stuck showdown screen escalates through
      * [Campaign]'s unknown-screen recovery instead of re-entering with fresh 2m/10m clocks forever.
      */
     private val showdownAbortGuard = UnityCupShowdownAbortGuard()
-
-    /**
-     * Minimum weighted score (double circle = 2, single = 1, five slots) for a confident win; 6 also admits
-     * strong-singles rows (2 doubles + 2 singles, 1 double + 4 singles). Not a raw circle count: three singles score 3
-     * and fail.
-     */
-    private val confidentWinPredictionScore: Int = 6
 
     // //////////////////////////////////////////////////////////////////////////////////////////////////
     // //////////////////////////////////////////////////////////////////////////////////////////////////
@@ -84,24 +64,18 @@ class UnityCup(game: Game) : Campaign(game) {
             }
 
             "unity_cup_confirmation" -> {
-                if (bIsFinals) {
-                    result.dialog.ok(game.imageUtils)
-                } else if (bOverrideOpponentSelection || analyzeOpponentRacePrediction()) {
-                    result.dialog.ok(game.imageUtils)
-                } else {
-                    result.dialog.close(game.imageUtils)
-                    if (selectedOpponentIndex >= 2) {
+                when (opponentSelection.decideConfirmation(::analyzeOpponentRacePrediction)) {
+                    UnityCupConfirmationDecision.CONFIRM -> result.dialog.ok(game.imageUtils)
+                    UnityCupConfirmationDecision.FALLBACK_TO_BEST -> {
+                        result.dialog.close(game.imageUtils)
                         // None cleared the confident-win bar: race the best-scoring opponent (ties already resolved
                         // toward the easier one).
                         MessageLog.w(
                             TAG,
-                            "[WARN] handleDialogs:: No opponent cleared the confident-win bar. Falling back to opponent #${bestPredictionIndex + 1} (best prediction score: $bestPredictionScore).",
+                            "[WARN] handleDialogs:: No opponent cleared the confident-win bar. Falling back to opponent #${opponentSelection.bestPredictionIndex + 1} (best prediction score: ${opponentSelection.bestPredictionScore}).",
                         )
-                        selectedOpponentIndex = bestPredictionIndex
-                        bOverrideOpponentSelection = true
-                    } else {
-                        selectedOpponentIndex++
                     }
+                    UnityCupConfirmationDecision.CHECK_NEXT_OPPONENT -> result.dialog.close(game.imageUtils)
                 }
                 game.wait(0.5)
                 return DialogHandlerResult.Handled(result.dialog)
@@ -217,23 +191,18 @@ class UnityCup(game: Game) : Campaign(game) {
             singleCircles = (5 - doubleCircles.size).coerceAtLeast(0)
         }
         val score = doubleCircles.size * 2 + singleCircles
+        val opponentNumber = opponentSelection.selectedOpponentIndex + 1
 
-        // Ties go to the later (easier) opponent; opponents are checked hardest-to-easiest.
-        if (score >= bestPredictionScore) {
-            bestPredictionScore = score
-            bestPredictionIndex = selectedOpponentIndex
-        }
-
-        return if (score >= confidentWinPredictionScore) {
+        return if (opponentSelection.recordPredictionScore(score)) {
             MessageLog.i(
                 TAG,
-                "[UNITY_CUP] Opponent #${selectedOpponentIndex + 1} predictions: ${doubleCircles.size} double + $singleCircles single = score $score; a confident win. Selecting it now...",
+                "[UNITY_CUP] Opponent #$opponentNumber predictions: ${doubleCircles.size} double + $singleCircles single = score $score; a confident win. Selecting it now...",
             )
             true
         } else {
             MessageLog.i(
                 TAG,
-                "[UNITY_CUP] Opponent #${selectedOpponentIndex + 1} predictions: ${doubleCircles.size} double + $singleCircles single = score $score; below the confident-win bar. Checking the next opponent.",
+                "[UNITY_CUP] Opponent #$opponentNumber predictions: ${doubleCircles.size} double + $singleCircles single = score $score; below the confident-win bar. Checking the next opponent.",
             )
             false
         }
@@ -315,7 +284,7 @@ class UnityCup(game: Game) : Campaign(game) {
                 ButtonUnityCupRaceFinal.click(game.imageUtils, sourceBitmap = sourceBitmap) -> {
                     MessageLog.i(TAG, "[UNITY_CUP] Final race detected with Team Zenith.")
                     racing.logPlainRace("the Unity Cup final against Team Zenith", null, 0, "the Unity Cup scenario schedules this final")
-                    bIsFinals = true
+                    opponentSelection.beginFinals()
                     game.waitForLoading()
                 }
 
@@ -331,13 +300,13 @@ class UnityCup(game: Game) : Campaign(game) {
                     // findAll order is not guaranteed; index semantics are top-to-bottom.
                     opponents.sortBy { it.y }
 
-                    selectedOpponentIndex = selectedOpponentIndex.coerceIn(0, opponents.lastIndex)
-                    val opponent = opponents[selectedOpponentIndex]
+                    val selectedIndex = opponentSelection.clampSelectedOpponent(opponents.lastIndex)
+                    val opponent = opponents[selectedIndex]
                     OwnUiForeground.waitForGame()
                     game.gestureUtils.tapCanonical(opponent.x, opponent.y, LabelUnityCupOpponentSelectionLaurel.template.path)
                     // Tiny delay to allow the opponent selection click to register fully.
                     game.wait(0.1, skipWaitingForLoading = true)
-                    MessageLog.i(TAG, "[UNITY_CUP] Selecting opponent #${selectedOpponentIndex + 1} at $opponent.")
+                    MessageLog.i(TAG, "[UNITY_CUP] Selecting opponent #${selectedIndex + 1} at $opponent.")
                     ButtonSelectOpponent.click(game.imageUtils, sourceBitmap = sourceBitmap)
                     // Clicking SelectOpponent requires connect to server. Don't skip waiting for loading otherwise we might miss handling a dialog.
                     game.wait(game.dialogWaitDelay)
@@ -396,6 +365,7 @@ class UnityCup(game: Game) : Campaign(game) {
                 // This is our only natural exit point from this function.
                 IconUnityCupRaceEndLogo.check(game.imageUtils, sourceBitmap = sourceBitmap) && ButtonNext.click(game.imageUtils, sourceBitmap = sourceBitmap) -> {
                     MessageLog.i(TAG, "[INFO] Race event completed.")
+                    resetOpponentSelection()
                     showdownAbortGuard.reset()
                     resetRaceScreenAbortGuards()
                     return true
@@ -421,8 +391,78 @@ class UnityCup(game: Game) : Campaign(game) {
     }
 
     private fun resetOpponentSelection() {
+        opponentSelection.reset()
+    }
+}
+
+internal enum class UnityCupConfirmationDecision {
+    CONFIRM,
+    CHECK_NEXT_OPPONENT,
+    FALLBACK_TO_BEST,
+}
+
+/**
+ * Tracks one Unity Cup showdown's opponent-selection cycle: current opponent index, best weighted
+ * prediction score seen across the three candidates, one-shot fallback override, and finals mode.
+ * Minimum weighted score (double circle = 2, single = 1, five slots) for a confident win is 6,
+ * which admits strong-singles rows (2 doubles + 2 singles, 1 double + 4 singles) while rejecting
+ * three singles (score 3). Reset when a showdown starts, aborts, or completes so a later showdown
+ * entered directly on opponent selection never inherits a prior cycle's fallback override or index.
+ */
+internal class UnityCupOpponentSelectionState(
+    val confidentWinPredictionScore: Int = 6,
+) {
+    var isFinals: Boolean = false
+        private set
+    var selectedOpponentIndex: Int = 0
+        private set
+    var overrideOpponentSelection: Boolean = false
+        private set
+    var bestPredictionScore: Int = -1
+        private set
+    var bestPredictionIndex: Int = 0
+        private set
+
+    fun beginFinals() {
+        reset()
+        isFinals = true
+    }
+
+    fun clampSelectedOpponent(maxIndex: Int): Int {
+        selectedOpponentIndex = selectedOpponentIndex.coerceIn(0, maxIndex)
+        return selectedOpponentIndex
+    }
+
+    fun recordPredictionScore(score: Int): Boolean {
+        // Ties go to the later (easier) opponent; opponents are checked hardest-to-easiest.
+        if (score >= bestPredictionScore) {
+            bestPredictionScore = score
+            bestPredictionIndex = selectedOpponentIndex
+        }
+        return score >= confidentWinPredictionScore
+    }
+
+    fun decideConfirmation(analyzePrediction: () -> Boolean): UnityCupConfirmationDecision {
+        if (isFinals) return UnityCupConfirmationDecision.CONFIRM
+        if (overrideOpponentSelection) {
+            overrideOpponentSelection = false
+            return UnityCupConfirmationDecision.CONFIRM
+        }
+        if (analyzePrediction()) return UnityCupConfirmationDecision.CONFIRM
+        return if (selectedOpponentIndex >= 2) {
+            selectedOpponentIndex = bestPredictionIndex
+            overrideOpponentSelection = true
+            UnityCupConfirmationDecision.FALLBACK_TO_BEST
+        } else {
+            selectedOpponentIndex++
+            UnityCupConfirmationDecision.CHECK_NEXT_OPPONENT
+        }
+    }
+
+    fun reset() {
+        isFinals = false
         selectedOpponentIndex = 0
-        bOverrideOpponentSelection = false
+        overrideOpponentSelection = false
         bestPredictionScore = -1
         bestPredictionIndex = 0
     }

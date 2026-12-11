@@ -1,7 +1,9 @@
 package com.steve1316.uma_android_automation.bot
 
 import com.steve1316.uma_android_automation.CareerLaunchNavigator
+import com.steve1316.uma_android_automation.bot.campaigns.UnityCupConfirmationDecision
 import com.steve1316.uma_android_automation.bot.campaigns.UnityCupMatchupAction
+import com.steve1316.uma_android_automation.bot.campaigns.UnityCupOpponentSelectionState
 import com.steve1316.uma_android_automation.bot.campaigns.UnityCupShowdownAbortGuard
 import com.steve1316.uma_android_automation.bot.campaigns.consumeUnityCupShowdownDialog
 import com.steve1316.uma_android_automation.bot.campaigns.decideUnityCupMatchupAction
@@ -397,6 +399,71 @@ class UnityCupRaceLoopTest {
         assertFalse(
             loop.contains("handleDialogs() is DialogHandlerResult.Handled"),
             "showdown loop must not ignore DialogHandlerResult.Unhandled",
+        )
+    }
+
+    @Test
+    fun `completing a showdown resets opponent selection state so a later direct opponent-selection entry never reuses fallback override`() {
+        val state = UnityCupOpponentSelectionState()
+
+        // Showdown 1: none of the three opponents clears 6 (scores 2, 4, 3); fallback picks opponent #2 (index 1).
+        assertEquals(UnityCupConfirmationDecision.CHECK_NEXT_OPPONENT, state.decideConfirmation { state.recordPredictionScore(2) })
+        assertEquals(1, state.selectedOpponentIndex)
+        assertEquals(UnityCupConfirmationDecision.CHECK_NEXT_OPPONENT, state.decideConfirmation { state.recordPredictionScore(4) })
+        assertEquals(2, state.selectedOpponentIndex)
+        assertEquals(UnityCupConfirmationDecision.FALLBACK_TO_BEST, state.decideConfirmation { state.recordPredictionScore(3) })
+        assertEquals(1, state.selectedOpponentIndex)
+        assertEquals(4, state.bestPredictionScore)
+        assertEquals(1, state.bestPredictionIndex)
+        assertTrue(state.overrideOpponentSelection, "fallback arms one-shot override for the best opponent")
+
+        // Confirming the fallback opponent consumes overrideOpponentSelection immediately.
+        var analyzedOnOverride = false
+        assertEquals(
+            UnityCupConfirmationDecision.CONFIRM,
+            state.decideConfirmation {
+                analyzedOnOverride = true
+                false
+            },
+        )
+        assertFalse(analyzedOnOverride, "fallback confirmation skips re-analyzing the chosen opponent")
+        assertFalse(state.overrideOpponentSelection, "fallback override is consumed on confirmation")
+
+        // Showdown 1 finishes at IconUnityCupRaceEndLogo && ButtonNext -> resetOpponentSelection().
+        state.reset()
+        assertEquals(0, state.selectedOpponentIndex)
+        assertEquals(-1, state.bestPredictionScore)
+        assertEquals(0, state.bestPredictionIndex)
+        assertFalse(state.overrideOpponentSelection)
+        assertFalse(state.isFinals)
+
+        // Showdown 2 entered directly on ButtonSelectOpponent (bypassing ButtonUnityCupRace.click)
+        // must evaluate opponent #1 freshly instead of auto-confirming or starting at index 1.
+        var analyzedSecondShowdown = false
+        assertEquals(
+            UnityCupConfirmationDecision.CHECK_NEXT_OPPONENT,
+            state.decideConfirmation {
+                analyzedSecondShowdown = true
+                state.recordPredictionScore(3)
+            },
+        )
+        assertTrue(analyzedSecondShowdown, "second showdown entered on opponent selection must analyze opponent #1")
+        assertEquals(1, state.selectedOpponentIndex)
+
+        // Finals mode also resets on completion.
+        state.beginFinals()
+        assertTrue(state.isFinals)
+        assertEquals(0, state.selectedOpponentIndex)
+        state.reset()
+        assertFalse(state.isFinals)
+
+        val completionBranch =
+            unityCup
+                .substringAfter("IconUnityCupRaceEndLogo.check(game.imageUtils, sourceBitmap = sourceBitmap) && ButtonNext.click(")
+                .substringBefore("return true")
+        assertTrue(
+            completionBranch.contains("resetOpponentSelection()"),
+            "natural showdown completion branch must call resetOpponentSelection() so stale selection state cannot leak",
         )
     }
 
