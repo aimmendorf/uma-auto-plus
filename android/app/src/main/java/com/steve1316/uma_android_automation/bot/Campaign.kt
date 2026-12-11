@@ -3801,6 +3801,7 @@ abstract class Campaign(game: Game) : Task(game) {
             return true
         } else if (shouldCheckMiscNextOnScreen(onSkillListScreen) && ButtonNextRaceEnd.click(game.imageUtils, sourceBitmap = sourceBitmap)) {
             MessageLog.i(TAG, "[MISC] Ended a leftover race.")
+            runCatching { racing.clearActiveRaceAttempt() }
             // Clicking this button triggers connection to server.
             game.waitForLoading()
             return true
@@ -5785,6 +5786,7 @@ abstract class Campaign(game: Game) : Task(game) {
         }
         if (ButtonNextRaceEnd.click(game.imageUtils)) {
             MessageLog.i(TAG, "[INFO] recoverFromUnknownScreen:: Advanced a race-result screen via its Next button.")
+            runCatching { racing.clearActiveRaceAttempt() }
             game.wait(1.0)
             return
         }

@@ -762,6 +762,44 @@ class GoalRaceIdentityTest {
             val stageBody = body(racingSrc, "fun stageTrackblazerRaceLine(", "fun logPlainRace(")
             assertTrue(stageBody.contains("preselectedRaceStaged = true"))
             assertTrue(clearBody.contains("preselectedRaceStaged = false"))
+
+            // 9. Leftover race-end cleanup paths (Campaign.performMiscChecks, Campaign.recoverFromUnknownScreen,
+            //    and UnityCup race-end exits) must clear the active race attempt so a subsequent un-initialized
+            //    Unity Cup Watch Main Race Try Again cannot inherit an earlier G1 grade or lost-goal flag.
+            val miscRaceEnd =
+                campaignSrc
+                    .substringAfter("shouldCheckMiscNextOnScreen(onSkillListScreen) && ButtonNextRaceEnd.click(")
+                    .substringBefore("return true")
+            assertTrue(
+                miscRaceEnd.contains("racing.clearActiveRaceAttempt()"),
+                "Campaign.performMiscChecks ButtonNextRaceEnd branch must clear active race attempt",
+            )
+            val recoveryRaceEnd =
+                campaignSrc
+                    .substringAfter("private fun recoverFromUnknownScreen()")
+                    .substringAfter("if (ButtonNextRaceEnd.click(game.imageUtils)) {")
+                    .substringBefore("return")
+            assertTrue(
+                recoveryRaceEnd.contains("racing.clearActiveRaceAttempt()"),
+                "Campaign.recoverFromUnknownScreen ButtonNextRaceEnd branch must clear active race attempt",
+            )
+            val unityCupSrc = source("$botDir/campaigns/UnityCup.kt")
+            val unityLogoEnd =
+                unityCupSrc
+                    .substringAfter("IconUnityCupRaceEndLogo.check(game.imageUtils, sourceBitmap = sourceBitmap) && ButtonNext.click(")
+                    .substringBefore("return true")
+            assertTrue(
+                unityLogoEnd.contains("racing.clearActiveRaceAttempt()"),
+                "UnityCup natural completion branch must clear active race attempt",
+            )
+            val unityNextRaceEnd =
+                unityCupSrc
+                    .substringAfter("ButtonNextRaceEnd.click(game.imageUtils, sourceBitmap = sourceBitmap) -> {")
+                    .substringBefore("game.waitForLoading()")
+            assertTrue(
+                unityNextRaceEnd.contains("racing.clearActiveRaceAttempt()"),
+                "UnityCup ButtonNextRaceEnd branch must clear active race attempt",
+            )
         }
 
         @Test

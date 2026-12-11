@@ -366,6 +366,7 @@ class UnityCup(game: Game) : Campaign(game) {
                 // This is our only natural exit point from this function.
                 IconUnityCupRaceEndLogo.check(game.imageUtils, sourceBitmap = sourceBitmap) && ButtonNext.click(game.imageUtils, sourceBitmap = sourceBitmap) -> {
                     MessageLog.i(TAG, "[INFO] Race event completed.")
+                    runCatching { racing.clearActiveRaceAttempt() }
                     resetOpponentSelection()
                     showdownAbortGuard.reset()
                     resetRaceScreenAbortGuards()
@@ -377,6 +378,7 @@ class UnityCup(game: Game) : Campaign(game) {
                 ButtonSkip.click(game.imageUtils, sourceBitmap = sourceBitmap) -> {}
 
                 ButtonNextRaceEnd.click(game.imageUtils, sourceBitmap = sourceBitmap) -> {
+                    runCatching { racing.clearActiveRaceAttempt() }
                     // Clicking this button triggers connection to server.
                     game.waitForLoading()
                 }
