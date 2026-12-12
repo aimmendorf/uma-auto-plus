@@ -331,6 +331,22 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             remove()
         }
 
+        /** Executes [writeAll] inside a single SQLite transaction, rolling back if any write throws. */
+        internal inline fun writeQueueStateInTransaction(
+            beginTransaction: () -> Unit,
+            setTransactionSuccessful: () -> Unit,
+            endTransaction: () -> Unit,
+            writeAll: () -> Unit,
+        ) {
+            beginTransaction()
+            try {
+                writeAll()
+                setTransactionSuccessful()
+            } finally {
+                endTransaction()
+            }
+        }
+
         /**
          * Persists the current queue state to SQLite so it can survive app crashes.
          * Writes directly to the settings database using INSERT OR REPLACE.
@@ -340,8 +356,11 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                 val dbFile = File(context.filesDir, "SQLite/settings.db")
                 if (!dbFile.exists()) return
                 val db = SettingsDatabase.get(context)
-                db.beginTransaction()
-                try {
+                writeQueueStateInTransaction(
+                    beginTransaction = db::beginTransaction,
+                    setTransactionSuccessful = db::setTransactionSuccessful,
+                    endTransaction = db::endTransaction,
+                ) {
                     db.execSQL(
                         "INSERT OR REPLACE INTO settings (category, key, value) VALUES (?, ?, ?)",
                         arrayOf("queueState", "active", active.toString()),
@@ -378,9 +397,6 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         "INSERT OR REPLACE INTO settings (category, key, value) VALUES (?, ?, ?)",
                         arrayOf("queueState", "timestamp", System.currentTimeMillis().toString()),
                     )
-                    db.setTransactionSuccessful()
-                } finally {
-                    db.endTransaction()
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to save queue state: ${e.message}")

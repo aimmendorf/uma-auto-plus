@@ -113,16 +113,76 @@ class QueueResumeIdentityTest {
         }
 
         @Test
-        fun `saveQueueState commits run, phase, and queue metadata in a single SQLite transaction`() {
+        fun `saveQueueState commits atomically on success and rolls back all earlier writes when a mid-write exception occurs`() {
+            val committed = mutableMapOf("active" to "true", "currentRun" to "1", "phase" to "career")
+            var staged: MutableMap<String, String>? = null
+            var inTx = false
+            var markedSuccessful = false
+
+            fun beginTx() {
+                assertFalse(inTx, "nested transaction unexpected")
+                inTx = true
+                markedSuccessful = false
+                staged = committed.toMutableMap()
+            }
+
+            fun markSuccessful() {
+                assertTrue(inTx, "setTransactionSuccessful must run inside an active transaction")
+                markedSuccessful = true
+            }
+
+            fun endTx() {
+                assertTrue(inTx, "endTransaction must match beginTransaction")
+                if (markedSuccessful) {
+                    committed.clear()
+                    committed.putAll(requireNotNull(staged))
+                }
+                staged = null
+                inTx = false
+                markedSuccessful = false
+            }
+
+            // Mid-write failure rolls back all earlier rows and still ends the transaction cleanly.
+            var caught: IllegalStateException? = null
+            try {
+                StartModule.writeQueueStateInTransaction(::beginTx, ::markSuccessful, ::endTx) {
+                    requireNotNull(staged)["active"] = "false"
+                    requireNotNull(staged)["currentRun"] = "2"
+                    throw IllegalStateException("disk full mid-save")
+                }
+            } catch (e: IllegalStateException) {
+                caught = e
+            }
+            assertEquals("disk full mid-save", caught?.message)
+            assertFalse(inTx, "transaction must be closed in finally after a mid-write throw")
+            assertEquals(
+                mapOf("active" to "true", "currentRun" to "1", "phase" to "career"),
+                committed,
+                "mid-write failure must leave committed queueState untouched without torn writes",
+            )
+
+            // Successful write commits all rows atomically.
+            StartModule.writeQueueStateInTransaction(::beginTx, ::markSuccessful, ::endTx) {
+                requireNotNull(staged)["active"] = "true"
+                requireNotNull(staged)["currentRun"] = "2"
+                requireNotNull(staged)["phase"] = "launching"
+            }
+            assertFalse(inTx, "transaction must close after commit")
+            assertEquals(
+                mapOf("active" to "true", "currentRun" to "2", "phase" to "launching"),
+                committed,
+                "successful transaction must commit all queueState rows",
+            )
+
+            // Every db.execSQL in saveQueueState sits inside writeQueueStateInTransaction.
             val save = body("fun saveQueueState(")
-            val begin = save.indexOf("db.beginTransaction()")
+            val txCall = save.indexOf("writeQueueStateInTransaction(")
+            val txLambdaStart = save.indexOf(") {", txCall)
             val firstWrite = save.indexOf("db.execSQL(")
             val lastWrite = save.lastIndexOf("db.execSQL(")
-            val commit = save.indexOf("db.setTransactionSuccessful()")
-            val end = save.indexOf("db.endTransaction()")
-            assertTrue(begin in 0 until firstWrite, "transaction must begin before the first execSQL")
-            assertTrue(commit in lastWrite until end, "setTransactionSuccessful must follow the last execSQL before endTransaction")
-            assertTrue(save.contains("finally {\n                    db.endTransaction()"), "endTransaction must run in finally")
+            assertTrue(txCall in 0 until firstWrite && txLambdaStart in txCall until firstWrite, "all execSQL writes must be inside writeQueueStateInTransaction")
+            assertTrue(save.contains("beginTransaction = db::beginTransaction") && save.contains("setTransactionSuccessful = db::setTransactionSuccessful") && save.contains("endTransaction = db::endTransaction"))
+            assertTrue(lastWrite > firstWrite)
         }
 
         @Test
