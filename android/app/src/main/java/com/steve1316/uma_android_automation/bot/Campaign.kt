@@ -629,6 +629,19 @@ internal fun provesScenario(configured: String, read: ScenarioScreenRead): Boole
     }
 
 /**
+ * True only when every core stat has a positive read so [Campaign.updateEstimatedRank] never feeds
+ * unread `-1` stats (clamped to 0 by `statScore`) into a 10x-low score estimate after a resume.
+ */
+internal fun hasCompleteStatsForRankEstimate(
+    hasUpdatedStats: Boolean,
+    speed: Int,
+    stamina: Int,
+    power: Int,
+    guts: Int,
+    wit: Int,
+): Boolean = hasUpdatedStats && speed > 0 && stamina > 0 && power > 0 && guts > 0 && wit > 0
+
+/**
  * Coordinates inconclusive re-entered scenario retries with [Campaign.process] so a deferred
  * [ReEnteredScenarioDecision.Retry] or [ReEnteredScenarioDecision.RetryHeaderCovered] returns
  * immediately before any event, race, or misc turn action can run on that tick.
@@ -4497,9 +4510,20 @@ abstract class Campaign(game: Game) : Task(game) {
         ProgressNotification.refresh()
     }
 
-    /** Mirrors the UmaTools calculator (an approximation of the game's unpublished formula), so it is labeled "Est." wherever shown. */
+        /** Mirrors the UmaTools calculator (an approximation of the game's unpublished formula), so it is labeled "Est." wherever shown. */
     fun updateEstimatedRank() {
-        if (!trainee.bHasUpdatedStats) return
+        if (!hasCompleteStatsForRankEstimate(
+                trainee.bHasUpdatedStats,
+                trainee.stats.speed,
+                trainee.stats.stamina,
+                trainee.stats.power,
+                trainee.stats.guts,
+                trainee.stats.wit,
+            )
+        ) {
+            trainee.estimatedRank = null
+            return
+        }
         val aptitudes =
             RankAptitudes(
                 sprint = trainee.trackDistanceAptitudes[TrackDistance.SPRINT]?.name ?: "G",
