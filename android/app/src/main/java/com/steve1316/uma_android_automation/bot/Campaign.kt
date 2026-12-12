@@ -734,11 +734,18 @@ internal fun reEnteredScenarioHeaderCoveredStopMessage(): String =
 
 private val SHARED_NARROW_SCENARIOS: Set<String> = setOf(GrandmastersScenario.KEY, GrandConcertScenario.KEY)
 
+internal const val AMBIGUOUS_NARROW_FOREIGN_SCENARIO: String = "Grandmasters or Grand Concert"
+
+internal fun foreignScenarioMismatchMessage(foreign: String, configured: String): String =
+    "Stopped on a scenario mismatch: the career in the game is a $foreign career, but this run loaded $configured settings. The career is kept in the game."
+
 /**
  * When [configured] is neither Grandmasters nor Grand Concert and was not seen on either look,
  * restores 1.10.0's singleton-intersection foreign stop when one look mixed another button with the
  * shared foreign scenario (for example `{GM, TB}` then `{GM}` under URA Finale) and stops two
  * non-empty looks that stay within or anchor on the Grandmasters / Grand Concert narrow-Races pair.
+ * Names [AMBIGUOUS_NARROW_FOREIGN_SCENARIO] whenever neither Grandmasters nor Grand Concert can be
+ * told apart (for example two covered-header shared-Races captures).
  */
 private fun sharedNarrowForeignScenario(
     configured: String,
@@ -760,10 +767,13 @@ private fun sharedNarrowForeignScenario(
     if (singletonIntersection == null && !(bothTouchNarrow && (firstOnlyNarrow || secondOnlyNarrow))) {
         return null
     }
-    return if (GrandmastersScenario.KEY in first.scenarios || GrandmastersScenario.KEY in second.scenarios) {
-        GrandmastersScenario.KEY
-    } else {
-        GrandConcertScenario.KEY
+    val sawGm = GrandmastersScenario.KEY in first.scenarios || GrandmastersScenario.KEY in second.scenarios
+    val sawGcExclusive = first.grandConcertMarkersMatched || second.grandConcertMarkersMatched
+    val gcProven = provesScenario(GrandConcertScenario.KEY, first) || provesScenario(GrandConcertScenario.KEY, second)
+    return when {
+        sawGm && !sawGcExclusive -> GrandmastersScenario.KEY
+        !sawGm && gcProven -> GrandConcertScenario.KEY
+        else -> AMBIGUOUS_NARROW_FOREIGN_SCENARIO
     }
 }
 
@@ -1311,7 +1321,7 @@ abstract class Campaign(game: Game) : Task(game) {
     }
 
     private fun stopOnForeignCareerScenario(foreign: String): Nothing {
-        val reason = "Stopped on a scenario mismatch: the career in the game is a $foreign career, but this run loaded ${game.scenario} settings. The career is kept in the game."
+        val reason = foreignScenarioMismatchMessage(foreign, game.scenario)
         MessageLog.e(TAG, "[CONFIG_DRIFT] $reason")
         StartModule.queueStopKey = "CAREER_SCENARIO_MISMATCH"
         StartModule.queueStopReason = reason

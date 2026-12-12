@@ -177,13 +177,15 @@ private fun isGoalBadgeUncovered(r: Int, g: Int, b: Int): Boolean {
     return maxChannel >= 180 && (maxChannel - minChannel) >= 40
 }
 
-/** Blank left calendar-card corner, Goal-badge anchor, and upper-right Goal-card margin above long text and Trackblazer's Result Pts gauge. */
+/** Blank left calendar-card corner, Goal-badge anchor, upper-right clearance margin (above Trackblazer's Result Pts gauge), and Grandmasters header lower-right Goal margin (below upper status toasts). */
 internal const val GM_CALENDAR_CARD_WHITE_X = 42
 internal const val GM_CALENDAR_CARD_WHITE_Y = 180
 internal const val GM_GOAL_BADGE_X = 295
 internal const val GM_GOAL_BADGE_Y = 165
 internal const val GM_GOAL_CARD_WHITE_X = 880
 internal const val GM_GOAL_CARD_WHITE_Y = 115
+internal const val GM_HEADER_GOAL_WHITE_X = 860
+internal const val GM_HEADER_GOAL_WHITE_Y = 182
 
 private const val TALL_CAPTURE_SCAN_MAX_OFFSET = 240
 private const val TALL_CAPTURE_SCAN_STEP = 6
@@ -258,7 +260,7 @@ private fun grandmastersTopHeaderAt(
     if (!isGmGoalCoralFill(gr, gg, gb)) return false
     val (sr, sg, sb) = gmMeanRgb(sampler, gmScaleX(42, width), yAt(230), width, height)
     if (!isGmSubCalendarWarmFill(sr, sg, sb)) return false
-    val (wr, wg, wb) = gmMeanRgb(sampler, gmScaleX(GM_GOAL_CARD_WHITE_X, width), yAt(GM_GOAL_CARD_WHITE_Y), width, height)
+    val (wr, wg, wb) = gmMeanRgb(sampler, gmScaleX(GM_HEADER_GOAL_WHITE_X, width), yAt(GM_HEADER_GOAL_WHITE_Y), width, height)
     return isGmGoalCardWhite(wr, wg, wb)
 }
 
