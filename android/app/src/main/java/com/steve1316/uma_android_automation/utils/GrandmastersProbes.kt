@@ -167,6 +167,26 @@ private fun isGmGoalCoralFill(r: Int, g: Int, b: Int): Boolean =
 private fun isGmSubCalendarWarmFill(r: Int, g: Int, b: Int): Boolean =
     r >= 150 && r - g >= 55 && r - b >= 70 && g >= b && g - b <= 35
 
+private fun isGmGoalCardWhite(r: Int, g: Int, b: Int): Boolean =
+    r >= 235 && g >= 235 && b >= 235
+
+/**
+ * True when the canonical white Goal-card patch (820, 135) in the top band reads white, meaning
+ * no heads-up notification, Connecting banner, or modal scrim is covering the top chrome.
+ */
+fun scenarioTopBandGoalCardWhite(
+    screen: SparkPixelSampler,
+    width: Int = 1080,
+    height: Int = 1920,
+): Boolean {
+    if (width < 500 || height < 250) return false
+    val mapped = screen.onScreen(ScreenBand.TOP, width, height)
+    val y = (135 * (width / 1080.0)).toInt()
+    if (y >= height) return false
+    val (wr, wg, wb) = gmMeanRgb(mapped, gmScaleX(820, width), y, width, height)
+    return isGmGoalCardWhite(wr, wg, wb)
+}
+
 private fun grandmastersTopHeaderAt(
     sampler: SparkPixelSampler,
     width: Int,
@@ -183,7 +203,7 @@ private fun grandmastersTopHeaderAt(
     val (sr, sg, sb) = gmMeanRgb(sampler, gmScaleX(42, width), yAt(230), width, height)
     if (!isGmSubCalendarWarmFill(sr, sg, sb)) return false
     val (wr, wg, wb) = gmMeanRgb(sampler, gmScaleX(820, width), yAt(135), width, height)
-    return wr >= 235 && wg >= 235 && wb >= 235
+    return isGmGoalCardWhite(wr, wg, wb)
 }
 
 /**
