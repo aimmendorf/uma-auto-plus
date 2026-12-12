@@ -418,13 +418,14 @@ class ResumedCareerScenarioTest {
         fun `the inconclusive count rises only on a retry and resets on every other outcome`() {
             val body = campaign.substring(campaign.indexOf("private fun checkReEnteredCareerScenario(): Boolean {"), campaign.indexOf("private fun stopOnSlotScenarioMismatch("))
             val eval = body.indexOf("val decision =\n            evaluateReEnteredCareerScenario(")
-            val retry = body.indexOf("if (decision == ReEnteredScenarioDecision.Retry || decision == ReEnteredScenarioDecision.RetryHeaderCovered) {\n            inconclusiveScenarioChecks++")
-            val retryReturn = body.indexOf("return false", retry)
-            val reset = body.indexOf("inconclusiveScenarioChecks = 0")
-            assertTrue(eval in 0 until retry, "decided once per pass")
-            assertTrue(retryReturn in retry until reset, "a retry leaves before the reset")
-            assertTrue(reset < body.indexOf("ReEnteredScenarioDecision.StopUnproven ->"), "a stop or a play resets it")
-            assertEquals(1, Regex("inconclusiveScenarioChecks\\+\\+").findAll(campaign).count(), "counted in one place")
+            val apply = body.indexOf("reEnteredScenarioGate.applyDecision(")
+            assertTrue(eval in 0 until apply, "decided once per pass before applying to reEnteredScenarioGate")
+            val gateBody = campaign.substring(campaign.indexOf("internal class ReEnteredScenarioTickGate {"), campaign.indexOf("internal fun needsSecondMainScenarioLook("))
+            val retry = gateBody.indexOf("if (decision == ReEnteredScenarioDecision.Retry || decision == ReEnteredScenarioDecision.RetryHeaderCovered) {\n            inconclusiveChecks++")
+            val retryReturn = gateBody.indexOf("return false", retry)
+            val reset = gateBody.indexOf("inconclusiveChecks = 0")
+            assertTrue(retry >= 0 && retryReturn in retry until reset, "a retry leaves before the reset")
+            assertEquals(1, Regex("inconclusiveChecks\\+\\+").findAll(campaign).count(), "counted in one place")
             assertTrue(body.contains("StartModule.queueStopKey = \"CAREER_SCENARIO_HEADER_COVERED\""), "covered top band stops with its own key")
             assertTrue("CAREER_SCENARIO_HEADER_COVERED" in REPORT_REASON_KEYS, "the covered-header stop has its own words for the player")
         }
@@ -1415,12 +1416,69 @@ class ResumedCareerScenarioTest {
             assertFalse(com.steve1316.uma_android_automation.bot.provesScenario(gm, gmAndTb))
             assertFalse(com.steve1316.uma_android_automation.bot.provesScenario(tb, gmAndTb))
             // A deferred Retry in checkReEnteredCareerScenario exits process() immediately instead of falling through into events, races, or misc actions.
+            val gate = com.steve1316.uma_android_automation.bot.ReEnteredScenarioTickGate()
+            var turnActionRan = false
+            var retryLogs = 0
+            gate.beginTick()
+            val retryAllowed =
+                gate.applyDecision(
+                    decision = ReEnteredScenarioDecision.Retry,
+                    onRetry = { _, _ -> retryLogs++ },
+                    onTerminal = { error("Retry must not enter terminal branch") },
+                )
+            if (retryAllowed) turnActionRan = true
+            assertFalse(retryAllowed)
+            assertTrue(gate.consumeDeferredTick(), "Retry must defer the tick so process() returns before any fallback branch")
+            assertFalse(gate.consumeDeferredTick(), "consuming the deferral clears it")
+            assertFalse(turnActionRan, "Retry must defer the tick before any turn action runs")
+            assertEquals(1, gate.inconclusiveChecks)
+            assertEquals(1, retryLogs)
+
+            gate.beginTick()
+            val coveredAllowed =
+                gate.applyDecision(
+                    decision = ReEnteredScenarioDecision.RetryHeaderCovered,
+                    onRetry = { headerCovered, attempt ->
+                        assertTrue(headerCovered)
+                        assertEquals(2, attempt)
+                        retryLogs++
+                    },
+                    onTerminal = { error("RetryHeaderCovered must not enter terminal branch") },
+                )
+            assertFalse(coveredAllowed)
+            assertTrue(gate.consumeDeferredTick(), "RetryHeaderCovered must defer the tick so process() returns early")
+            assertEquals(2, gate.inconclusiveChecks)
+            assertEquals(2, retryLogs)
+
+            // A non-main-screen tick clears any unconsumed deferral so fallback branches still run normally.
+            gate.applyDecision(ReEnteredScenarioDecision.Retry, { _, _ -> }, { false })
+            gate.beginTick()
+            assertFalse(gate.consumeDeferredTick(), "beginTick() must clear prior deferral on a fresh tick")
+
+            // Once the scenario confirms, the gate clears inconclusiveChecks and allows the turn to run.
+            gate.beginTick()
+            val playAllowed =
+                gate.applyDecision(
+                    decision = ReEnteredScenarioDecision.Play(confirmed = true),
+                    onRetry = { _, _ -> error("Play must not call onRetry") },
+                    onTerminal = { true },
+                )
+            if (playAllowed) turnActionRan = true
+            assertTrue(playAllowed)
+            assertFalse(gate.consumeDeferredTick())
+            assertTrue(turnActionRan)
+            assertEquals(0, gate.inconclusiveChecks)
+
             val campaignSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt")
             val processSrc = campaignSrc.substring(campaignSrc.indexOf("override fun process(): TaskResult? {"), campaignSrc.indexOf("if (checkTrainingEventScreen())"))
+            val beginIdx = processSrc.indexOf("reEnteredScenarioGate.beginTick()")
+            val mainIdx = processSrc.indexOf("if (handleMainScreen()) {")
+            val deferIdx = processSrc.indexOf("if (reEnteredScenarioGate.consumeDeferredTick()) {")
             assertTrue(
-                processSrc.contains("scenarioCheckDeferredThisTick = false") &&
-                    processSrc.contains("if (scenarioCheckDeferredThisTick) {\n                return null\n            }"),
-                "process() must return immediately when checkReEnteredCareerScenario deferred this tick",
+                beginIdx in 0 until mainIdx &&
+                    deferIdx > mainIdx &&
+                    processSrc.substring(deferIdx).contains("return null"),
+                "process() must reset reEnteredScenarioGate before handleMainScreen and return immediately on consumeDeferredTick()",
             )
         }
 
