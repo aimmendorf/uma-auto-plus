@@ -177,13 +177,13 @@ private fun isGoalBadgeUncovered(r: Int, g: Int, b: Int): Boolean {
     return maxChannel >= 180 && (maxChannel - minChannel) >= 40
 }
 
-/** Blank left calendar-card corner, Goal-badge anchor, and lower-right Goal-card margin, clear of long goal text. */
+/** Blank left calendar-card corner, Goal-badge anchor, and upper-right Goal-card margin above long text and Trackblazer's Result Pts gauge. */
 internal const val GM_CALENDAR_CARD_WHITE_X = 42
 internal const val GM_CALENDAR_CARD_WHITE_Y = 180
 internal const val GM_GOAL_BADGE_X = 295
 internal const val GM_GOAL_BADGE_Y = 165
-internal const val GM_GOAL_CARD_WHITE_X = 860
-internal const val GM_GOAL_CARD_WHITE_Y = 182
+internal const val GM_GOAL_CARD_WHITE_X = 880
+internal const val GM_GOAL_CARD_WHITE_Y = 115
 
 private const val TALL_CAPTURE_SCAN_MAX_OFFSET = 240
 private const val TALL_CAPTURE_SCAN_STEP = 6
@@ -205,8 +205,6 @@ private fun scenarioTopHeaderClearAt(
     val (wr, wg, wb) = gmMeanRgb(sampler, gmScaleX(GM_GOAL_CARD_WHITE_X, width), yAt(GM_GOAL_CARD_WHITE_Y), width, height)
     if (!isGmGoalCardWhite(wr, wg, wb)) return false
     if (!requireBorders) return true
-    val (tr, tg, tb) = gmMeanRgb(sampler, gmScaleX(880, width), yAt(115), width, height)
-    if (!isGmGoalCardWhite(tr, tg, tb)) return false
     val (btr, btg, btb) = gmMeanRgb(sampler, gmScaleX(600, width), yAt(110), width, height)
     if (minOf(btr, btg, btb) >= 220) return false
     val (bbr, bbg, bbb) = gmMeanRgb(sampler, gmScaleX(600, width), yAt(200), width, height)
@@ -214,10 +212,11 @@ private fun scenarioTopHeaderClearAt(
 }
 
 /**
- * True when both the left calendar card (42, 180) and the right Goal-card margin (860, 182) in the
- * top band read white, meaning no heads-up notification, partial left/right cover, Connecting
- * banner, or modal scrim is covering the top chrome. On tall screens whose stored cutout inset is
- * stale, falls back to scanning bounded offsets with Goal-card border guards.
+ * True when the left calendar card (42, 180), chromatic Goal badge (295, 165), and upper-right
+ * Goal-card margin (880, 115) in the top band read clear, meaning no heads-up notification,
+ * partial left/right cover, Connecting banner, or modal scrim is covering the top chrome. On tall
+ * screens whose stored cutout inset is stale, falls back to scanning bounded offsets with
+ * Goal-card border guards.
  */
 fun scenarioTopBandGoalCardWhite(
     screen: SparkPixelSampler,
