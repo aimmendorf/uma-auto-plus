@@ -735,10 +735,10 @@ internal fun reEnteredScenarioHeaderCoveredStopMessage(): String =
 private val SHARED_NARROW_SCENARIOS: Set<String> = setOf(GrandmastersScenario.KEY, GrandConcertScenario.KEY)
 
 /**
- * When [configured] is neither Grandmasters nor Grand Concert, two non-empty looks that stay
- * strictly within the shared narrow-Races pair (Grandmasters / Grand Concert) still prove the
- * career belongs to that foreign pair, even if the looks split across the pair or both had a
- * covered top band.
+ * When [configured] is neither Grandmasters nor Grand Concert and was not seen on either look,
+ * restores 1.10.0's singleton-intersection foreign stop when one look mixed another button with the
+ * shared foreign scenario (for example `{GM, TB}` then `{GM}` under URA Finale) and stops two
+ * non-empty looks that stay within or anchor on the Grandmasters / Grand Concert narrow-Races pair.
  */
 private fun sharedNarrowForeignScenario(
     configured: String,
@@ -746,8 +746,18 @@ private fun sharedNarrowForeignScenario(
     second: ScenarioScreenRead,
 ): String? {
     if (configured in SHARED_NARROW_SCENARIOS) return null
+    if (configured in first.scenarios || configured in second.scenarios) return null
     if (first.scenarios.isEmpty() || second.scenarios.isEmpty()) return null
-    if (!first.scenarios.all { it in SHARED_NARROW_SCENARIOS } || !second.scenarios.all { it in SHARED_NARROW_SCENARIOS }) {
+    val singletonIntersection = (first.scenarios intersect second.scenarios).singleOrNull()
+    if (singletonIntersection != null && singletonIntersection !in SHARED_NARROW_SCENARIOS) {
+        return singletonIntersection
+    }
+    val firstOnlyNarrow = first.scenarios.all { it in SHARED_NARROW_SCENARIOS }
+    val secondOnlyNarrow = second.scenarios.all { it in SHARED_NARROW_SCENARIOS }
+    val bothTouchNarrow =
+        first.scenarios.any { it in SHARED_NARROW_SCENARIOS } &&
+            second.scenarios.any { it in SHARED_NARROW_SCENARIOS }
+    if (singletonIntersection == null && !(bothTouchNarrow && (firstOnlyNarrow || secondOnlyNarrow))) {
         return null
     }
     return if (GrandmastersScenario.KEY in first.scenarios || GrandmastersScenario.KEY in second.scenarios) {
