@@ -468,25 +468,56 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
          * Used on bot-session entry (`onStartEvent`) to detect and resume a queue that was
          * interrupted by a SIGKILL / TRIM_EMPTY in a previous process lifetime.
          */
-        fun loadQueueState(context: Context): QueueState? {
+        internal sealed interface QueueStateLoadResult {
+            data class Loaded(val state: QueueState?) : QueueStateLoadResult
+            data class Failed(val error: Exception) : QueueStateLoadResult
+        }
+
+        internal fun loadQueueStateResult(
+            filesDir: File,
+            queryRows: () -> Map<String, String>,
+            nowMs: Long = System.currentTimeMillis(),
+        ): QueueStateLoadResult =
             try {
-                val dbFile = File(context.filesDir, "SQLite/settings.db")
-                if (!dbFile.exists()) return null
-                val raw = mutableMapOf<String, String>()
-                SettingsDatabase.get(context).rawQuery(
-                    "SELECT key, value FROM settings WHERE category = ?",
-                    arrayOf("queueState"),
-                ).use { cursor ->
-                    while (cursor.moveToNext()) {
-                        raw[cursor.getString(0)] = cursor.getString(1)
-                    }
+                val dbFile = File(filesDir, "SQLite/settings.db")
+                if (!dbFile.exists()) {
+                    QueueStateLoadResult.Loaded(null)
+                } else {
+                    QueueStateLoadResult.Loaded(queueStateFrom(queryRows(), nowMs))
                 }
-                return queueStateFrom(raw, System.currentTimeMillis())
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to load queue state: ${e.message}")
-                return null
+                QueueStateLoadResult.Failed(e)
             }
-        }
+
+        internal fun loadQueueState(
+            filesDir: File,
+            queryRows: () -> Map<String, String>,
+            nowMs: Long = System.currentTimeMillis(),
+            throwOnError: Boolean = false,
+        ): QueueState? =
+            when (val res = loadQueueStateResult(filesDir, queryRows, nowMs)) {
+                is QueueStateLoadResult.Loaded -> res.state
+                is QueueStateLoadResult.Failed -> if (throwOnError) throw res.error else null
+            }
+
+        fun loadQueueState(context: Context, throwOnError: Boolean = false): QueueState? =
+            loadQueueState(
+                filesDir = context.filesDir,
+                queryRows = {
+                    val raw = mutableMapOf<String, String>()
+                    SettingsDatabase.get(context).rawQuery(
+                        "SELECT key, value FROM settings WHERE category = ?",
+                        arrayOf("queueState"),
+                    ).use { c ->
+                        while (c.moveToNext()) {
+                            raw[c.getString(0)] = c.getString(1)
+                        }
+                    }
+                    raw
+                },
+                throwOnError = throwOnError,
+            )
 
         /** The resumable queue the stored `queueState` rows describe at [nowMs], or null; [loadQueueState] without the database. */
         internal fun queueStateFrom(raw: Map<String, String>, nowMs: Long): QueueState? {
@@ -3193,7 +3224,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     stopRequested = queueStopRequested,
                     stopByBot = queueStopReason != null,
                     serviceRunning = BotService.isRunning,
-                    queueStateActive = resolveQueueStateActive(ledger) { loadQueueState(context) != null },
+                    queueStateActive = resolveQueueStateActive(ledger) { loadQueueState(context, throwOnError = true) != null },
                 )
             val verdict = classifySessionEnd(facts)
             if (verdict.end == SessionEnd.STOPPED_BY_BOT) ledger.reasonKey = queueStopKey.orEmpty()
@@ -4481,7 +4512,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         // doneRuns comes straight from completedRuns (seeded from priorCompletedRuns
                         // on resume) so a breakpoint or error on run 1 reports 0 completed runs.
                         val (reachedRuns, doneRuns, unrun) = queueHaltCounts(queueHaltRun, completedRuns, totalRuns)
-                        val queueStateActive = resolveQueueStateActive(ledger) { loadQueueState(context) != null }
+                        val queueStateActive = resolveQueueStateActive(ledger) { loadQueueState(context, throwOnError = true) != null }
                         val haltBody =
                             safeQueueHaltReportBody {
                                 queueHaltReportBody(
@@ -4529,7 +4560,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                                 if (ledger.reasonKey in setOf("STOP_BEFORE_FINALS", "STOP_AT_DATE")) {
                                     ledger.reasonTurn = queueStopTurn
                                 }
-                                val queueStateActive = resolveQueueStateActive(ledger) { loadQueueState(context) != null }
+                                val queueStateActive = resolveQueueStateActive(ledger) { loadQueueState(context, throwOnError = true) != null }
                                 val stopBody =
                                     safeQueueHaltReportBody {
                                         queueHaltReportBody(

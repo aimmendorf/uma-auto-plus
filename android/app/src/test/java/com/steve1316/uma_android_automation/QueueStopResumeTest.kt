@@ -622,7 +622,8 @@ class QueueStopResumeTest {
             )
 
             val haltBlock = start.substringAfter("if (halt != null) {").substringBefore("} else if (pausedAfterRun != null) {")
-            assertTrue(haltBlock.contains("resolveQueueStateActive(ledger) { loadQueueState(context) != null }"))
+            assertTrue(haltBlock.contains("resolveQueueStateActive(ledger) { loadQueueState(context, throwOnError = true) != null }"))
+            assertFalse(start.contains("resolveQueueStateActive(ledger) { loadQueueState(context) != null }"))
             assertTrue(haltBlock.contains("safeQueueHaltReportBody {"))
         }
     }
@@ -1266,6 +1267,84 @@ class QueueStopResumeTest {
             )
             assertEquals(true, transientLedger.observedQueueStateActive)
             assertEquals(2, calls)
+
+            // End-to-end through loadQueueState(..., throwOnError = true): a transient SQLite failure is
+            // distinguishable from "no queue" (missing db or active=false) and never poisons the ledger cache.
+            val tmpDir = java.nio.file.Files.createTempDirectory("queue-state-load").toFile()
+            try {
+                val stubContext =
+                    object : android.content.ContextWrapper(null) {
+                        override fun getFilesDir(): File = tmpDir
+                        override fun getApplicationContext(): android.content.Context = this
+                    }
+                val noDbLedger = ledger(queueEnabled = true, total = 3)
+                assertFalse(
+                    StartModule.resolveQueueStateActive(noDbLedger) {
+                        StartModule.loadQueueState(stubContext, throwOnError = true) != null
+                    },
+                )
+                assertEquals(false, noDbLedger.observedQueueStateActive, "absent settings.db is a clean 'no queue' result and caches false")
+
+                val dbFile = File(tmpDir, "SQLite/settings.db")
+                dbFile.parentFile.mkdirs()
+                dbFile.writeText("stub")
+
+                assertEquals(
+                    null,
+                    StartModule.loadQueueState(stubContext, throwOnError = false),
+                    "default loadQueueState(context) still returns null on failure for non-caching callers",
+                )
+                val ctxFailureLedger = ledger(queueEnabled = true, total = 3)
+                assertFalse(
+                    StartModule.resolveQueueStateActive(ctxFailureLedger) {
+                        StartModule.loadQueueState(stubContext, throwOnError = true) != null
+                    },
+                )
+                assertEquals(
+                    null,
+                    ctxFailureLedger.observedQueueStateActive,
+                    "loadQueueState(context, throwOnError = true) must propagate read failure so false is not cached",
+                )
+
+                val dbFailureLedger = ledger(queueEnabled = true, total = 3)
+                var failQuery = true
+                val activeRows =
+                    mapOf(
+                        "active" to "true",
+                        "currentRun" to "2",
+                        "totalRuns" to "3",
+                        "timestamp" to "1000",
+                        "phase" to StartModule.PHASE_CAREER,
+                    )
+                assertEquals(
+                    null,
+                    StartModule.loadQueueState(tmpDir, { throw IllegalStateException("sqlite busy") }, nowMs = 1_500L, throwOnError = false),
+                    "default loadQueueState still returns null on failure for non-caching callers",
+                )
+                assertFalse(
+                    StartModule.resolveQueueStateActive(dbFailureLedger) {
+                        StartModule.loadQueueState(
+                            filesDir = tmpDir,
+                            queryRows = {
+                                if (failQuery) throw IllegalStateException("sqlite busy")
+                                activeRows
+                            },
+                            nowMs = 1_500L,
+                            throwOnError = true,
+                        ) != null
+                    },
+                )
+                assertEquals(null, dbFailureLedger.observedQueueStateActive, "transient loadQueueState failure must not cache false")
+                failQuery = false
+                assertTrue(
+                    StartModule.resolveQueueStateActive(dbFailureLedger) {
+                        StartModule.loadQueueState(tmpDir, { activeRows }, nowMs = 1_500L, throwOnError = true) != null
+                    },
+                )
+                assertEquals(true, dbFailureLedger.observedQueueStateActive)
+            } finally {
+                tmpDir.deleteRecursively()
+            }
         }
     }
 }

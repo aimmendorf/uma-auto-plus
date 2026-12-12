@@ -209,7 +209,7 @@ class QueueLedgerWiringTest {
             val classify = writer.indexOf("classifySessionEnd(facts)")
             val store = writer.indexOf("ledger.report(verdict, System.currentTimeMillis()).also { QueueLedger.finishSession(context, it) }")
             assertTrue(classify in 0 until store)
-            assertTrue(writer.contains("queueStateActive = resolveQueueStateActive(ledger) { loadQueueState(context) != null }"))
+            assertTrue(writer.contains("queueStateActive = resolveQueueStateActive(ledger) { loadQueueState(context, throwOnError = true) != null }"))
             assertTrue(writer.contains("stopByBot = queueStopReason != null"))
             assertTrue(writer.contains("if (verdict.end == SessionEnd.STOPPED_BY_BOT) ledger.reasonKey = queueStopKey.orEmpty()"))
         }
