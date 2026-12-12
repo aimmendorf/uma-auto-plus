@@ -134,8 +134,17 @@ class DailyExtrasAfterCareerTest {
         val midFinalizeReport = processEndedReport(ledger.openJson(now = 4_550L), exit = null, lastSeenAt = 5_000L, resumable = false)
         assertEquals(3, midFinalizeReport.completedRuns)
         assertTrue(midFinalizeReport.careerInFlight)
+        assertEquals(
+            "UMA Auto+ stopped unexpectedly during run 3 of 3.",
+            queueReportText(midFinalizeReport.toJson()).reason,
+            "a kill mid-finalize with completedRuns == totalRuns and careerInFlight == true must still say 'during run 3 of 3'",
+        )
 
-        // Step 2: Home reach switches phase out of PHASE_CAREER so a kill during Daily Extras keeps all 3 runs and reports no career in flight.
+        // Step 2: Home reach clears queueState BEFORE refreshing PHASE_LAUNCHING so a kill between the two writes
+        // can never leave SQLite in PHASE_CAREER and replay run 3 of 3 on the next Start.
+        val wouldReplayIfNotCleared =
+            StartModule.resumePlanFor(StartModule.PHASE_CAREER, currentRun = 3, savedCompletedRuns = 2).startFromRun <= 3
+        assertTrue(wouldReplayIfNotCleared, "a leftover PHASE_CAREER checkpoint at run 3 would replay the final career")
         StartModule.applyOpenLedgerRefresh(ledger, completedRuns = 3, phase = StartModule.PHASE_LAUNCHING)
         val freshReport = processEndedReport(ledger.openJson(now = 4_600L), exit = null, lastSeenAt = 5_000L, resumable = false)
         assertEquals(3, freshReport.completedRuns)
@@ -149,6 +158,26 @@ class DailyExtrasAfterCareerTest {
             "UMA Auto+ stopped unexpectedly during run 3 of 3.",
             queueReportText(staleReport.toJson()).reason,
             "a process kill while run 3 is still in flight keeps 'during run 3 of 3'",
+        )
+
+        // With an earlier skipped run, done < total even after run 3 of 3 finishes cleanly and reaches Home.
+        val skippedEarlierLedger =
+            SessionLedger("s-skipped-then-extras-kill", startedAt = 1_000L, appVersion = "1.10.0", pid = 1234).apply {
+                queueEnabled = true
+                totalRuns = 3
+                startFromRun = 1
+                completedRuns = 2
+                currentRun = 3
+                phase = StartModule.PHASE_LAUNCHING
+                addRun(RunRecord(run = 1, startedAt = 1_100L, endedAt = 1_200L, resultCode = "TASK_RESULT_SKIPPED_BY_QUEUE", trainee = null, scenario = null, outcome = null, turn = null))
+                addRun(RunRecord(run = 2, startedAt = 2_100L, endedAt = 3_000L, resultCode = "TASK_RESULT_COMPLETE", trainee = "Oguri_Cap", scenario = "Grandmasters", outcome = "COMPLETED", turn = 77))
+                addRun(RunRecord(run = 3, startedAt = 3_100L, endedAt = 4_000L, resultCode = "TASK_RESULT_COMPLETE", trainee = "Oguri_Cap", scenario = "Grandmasters", outcome = "COMPLETED", turn = 77))
+            }
+        val skippedEarlierReport = processEndedReport(skippedEarlierLedger.openJson(now = 4_600L), exit = null, lastSeenAt = 5_000L, resumable = false)
+        assertEquals(
+            "UMA Auto+ stopped unexpectedly after finishing run 3 of 3.",
+            queueReportText(skippedEarlierReport.toJson()).reason,
+            "a kill during Daily Extras after run 3 of 3 finished with an earlier skipped run must say 'after finishing run 3 of 3'",
         )
         val singleFinished =
             SessionLedger("s-single-extras-kill", startedAt = 1_000L, appVersion = "1.10.0", pid = 1234).apply {
@@ -182,9 +211,11 @@ class DailyExtrasAfterCareerTest {
         val miscFinalize =
             start.substringAfter("if (postCareerAction == PostCareerAction.FINALIZE_TO_HOME && !runsCareerFinalizeForScenario(runScenario)) {")
                 .substringBefore("} else if (postCareerAction == PostCareerAction.FINALIZE_TO_HOME) {")
+        val miscClear = miscFinalize.indexOf("if (enableRunQueue) clearQueueState(context)")
+        val miscRefresh = miscFinalize.indexOf("refreshOpenLedger(ledger, completedRuns, StartModule.PHASE_LAUNCHING)")
         assertTrue(
-            miscFinalize.contains("refreshOpenLedger(ledger, completedRuns, StartModule.PHASE_LAUNCHING)"),
-            "misc final-run completion must refresh the open-session snapshot before clearing queue state",
+            miscClear in 0 until miscRefresh,
+            "misc final-run completion must clear queue state BEFORE refreshing open-session PHASE_LAUNCHING so a kill between them cannot replay the final run",
         )
 
         val finalize = start.indexOf("} else if (postCareerAction == PostCareerAction.FINALIZE_TO_HOME) {")
@@ -194,8 +225,8 @@ class DailyExtrasAfterCareerTest {
         val extrasCall = branch.indexOf("runDailyExtrasAfterCareer()")
         val refreshIdx = branch.indexOf("refreshOpenLedger(ledger, completedRuns, StartModule.PHASE_LAUNCHING)", success)
         assertTrue(
-            refreshIdx in success until clearCall && clearCall < extrasCall,
-            "final-run finalize success must clear PHASE_CAREER and refresh the open-session snapshot before clearing queue state and running Daily Extras",
+            clearCall in success until refreshIdx && refreshIdx < extrasCall,
+            "final-run finalize success must clear queue state BEFORE refreshing open-session PHASE_LAUNCHING and running Daily Extras",
         )
 
         val haltNotFinished = start.substringAfter("fun haltCareerNotFinished(run: Int) {").substringBefore("saveQueueState(context, active = true, currentRun = run")

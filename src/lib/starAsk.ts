@@ -28,8 +28,10 @@ export function finishedCareersInReport(payload: unknown): { sessionId: string; 
     const report = parsed.report
     if (typeof report.sessionId !== "string" || report.sessionId.length === 0 || !Array.isArray(report.runs)) return null
     const runNumber = (run: unknown): number => (isRecord(run) && typeof run.run === "number" && Number.isInteger(run.run) && run.run > 0 ? run.run : 0)
-    // Recorded as completed before its career-end flow; a stop there leaves the Finish unconfirmed.
-    const unconfirmedRun = report.kind === "PROCESS_ENDED" || (typeof report.finalizeStopKey === "string" && report.finalizeStopKey.length > 0) ? Math.max(0, ...report.runs.map(runNumber)) : 0
+    // Recorded as completed before its career-end flow; a stop there leaves the Finish unconfirmed,
+    // unless the process ended after career finalization had already cleared careerInFlight.
+    const processEndedWithCareerUnconfirmed = report.kind === "PROCESS_ENDED" && report.careerInFlight !== false
+    const unconfirmedRun = processEndedWithCareerUnconfirmed || (typeof report.finalizeStopKey === "string" && report.finalizeStopKey.length > 0) ? Math.max(0, ...report.runs.map(runNumber)) : 0
     const finishedRuns = new Set<number>()
     for (const run of report.runs) {
         if (!isRecord(run) || run.resultCode !== "TASK_RESULT_COMPLETE" || run.finishLost === true) continue

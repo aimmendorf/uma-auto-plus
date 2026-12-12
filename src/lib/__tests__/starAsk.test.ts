@@ -81,10 +81,17 @@ describe("finishedCareersInReport", () => {
         expect(finishedCareersInReport(payload)?.finished).toBe(1)
     })
 
-    it("does not count the last run of a session whose process ended", () => {
+    it("does not count the last run of a session whose process ended while a career may still be in flight", () => {
         const payload = report([run({ run: 1 }), run({ run: 2 })], { kind: "PROCESS_ENDED" })
         expect(finishedCareersInReport(payload)?.finished).toBe(1)
         expect(finishedCareersInReport(report([run({ run: 1 })], { kind: "PROCESS_ENDED" }))?.finished).toBe(0)
+        expect(finishedCareersInReport(report([run({ run: 1 })], { kind: "PROCESS_ENDED", careerInFlight: true }))?.finished).toBe(0)
+    })
+
+    it("counts the completed final run when the process ended after career finalization reached Home (e.g. Daily Extras kill)", () => {
+        const payload = report([run({ run: 1 }), run({ run: 2 })], { kind: "PROCESS_ENDED", careerInFlight: false })
+        expect(finishedCareersInReport(payload)?.finished).toBe(2)
+        expect(finishedCareersInReport(report([run({ run: 1 })], { kind: "PROCESS_ENDED", careerInFlight: false }))?.finished).toBe(1)
     })
 
     it("counts a career the game ended early", () => {

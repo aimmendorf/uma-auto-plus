@@ -172,9 +172,16 @@ private fun endingText(end: SessionEnd, r: JSONObject): ReportText {
                 "Press Start in UMA Auto+ to try again. If it keeps happening, please report it as a bug.",
             )
         SessionEnd.PROCESS_ENDED -> {
+            val lastRunComplete =
+                r.optJSONArray("runs")?.let { arr ->
+                    (0 until arr.length()).any { idx ->
+                        val run = arr.optJSONObject(idx)
+                        run != null && run.optInt("run") == reached && run.optString("resultCode") == "TASK_RESULT_COMPLETE" && !run.optBoolean("finishLost")
+                    }
+                } ?: false
             val finishedAll =
                 if (r.optBoolean("queueEnabled")) {
-                    total > 0 && done >= total && !r.optBoolean("careerInFlight")
+                    total > 0 && !r.optBoolean("careerInFlight") && (done >= total || (reached >= total && lastRunComplete))
                 } else {
                     done >= 1 && !r.optBoolean("careerInFlight")
                 }

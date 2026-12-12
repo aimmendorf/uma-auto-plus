@@ -4139,8 +4139,10 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         // Daily Races and Team Trials do not play a career or own the career slot;
                         // never run career-end finalization (which could see a player's career and
                         // trigger CAREER_NOT_FINISHED) or revoke an unrelated career's credit.
-                        refreshOpenLedger(ledger, completedRuns, StartModule.PHASE_LAUNCHING)
+                        // Clear queueState BEFORE refreshing open-session PHASE_LAUNCHING so a kill
+                        // between the two writes can never leave SQLite in PHASE_CAREER and replay the final run.
                         if (enableRunQueue) clearQueueState(context)
+                        refreshOpenLedger(ledger, completedRuns, StartModule.PHASE_LAUNCHING)
                     } else if (postCareerAction == PostCareerAction.FINALIZE_TO_HOME) {
                         MessageLog.i(TAG, "[QUEUE] Career complete. Finishing the career-end flow through to the home screen...")
                         val finishedCareer = completedCareerForScenario(effectiveResult.code, runScenario)
@@ -4148,8 +4150,8 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         attachCareerEndSparks(ledger, i, runCareerEndSeq)
                         if (finalFinalizeReachedHome(finalizeResult.success, finalizeResult.lastDetectedState)) {
                             MessageLog.i(TAG, "[QUEUE] Career-end flow finished; the game is parked on the home screen.")
-                            refreshOpenLedger(ledger, completedRuns, StartModule.PHASE_LAUNCHING)
                             if (shouldClearQueueStateAfterFinalFinalize(enableRunQueue, finalizeResult.success, finalizeResult.lastDetectedState)) clearQueueState(context)
+                            refreshOpenLedger(ledger, completedRuns, StartModule.PHASE_LAUNCHING)
                             if (runsDailyExtrasAfterFinalize(runScenario)) runDailyExtrasAfterCareer()
                         } else if (enableRunQueue && finalizeResult.reasonKey == "CAREER_NOT_FINISHED") {
                             logNavigationFailure(finalizeResult)

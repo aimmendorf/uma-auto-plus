@@ -2417,6 +2417,56 @@
             }
         },
         {
+            "name": "app died mid-finalize on the final run with career still in flight",
+            "report": {
+                "kind": "PROCESS_ENDED",
+                "queueEnabled": true,
+                "totalRuns": 3,
+                "completedRuns": 3,
+                "runReached": 3,
+                "careerInFlight": true,
+                "resumable": true,
+                "exitInfo": null
+            },
+            "text": {
+                "title": "App stopped unexpectedly",
+                "reason": "UMA Auto+ stopped unexpectedly during run 3 of 3.",
+                "nextAction": "Press Start in UMA Auto+ within 24 hours, with Run Queue on and the same number of runs, to continue the queue."
+            }
+        },
+        {
+            "name": "app died during Daily Extras after the final run finished with an earlier skipped run",
+            "report": {
+                "kind": "PROCESS_ENDED",
+                "queueEnabled": true,
+                "totalRuns": 3,
+                "completedRuns": 2,
+                "runReached": 3,
+                "careerInFlight": false,
+                "resumable": false,
+                "runs": [
+                    {
+                        "run": 1,
+                        "resultCode": "TASK_RESULT_SKIPPED_BY_QUEUE"
+                    },
+                    {
+                        "run": 2,
+                        "resultCode": "TASK_RESULT_COMPLETE"
+                    },
+                    {
+                        "run": 3,
+                        "resultCode": "TASK_RESULT_COMPLETE"
+                    }
+                ],
+                "exitInfo": null
+            },
+            "text": {
+                "title": "App stopped unexpectedly",
+                "reason": "UMA Auto+ stopped unexpectedly after finishing run 3 of 3.",
+                "nextAction": null
+            }
+        },
+        {
             "name": "app died before a run",
             "report": {
                 "kind": "PROCESS_ENDED",
