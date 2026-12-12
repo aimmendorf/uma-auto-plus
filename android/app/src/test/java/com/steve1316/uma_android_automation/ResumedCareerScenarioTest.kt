@@ -696,6 +696,36 @@ class ResumedCareerScenarioTest {
                         "$path with Races button occluded must still prove Grand Concert",
                     )
                 }
+
+                // Tall 1080x2316 Grand Concert capture with Races button obscured and a wrong stored top inset
+                // (0, 40, 71, 150) must still prove Grand Concert through readScenarioScreenFromProbes.
+                val tallImg = loadPng("fixtures/tallphone/career_scheduled.png")
+                val tallOccluded =
+                    com.steve1316.uma_android_automation.utils.SparkPixelSampler { x, y ->
+                        if (x >= 720 && y >= 1500) 0xFF886644.toInt() else tallImg.getRGB(x, y)
+                    }
+                for (wrongInset in listOf(0, 40, 71, 150)) {
+                    com.steve1316.uma_android_automation.utils.screenTopInset = wrongInset
+                    val read =
+                        com.steve1316.uma_android_automation.bot.readScenarioScreenFromProbes(
+                            matchedButtons = emptySet(),
+                            sampler = tallOccluded,
+                            width = tallImg.width,
+                            height = tallImg.height,
+                        )
+                    assertTrue(read.grandConcertMarkersMatched, "tallphone GC markers must recover at wrong inset $wrongInset")
+                    assertEquals(setOf(gc), read.scenarios, "tallphone GC read must resolve to Grand Concert at wrong inset $wrongInset")
+                    assertEquals(
+                        ReEnteredScenarioDecision.Play(confirmed = true),
+                        evaluateReEnteredCareerScenario(gc, read, read, { true }, inconclusiveBefore = 0),
+                    )
+                    for (other in listOf(gm, ura, uc, tb)) {
+                        assertEquals(
+                            ReEnteredScenarioDecision.StopForeign(gc),
+                            evaluateReEnteredCareerScenario(other, read, read, { true }, inconclusiveBefore = 0),
+                        )
+                    }
+                }
             } finally {
                 com.steve1316.uma_android_automation.utils.screenTopInset = savedInset
             }
