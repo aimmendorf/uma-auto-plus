@@ -170,13 +170,43 @@ private fun isGmSubCalendarWarmFill(r: Int, g: Int, b: Int): Boolean =
 private fun isGmGoalCardWhite(r: Int, g: Int, b: Int): Boolean =
     r >= 235 && g >= 235 && b >= 235
 
-/** Blank lower-right Goal-card margin, below long line-1 race names and right of line-2 status text. */
+/** Blank left calendar-card corner and lower-right Goal-card margin, clear of long goal text. */
+internal const val GM_CALENDAR_CARD_WHITE_X = 42
+internal const val GM_CALENDAR_CARD_WHITE_Y = 180
 internal const val GM_GOAL_CARD_WHITE_X = 860
 internal const val GM_GOAL_CARD_WHITE_Y = 182
 
+private const val TALL_CAPTURE_SCAN_MAX_OFFSET = 240
+private const val TALL_CAPTURE_SCAN_STEP = 6
+
+private fun scenarioTopHeaderClearAt(
+    sampler: SparkPixelSampler,
+    width: Int,
+    height: Int,
+    canonicalYOffset: Int,
+    requireBorders: Boolean,
+): Boolean {
+    val scale = width / 1080.0
+    fun yAt(y1080: Int): Int = ((y1080 + canonicalYOffset) * scale).toInt()
+    if (yAt(205) >= height) return false
+    val (lr, lg, lb) = gmMeanRgb(sampler, gmScaleX(GM_CALENDAR_CARD_WHITE_X, width), yAt(GM_CALENDAR_CARD_WHITE_Y), width, height)
+    if (!isGmGoalCardWhite(lr, lg, lb)) return false
+    val (wr, wg, wb) = gmMeanRgb(sampler, gmScaleX(GM_GOAL_CARD_WHITE_X, width), yAt(GM_GOAL_CARD_WHITE_Y), width, height)
+    if (!isGmGoalCardWhite(wr, wg, wb)) return false
+    if (!requireBorders) return true
+    val (tr, tg, tb) = gmMeanRgb(sampler, gmScaleX(880, width), yAt(115), width, height)
+    if (!isGmGoalCardWhite(tr, tg, tb)) return false
+    val (btr, btg, btb) = gmMeanRgb(sampler, gmScaleX(600, width), yAt(110), width, height)
+    if (minOf(btr, btg, btb) >= 220) return false
+    val (bbr, bbg, bbb) = gmMeanRgb(sampler, gmScaleX(600, width), yAt(200), width, height)
+    return minOf(bbr, bbg, bbb) < 225
+}
+
 /**
- * True when the canonical white Goal-card margin patch (860, 182) in the top band reads white, meaning
- * no heads-up notification, Connecting banner, or modal scrim is covering the top chrome.
+ * True when both the left calendar card (42, 180) and the right Goal-card margin (860, 182) in the
+ * top band read white, meaning no heads-up notification, partial left/right cover, Connecting
+ * banner, or modal scrim is covering the top chrome. On tall screens whose stored cutout inset is
+ * stale, falls back to scanning bounded offsets with Goal-card border guards.
  */
 fun scenarioTopBandGoalCardWhite(
     screen: SparkPixelSampler,
@@ -185,10 +215,22 @@ fun scenarioTopBandGoalCardWhite(
 ): Boolean {
     if (width < 500 || height < 250) return false
     val mapped = screen.onScreen(ScreenBand.TOP, width, height)
-    val y = (GM_GOAL_CARD_WHITE_Y * (width / 1080.0)).toInt()
-    if (y >= height) return false
-    val (wr, wg, wb) = gmMeanRgb(mapped, gmScaleX(GM_GOAL_CARD_WHITE_X, width), y, width, height)
-    return isGmGoalCardWhite(wr, wg, wb)
+    if (scenarioTopHeaderClearAt(mapped, width, height, canonicalYOffset = 0, requireBorders = false)) return true
+    val ref16x9Height = (width * 1920L / 1080L).toInt()
+    if (height > ref16x9Height) {
+        val maxCanonicalOffset = (((height - ref16x9Height) * 1080.0 / width).toInt()).coerceAtMost(TALL_CAPTURE_SCAN_MAX_OFFSET)
+        var offset = 0
+        while (offset <= maxCanonicalOffset) {
+            if (scenarioTopHeaderClearAt(screen, width, height, canonicalYOffset = offset, requireBorders = true)) return true
+            offset += TALL_CAPTURE_SCAN_STEP
+        }
+        if (maxCanonicalOffset % TALL_CAPTURE_SCAN_STEP != 0 &&
+            scenarioTopHeaderClearAt(screen, width, height, canonicalYOffset = maxCanonicalOffset, requireBorders = true)
+        ) {
+            return true
+        }
+    }
+    return false
 }
 
 private fun grandmastersTopHeaderAt(
@@ -317,11 +359,16 @@ fun grandmastersCareerScreenMarkersPresent(
     if (grandmastersTopHeaderAt(mapped, width, height, canonicalYOffset = 0)) return true
     val ref16x9Height = (width * 1920L / 1080L).toInt()
     if (height > ref16x9Height) {
-        val maxCanonicalOffset = (((height - ref16x9Height) * 1080.0 / width).toInt()).coerceAtMost(180)
+        val maxCanonicalOffset = (((height - ref16x9Height) * 1080.0 / width).toInt()).coerceAtMost(TALL_CAPTURE_SCAN_MAX_OFFSET)
         var offset = 0
         while (offset <= maxCanonicalOffset) {
             if (grandmastersTopHeaderAt(screen, width, height, canonicalYOffset = offset)) return true
-            offset += 8
+            offset += TALL_CAPTURE_SCAN_STEP
+        }
+        if (maxCanonicalOffset % TALL_CAPTURE_SCAN_STEP != 0 &&
+            grandmastersTopHeaderAt(screen, width, height, canonicalYOffset = maxCanonicalOffset)
+        ) {
+            return true
         }
     }
     return false
