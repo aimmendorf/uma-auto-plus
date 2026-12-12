@@ -811,6 +811,19 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
         internal fun advancesQueuePhaseOnSkip(resultCode: TaskResultCode, careerInSlot: Boolean): Boolean =
             resultCode == TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE && !careerInSlot
 
+        internal fun resolveRetryCareerEndState(
+            seqBeforeAttempt1: Long,
+            seqBeforeRetry: Long,
+            seqAfterRetry: Long,
+            keyBeforeRetry: CareerEndKey?,
+            keyAfterRetry: CareerEndKey?,
+        ): Pair<Long, CareerEndKey?> =
+            if (seqAfterRetry == seqBeforeRetry && seqBeforeRetry > seqBeforeAttempt1) {
+                seqBeforeAttempt1 to (keyAfterRetry ?: keyBeforeRetry)
+            } else {
+                seqBeforeRetry to keyAfterRetry
+            }
+
         internal fun haltsQueueForInFlightCareerError(
             enableRunQueue: Boolean,
             result: TaskResult,
@@ -3845,7 +3858,10 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                             nowMs = System.currentTimeMillis(),
                         )
                         sendQueueProgressEvent(i, totalRuns, "retrying")
-                        careerEndSeqBeforeRun = lastCareerEndSeq
+                        val seqBeforeAttempt1 = careerEndSeqBeforeRun
+                        val keyBeforeRetry = currentRunCareerEndKey
+                        val seqBeforeRetry = lastCareerEndSeq
+                        careerEndSeqBeforeRun = seqBeforeRetry
                         currentRunCareerEndKey = null
                         if (enableRunQueue && rotation.enabled) reapplyLiveRotationSlot(i)
                         nextRunCareerInFlight = runCareerInFlight
@@ -3878,6 +3894,18 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                             dupReportCareerInFlight = dupAfterRetry.reportCareerInFlight
                             runScenario = lastExecutedRunScenario.ifBlank { runScenario }
                             if (isOverlayStop(BotService.isRunning, queueStopReason, lastRunPostedException)) queueStopRequested = true
+                        }
+                        if (dupExitKind == DuplicateExitKind.NONE && lastCareerEndSeq == seqBeforeRetry) {
+                            val (restoredSeq, restoredKey) =
+                                resolveRetryCareerEndState(
+                                    seqBeforeAttempt1 = seqBeforeAttempt1,
+                                    seqBeforeRetry = seqBeforeRetry,
+                                    seqAfterRetry = lastCareerEndSeq,
+                                    keyBeforeRetry = keyBeforeRetry,
+                                    keyAfterRetry = currentRunCareerEndKey,
+                                )
+                            careerEndSeqBeforeRun = restoredSeq
+                            currentRunCareerEndKey = restoredKey
                         }
                     }
 
