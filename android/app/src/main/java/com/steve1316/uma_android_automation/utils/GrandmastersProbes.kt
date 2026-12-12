@@ -212,8 +212,7 @@ private fun grandmastersTopHeaderAt(
  * sub-calendar pill ("?" on turns 1-2 before the Insight Tree unlocks, "Until GR"/"Until WBC"/
  * "Until SWBC" or "FINISHED" on turns 3-78). Proves Grandmasters on turns 1-2 while the bottom-row
  * Tree slot is still a padlocked grey "?" shared with Grand Concert and Trackblazer, without
- * matching URA Finale (orange header, no sub-calendar pill), Unity Cup (green header), Trackblazer
- * (gold header), or Grand Concert (lavender header).
+ * matching URA Finale, Unity Cup, Trackblazer, or Grand Concert career screens.
  */
 fun grandmastersCareerScreenMarkersPresent(
     screen: SparkPixelSampler,
