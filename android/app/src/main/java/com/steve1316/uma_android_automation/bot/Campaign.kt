@@ -491,6 +491,39 @@ internal val STEADY_SCENARIO_BUTTONS: Map<String, String> =
 internal fun resolveDetectedCareerScenarios(matched: Set<String>): Set<String> =
     if (GrandmastersScenario.KEY in matched) matched - GrandConcertScenario.KEY else matched
 
+/**
+ * Resolves scenario-button matches plus the Grand Concert and Grandmasters top-band probes.
+ * - The Grandmasters header fallback only proves Grandmasters when no other scenario's own
+ *   exclusive marker (Grand Concert Performance Points/Hype, Trackblazer Shop, Unity Cup
+ *   Race/Final) matched on the same frame. A locked-Tree Grandmasters turn-1/2 frame may still
+ *   match [ButtonRacesGrandConcert] on the shared narrow 4-button Races slot, which is not an
+ *   exclusive Grand Concert marker.
+ * - Grand Concert is suppressed only when it came solely from that shared narrow Races button,
+ *   never when [grandConcertMarkersMatched] proved Grand Concert's own top-band markers.
+ */
+internal fun resolveDetectedCareerScenarios(
+    buttonMatches: Set<String>,
+    grandConcertMarkersMatched: Boolean,
+    grandmastersHeaderMatched: Boolean,
+): Set<String> {
+    val exclusiveNonGm =
+        (buttonMatches - GrandmastersScenario.KEY - GrandConcertScenario.KEY) +
+            if (grandConcertMarkersMatched) setOf(GrandConcertScenario.KEY) else emptySet()
+    val gmByTree = GrandmastersScenario.KEY in buttonMatches
+    val gmDetected = gmByTree || (grandmastersHeaderMatched && exclusiveNonGm.isEmpty())
+    val detected =
+        buildSet {
+            addAll(buttonMatches)
+            if (grandConcertMarkersMatched) add(GrandConcertScenario.KEY)
+            if (gmDetected) add(GrandmastersScenario.KEY)
+        }
+    return if (gmDetected && !grandConcertMarkersMatched) {
+        detected - GrandConcertScenario.KEY
+    } else {
+        detected
+    }
+}
+
 /** A career [configured] cannot be matched to: its steady button, and every other scenario button, missing from both captures. */
 internal fun careerScenarioUnproven(configured: String, first: Set<String>, second: Set<String>): Boolean = configured in STEADY_SCENARIO_BUTTONS && first.isEmpty() && second.isEmpty()
 
@@ -829,23 +862,22 @@ abstract class Campaign(game: Game) : Task(game) {
             }
         }
         // An animated chibi on the Grand Concert main screen can cover the bottom-right Races
-        // button; fall back to two independent top-band Grand Concert markers (the Performance
-        // Points column and the Hype Level title band) so a real Grand Concert resume is not
-        // halted as unproven during Summer Camp or normal turns.
-        if (GrandConcertScenario.KEY !in matched &&
-            grandConcertCareerScreenMarkersPresent(SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }, bitmap.width, bitmap.height)
-        ) {
-            matched.add(GrandConcertScenario.KEY)
-        }
-        // On turns 1-2 of Grandmasters the bottom-row Tree slot is still a padlocked grey "?"
-        // before the Insight Tree unlocks; fall back to the Grandmasters top-band header chrome so
-        // a hand-started or resumed turn-1 Grandmasters career is proven instead of stopped.
-        if (GrandmastersScenario.KEY !in matched &&
-            grandmastersCareerScreenMarkersPresent(SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }, bitmap.width, bitmap.height)
-        ) {
-            matched.add(GrandmastersScenario.KEY)
-        }
-        return resolveDetectedCareerScenarios(matched)
+        // button; evaluate the top-band Grand Concert markers (Performance Points column + Hype
+        // Level title band) unconditionally so Grand Concert's own chrome is always distinguished
+        // from the shared narrow 4-button Races slot, and only allow the Grandmasters turn-1/2
+        // header fallback when no other scenario's exclusive marker matched on the same frame.
+        val sampler = SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }
+        val grandConcertMarkers = grandConcertCareerScreenMarkersPresent(sampler, bitmap.width, bitmap.height)
+        val grandmastersHeader =
+            GrandmastersScenario.KEY !in matched &&
+                !grandConcertMarkers &&
+                (matched - GrandConcertScenario.KEY).isEmpty() &&
+                grandmastersCareerScreenMarkersPresent(sampler, bitmap.width, bitmap.height)
+        return resolveDetectedCareerScenarios(
+            buttonMatches = matched,
+            grandConcertMarkersMatched = grandConcertMarkers,
+            grandmastersHeaderMatched = grandmastersHeader,
+        )
     }
 
     /**

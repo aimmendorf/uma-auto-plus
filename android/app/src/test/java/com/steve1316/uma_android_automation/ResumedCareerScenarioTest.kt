@@ -681,14 +681,9 @@ class ResumedCareerScenarioTest {
             val campaignSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt")
             val onScreen = campaignSrc.substring(campaignSrc.indexOf("private fun scenariosOnScreen()"), campaignSrc.indexOf("private fun checkReEnteredCareerScenario()"))
             assertTrue(
-                onScreen.contains(
-                    "if (GrandConcertScenario.KEY !in matched &&\n" +
-                        "            grandConcertCareerScreenMarkersPresent(SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }, bitmap.width, bitmap.height)\n" +
-                        "        ) {\n" +
-                        "            matched.add(GrandConcertScenario.KEY)\n" +
-                        "        }",
-                ),
-                "scenariosOnScreen must add GrandConcertScenario.KEY via grandConcertCareerScreenMarkersPresent when the Races button is occluded",
+                onScreen.contains("val grandConcertMarkers = grandConcertCareerScreenMarkersPresent(sampler, bitmap.width, bitmap.height)") &&
+                    onScreen.contains("grandConcertMarkersMatched = grandConcertMarkers"),
+                "scenariosOnScreen must pass grandConcertCareerScreenMarkersPresent into resolveDetectedCareerScenarios even when the Races button is occluded",
             )
             assertFalse(campaignSrc.contains("grandConcertMainScreenThemePresent"), "unsafe pink stat-row probe must be removed")
         }
@@ -827,21 +822,22 @@ class ResumedCareerScenarioTest {
             val campaignSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt")
             val onScreen = campaignSrc.substring(campaignSrc.indexOf("private fun scenariosOnScreen()"), campaignSrc.indexOf("private fun checkReEnteredCareerScenario()"))
             assertTrue(
-                onScreen.contains("if (GrandmastersScenario.KEY !in matched &&") &&
-                    onScreen.contains("grandmastersCareerScreenMarkersPresent(SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }, bitmap.width, bitmap.height)") &&
-                    onScreen.contains("matched.add(GrandmastersScenario.KEY)"),
-                "scenariosOnScreen must prove Grandmasters via grandmastersCareerScreenMarkersPresent when ButtonTreeGrandmasters is locked on turns 1-2",
+                onScreen.contains("val grandConcertMarkers = grandConcertCareerScreenMarkersPresent(sampler, bitmap.width, bitmap.height)") &&
+                    onScreen.contains("GrandmastersScenario.KEY !in matched &&") &&
+                    onScreen.contains("!grandConcertMarkers &&") &&
+                    onScreen.contains("(matched - GrandConcertScenario.KEY).isEmpty() &&") &&
+                    onScreen.contains("grandmastersCareerScreenMarkersPresent(sampler, bitmap.width, bitmap.height)"),
+                "scenariosOnScreen must prove Grandmasters via grandmastersCareerScreenMarkersPresent only when no exclusive non-GM marker matched",
             )
+            val turn1Sampler = com.steve1316.uma_android_automation.utils.SparkPixelSampler { x, y -> turn1Top.getRGB(x, y) }
+            val gmHeaderOnTurn1 = com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(turn1Sampler, turn1Top.width, turn1Top.height)
+            assertTrue(gmHeaderOnTurn1)
             for (rawTemplates in listOf(emptySet(), setOf(gc))) {
                 val detectedOnTurn1 =
                     com.steve1316.uma_android_automation.bot.resolveDetectedCareerScenarios(
-                        buildSet {
-                            addAll(rawTemplates)
-                            val turn1Sampler = com.steve1316.uma_android_automation.utils.SparkPixelSampler { x, y -> turn1Top.getRGB(x, y) }
-                            if (com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(turn1Sampler, turn1Top.width, turn1Top.height)) {
-                                add(gm)
-                            }
-                        },
+                        buttonMatches = rawTemplates,
+                        grandConcertMarkersMatched = false,
+                        grandmastersHeaderMatched = gmHeaderOnTurn1,
                     )
                 assertEquals(setOf(gm), detectedOnTurn1)
                 assertFalse(careerScenarioUnproven(gm, detectedOnTurn1, emptySet()))
@@ -852,6 +848,63 @@ class ResumedCareerScenarioTest {
 
         private fun hcForeignStop(configured: String, seen: Set<String>): String? =
             foreignCareerScenario(configured, seen, seen)
+
+        @Test
+        fun `Grandmasters header fallback is refused when another scenario's own exclusive marker matched`() {
+            // Grand Concert's own Performance Points/Hype markers win over a conflicting GM header hit
+            // and are never stripped by the shared-Races suppression rule.
+            assertEquals(
+                setOf(gc),
+                com.steve1316.uma_android_automation.bot.resolveDetectedCareerScenarios(
+                    buttonMatches = setOf(gc),
+                    grandConcertMarkersMatched = true,
+                    grandmastersHeaderMatched = true,
+                ),
+            )
+            assertEquals(
+                setOf(gc),
+                com.steve1316.uma_android_automation.bot.resolveDetectedCareerScenarios(
+                    buttonMatches = emptySet(),
+                    grandConcertMarkersMatched = true,
+                    grandmastersHeaderMatched = true,
+                ),
+            )
+            // Unity Cup or Trackblazer button matches refuse a conflicting GM header hit.
+            assertEquals(
+                setOf(uc),
+                com.steve1316.uma_android_automation.bot.resolveDetectedCareerScenarios(
+                    buttonMatches = setOf(uc),
+                    grandConcertMarkersMatched = false,
+                    grandmastersHeaderMatched = true,
+                ),
+            )
+            assertEquals(
+                setOf(tb),
+                com.steve1316.uma_android_automation.bot.resolveDetectedCareerScenarios(
+                    buttonMatches = setOf(tb),
+                    grandConcertMarkersMatched = false,
+                    grandmastersHeaderMatched = true,
+                ),
+            )
+            // Shared narrow Races button alone (no GC top-band markers) still allows GM header proof
+            // on a real locked-Tree Grandmasters turn-1/2 frame and suppresses the shared-Races hit.
+            assertEquals(
+                setOf(gm),
+                com.steve1316.uma_android_automation.bot.resolveDetectedCareerScenarios(
+                    buttonMatches = setOf(gc),
+                    grandConcertMarkersMatched = false,
+                    grandmastersHeaderMatched = true,
+                ),
+            )
+            assertEquals(
+                setOf(gm),
+                com.steve1316.uma_android_automation.bot.resolveDetectedCareerScenarios(
+                    buttonMatches = setOf(gm, gc),
+                    grandConcertMarkersMatched = false,
+                    grandmastersHeaderMatched = false,
+                ),
+            )
+        }
 
         @Test
         fun `URA Finale, Unity Cup, Trackblazer, and Grand Concert turn-1 and portrait fixtures never match Grandmasters markers`() {
