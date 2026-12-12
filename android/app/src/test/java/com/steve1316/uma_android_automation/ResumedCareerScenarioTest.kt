@@ -1178,6 +1178,76 @@ class ResumedCareerScenarioTest {
         }
 
         @Test
+        fun `every Grandmasters top-band colour sample is load-bearing and scales across 720p, 1080p, and 1440p`() {
+            val turn1Top = loadPng("fixtures/grandmasters/main_turn1_top.png")
+            val baseline = fullScreenTopBandSampler(turn1Top)
+            assertTrue(com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(baseline, 1080, 1920))
+
+            fun withPatch(cx: Int, cy: Int, argb: Int): com.steve1316.uma_android_automation.utils.SparkPixelSampler =
+                com.steve1316.uma_android_automation.utils.SparkPixelSampler { x, y ->
+                    if (kotlin.math.abs(x - cx) <= 12 && kotlin.math.abs(y - cy) <= 12) argb else baseline.argb(x, y)
+                }
+
+            val neutralGrey = 0xFF787878.toInt()
+            val salmonCard = 0xFFDFA095.toInt() // RGB(223, 160, 149): non-white event card over the Goal-card sample
+            val modalDimmed = 0xFF969696.toInt()
+
+            assertFalse(
+                com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(withPatch(115, 78, neutralGrey), 1080, 1920),
+                "dropping the coral calendar bar check at (115, 78) must fail",
+            )
+            assertFalse(
+                com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(withPatch(295, 165, neutralGrey), 1080, 1920),
+                "dropping the coral Goal badge check at (295, 165) must fail",
+            )
+            assertFalse(
+                com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(withPatch(42, 230, neutralGrey), 1080, 1920),
+                "dropping the warm sub-calendar check at (42, 230) must fail",
+            )
+            assertFalse(
+                com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(withPatch(820, 135, salmonCard), 1080, 1920),
+                "dropping the white Goal-card check at (820, 135) must fail on a warm event card",
+            )
+            assertFalse(
+                com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(withPatch(820, 135, modalDimmed), 1080, 1920),
+                "dropping the white Goal-card check at (820, 135) must fail on a dimmed modal",
+            )
+            assertFalse(
+                com.steve1316.uma_android_automation.utils.scenarioTopBandGoalCardWhite(withPatch(820, 135, salmonCard), 1080, 1920),
+                "scenarioTopBandGoalCardWhite must reject a non-white card at (820, 135)",
+            )
+
+            // Verify 720p and 1440p scaling on both positive Grandmasters turn 1 and negative Grand Concert turn 1.
+            val gcTurn1 = loadPng("fixtures/grandconcert/career_main_turn1.png")
+            for ((w, h) in listOf(720 to 1280, 1080 to 1920, 1440 to 2560)) {
+                val scaledGm =
+                    com.steve1316.uma_android_automation.utils.SparkPixelSampler { x, y ->
+                        val sx = (x * 1080.0 / w).toInt().coerceIn(0, 1079)
+                        val sy = (y * 1920.0 / h).toInt().coerceIn(0, 1919)
+                        baseline.argb(sx, sy)
+                    }
+                val scaledGc =
+                    com.steve1316.uma_android_automation.utils.SparkPixelSampler { x, y ->
+                        val sx = (x * gcTurn1.width.toDouble() / w).toInt().coerceIn(0, gcTurn1.width - 1)
+                        val sy = (y * gcTurn1.height.toDouble() / h).toInt().coerceIn(0, gcTurn1.height - 1)
+                        gcTurn1.getRGB(sx, sy)
+                    }
+                assertTrue(
+                    com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(scaledGm, w, h),
+                    "Grandmasters turn-1 header must match at ${w}x$h",
+                )
+                assertTrue(
+                    com.steve1316.uma_android_automation.utils.scenarioTopBandGoalCardWhite(scaledGm, w, h),
+                    "white Goal card must match at ${w}x$h",
+                )
+                assertFalse(
+                    com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(scaledGc, w, h),
+                    "Grand Concert turn-1 must stay negative at ${w}x$h",
+                )
+            }
+        }
+
+        @Test
         fun `URA Finale, Unity Cup, Trackblazer, and Grand Concert turn-1 and portrait fixtures never match Grandmasters markers`() {
             val namedNegatives =
                 listOf(
