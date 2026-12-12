@@ -388,11 +388,36 @@ internal fun shouldTapLegacySparksClose(
     legacySelectVisible: Boolean,
 ): Boolean = sparksViewProvenOpen && !legacySelectVisible
 
+internal fun runLegacySparksCloseLoop(
+    sparksViewProvenOpen: Boolean,
+    isLegacySelectVisible: () -> Boolean,
+    isStillInSparks: () -> Boolean,
+    clickCloseButton: () -> Boolean,
+    tapFixedClose: () -> Unit,
+    waitAfterTap: () -> Unit,
+    maxAttempts: Int = 3,
+): Boolean {
+    if (!sparksViewProvenOpen) return false
+    repeat(maxAttempts) {
+        if (!shouldTapLegacySparksClose(sparksViewProvenOpen = true, legacySelectVisible = isLegacySelectVisible())) {
+            return true
+        }
+        if (!isStillInSparks()) return false
+        if (!clickCloseButton()) {
+            tapFixedClose()
+        }
+        waitAfterTap()
+        if (isLegacySelectVisible()) return true
+    }
+    return false
+}
+
 /**
  * Pure decision for `handleLegacySelectScreen()` once Auto-Select has already run:
- * 1. Runs optional passive lineage capture (fail-open).
- * 2. Re-verifies Legacy Select on a fresh capture after capture ran, returning [LegacyPostAutoSelectOutcome.REDETECT_SCREEN]
- *    when Legacy Select is not confirmed so Next is never clicked on Home or another screen.
+ * 1. Runs optional passive lineage capture (fail-open; [InterruptedException] propagates).
+ * 2. Re-verifies Legacy Select on a fresh capture before clicking Next, returning
+ *    [LegacyPostAutoSelectOutcome.REDETECT_SCREEN] when Legacy Select is not confirmed so Next is
+ *    never clicked on Home or another screen.
  * 3. Clicks Next; on a miss, re-verifies Legacy Select: if the screen already moved away, returns
  *    [LegacyPostAutoSelectOutcome.REDETECT_SCREEN]; if Legacy Select is still on screen, retries up to
  *    [maxNextRetries] times before returning [LegacyPostAutoSelectOutcome.FAILED].
@@ -408,17 +433,57 @@ internal fun stepLegacySelectAfterAutoSelect(
     if (runLineageCapture) {
         try {
             captureLineage()
+        } catch (e: InterruptedException) {
+            throw e
         } catch (_: Exception) {
             // Passive lineage capture is observational and fail-open; re-detect Legacy Select below.
         }
-        if (!isLegacySelectVisible()) return LegacyPostAutoSelectOutcome.REDETECT_SCREEN
     }
+    if (!isLegacySelectVisible()) return LegacyPostAutoSelectOutcome.REDETECT_SCREEN
     if (clickNext()) return LegacyPostAutoSelectOutcome.ADVANCED
     if (!isLegacySelectVisible()) return LegacyPostAutoSelectOutcome.REDETECT_SCREEN
     return if (priorNextFailures + 1 < maxNextRetries) {
         LegacyPostAutoSelectOutcome.RETRY_NEXT
     } else {
         LegacyPostAutoSelectOutcome.FAILED
+    }
+}
+
+/** Per-navigation retry counter for post-Auto-Select Legacy Select Next clicks. */
+internal class LegacyPostAutoSelectState(
+    val maxNextRetries: Int = LEGACY_NEXT_MAX_RETRIES,
+) {
+    var nextClickFailures: Int = 0
+        private set
+
+    fun reset() {
+        nextClickFailures = 0
+    }
+
+    fun step(
+        runLineageCapture: Boolean,
+        captureLineage: () -> Unit,
+        isLegacySelectVisible: () -> Boolean,
+        clickNext: () -> Boolean,
+    ): LegacyPostAutoSelectOutcome {
+        val outcome =
+            stepLegacySelectAfterAutoSelect(
+                runLineageCapture = runLineageCapture,
+                captureLineage = captureLineage,
+                isLegacySelectVisible = isLegacySelectVisible,
+                clickNext = clickNext,
+                priorNextFailures = nextClickFailures,
+                maxNextRetries = maxNextRetries,
+            )
+        nextClickFailures =
+            when (outcome) {
+                LegacyPostAutoSelectOutcome.RETRY_NEXT -> nextClickFailures + 1
+                LegacyPostAutoSelectOutcome.ADVANCED,
+                LegacyPostAutoSelectOutcome.REDETECT_SCREEN,
+                LegacyPostAutoSelectOutcome.FAILED,
+                -> 0
+            }
+        return outcome
     }
 }
 
@@ -1368,7 +1433,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
     // The Auto-Select button stays visible after a successful run - without this guard the
     // navigator would re-enter Legacy Select handling each iteration instead of clicking Next.
     private var legacyAutoSelectAlreadyDone: Boolean = false
-    private var legacyNextClickFailures: Int = 0
+    private val legacyPostAutoSelectState = LegacyPostAutoSelectState()
 
     /** The Home tab was tapped once this navigation: Home showed no CAREER button, or an unknown screen showed the tab unselected. */
     private var homeTabRetried: Boolean = false
@@ -1726,7 +1791,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         autoFillAlreadyDone = false
         skipToggleAlreadyDone = false
         legacyAutoSelectAlreadyDone = false
-        legacyNextClickFailures = 0
+        legacyPostAutoSelectState.reset()
         homeTabRetried = false
         traineeSelectBacks = 0
         lineageCaptureAttempted = false
@@ -10616,11 +10681,13 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 }
             }
             return when (
-                stepLegacySelectAfterAutoSelect(
+                legacyPostAutoSelectState.step(
                     runLineageCapture = captureEligible,
                     captureLineage = {
                         try {
                             captureLineageTelemetry()
+                        } catch (e: InterruptedException) {
+                            throw e
                         } catch (e: Exception) {
                             MessageLog.w(TAG, "[LINEAGE] Passive lineage capture failed; continuing the launch unchanged. $e")
                         }
@@ -10630,34 +10697,30 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                         MessageLog.i(TAG, "[NAV] Legacy Auto-Select already done this session. Clicking Next to advance...")
                         ButtonNext.click(iu)
                     },
-                    priorNextFailures = legacyNextClickFailures,
                 )
             ) {
                 LegacyPostAutoSelectOutcome.ADVANCED -> {
-                    legacyNextClickFailures = 0
                     waitSafe(2.0)
                     TransitionResult.Continue
                 }
                 LegacyPostAutoSelectOutcome.REDETECT_SCREEN -> {
-                    legacyNextClickFailures = 0
                     MessageLog.w(TAG, "[NAV] Legacy Select is no longer confirmed on screen before Next; re-detecting screen.")
                     TransitionResult.Continue
                 }
                 LegacyPostAutoSelectOutcome.RETRY_NEXT -> {
-                    legacyNextClickFailures++
                     MessageLog.w(
                         TAG,
-                        "[NAV] Legacy Select still on screen after ButtonNext miss ($legacyNextClickFailures/$LEGACY_NEXT_MAX_RETRIES). Waiting to retry Next...",
+                        "[NAV] Legacy Select still on screen after ButtonNext miss (${legacyPostAutoSelectState.nextClickFailures}/$LEGACY_NEXT_MAX_RETRIES). Waiting to retry Next...",
                     )
                     waitSafe(1.5)
                     TransitionResult.Continue
                 }
                 LegacyPostAutoSelectOutcome.FAILED -> {
-                    legacyNextClickFailures = 0
                     TransitionResult.Failed(
                         reason = "LEGACY_SELECT_SCREEN detected after Auto-Select but ButtonNext click failed.",
                         transition = "LEGACY_SELECT_SCREEN -> SUPPORT_DECK_SCREEN",
                         recommendedAction = "Manually click Next on the Legacy Select screen and restart the queue.",
+                        reasonKey = "STUCK_ON_SCREEN",
                     )
                 }
             }
@@ -10747,43 +10810,57 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             return
         }
 
-        val accumulator = LegacyLineageAccumulator()
-        val observed = mutableListOf<LineageAncestorObservation>()
-        var scrolls = 0
-        while (true) {
-            val alreadyHave = accumulator.ancestors.size
-            accumulator.offerFrame(rows)
-            val nowHave = accumulator.ancestors
-            for (i in alreadyHave until nowHave.size) {
-                observed.add(ocrLineageAncestorBlock(bitmap, nowHave[i]))
+        var interrupted = false
+        try {
+            val accumulator = LegacyLineageAccumulator()
+            val observed = mutableListOf<LineageAncestorObservation>()
+            var scrolls = 0
+            while (true) {
+                val alreadyHave = accumulator.ancestors.size
+                accumulator.offerFrame(rows)
+                val nowHave = accumulator.ancestors
+                for (i in alreadyHave until nowHave.size) {
+                    observed.add(ocrLineageAncestorBlock(bitmap, nowHave[i]))
+                }
+                if (accumulator.complete || accumulator.stalledRounds >= 2 || scrolls >= maxScrolls) break
+                OwnUiForeground.waitForGame()
+                gestureUtils.swipeCanonical(scrollX, scrollFromY, scrollX, scrollToY, duration = 900L)
+                scrolls++
+                waitSafe(0.9)
+                bitmap = iu.getSourceBitmap()
+                rows = readLegacySparkRows(SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }, bitmap.height)
             }
-            if (accumulator.complete || accumulator.stalledRounds >= 2 || scrolls >= maxScrolls) break
-            OwnUiForeground.waitForGame()
-            gestureUtils.swipeCanonical(scrollX, scrollFromY, scrollX, scrollToY, duration = 900L)
-            scrolls++
-            waitSafe(0.9)
-            bitmap = iu.getSourceBitmap()
-            rows = readLegacySparkRows(SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }, bitmap.height)
-        }
 
-        val event =
-            assembleLineageEvent(
-                launchTransactionId = launchTxId,
-                ts = System.currentTimeMillis(),
-                scenario = scenario,
-                trainee = trainee,
-                overallAffinity = null,
-                guestsIncluded = guestsIncluded,
-                observedAncestors = observed,
-                factorDomain = com.steve1316.uma_android_automation.utils.VeteranFactorDomain.loadFromAssets(context),
+            val event =
+                assembleLineageEvent(
+                    launchTransactionId = launchTxId,
+                    ts = System.currentTimeMillis(),
+                    scenario = scenario,
+                    trainee = trainee,
+                    overallAffinity = null,
+                    guestsIncluded = guestsIncluded,
+                    observedAncestors = observed,
+                    factorDomain = com.steve1316.uma_android_automation.utils.VeteranFactorDomain.loadFromAssets(context),
+                )
+            MessageLog.i(
+                TAG,
+                "[LINEAGE] Captured ${event.ancestors.size}/$LEGACY_EXPECTED_ANCESTORS ancestors, status=${event.captureStatus} after $scrolls scroll(s).",
             )
-        MessageLog.i(
-            TAG,
-            "[LINEAGE] Captured ${event.ancestors.size}/$LEGACY_EXPECTED_ANCESTORS ancestors, status=${event.captureStatus} after $scrolls scroll(s).",
-        )
-        OutcomeCorpus.append(context, serializeLineageEvent(event), OutcomeCorpus.LINEAGE_PATH)
-
-        returnFromLegacySparksView(sparksViewProvenOpen = true)
+            OutcomeCorpus.append(context, serializeLineageEvent(event), OutcomeCorpus.LINEAGE_PATH)
+        } catch (e: InterruptedException) {
+            interrupted = true
+            throw e
+        } finally {
+            if (!interrupted) {
+                try {
+                    returnFromLegacySparksView(sparksViewProvenOpen = true)
+                } catch (e: InterruptedException) {
+                    throw e
+                } catch (e: Exception) {
+                    MessageLog.w(TAG, "[LINEAGE] Returning from Sparks view failed after capture; re-detecting screen. $e")
+                }
+            }
+        }
     }
 
     /** OCR each factor-row name of one accepted ancestor block against [bitmap], pairing it with the
@@ -10810,24 +10887,32 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
      * view was proven open and Legacy Select is not already visible, because (538, 1774) lands on
      * the Home tab when Legacy Select is on screen. */
     private fun returnFromLegacySparksView(sparksViewProvenOpen: Boolean): Boolean {
-        if (!sparksViewProvenOpen) return false
-        for (attempt in 0 until 3) {
-            val beforeBitmap = iu.getSourceBitmap()
-            if (!shouldTapLegacySparksClose(sparksViewProvenOpen = true, legacySelectVisible = isLegacySelectVisible(beforeBitmap))) {
-                return true
-            }
-            if (!ButtonClose.click(iu, sourceBitmap = beforeBitmap)) {
-                val stillInSparks = readLegacySparkRows(SparkPixelSampler { x, y -> beforeBitmap.getPixel(x, y) }, beforeBitmap.height).isNotEmpty()
-                if (!stillInSparks) break
-                CoordinateTap.tap(gestureUtils, lineageCloseButtonX, lineageCloseButtonY, "legacy_sparks_close")
-            }
-            waitSafe(1.2)
-            if (isLegacySelectVisible()) {
-                return true
-            }
+        var beforeBitmap: Bitmap? = null
+        val returned =
+            runLegacySparksCloseLoop(
+                sparksViewProvenOpen = sparksViewProvenOpen,
+                isLegacySelectVisible = {
+                    val bmp = iu.getSourceBitmap()
+                    beforeBitmap = bmp
+                    isLegacySelectVisible(bmp)
+                },
+                isStillInSparks = {
+                    val bmp = beforeBitmap ?: iu.getSourceBitmap()
+                    readLegacySparkRows(SparkPixelSampler { x, y -> bmp.getPixel(x, y) }, bmp.height).isNotEmpty()
+                },
+                clickCloseButton = {
+                    val bmp = beforeBitmap ?: iu.getSourceBitmap()
+                    ButtonClose.click(iu, sourceBitmap = bmp)
+                },
+                tapFixedClose = {
+                    CoordinateTap.tap(gestureUtils, lineageCloseButtonX, lineageCloseButtonY, "legacy_sparks_close")
+                },
+                waitAfterTap = { waitSafe(1.2) },
+            )
+        if (!returned && sparksViewProvenOpen) {
+            MessageLog.w(TAG, "[LINEAGE] Could not confirm return to Legacy Select after closing the Sparks view; the launch loop will re-detect the screen.")
         }
-        MessageLog.w(TAG, "[LINEAGE] Could not confirm return to Legacy Select after closing the Sparks view; the launch loop will re-detect the screen.")
-        return false
+        return returned
     }
 
     private fun handlePreRunConfirmation(): TransitionResult {

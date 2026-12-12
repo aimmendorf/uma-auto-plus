@@ -6,6 +6,7 @@ import com.steve1316.uma_android_automation.utils.SparkPixelSampler
 import com.steve1316.uma_android_automation.utils.readLegacySparkRows
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Nested
@@ -161,7 +162,166 @@ class LegacySelectNavigationTest {
                     priorNextFailures = 0,
                 )
             assertEquals(LegacyPostAutoSelectOutcome.ADVANCED, skippedCapture)
-            assertEquals(listOf("next"), skipEvents)
+            assertEquals(listOf("visible", "next"), skipEvents)
+
+            // Even when lineage capture does not run, Next must never fire if Legacy Select is not visible.
+            var nextWhenNotVisible = false
+            assertEquals(
+                LegacyPostAutoSelectOutcome.REDETECT_SCREEN,
+                stepLegacySelectAfterAutoSelect(
+                    runLineageCapture = false,
+                    captureLineage = {},
+                    isLegacySelectVisible = { false },
+                    clickNext = {
+                        nextWhenNotVisible = true
+                        true
+                    },
+                    priorNextFailures = 0,
+                ),
+            )
+            assertFalse(nextWhenNotVisible, "Next must not fire without Legacy Select visible even when lineage capture is skipped")
+        }
+
+        @Test
+        fun `Sparks close loop never taps when Legacy Select is visible or Sparks rows are gone`() {
+            var closeClicks = 0
+            var fixedTaps = 0
+            var waits = 0
+            assertTrue(
+                runLegacySparksCloseLoop(
+                    sparksViewProvenOpen = true,
+                    isLegacySelectVisible = { true },
+                    isStillInSparks = { true },
+                    clickCloseButton = {
+                        closeClicks++
+                        true
+                    },
+                    tapFixedClose = { fixedTaps++ },
+                    waitAfterTap = { waits++ },
+                ),
+            )
+            assertEquals(0, closeClicks, "must never click Close when Legacy Select is already visible")
+            assertEquals(0, fixedTaps, "must never tap (538, 1774) when Legacy Select is already visible")
+            assertEquals(0, waits)
+
+            // Non-Sparks foreign screen: neither ButtonClose nor fixed close tap may fire.
+            assertFalse(
+                runLegacySparksCloseLoop(
+                    sparksViewProvenOpen = true,
+                    isLegacySelectVisible = { false },
+                    isStillInSparks = { false },
+                    clickCloseButton = {
+                        closeClicks++
+                        true
+                    },
+                    tapFixedClose = { fixedTaps++ },
+                    waitAfterTap = { waits++ },
+                ),
+            )
+            assertEquals(0, closeClicks, "must verify Sparks rows are on screen before tapping ButtonClose")
+            assertEquals(0, fixedTaps, "must verify Sparks rows are on screen before tapping fixed close")
+            assertEquals(0, waits)
+
+            // Unproven Sparks view: exits immediately with zero taps.
+            assertFalse(
+                runLegacySparksCloseLoop(
+                    sparksViewProvenOpen = false,
+                    isLegacySelectVisible = { false },
+                    isStillInSparks = { true },
+                    clickCloseButton = {
+                        closeClicks++
+                        true
+                    },
+                    tapFixedClose = { fixedTaps++ },
+                    waitAfterTap = { waits++ },
+                ),
+            )
+            assertEquals(0, closeClicks)
+            assertEquals(0, fixedTaps)
+
+            // Genuine Sparks modal: closes via ButtonClose and confirms return to Legacy Select.
+            var legacyVisibleAfter = false
+            assertTrue(
+                runLegacySparksCloseLoop(
+                    sparksViewProvenOpen = true,
+                    isLegacySelectVisible = { legacyVisibleAfter },
+                    isStillInSparks = { !legacyVisibleAfter },
+                    clickCloseButton = {
+                        closeClicks++
+                        legacyVisibleAfter = true
+                        true
+                    },
+                    tapFixedClose = { fixedTaps++ },
+                    waitAfterTap = { waits++ },
+                ),
+            )
+            assertEquals(1, closeClicks)
+            assertEquals(0, fixedTaps)
+            assertEquals(1, waits)
+        }
+
+        @Test
+        fun `InterruptedException during lineage capture propagates instead of being swallowed into a Next tap`() {
+            var nextClicked = false
+            assertThrows(InterruptedException::class.java) {
+                stepLegacySelectAfterAutoSelect(
+                    runLineageCapture = true,
+                    captureLineage = { throw InterruptedException("queue stopped") },
+                    isLegacySelectVisible = { true },
+                    clickNext = {
+                        nextClicked = true
+                        true
+                    },
+                    priorNextFailures = 0,
+                )
+            }
+            assertFalse(nextClicked, "stop or deadline interrupt must never fall through to Next")
+        }
+
+        @Test
+        fun `LegacyPostAutoSelectState resets retry budget on new navigation and on every non-retry outcome`() {
+            val state = LegacyPostAutoSelectState(maxNextRetries = 3)
+            assertEquals(
+                LegacyPostAutoSelectOutcome.RETRY_NEXT,
+                state.step(false, {}, { true }, { false }),
+            )
+            assertEquals(1, state.nextClickFailures)
+            assertEquals(
+                LegacyPostAutoSelectOutcome.RETRY_NEXT,
+                state.step(false, {}, { true }, { false }),
+            )
+            assertEquals(2, state.nextClickFailures)
+
+            // Simulates a second navigate() call on the same navigator: retry budget resets cleanly.
+            state.reset()
+            assertEquals(0, state.nextClickFailures)
+            assertEquals(
+                LegacyPostAutoSelectOutcome.RETRY_NEXT,
+                state.step(false, {}, { true }, { false }),
+            )
+            assertEquals(1, state.nextClickFailures)
+
+            // Advancing or re-detecting resets the failure count.
+            assertEquals(
+                LegacyPostAutoSelectOutcome.REDETECT_SCREEN,
+                state.step(false, {}, { false }, { true }),
+            )
+            assertEquals(0, state.nextClickFailures)
+            assertEquals(
+                LegacyPostAutoSelectOutcome.RETRY_NEXT,
+                state.step(false, {}, { true }, { false }),
+            )
+            assertEquals(
+                LegacyPostAutoSelectOutcome.ADVANCED,
+                state.step(false, {}, { true }, { true }),
+            )
+            assertEquals(0, state.nextClickFailures)
+
+            // Exhausting all 3 misses fails and resets to 0.
+            assertEquals(LegacyPostAutoSelectOutcome.RETRY_NEXT, state.step(false, {}, { true }, { false }))
+            assertEquals(LegacyPostAutoSelectOutcome.RETRY_NEXT, state.step(false, {}, { true }, { false }))
+            assertEquals(LegacyPostAutoSelectOutcome.FAILED, state.step(false, {}, { true }, { false }))
+            assertEquals(0, state.nextClickFailures)
         }
 
         @Test
@@ -216,7 +376,7 @@ class LegacySelectNavigationTest {
     @DisplayName("navigator wiring")
     inner class Wiring {
         @Test
-        fun `captureLineageTelemetry never calls returnFromLegacySparksView when the Sparks view did not open`() {
+        fun `captureLineageTelemetry closes the Sparks view in finally and propagates InterruptedException`() {
             val capture =
                 navigator
                     .substringAfter("private fun captureLineageTelemetry()")
@@ -229,54 +389,58 @@ class LegacySelectNavigationTest {
                 notOpenBranch.contains("returnFromLegacySparksView("),
                 "must never fire legacy_sparks_close taps when no factor rows proved the Sparks view opened",
             )
+            val finallyIdx = capture.indexOf("} finally {")
+            val closeIdx = capture.indexOf("returnFromLegacySparksView(sparksViewProvenOpen = true)")
             assertTrue(
-                capture.contains("returnFromLegacySparksView(sparksViewProvenOpen = true)"),
-                "closing Sparks runs only after factor rows proved the Sparks view opened",
+                finallyIdx >= 0 && closeIdx > finallyIdx,
+                "closing Sparks must live in finally so an error mid-capture never leaves the Sparks overlay open",
+            )
+            assertTrue(
+                capture.contains("catch (e: InterruptedException)"),
+                "captureLineageTelemetry must rethrow InterruptedException instead of swallowing stops",
             )
         }
 
         @Test
-        fun `returnFromLegacySparksView checks Legacy Select and Sparks presence before sending a close tap`() {
+        fun `returnFromLegacySparksView delegates to runLegacySparksCloseLoop with Sparks and Legacy Select guards`() {
             val closeHelper =
                 navigator
                     .substringAfter("private fun returnFromLegacySparksView(")
                     .substringBefore("private fun handlePreRunConfirmation()")
-            assertTrue(closeHelper.contains("shouldTapLegacySparksClose("), "close loop must gate on shouldTapLegacySparksClose")
+            assertTrue(closeHelper.contains("runLegacySparksCloseLoop("), "close helper must delegate to runLegacySparksCloseLoop")
             assertTrue(closeHelper.contains("ButtonClose.click("), "prefer ButtonClose template before fixed-coordinate fallback")
             assertTrue(
                 closeHelper.contains("readLegacySparkRows("),
-                "fixed-coordinate fallback must verify Sparks rows are still on screen so (538, 1774) never hits Home",
+                "close loop must verify Sparks rows are still on screen before tapping Close or (538, 1774)",
             )
         }
 
         @Test
-        fun `handleLegacySelectScreen re-verifies Legacy Select after capture and retries ButtonNext on confirmed Legacy Select`() {
+        fun `handleLegacySelectScreen uses LegacyPostAutoSelectState and emits STUCK_ON_SCREEN on Next exhaustion`() {
             val handle =
                 navigator
                     .substringAfter("private fun handleLegacySelectScreen(): TransitionResult {")
                     .substringBefore("private fun captureLineageTelemetry()")
-            assertTrue(handle.contains("stepLegacySelectAfterAutoSelect("), "post-Auto-Select branch must route through stepLegacySelectAfterAutoSelect")
+            assertTrue(handle.contains("legacyPostAutoSelectState.step("), "post-Auto-Select branch must route through legacyPostAutoSelectState.step")
+            assertTrue(handle.contains("catch (e: InterruptedException) {\n                            throw e\n                        }"), "capture callback must rethrow InterruptedException")
             assertTrue(handle.contains("isLegacySelectVisible = { isLegacySelectVisible() }"), "must re-verify Legacy Select on a fresh capture before clicking Next")
             assertTrue(handle.contains("LegacyPostAutoSelectOutcome.REDETECT_SCREEN ->"), "must return Continue to re-detect when Legacy Select is no longer on screen")
             assertTrue(handle.contains("LegacyPostAutoSelectOutcome.RETRY_NEXT ->"), "must retry Next when confirmed Legacy Select misses ButtonNext transiently")
-            assertTrue(handle.contains("legacyNextClickFailures"), "must track consecutive ButtonNext misses up to the retry cap")
+            val failedBranch = handle.substringAfter("LegacyPostAutoSelectOutcome.FAILED -> {").substringBefore("\n            }")
             assertTrue(
-                handle.contains("LegacyPostAutoSelectOutcome.ADVANCED -> {\n                    legacyNextClickFailures = 0") &&
-                    handle.contains("LegacyPostAutoSelectOutcome.REDETECT_SCREEN -> {\n                    legacyNextClickFailures = 0") &&
-                    handle.contains("LegacyPostAutoSelectOutcome.RETRY_NEXT -> {\n                    legacyNextClickFailures++") &&
-                    handle.contains("LegacyPostAutoSelectOutcome.FAILED -> {\n                    legacyNextClickFailures = 0"),
-                "every Legacy Select post-Auto-Select outcome must update or clear legacyNextClickFailures",
+                failedBranch.contains("reasonKey = \"STUCK_ON_SCREEN\""),
+                "Legacy Next exhaustion must set a stable reasonKey so saved halt reports keep the failure reason",
             )
         }
 
         @Test
-        fun `every navigation resets legacyNextClickFailures before entering the loop, including startLaunchOver`() {
+        fun `every navigation resets legacyPostAutoSelectState before entering the loop, including startLaunchOver`() {
             val navStart = navigator.indexOf("fun navigate(")
             val restartBranch = navigator.indexOf("if (restartingLaunch) {\n            restartingLaunch = false\n        } else {", navStart)
-            val reset = navigator.indexOf("        legacyNextClickFailures = 0\n", restartBranch)
+            val reset = navigator.indexOf("        legacyPostAutoSelectState.reset()\n", restartBranch)
             val loop = navigator.indexOf("for (attempt in 0 until MAX_DETECTION_ATTEMPTS) {", restartBranch)
             assertTrue(restartBranch in navStart until loop, "restartingLaunch branch precedes the loop")
-            assertTrue(reset in restartBranch until loop, "navigate() must reset legacyNextClickFailures = 0 after restartingLaunch so a second navigation never inherits an old miss count")
+            assertTrue(reset in restartBranch until loop, "navigate() must reset legacyPostAutoSelectState after restartingLaunch so a second navigation never inherits an old miss count")
         }
     }
 
