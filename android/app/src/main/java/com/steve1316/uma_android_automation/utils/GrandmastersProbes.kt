@@ -281,6 +281,56 @@ private fun grandmastersTopHeaderAt(
     return isGmGoalCardWhite(wr, wg, wb)
 }
 
+private fun grandConcertTopHeaderAt(
+    sampler: SparkPixelSampler,
+    width: Int,
+    height: Int,
+    canonicalYOffset: Int,
+): Boolean {
+    val scale = width / 1080.0
+    fun yAt(y1080: Int): Int = ((y1080 + canonicalYOffset) * scale).toInt()
+    if (yAt(205) >= height) return false
+    val (br, bg, bb) = gmMeanRgb(sampler, gmScaleX(115, width), yAt(78), width, height)
+    if (!isGcLavenderGoalBadge(br, bg, bb)) return false
+    val (gr, gg, gb) = gmMeanRgb(sampler, gmScaleX(GM_GOAL_BADGE_X, width), yAt(GM_GOAL_BADGE_Y), width, height)
+    if (!isGcLavenderGoalBadge(gr, gg, gb)) return false
+    val (lr, lg, lb) = gmMeanRgb(sampler, gmScaleX(GM_CALENDAR_CARD_WHITE_X, width), yAt(GM_CALENDAR_CARD_WHITE_Y), width, height)
+    if (!isGmGoalCardWhite(lr, lg, lb)) return false
+    val (wr, wg, wb) = gmMeanRgb(sampler, gmScaleX(GM_GOAL_CARD_WHITE_X, width), yAt(GM_GOAL_CARD_WHITE_Y), width, height)
+    return isGmGoalCardWhite(wr, wg, wb)
+}
+
+/**
+ * True when Grand Concert's lavender top-band career chrome (lavender calendar header bar at
+ * (115, 78) and lavender Goal badge at (295, 165) beside white calendar/Goal margins) is present.
+ * Proves Grand Concert positively on turn 1 before the Performance Points panel and Hype Level
+ * gauge unlock, without trusting a non-lavender clear header from another scenario.
+ */
+fun grandConcertTopHeaderPresent(
+    screen: SparkPixelSampler,
+    width: Int = 1080,
+    height: Int = 1920,
+): Boolean {
+    if (width < 500 || height < 200) return false
+    val mapped = screen.onScreen(ScreenBand.TOP, width, height)
+    if (grandConcertTopHeaderAt(mapped, width, height, canonicalYOffset = 0)) return true
+    val ref16x9Height = (width * 1920L / 1080L).toInt()
+    if (height > ref16x9Height) {
+        val maxCanonicalOffset = (((height - ref16x9Height) * 1080.0 / width).toInt()).coerceAtMost(TALL_CAPTURE_SCAN_MAX_OFFSET)
+        var offset = 0
+        while (offset <= maxCanonicalOffset) {
+            if (grandConcertTopHeaderAt(screen, width, height, canonicalYOffset = offset)) return true
+            offset += TALL_CAPTURE_SCAN_STEP
+        }
+        if (maxCanonicalOffset % TALL_CAPTURE_SCAN_STEP != 0 &&
+            grandConcertTopHeaderAt(screen, width, height, canonicalYOffset = maxCanonicalOffset)
+        ) {
+            return true
+        }
+    }
+    return false
+}
+
 private fun isTreeCrystalYellow(r: Int, g: Int, b: Int): Boolean =
     r >= 210 && g >= 140 && b <= 120 && r - b >= 110
 
