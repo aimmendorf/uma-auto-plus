@@ -11,10 +11,8 @@ import com.steve1316.uma_android_automation.bot.ScenarioCheckStep
 import com.steve1316.uma_android_automation.bot.ScenarioScreenRead
 import com.steve1316.uma_android_automation.bot.awaitScenarioHeaderClear
 import com.steve1316.uma_android_automation.bot.careerEndAlreadyRecorded
-import com.steve1316.uma_android_automation.bot.careerScenarioUnproven
 import com.steve1316.uma_android_automation.bot.evaluateRaceDayCareerScenario
 import com.steve1316.uma_android_automation.bot.evaluateReEnteredCareerScenario
-import com.steve1316.uma_android_automation.bot.foreignCareerScenario
 import com.steve1316.uma_android_automation.bot.needsSecondMainScenarioLook
 import com.steve1316.uma_android_automation.bot.needsSecondRaceDayScenarioLook
 import com.steve1316.uma_android_automation.bot.pickedScenarioMatchesRun
@@ -45,11 +43,18 @@ class ResumedCareerScenarioTest {
     @Nested
     @DisplayName("decision")
     inner class Decision {
+        private fun clearRead(scenarios: Set<String>) = ScenarioScreenRead(scenarios, grandConcertMarkersMatched = false, headerClear = true)
+
         @Test
         fun `another scenario's button on both captures stops, for every configured scenario`() {
             for (configured in listOf(gc, gm, tb, uc, ura)) {
                 for (seen in listOf(gc, gm, tb, uc).filter { it != configured }) {
-                    assertEquals(seen, foreignCareerScenario(configured, setOf(seen), setOf(seen)), "$configured career showing $seen")
+                    val read = clearRead(setOf(seen))
+                    assertEquals(
+                        ReEnteredScenarioDecision.StopForeign(seen),
+                        evaluateReEnteredCareerScenario(configured, read, read, { true }, inconclusiveBefore = 0),
+                        "$configured career showing $seen",
+                    )
                 }
             }
         }
@@ -57,63 +62,116 @@ class ResumedCareerScenarioTest {
         @Test
         fun `the configured scenario's own button plays on`() {
             for (configured in listOf(gc, gm, tb, uc)) {
-                assertNull(foreignCareerScenario(configured, setOf(configured), emptySet()))
+                assertEquals(
+                    ReEnteredScenarioDecision.Play(confirmed = true),
+                    evaluateReEnteredCareerScenario(configured, clearRead(setOf(configured)), clearRead(emptySet()), { true }, inconclusiveBefore = 0),
+                )
             }
         }
 
         @Test
-        fun `a foreign button on one capture only plays on`() {
-            assertNull(foreignCareerScenario(ura, setOf(gc), emptySet()))
-            assertNull(foreignCareerScenario(ura, emptySet(), setOf(gc)))
-            assertNull(foreignCareerScenario(ura, setOf(gc), setOf(tb)))
+        fun `a foreign button on one capture only plays on when the screen holds`() {
+            assertEquals(
+                ReEnteredScenarioDecision.Play(confirmed = false),
+                evaluateReEnteredCareerScenario(ura, clearRead(setOf(gc)), clearRead(emptySet()), { true }, inconclusiveBefore = 0),
+            )
+            assertEquals(
+                ReEnteredScenarioDecision.Play(confirmed = false),
+                evaluateReEnteredCareerScenario(ura, clearRead(emptySet()), clearRead(setOf(gc)), { true }, inconclusiveBefore = 0),
+            )
+            assertEquals(
+                ReEnteredScenarioDecision.Play(confirmed = false),
+                evaluateReEnteredCareerScenario(ura, clearRead(setOf(gc)), clearRead(setOf(tb)), { true }, inconclusiveBefore = 0),
+            )
         }
 
         @Test
         fun `no scenario button proves no other known scenario`() {
-            for (configured in listOf(gc, tb, uc, ura)) {
-                assertNull(foreignCareerScenario(configured, emptySet(), emptySet()))
+            for (configured in listOf(tb, uc, ura)) {
+                assertEquals(
+                    ReEnteredScenarioDecision.Play(confirmed = false),
+                    evaluateReEnteredCareerScenario(configured, clearRead(emptySet()), clearRead(emptySet()), { true }, inconclusiveBefore = 0),
+                )
             }
+            assertEquals(
+                ReEnteredScenarioDecision.StopUnproven,
+                evaluateReEnteredCareerScenario(gc, clearRead(emptySet()), clearRead(emptySet()), { true }, inconclusiveBefore = 0),
+            )
         }
 
         @Test
-        fun `the configured button next to a foreign one plays on`() {
-            assertNull(foreignCareerScenario(gc, setOf(gc, tb), setOf(gc, tb)))
-            assertNull(foreignCareerScenario(gc, setOf(tb), setOf(gc, tb)))
+        fun `conflicting simultaneous scenario markers fail closed instead of proving either scenario`() {
+            val both = clearRead(setOf(gc, tb))
+            assertEquals(
+                ReEnteredScenarioDecision.StopUnproven,
+                evaluateReEnteredCareerScenario(gc, both, both, { true }, inconclusiveBefore = 0),
+            )
+            assertEquals(
+                ReEnteredScenarioDecision.StopUnproven,
+                evaluateReEnteredCareerScenario(gc, clearRead(setOf(tb)), both, { true }, inconclusiveBefore = 0),
+            )
         }
 
         @Test
-        fun `two foreign buttons at once are ambiguous and play on`() {
-            assertNull(foreignCareerScenario(ura, setOf(gc, tb), setOf(gc, tb)))
+        fun `two foreign buttons at once are ambiguous and do not stop URA as foreign`() {
+            val both = clearRead(setOf(gc, tb))
+            assertEquals(
+                ReEnteredScenarioDecision.Play(confirmed = false),
+                evaluateReEnteredCareerScenario(ura, both, both, { true }, inconclusiveBefore = 0),
+            )
         }
     }
 
     @Nested
     @DisplayName("unproven career")
     inner class Unproven {
+        private fun clearRead(scenarios: Set<String>) = ScenarioScreenRead(scenarios, grandConcertMarkersMatched = false, headerClear = true)
+
         @Test
         fun `a Grand Concert career screen without any scenario button on both captures is unproven`() {
-            assertTrue(careerScenarioUnproven(gc, emptySet(), emptySet()))
+            assertEquals(
+                ReEnteredScenarioDecision.StopUnproven,
+                evaluateReEnteredCareerScenario(gc, clearRead(emptySet()), clearRead(emptySet()), { true }, inconclusiveBefore = 0),
+            )
         }
 
         @Test
-        fun `its Races button on either capture proves it`() {
-            assertFalse(careerScenarioUnproven(gc, setOf(gc), emptySet()))
-            assertFalse(careerScenarioUnproven(gc, emptySet(), setOf(gc)))
+        fun `its Races button on either capture proves it when the top header is clear`() {
+            assertEquals(
+                ReEnteredScenarioDecision.Play(confirmed = true),
+                evaluateReEnteredCareerScenario(gc, clearRead(setOf(gc)), clearRead(emptySet()), { true }, inconclusiveBefore = 0),
+            )
+            assertEquals(
+                ReEnteredScenarioDecision.Play(confirmed = true),
+                evaluateReEnteredCareerScenario(gc, clearRead(emptySet()), clearRead(setOf(gc)), { true }, inconclusiveBefore = 0),
+            )
         }
 
         @Test
         fun `scenarios without a button on every turn still play on with no button`() {
             for (configured in listOf(tb, uc, ura)) {
-                assertFalse(careerScenarioUnproven(configured, emptySet(), emptySet()), configured)
+                assertEquals(
+                    ReEnteredScenarioDecision.Play(confirmed = false),
+                    evaluateReEnteredCareerScenario(configured, clearRead(emptySet()), clearRead(emptySet()), { true }, inconclusiveBefore = 0),
+                    configured,
+                )
             }
         }
 
         @Test
-        fun `another scenario's button on any capture leaves the decision to the mismatch check`() {
-            assertFalse(careerScenarioUnproven(gc, setOf(tb), emptySet()))
-            assertFalse(careerScenarioUnproven(gc, emptySet(), setOf(uc)))
-            assertFalse(careerScenarioUnproven(gc, setOf(tb), setOf(tb)))
-            assertEquals(tb, foreignCareerScenario(gc, setOf(tb), setOf(tb)))
+        fun `another scenario's button on both captures stops as foreign and on one capture stays unproven for steady scenarios`() {
+            assertEquals(
+                ReEnteredScenarioDecision.StopUnproven,
+                evaluateReEnteredCareerScenario(gc, clearRead(setOf(tb)), clearRead(emptySet()), { true }, inconclusiveBefore = 0),
+            )
+            assertEquals(
+                ReEnteredScenarioDecision.StopUnproven,
+                evaluateReEnteredCareerScenario(gc, clearRead(emptySet()), clearRead(setOf(uc)), { true }, inconclusiveBefore = 0),
+            )
+            assertEquals(
+                ReEnteredScenarioDecision.StopForeign(tb),
+                evaluateReEnteredCareerScenario(gc, clearRead(setOf(tb)), clearRead(setOf(tb)), { true }, inconclusiveBefore = 0),
+            )
         }
 
         @Test
@@ -832,10 +890,16 @@ class ResumedCareerScenarioTest {
             assertTrue(treeScore < bar, "turn-1 padlocked '?' slot does not match ButtonTreeGrandmasters ($treeScore < $bar)")
             assertTrue(gcRacesScore >= bar, "turn-1 padlocked 4-button Races slot cross-matches ButtonRacesGrandConcert ($gcRacesScore >= $bar) at 1080p")
 
-            // Without the top-band Grandmasters marker, turn 1 either trips CAREER_SCENARIO_UNPROVEN
-            // (when Races misses on a phone) or cross-matches Grand Concert via the shared narrow Races slot.
-            assertTrue(careerScenarioUnproven(gm, emptySet(), emptySet()))
-            assertEquals(gc, foreignCareerScenario(gm, setOf(gc), setOf(gc)))
+            // Without the top-band Grandmasters marker, turn 1 either trips StopUnproven
+            // (when Races misses on a phone) or stops as foreign Grand Concert via the shared narrow Races slot.
+            assertEquals(
+                ReEnteredScenarioDecision.StopUnproven,
+                evaluateReEnteredCareerScenario(gm, ScenarioScreenRead(emptySet()), ScenarioScreenRead(emptySet()), { true }, inconclusiveBefore = 0),
+            )
+            assertEquals(
+                ReEnteredScenarioDecision.StopForeign(gc),
+                evaluateReEnteredCareerScenario(gm, ScenarioScreenRead(setOf(gc)), ScenarioScreenRead(setOf(gc)), { true }, inconclusiveBefore = 0),
+            )
 
             val positives =
                 listOf(
@@ -890,14 +954,17 @@ class ResumedCareerScenarioTest {
                         grandmastersHeaderMatched = gmHeaderOnTurn1,
                     )
                 assertEquals(setOf(gm), detectedOnTurn1)
-                assertFalse(careerScenarioUnproven(gm, detectedOnTurn1, emptySet()))
-                assertNull(foreignCareerScenario(gm, detectedOnTurn1, emptySet()))
-                assertEquals(hcForeignStop(ura, detectedOnTurn1), gm)
+                val turn1Read = ScenarioScreenRead(detectedOnTurn1, grandConcertMarkersMatched = false, headerClear = true)
+                assertEquals(
+                    ReEnteredScenarioDecision.Play(confirmed = true),
+                    evaluateReEnteredCareerScenario(gm, turn1Read, ScenarioScreenRead(emptySet()), { true }, inconclusiveBefore = 0),
+                )
+                assertEquals(
+                    ReEnteredScenarioDecision.StopForeign(gm),
+                    evaluateReEnteredCareerScenario(ura, turn1Read, turn1Read, { true }, inconclusiveBefore = 0),
+                )
             }
         }
-
-        private fun hcForeignStop(configured: String, seen: Set<String>): String? =
-            foreignCareerScenario(configured, seen, seen)
 
         @Test
         fun `Grandmasters header fallback is refused when another scenario's own exclusive marker matched`() {

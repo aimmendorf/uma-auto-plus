@@ -469,15 +469,6 @@ internal fun recreationButtonsForScenario(scenario: String): List<ButtonInterfac
     }
 
 /**
- * The other scenario a career screen proves it plays, from the scenario buttons two fresh captures show: one scenario seen on both, and
- * [configured]'s own button on neither. Null means no other known scenario is proven.
- */
-internal fun foreignCareerScenario(configured: String, first: Set<String>, second: Set<String>): String? {
-    if (configured in first || configured in second) return null
-    return (first intersect second).singleOrNull()
-}
-
-/**
  * The scenarios whose own button shows on every career-screen turn, with its name for the player. Only these are proven wrong by a
  * missing button: Unity Cup's race button shows on race turns only, and URA Finale has none.
  */
@@ -486,14 +477,6 @@ internal val STEADY_SCENARIO_BUTTONS: Map<String, String> =
         GrandConcertScenario.KEY to "Races button or top markers",
         GrandmastersScenario.KEY to "Tree button or top header",
     )
-
-/**
- * Resolves raw template hits into the scenarios actually proven by the frame.
- * Grandmasters shares the narrow 4-button Races layout with Grand Concert, so its Races button also
- * matches [ButtonRacesGrandConcert]; when the Grandmasters Tree button matches, Grand Concert is suppressed.
- */
-internal fun resolveDetectedCareerScenarios(matched: Set<String>): Set<String> =
-    if (GrandmastersScenario.KEY in matched) matched - GrandConcertScenario.KEY else matched
 
 /**
  * Resolves scenario-button matches plus the Grand Concert and Grandmasters top-band probes.
@@ -527,9 +510,6 @@ internal fun resolveDetectedCareerScenarios(
         detected
     }
 }
-
-/** A career [configured] cannot be matched to: its steady button, and every other scenario button, missing from both captures. */
-internal fun careerScenarioUnproven(configured: String, first: Set<String>, second: Set<String>): Boolean = configured in STEADY_SCENARIO_BUTTONS && first.isEmpty() && second.isEmpty()
 
 /** Unproven passes in a row whose career screen did not hold for the recheck before the check fails closed. */
 internal const val MAX_INCONCLUSIVE_SCENARIO_CHECKS = 3

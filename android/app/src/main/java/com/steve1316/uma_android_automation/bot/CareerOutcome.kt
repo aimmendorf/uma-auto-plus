@@ -23,8 +23,7 @@ private val RESUME_HALT_STOP_KEYS =
 
 /**
  * True when a task exit should write `[CAREER_END]` records and stash career-end facts. A halted
- * resume (`CAREER_SCENARIO_UNPROVEN`, `CAREER_SCENARIO_MISMATCH`, `SCENARIO_MISMATCH`,
- * `TRAINEE_MISMATCH`) leaves the career running in the game's slot and must not record a career end.
+ * resume or empty-slot refusal ([RESUME_HALT_STOP_KEYS]) leaves no completed career end to record.
  */
 internal fun shouldRecordCareerEnd(resultCode: TaskResultCode, queueStopKey: String?): Boolean =
     !(
