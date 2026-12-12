@@ -2833,7 +2833,7 @@
             "text": {
                 "title": "Queue paused",
                 "reason": "The bot stopped the queue with 1 of 3 runs done: after returning to Home mid-career, the game opened new-career setup instead of resuming the career, so the bot stopped without starting a new career or spending TP.",
-                "nextAction": "Check the game's Home screen, then press Start in UMA Auto+ within 24 hours, with Run Queue on and the same number of runs, to continue the queue."
+                "nextAction": "Check the game's Home screen, then press Start in UMA Auto+."
             }
         },
         {

@@ -334,6 +334,7 @@ class ResumedCareerHandoffTest {
                         .put("reasonKey", "CAREER_SLOT_EMPTY_MID_RUN"),
                 )
             assertTrue(report.reason.contains("opened new-career setup instead of resuming the career") && report.reason.contains("without starting a new career or spending TP"))
+            assertEquals("Check the game's Home screen, then press Start in UMA Auto+.", report.nextAction)
         }
     }
 }

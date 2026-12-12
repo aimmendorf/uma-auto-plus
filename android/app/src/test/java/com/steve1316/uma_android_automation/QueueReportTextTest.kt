@@ -267,8 +267,8 @@ class QueueReportTextTest {
                 if (kind.clearsQueueState || kind in neverResumed || kind.name.startsWith("REFUSED")) continue
                 val text = queueReportText(report)
                 assertEquals("Queue paused".takeIf { kind != SessionEnd.PROCESS_ENDED } ?: "App stopped unexpectedly", text.title)
-                // Continuing would stop on the same career again, so its fix is to start over.
-                if (kind == SessionEnd.STOPPED_BY_BOT && report.getString("reasonKey") in setOf("CAREER_SCENARIO_MISMATCH", "CAREER_SCENARIO_UNPROVEN")) continue
+                // Continuing would stop on the same career again (or launch into an empty slot), so its fix is to check the game first.
+                if (kind == SessionEnd.STOPPED_BY_BOT && report.getString("reasonKey") in setOf("CAREER_SCENARIO_MISMATCH", "CAREER_SCENARIO_UNPROVEN", "CAREER_SLOT_EMPTY_MID_RUN")) continue
                 assertTrue(text.nextAction!!.contains("within 24 hours, with Run Queue on and the same number of runs, to continue the queue"), "$kind: ${text.nextAction}")
             }
         }

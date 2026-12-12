@@ -17,7 +17,7 @@ internal data class CareerEndKey(
     val legacyUnversioned: Boolean = false,
 )
 
-/** Stop keys for a resumed career halted before playing a turn; the career stays running in the game's slot. */
+/** Stop keys for a resumed career halted before playing a turn or an empty-slot mid-run refusal, where no career end should be recorded. */
 private val RESUME_HALT_STOP_KEYS =
     setOf("CAREER_SCENARIO_UNPROVEN", "CAREER_SCENARIO_HEADER_COVERED", "CAREER_SLOT_EMPTY_MID_RUN", "CAREER_SCENARIO_MISMATCH", "SCENARIO_MISMATCH", "TRAINEE_MISMATCH")
 

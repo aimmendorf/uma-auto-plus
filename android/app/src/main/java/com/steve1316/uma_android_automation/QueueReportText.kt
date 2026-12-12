@@ -102,7 +102,7 @@ private fun endingText(end: SessionEnd, r: JSONObject): ReportText {
         SessionEnd.STOPPED_BY_BOT -> {
             val why = keyText(key, r)
             // Continuing replays the same scenario check, so that stop's fix starts over instead.
-            val continues = resumable && key != "CAREER_SCENARIO_MISMATCH" && key != "CAREER_SCENARIO_UNPROVEN"
+            val continues = resumable && key != "CAREER_SCENARIO_MISMATCH" && key != "CAREER_SCENARIO_UNPROVEN" && key != "CAREER_SLOT_EMPTY_MID_RUN"
             ReportText(haltTitle(resumable), "The bot stopped the queue with $done of ${runsPhrase(total)} done: ${why.reason}" + runNotes(r), why.next(continues))
         }
         SessionEnd.SERVICE_ENDED ->
