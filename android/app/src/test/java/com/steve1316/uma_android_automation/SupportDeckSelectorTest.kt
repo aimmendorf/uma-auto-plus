@@ -406,6 +406,52 @@ class SupportDeckSelectorTest {
             assertTrue(contradictionLines[2].contains("contradiction fails closed in production"), contradictionLines[2])
             assertFalse(contradictionLines[2].contains("deckNumberBox*"), contradictionLines[2])
         }
+
+        @Test
+        fun `Start Career retries on Support Formation re-verify deck identity and fail closed if the deck drifted or became unreadable`() {
+            // Legacy path: first tap requires verification when unverified; any retry after an ineffective tap (attempts >= 1) forces a fresh read.
+            assertTrue(CareerLaunchNavigator.shouldReverifyLegacyPostBorrowDeck(postBorrowVerified = false, startCareerClickAttempts = 0))
+            assertFalse(CareerLaunchNavigator.shouldReverifyLegacyPostBorrowDeck(postBorrowVerified = true, startCareerClickAttempts = 0))
+            assertTrue(
+                CareerLaunchNavigator.shouldReverifyLegacyPostBorrowDeck(postBorrowVerified = true, startCareerClickAttempts = 1),
+                "ineffective Start Career tap must invalidate cached post-borrow deck verification before retrying",
+            )
+
+            // Build-aware path: cached READY_TO_START_CAREER stays intact only when the live deck still matches deckNumberAtEnd and requiredDeck.
+            val readyPre =
+                LaunchPreconditions(
+                    intentPresent = true,
+                    intentBuildAware = true,
+                    freshLocateUnique = true,
+                    borrowSelected = true,
+                    borrowIdentityVerified = true,
+                    ownedDeckIntact = true,
+                    upstreamLaunchGatesHeld = true,
+                    onSupportFormation = true,
+                    startCareerPresent = true,
+                    noDebugConflict = true,
+                )
+            val readyLaunch =
+                BuildAwareLaunchResult(
+                    state = BuildAwareLaunchGate.evaluate(readyPre),
+                    preconditions = readyPre,
+                    furthestStage = BuildAwareLaunchGate.furthestStageReached(readyPre),
+                    slotCommitted = true,
+                    deckNumberAtStart = 2,
+                    deckNumberAtEnd = 2,
+                )
+            assertTrue(BuildAwareLaunchGate.canStartCareer(readyLaunch.state))
+            assertNull(CareerLaunchNavigator.revokeCachedBuildAwareReadyIfDeckDrifted(readyLaunch, currentDeck = 2, requiredDeck = 2))
+            assertNull(CareerLaunchNavigator.revokeCachedBuildAwareReadyIfDeckDrifted(readyLaunch, currentDeck = 2, requiredDeck = null))
+
+            val drifted = CareerLaunchNavigator.revokeCachedBuildAwareReadyIfDeckDrifted(readyLaunch, currentDeck = 3, requiredDeck = 2)
+            assertTrue(drifted != null && !BuildAwareLaunchGate.canStartCareer(drifted.state))
+            assertEquals("REQUIRED_DECK", CareerLaunchNavigator.buildBlockedBuildAwareFailure(drifted!!, requiredDeck = 2, rollbackSucceeded = true).reasonKey)
+
+            val unreadable = CareerLaunchNavigator.revokeCachedBuildAwareReadyIfDeckDrifted(readyLaunch, currentDeck = null, requiredDeck = null)
+            assertTrue(unreadable != null && !BuildAwareLaunchGate.canStartCareer(unreadable.state))
+            assertEquals("REQUIRED_DECK", CareerLaunchNavigator.buildBlockedBuildAwareFailure(unreadable!!, requiredDeck = null, rollbackSucceeded = true).reasonKey)
+        }
     }
 
     @Nested
