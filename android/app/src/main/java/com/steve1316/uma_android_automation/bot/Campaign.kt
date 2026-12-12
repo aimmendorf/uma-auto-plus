@@ -609,8 +609,8 @@ internal fun scenarioHeaderWaitLogMessage(
 internal fun provesScenario(configured: String, read: ScenarioScreenRead): Boolean =
     when (configured) {
         GrandConcertScenario.KEY ->
-            GrandConcertScenario.KEY in read.scenarios && (read.grandConcertMarkersMatched || read.headerClear)
-        else -> configured in read.scenarios
+            read.scenarios == setOf(GrandConcertScenario.KEY) && (read.grandConcertMarkersMatched || read.headerClear)
+        else -> read.scenarios == setOf(configured)
     }
 
 /** Whether [checkReEnteredCareerScenario] must take a second capture after [first]. */
@@ -657,8 +657,8 @@ internal fun isCoveredGrandConcertHeader(
     first: ScenarioScreenRead,
     second: ScenarioScreenRead,
 ): Boolean =
-    configured == GrandConcertScenario.KEY &&
-        (GrandConcertScenario.KEY in first.scenarios || GrandConcertScenario.KEY in second.scenarios) &&
+    configured in setOf(GrandConcertScenario.KEY, GrandmastersScenario.KEY) &&
+        (first.scenarios + second.scenarios) == setOf(GrandConcertScenario.KEY) &&
         !first.grandConcertMarkersMatched &&
         !second.grandConcertMarkersMatched &&
         !first.headerClear &&
@@ -713,6 +713,8 @@ internal fun evaluateReEnteredCareerScenario(
     inconclusiveBefore: Int,
 ): ReEnteredScenarioDecision {
     if (configured == GrandConcertScenario.KEY &&
+        !first.grandConcertMarkersMatched &&
+        !second.grandConcertMarkersMatched &&
         (GrandmastersScenario.KEY in first.scenarios || GrandmastersScenario.KEY in second.scenarios)
     ) {
         return ReEnteredScenarioDecision.StopForeign(GrandmastersScenario.KEY)
@@ -722,7 +724,9 @@ internal fun evaluateReEnteredCareerScenario(
         if (proven) {
             null
         } else {
-            (first.scenarios intersect second.scenarios).singleOrNull()?.takeIf { it != configured }
+            (first.scenarios intersect second.scenarios).singleOrNull()?.takeIf { other ->
+                other != configured && provesScenario(other, first) && provesScenario(other, second)
+            }
         }
     if (foreign != null) return ReEnteredScenarioDecision.StopForeign(foreign)
     val unproven = configured in STEADY_SCENARIO_BUTTONS && !proven
@@ -733,6 +737,12 @@ internal fun evaluateReEnteredCareerScenario(
             ScenarioCheckStep.STOP -> if (headerCovered) ReEnteredScenarioDecision.StopHeaderCovered else ReEnteredScenarioDecision.StopUnproven
             ScenarioCheckStep.PLAY -> ReEnteredScenarioDecision.Play(confirmed = false)
         }
+    }
+    // Non-steady scenario (e.g. URA Finale): if one look saw a foreign scenario and the screen did
+    // not hold for the other look, retry on the next pass rather than locking in Play(false).
+    val seenOther = (first.scenarios + second.scenarios) - configured
+    if (!proven && seenOther.isNotEmpty() && !screenHeldAfterMiss() && inconclusiveBefore + 1 < MAX_INCONCLUSIVE_SCENARIO_CHECKS) {
+        return ReEnteredScenarioDecision.Retry
     }
     return ReEnteredScenarioDecision.Play(confirmed = proven)
 }
@@ -756,6 +766,8 @@ internal fun evaluateRaceDayCareerScenario(
     second: ScenarioScreenRead,
 ): RaceDayScenarioDecision {
     if (configured == GrandConcertScenario.KEY &&
+        !first.grandConcertMarkersMatched &&
+        !second.grandConcertMarkersMatched &&
         (GrandmastersScenario.KEY in first.scenarios || GrandmastersScenario.KEY in second.scenarios)
     ) {
         return RaceDayScenarioDecision.StopForeign(GrandmastersScenario.KEY)
@@ -763,7 +775,10 @@ internal fun evaluateRaceDayCareerScenario(
     if (provesScenario(configured, first) || provesScenario(configured, second)) {
         return RaceDayScenarioDecision.Confirm
     }
-    val foreign = (first.scenarios intersect second.scenarios).singleOrNull()?.takeIf { it != configured }
+    val foreign =
+        (first.scenarios intersect second.scenarios).singleOrNull()?.takeIf { other ->
+            other != configured && provesScenario(other, first) && provesScenario(other, second)
+        }
     if (foreign != null) return RaceDayScenarioDecision.StopForeign(foreign)
     return RaceDayScenarioDecision.LeaveUnconfirmed
 }
@@ -1157,6 +1172,7 @@ abstract class Campaign(game: Game) : Task(game) {
         val seenOther = (first.scenarios + second.scenarios) - game.scenario
         if (decision == ReEnteredScenarioDecision.Retry || decision == ReEnteredScenarioDecision.RetryHeaderCovered) {
             inconclusiveScenarioChecks++
+            scenarioCheckDeferredThisTick = true
             MessageLog.i(
                 TAG,
                 reEnteredScenarioRetryLogMessage(
@@ -1487,6 +1503,7 @@ abstract class Campaign(game: Game) : Task(game) {
     /** True only after this run's own scenario button matched on screen; keeps race-day checks active until confirmed. */
     private var bCareerScenarioConfirmed: Boolean = false
     private var inconclusiveScenarioChecks: Int = 0
+    private var scenarioCheckDeferredThisTick: Boolean = false
 
     /** Jaro-Winkler floor for the rotation trainee verify; slightly lenient versus the navigator's 0.86 select threshold because a STOP halts the
      * whole unattended queue. */
@@ -5349,12 +5366,16 @@ abstract class Campaign(game: Game) : Task(game) {
             consecutiveDialogTicks = 0
             dialogStopAt = dialogTicksBeforeStop
 
+            scenarioCheckDeferredThisTick = false
             if (handleMainScreen()) {
                 consecutiveUnknownScreenCount = 0
                 resetRaceScreenAbortGuards()
                 careerScreenObservedThisTask = true
                 endDataDownloadWait()
                 onTurnBoundary()
+                return null
+            }
+            if (scenarioCheckDeferredThisTick) {
                 return null
             }
 

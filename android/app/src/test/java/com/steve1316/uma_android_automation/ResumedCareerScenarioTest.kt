@@ -1252,18 +1252,26 @@ class ResumedCareerScenarioTest {
             val gcOnly = ScenarioScreenRead(setOf(gc), grandConcertMarkersMatched = false, headerClear = false)
             val empty = ScenarioScreenRead(emptySet(), grandConcertMarkersMatched = false, headerClear = false)
             assertEquals(
-                ReEnteredScenarioDecision.Retry,
+                ReEnteredScenarioDecision.RetryHeaderCovered,
                 evaluateReEnteredCareerScenario(gm, gcOnly, empty, { false }, inconclusiveBefore = 0),
             )
             assertEquals(
-                ReEnteredScenarioDecision.StopUnproven,
+                ReEnteredScenarioDecision.StopHeaderCovered,
                 evaluateReEnteredCareerScenario(gm, gcOnly, empty, { true }, inconclusiveBefore = 0),
             )
             assertEquals(
-                ReEnteredScenarioDecision.StopUnproven,
+                ReEnteredScenarioDecision.StopHeaderCovered,
                 evaluateReEnteredCareerScenario(gm, gcOnly, empty, { false }, inconclusiveBefore = MAX_INCONCLUSIVE_SCENARIO_CHECKS - 1),
             )
             val tbOnly = ScenarioScreenRead(setOf(tb), grandConcertMarkersMatched = false, headerClear = true)
+            assertEquals(
+                ReEnteredScenarioDecision.Retry,
+                evaluateReEnteredCareerScenario(gm, tbOnly, empty, { false }, inconclusiveBefore = 0),
+            )
+            assertEquals(
+                ReEnteredScenarioDecision.StopUnproven,
+                evaluateReEnteredCareerScenario(gm, tbOnly, empty, { true }, inconclusiveBefore = 0),
+            )
             assertEquals(
                 ReEnteredScenarioDecision.Retry,
                 evaluateReEnteredCareerScenario(gc, tbOnly, empty, { false }, inconclusiveBefore = 0),
@@ -1272,10 +1280,70 @@ class ResumedCareerScenarioTest {
                 ReEnteredScenarioDecision.StopUnproven,
                 evaluateReEnteredCareerScenario(gc, tbOnly, empty, { true }, inconclusiveBefore = 0),
             )
-            // Scenarios without a steady button on every turn still play on when one look saw a foreign button and the next was empty.
+            // Scenarios without a steady button on every turn still play on when one look saw a foreign button and the next was empty and the screen held.
             assertEquals(
                 ReEnteredScenarioDecision.Play(confirmed = false),
                 evaluateReEnteredCareerScenario(ura, gcOnly, empty, { true }, inconclusiveBefore = 0),
+            )
+            // When the screen did NOT hold (e.g. a dialog covered look 2), URA retries instead of locking in Play(false).
+            val gmClear = ScenarioScreenRead(setOf(gm), grandConcertMarkersMatched = false, headerClear = true)
+            assertEquals(
+                ReEnteredScenarioDecision.Retry,
+                evaluateReEnteredCareerScenario(ura, gmClear, empty, { false }, inconclusiveBefore = 0),
+            )
+            assertEquals(
+                ReEnteredScenarioDecision.Play(confirmed = false),
+                evaluateReEnteredCareerScenario(ura, gmClear, empty, { false }, inconclusiveBefore = MAX_INCONCLUSIVE_SCENARIO_CHECKS - 1),
+            )
+            // Grandmasters configured with two covered-header shared-Races reads stops as StopHeaderCovered, never false StopForeign(Grand Concert).
+            assertEquals(
+                ReEnteredScenarioDecision.StopHeaderCovered,
+                evaluateReEnteredCareerScenario(gm, gcOnly, gcOnly, { true }, inconclusiveBefore = 0),
+            )
+            assertEquals(
+                ReEnteredScenarioDecision.RetryHeaderCovered,
+                evaluateReEnteredCareerScenario(gm, gcOnly, gcOnly, { false }, inconclusiveBefore = 0),
+            )
+            assertEquals(
+                RaceDayScenarioDecision.LeaveUnconfirmed,
+                evaluateRaceDayCareerScenario(gm, gcOnly, gcOnly),
+            )
+            // Genuine uncovered Grand Concert reads still stop Grandmasters as StopForeign(Grand Concert).
+            val gcClear = ScenarioScreenRead(setOf(gc), grandConcertMarkersMatched = false, headerClear = true)
+            assertEquals(
+                ReEnteredScenarioDecision.StopForeign(gc),
+                evaluateReEnteredCareerScenario(gm, gcClear, gcClear, { true }, inconclusiveBefore = 0),
+            )
+            assertEquals(
+                RaceDayScenarioDecision.StopForeign(gc),
+                evaluateRaceDayCareerScenario(gm, gcClear, gcClear),
+            )
+            // Ambiguous simultaneous markers (Tree + GC markers, or Tree + Trackblazer) never confirm either scenario or falsely claim foreign.
+            val gmAndGcMarkers = ScenarioScreenRead(setOf(gm, gc), grandConcertMarkersMatched = true, headerClear = true)
+            assertFalse(com.steve1316.uma_android_automation.bot.provesScenario(gm, gmAndGcMarkers))
+            assertFalse(com.steve1316.uma_android_automation.bot.provesScenario(gc, gmAndGcMarkers))
+            assertEquals(
+                ReEnteredScenarioDecision.StopUnproven,
+                evaluateReEnteredCareerScenario(gm, gmAndGcMarkers, gmAndGcMarkers, { true }, inconclusiveBefore = 0),
+            )
+            assertEquals(
+                ReEnteredScenarioDecision.StopUnproven,
+                evaluateReEnteredCareerScenario(gc, gmAndGcMarkers, gmAndGcMarkers, { true }, inconclusiveBefore = 0),
+            )
+            assertEquals(
+                RaceDayScenarioDecision.LeaveUnconfirmed,
+                evaluateRaceDayCareerScenario(gc, gmAndGcMarkers, gmAndGcMarkers),
+            )
+            val gmAndTb = ScenarioScreenRead(setOf(gm, tb), grandConcertMarkersMatched = false, headerClear = true)
+            assertFalse(com.steve1316.uma_android_automation.bot.provesScenario(gm, gmAndTb))
+            assertFalse(com.steve1316.uma_android_automation.bot.provesScenario(tb, gmAndTb))
+            // A deferred Retry in checkReEnteredCareerScenario exits process() immediately instead of falling through into events, races, or misc actions.
+            val campaignSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt")
+            val processSrc = campaignSrc.substring(campaignSrc.indexOf("override fun process(): TaskResult? {"), campaignSrc.indexOf("if (checkTrainingEventScreen())"))
+            assertTrue(
+                processSrc.contains("scenarioCheckDeferredThisTick = false") &&
+                    processSrc.contains("if (scenarioCheckDeferredThisTick) {\n                return null\n            }"),
+                "process() must return immediately when checkReEnteredCareerScenario deferred this tick",
             )
         }
 
