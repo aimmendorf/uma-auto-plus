@@ -172,7 +172,23 @@ private fun endingText(end: SessionEnd, r: JSONObject): ReportText {
                 "Press Start in UMA Auto+ to try again. If it keeps happening, please report it as a bug.",
             )
         SessionEnd.PROCESS_ENDED -> {
-            val at = if (reached > 0) (if (r.optBoolean("queueEnabled")) " during run $reached of $total" else " during the run") else ""
+            val finishedAll =
+                if (r.optBoolean("queueEnabled")) {
+                    total > 0 && done >= total && !r.optBoolean("careerInFlight")
+                } else {
+                    done >= 1 && !r.optBoolean("careerInFlight")
+                }
+            val at =
+                if (reached > 0) {
+                    when {
+                        finishedAll && r.optBoolean("queueEnabled") -> " after finishing run $reached of $total"
+                        finishedAll -> " after finishing the run"
+                        r.optBoolean("queueEnabled") -> " during run $reached of $total"
+                        else -> " during the run"
+                    }
+                } else {
+                    ""
+                }
             val exit = r.optJSONObject("exitInfo")
             val watchdog = exit?.optJSONObject("watchdog")
             val cause =

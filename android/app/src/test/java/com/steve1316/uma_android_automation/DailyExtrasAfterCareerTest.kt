@@ -134,6 +134,31 @@ class DailyExtrasAfterCareerTest {
         val freshReport = processEndedReport(ledger.openJson(now = 4_600L), exit = null, lastSeenAt = 5_000L, resumable = false)
         assertEquals(3, freshReport.completedRuns)
         assertFalse(freshReport.careerInFlight)
+        assertEquals(
+            "UMA Auto+ stopped unexpectedly after finishing run 3 of 3.",
+            queueReportText(freshReport.toJson()).reason,
+            "a process kill during Daily Extras after all runs finished must not say 'during run 3 of 3'",
+        )
+        assertEquals(
+            "UMA Auto+ stopped unexpectedly during run 3 of 3.",
+            queueReportText(staleReport.toJson()).reason,
+            "a process kill while run 3 is still in flight keeps 'during run 3 of 3'",
+        )
+        val singleFinished =
+            SessionLedger("s-single-extras-kill", startedAt = 1_000L, appVersion = "1.10.0", pid = 1234).apply {
+                queueEnabled = false
+                totalRuns = 1
+                startFromRun = 1
+                completedRuns = 1
+                currentRun = 1
+                phase = StartModule.PHASE_LAUNCHING
+                addRun(RunRecord(run = 1, startedAt = 1_100L, endedAt = 2_000L, resultCode = "TASK_RESULT_COMPLETE", trainee = "Oguri_Cap", scenario = "Grandmasters", outcome = "COMPLETED", turn = 77))
+            }
+        val singleReport = processEndedReport(singleFinished.openJson(now = 2_500L), exit = null, lastSeenAt = 3_000L, resumable = false)
+        assertEquals(
+            "UMA Auto+ stopped unexpectedly after finishing the run.",
+            queueReportText(singleReport.toJson()).reason,
+        )
 
         val refreshHelper = body(start, "private fun refreshOpenLedger(")
         assertTrue(

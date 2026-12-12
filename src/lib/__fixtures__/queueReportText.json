@@ -2399,6 +2399,24 @@
             }
         },
         {
+            "name": "app died after finishing the final run during Daily Extras",
+            "report": {
+                "kind": "PROCESS_ENDED",
+                "queueEnabled": true,
+                "totalRuns": 3,
+                "completedRuns": 3,
+                "runReached": 3,
+                "careerInFlight": false,
+                "resumable": false,
+                "exitInfo": null
+            },
+            "text": {
+                "title": "App stopped unexpectedly",
+                "reason": "UMA Auto+ stopped unexpectedly after finishing run 3 of 3.",
+                "nextAction": null
+            }
+        },
+        {
             "name": "app died before a run",
             "report": {
                 "kind": "PROCESS_ENDED",
