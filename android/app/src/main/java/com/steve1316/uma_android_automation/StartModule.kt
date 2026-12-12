@@ -892,6 +892,23 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             SKIPPED_BEFORE_RELAUNCH,
         }
 
+        /**
+         * Classifies an interrupt right after duplicate-career-end finalization/relaunch:
+         * once a replacement career is in flight ([relaunchedCareerInFlight]) it is `NONE`;
+         * otherwise a stop wins over a simultaneous skip.
+         */
+        internal fun duplicatePostFinalizeExitKind(
+            relaunchedCareerInFlight: Boolean,
+            stopRequested: Boolean,
+            skipRequested: Boolean,
+        ): DuplicateExitKind =
+            when {
+                relaunchedCareerInFlight -> DuplicateExitKind.NONE
+                stopRequested -> DuplicateExitKind.STOPPED_BEFORE_RELAUNCH
+                skipRequested -> DuplicateExitKind.SKIPPED_BEFORE_RELAUNCH
+                else -> DuplicateExitKind.STOPPED_BEFORE_RELAUNCH
+            }
+
         internal data class DuplicateCareerEndResolution(
             val result: TaskResult,
             val careerEndSeqBaseline: Long,
@@ -1052,7 +1069,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                 try {
                     readQueueStateActive()
                 } catch (_: Throwable) {
-                    false
+                    return false
                 }
             ledger.observedQueueStateActive = active
             return active
@@ -2937,6 +2954,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
         }
         if (!navResult.success) {
             logNavigationFailure(navResult)
+            if (coldStartFailureLaunchedNewCareer(navResult)) clearPriorCareerInFlightState(context)
             val leftCareer = navigationLeftCareer(careerExpected = true, navResult)
             val (baseline, inFlight) =
                 duplicateCareerEndBaselineAndInFlight(
@@ -2944,7 +2962,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     seqBeforeRun = careerEndSeqBeforeRun,
                     seqAfterDuplicate = seqAfterInitialDuplicate,
                     initialCareerInFlight = initialCareerInFlight,
-                    relaunchCareerInFlight = false,
+                    relaunchCareerInFlight = leftCareer,
                 )
             if (navResult.lastDetectedState == "STOPPED" || queueStopRequested) {
                 queueStopRequested = true
@@ -2978,7 +2996,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     reasonOutfit = navResult.reasonOutfit,
                     reasonRotation = navResult.reasonRotation,
                     reasonScreen = reportableNavigationScreen(navResult.lastDetectedState),
-                    careerStarted = false,
+                    careerStarted = leftCareer,
                 ),
                 baseline,
                 inFlight,
@@ -2999,12 +3017,11 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     relaunchCareerInFlight = relaunchedCareerInFlight,
                 )
             val kind =
-                when {
-                    relaunchedCareerInFlight -> DuplicateExitKind.NONE
-                    queueStopRequested || !BotService.isRunning -> DuplicateExitKind.STOPPED_BEFORE_RELAUNCH
-                    queueSkipRequested -> DuplicateExitKind.SKIPPED_BEFORE_RELAUNCH
-                    else -> DuplicateExitKind.STOPPED_BEFORE_RELAUNCH
-                }
+                duplicatePostFinalizeExitKind(
+                    relaunchedCareerInFlight = relaunchedCareerInFlight,
+                    stopRequested = queueStopRequested || !BotService.isRunning,
+                    skipRequested = queueSkipRequested,
+                )
             return DuplicateCareerEndResolution(
                 interrupted,
                 baseline,
@@ -3680,11 +3697,11 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                             )
                         if (loopTopStopKeepsResumeRecord(enableRunQueue, loopIsMiscQueue, i, careerAlreadyInSlot, playerStop)) {
                             queueStopRequested = true
-                            if (careerAlreadyInSlot && i == 1) {
+                            if (careerAlreadyInSlot && i == startFromRun) {
                                 saveQueueState(context, active = true, currentRun = i, totalRuns = totalRuns, phase = PHASE_CAREER, completedRuns = completedRuns)
                             }
                             runLaunchStopped = true
-                        } else if (enableRunQueue && !loopIsMiscQueue && careerAlreadyInSlot && i == 1) {
+                        } else if (enableRunQueue && !loopIsMiscQueue && careerAlreadyInSlot && i == startFromRun) {
                             saveQueueState(context, active = true, currentRun = i, totalRuns = totalRuns, phase = PHASE_CAREER, completedRuns = completedRuns)
                         }
                         MessageLog.i(TAG, "[QUEUE] Queue stop requested before run $i. Exiting queue.")
@@ -3910,11 +3927,13 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         SparkRerollGate.invalidate("run result ${effectiveResult.code.name}")
                     }
 
-                    fun restorePendingRun(run: Int) {
-                        if (run > 1) {
-                            saveQueueState(context, active = true, currentRun = run - 1, totalRuns = totalRuns, phase = PHASE_LAUNCHING, completedRuns = completedRuns)
-                        } else {
-                            clearQueueState(context)
+                    fun restorePendingRun(run: Int, careerInFlight: Boolean = false) {
+                        when {
+                            run > 1 ->
+                                saveQueueState(context, active = true, currentRun = run - 1, totalRuns = totalRuns, phase = PHASE_LAUNCHING, completedRuns = completedRuns)
+                            careerInFlight ->
+                                saveQueueState(context, active = true, currentRun = 1, totalRuns = totalRuns, phase = PHASE_CAREER, completedRuns = completedRuns)
+                            else -> clearQueueState(context)
                         }
                     }
 
@@ -3925,7 +3944,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         queueHaltResultCode = TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED.name
                         queueHaltRun = i - 1
                         queueHaltCareerInFlight = dupReportCareerInFlight
-                        restorePendingRun(i)
+                        restorePendingRun(i, dupReportCareerInFlight)
                         break
                     }
 
@@ -3949,7 +3968,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         queueHaltResultCode = TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED.name
                         queueHaltRun = i - 1
                         queueHaltCareerInFlight = dupReportCareerInFlight
-                        restorePendingRun(i)
+                        restorePendingRun(i, dupReportCareerInFlight)
                         break
                     }
 
@@ -4427,8 +4446,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         // Reached runs count from the halted run index for "$unrun not started";
                         // doneRuns comes straight from completedRuns (seeded from priorCompletedRuns
                         // on resume) so a breakpoint or error on run 1 reports 0 completed runs.
-                        val reachedRuns = if (queueHaltRun > 0) queueHaltRun else completedRuns
-                        val (_, doneRuns, unrun) = queueHaltCounts(queueHaltRun, completedRuns, totalRuns)
+                        val (reachedRuns, doneRuns, unrun) = queueHaltCounts(queueHaltRun, completedRuns, totalRuns)
                         val queueStateActive = resolveQueueStateActive(ledger) { loadQueueState(context) != null }
                         val haltBody =
                             safeQueueHaltReportBody {

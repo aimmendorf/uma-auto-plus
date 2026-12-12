@@ -188,9 +188,41 @@ class DuplicateCareerEndWindowTest {
         val finalizeHaltBody = loop.substring(finalizeHaltIdx, whenIdx)
         assertTrue(finalizeHaltBody.contains("queueHaltRun = i - 1"))
         assertTrue(finalizeHaltBody.contains("queueHaltCareerInFlight = dupReportCareerInFlight"))
-        assertTrue(finalizeHaltBody.contains("restorePendingRun(i)"))
+        assertTrue(finalizeHaltBody.contains("restorePendingRun(i, dupReportCareerInFlight)"))
         assertTrue(finalizeHaltBody.contains("duplicateFinalizeHaltReason(i, navError.reasonKey, dupReportCareerInFlight, navError.message)"))
         assertTrue(loop.contains("phase = PHASE_LAUNCHING, completedRuns = completedRuns"))
+    }
+
+    @Test
+    fun `post-finalize duplicate exit prefers Stop over Skip and manual stop keeps non-started run pending`() {
+        // Simultaneous Stop + Skip before replacement launch: Stop wins over Skip.
+        assertEquals(
+            StartModule.Companion.DuplicateExitKind.STOPPED_BEFORE_RELAUNCH,
+            StartModule.duplicatePostFinalizeExitKind(relaunchedCareerInFlight = false, stopRequested = true, skipRequested = true),
+        )
+        assertEquals(
+            StartModule.Companion.DuplicateExitKind.STOPPED_BEFORE_RELAUNCH,
+            StartModule.duplicatePostFinalizeExitKind(relaunchedCareerInFlight = false, stopRequested = true, skipRequested = false),
+        )
+        assertEquals(
+            StartModule.Companion.DuplicateExitKind.SKIPPED_BEFORE_RELAUNCH,
+            StartModule.duplicatePostFinalizeExitKind(relaunchedCareerInFlight = false, stopRequested = false, skipRequested = true),
+        )
+        assertEquals(
+            StartModule.Companion.DuplicateExitKind.NONE,
+            StartModule.duplicatePostFinalizeExitKind(relaunchedCareerInFlight = true, stopRequested = true, skipRequested = true),
+        )
+        // Manual-stop branch via duplicateCareerEndInterruptResult (both stop+skip and pure stop) returns
+        // a non-started error whose effective result is TASK_RESULT_MANUALLY_STOPPED, while bot stop preserves its reason.
+        val bothStopAndSkip = StartModule.duplicateCareerEndInterruptResult(stopRequested = true, skipRequested = true, botStopReason = null)!!
+        assertTrue(bothStopAndSkip is TaskResult.Error && !bothStopAndSkip.careerStarted)
+        assertEquals(TaskResultCode.TASK_RESULT_MANUALLY_STOPPED, StartModule.resultForStoppedRun(bothStopAndSkip, null).code)
+        assertTrue(StartModule.stopEndedRunLaunch(bothStopAndSkip, careerInFlight = false))
+        val botStopped = StartModule.duplicateCareerEndInterruptResult(stopRequested = true, skipRequested = true, botStopReason = "watchdog stop")!!
+        assertEquals(TaskResultCode.TASK_RESULT_MANUALLY_STOPPED, botStopped.code)
+        assertEquals("watchdog stop", botStopped.message)
+        val pureSkip = StartModule.duplicateCareerEndInterruptResult(stopRequested = false, skipRequested = true, botStopReason = null)!!
+        assertEquals(TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE, pureSkip.code)
     }
 
     @Test

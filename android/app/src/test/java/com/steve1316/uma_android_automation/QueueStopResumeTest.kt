@@ -575,8 +575,8 @@ class QueueStopResumeTest {
 
             val haltBlock = start.substringAfter("if (halt != null) {").substringBefore("} else if (pausedAfterRun != null) {")
             assertTrue(
-                haltBlock.contains("val (_, doneRuns, unrun) = queueHaltCounts(queueHaltRun, completedRuns, totalRuns)"),
-                "halt block must derive doneRuns and unrun through queueHaltCounts",
+                haltBlock.contains("val (reachedRuns, doneRuns, unrun) = queueHaltCounts(queueHaltRun, completedRuns, totalRuns)"),
+                "halt block must derive reachedRuns, doneRuns, and unrun through queueHaltCounts",
             )
             assertFalse(start.contains("queueHaltFinishLost"), "obsolete queueHaltFinishLost approximation must be gone")
         }
@@ -1244,9 +1244,28 @@ class QueueStopResumeTest {
             )
             val loopTop = start.substringAfter("for (i in startFromRun..totalRuns) {").substringBefore("queueSkipRequested = false")
             assertTrue(
-                loopTop.contains("} else if (enableRunQueue && !loopIsMiscQueue && careerAlreadyInSlot && i == 1) {"),
-                "non-Stop cold-start failure after Start Career tap must also persist run 1 PHASE_CAREER at loop top",
+                loopTop.contains("} else if (enableRunQueue && !loopIsMiscQueue && careerAlreadyInSlot && i == startFromRun) {"),
+                "non-Stop cold-start failure after Start Career tap must persist startFromRun PHASE_CAREER at loop top for both fresh and resumed queues",
             )
+            // Transient SQLite failure in resolveQueueStateActive returns false for that call WITHOUT poisoning
+            // ledger.observedQueueStateActive so a subsequent healthy read recovers true.
+            val transientLedger = ledger(queueEnabled = true, total = 3)
+            var calls = 0
+            assertFalse(
+                StartModule.resolveQueueStateActive(transientLedger) {
+                    calls++
+                    throw IllegalStateException("transient db lock")
+                },
+            )
+            assertEquals(null, transientLedger.observedQueueStateActive, "a thrown read must not cache false in ledger")
+            assertTrue(
+                StartModule.resolveQueueStateActive(transientLedger) {
+                    calls++
+                    true
+                },
+            )
+            assertEquals(true, transientLedger.observedQueueStateActive)
+            assertEquals(2, calls)
         }
     }
 }
