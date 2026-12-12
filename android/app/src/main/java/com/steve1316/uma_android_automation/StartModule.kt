@@ -350,6 +350,15 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             }
         }
 
+        internal fun checkpointFinalRunAtHome(
+            shouldClearQueueState: Boolean,
+            clearQueueState: () -> Unit,
+            refreshOpenSessionToLaunching: () -> Unit,
+        ) {
+            if (shouldClearQueueState) clearQueueState()
+            refreshOpenSessionToLaunching()
+        }
+
         /**
          * Persists the current queue state to SQLite so it can survive app crashes.
          * Writes directly to the settings database using INSERT OR REPLACE.
@@ -967,6 +976,65 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             val exitKind: DuplicateExitKind = DuplicateExitKind.NONE,
             val reportCareerInFlight: Boolean = false,
         )
+
+        internal fun buildDuplicateRelaunchFailureResolution(
+            runIndex: Int,
+            navResult: NavigationResult,
+            careerEndSeqBeforeRun: Long,
+            seqAfterInitialDuplicate: Long,
+            initialCareerInFlight: Boolean,
+            stopRequested: Boolean,
+            botStopReason: String?,
+            leftCareer: Boolean = navigationLeftCareer(careerExpected = true, navResult),
+        ): DuplicateCareerEndResolution {
+            val (baseline, inFlight) =
+                duplicateCareerEndBaselineAndInFlight(
+                    duplicateDetected = true,
+                    seqBeforeRun = careerEndSeqBeforeRun,
+                    seqAfterDuplicate = seqAfterInitialDuplicate,
+                    initialCareerInFlight = initialCareerInFlight,
+                    relaunchCareerInFlight = leftCareer,
+                )
+            if (navResult.lastDetectedState == "STOPPED" || stopRequested) {
+                val stopped =
+                    duplicateCareerEndInterruptResult(
+                        stopRequested = true,
+                        skipRequested = false,
+                        botStopReason = botStopReason,
+                    )!!
+                return DuplicateCareerEndResolution(
+                    stopped,
+                    baseline,
+                    inFlight,
+                    duplicateDetected = true,
+                    exitKind = DuplicateExitKind.STOPPED_BEFORE_RELAUNCH,
+                    reportCareerInFlight = leftCareer,
+                )
+            }
+            val failureText =
+                if (leftCareer) {
+                    "Could not finish prior credited career before run $runIndex: ${navResult.failureReason}"
+                } else {
+                    "Could not launch run $runIndex after finishing the prior credited career: ${navResult.failureReason}"
+                }
+            return DuplicateCareerEndResolution(
+                TaskResult.Error(
+                    code = TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED,
+                    message = failureText,
+                    reasonKey = navResult.reasonKey.ifEmpty { "STUCK_ON_SCREEN" },
+                    reasonTrainee = navResult.reasonTrainee,
+                    reasonOutfit = navResult.reasonOutfit,
+                    reasonRotation = navResult.reasonRotation,
+                    reasonScreen = reportableNavigationScreen(navResult.lastDetectedState),
+                    careerStarted = leftCareer,
+                ),
+                baseline,
+                inFlight,
+                duplicateDetected = true,
+                exitKind = DuplicateExitKind.FINALIZE_FAILED,
+                reportCareerInFlight = leftCareer,
+            )
+        }
 
         /**
          * Formats the queue halt reason when a duplicate career-end resolver fails navigation,
@@ -3015,53 +3083,18 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             logNavigationFailure(navResult)
             if (coldStartFailureLaunchedNewCareer(navResult)) clearPriorCareerInFlightState(context)
             val leftCareer = navigationLeftCareer(careerExpected = true, navResult)
-            val (baseline, inFlight) =
-                duplicateCareerEndBaselineAndInFlight(
-                    duplicateDetected = true,
-                    seqBeforeRun = careerEndSeqBeforeRun,
-                    seqAfterDuplicate = seqAfterInitialDuplicate,
-                    initialCareerInFlight = initialCareerInFlight,
-                    relaunchCareerInFlight = leftCareer,
-                )
             if (navResult.lastDetectedState == "STOPPED" || queueStopRequested) {
                 queueStopRequested = true
-                val stopped =
-                    duplicateCareerEndInterruptResult(
-                        stopRequested = true,
-                        skipRequested = false,
-                        botStopReason = queueStopReason,
-                    )!!
-                return DuplicateCareerEndResolution(
-                    stopped,
-                    baseline,
-                    inFlight,
-                    duplicateDetected = true,
-                    exitKind = DuplicateExitKind.STOPPED_BEFORE_RELAUNCH,
-                    reportCareerInFlight = leftCareer,
-                )
             }
-            val failureText =
-                if (leftCareer) {
-                    "Could not finish prior credited career before run $runIndex: ${navResult.failureReason}"
-                } else {
-                    "Could not launch run $runIndex after finishing the prior credited career: ${navResult.failureReason}"
-                }
-            return DuplicateCareerEndResolution(
-                TaskResult.Error(
-                    code = TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED,
-                    message = failureText,
-                    reasonKey = navResult.reasonKey.ifEmpty { "STUCK_ON_SCREEN" },
-                    reasonTrainee = navResult.reasonTrainee,
-                    reasonOutfit = navResult.reasonOutfit,
-                    reasonRotation = navResult.reasonRotation,
-                    reasonScreen = reportableNavigationScreen(navResult.lastDetectedState),
-                    careerStarted = leftCareer,
-                ),
-                baseline,
-                inFlight,
-                duplicateDetected = true,
-                exitKind = DuplicateExitKind.FINALIZE_FAILED,
-                reportCareerInFlight = leftCareer,
+            return buildDuplicateRelaunchFailureResolution(
+                runIndex = runIndex,
+                navResult = navResult,
+                careerEndSeqBeforeRun = careerEndSeqBeforeRun,
+                seqAfterInitialDuplicate = seqAfterInitialDuplicate,
+                initialCareerInFlight = initialCareerInFlight,
+                stopRequested = queueStopRequested,
+                botStopReason = queueStopReason,
+                leftCareer = leftCareer,
             )
         }
         if (navResult.careerLaunched) clearPriorCareerInFlightState(context)
@@ -4251,8 +4284,11 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         // trigger CAREER_NOT_FINISHED) or revoke an unrelated career's credit.
                         // Clear queueState BEFORE refreshing open-session PHASE_LAUNCHING so a kill
                         // between the two writes can never leave SQLite in PHASE_CAREER and replay the final run.
-                        if (enableRunQueue) clearQueueState(context)
-                        refreshOpenLedger(ledger, completedRuns, StartModule.PHASE_LAUNCHING)
+                        checkpointFinalRunAtHome(
+                            shouldClearQueueState = enableRunQueue,
+                            clearQueueState = { clearQueueState(context) },
+                            refreshOpenSessionToLaunching = { refreshOpenLedger(ledger, completedRuns, StartModule.PHASE_LAUNCHING) },
+                        )
                     } else if (postCareerAction == PostCareerAction.FINALIZE_TO_HOME) {
                         MessageLog.i(TAG, "[QUEUE] Career complete. Finishing the career-end flow through to the home screen...")
                         val finishedCareer = completedCareerForScenario(effectiveResult.code, runScenario)
@@ -4260,8 +4296,11 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         attachCareerEndSparks(ledger, i, runCareerEndSeq)
                         if (finalFinalizeReachedHome(finalizeResult.success, finalizeResult.lastDetectedState)) {
                             MessageLog.i(TAG, "[QUEUE] Career-end flow finished; the game is parked on the home screen.")
-                            if (shouldClearQueueStateAfterFinalFinalize(enableRunQueue, finalizeResult.success, finalizeResult.lastDetectedState)) clearQueueState(context)
-                            refreshOpenLedger(ledger, completedRuns, StartModule.PHASE_LAUNCHING)
+                            checkpointFinalRunAtHome(
+                                shouldClearQueueState = shouldClearQueueStateAfterFinalFinalize(enableRunQueue, finalizeResult.success, finalizeResult.lastDetectedState),
+                                clearQueueState = { clearQueueState(context) },
+                                refreshOpenSessionToLaunching = { refreshOpenLedger(ledger, completedRuns, StartModule.PHASE_LAUNCHING) },
+                            )
                             if (runsDailyExtrasAfterFinalize(runScenario)) runDailyExtrasAfterCareer()
                         } else if (enableRunQueue && finalizeResult.reasonKey == "CAREER_NOT_FINISHED") {
                             logNavigationFailure(finalizeResult)

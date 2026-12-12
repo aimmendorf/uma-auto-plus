@@ -62,10 +62,11 @@ class DailyExtrasAfterCareerTest {
         assertTrue(branch.contains("navigateWithDeadline(reuseLastLaunchSetup, finalizeToHome = true, previousCareerComplete = finishedCareer)"))
         val success = branch.indexOf("if (finalFinalizeReachedHome(finalizeResult.success, finalizeResult.lastDetectedState)) {")
         val failure = branch.indexOf("} else if (enableRunQueue && finalizeResult.reasonKey == \"CAREER_NOT_FINISHED\")")
-        val clearCall = branch.indexOf("if (shouldClearQueueStateAfterFinalFinalize(enableRunQueue, finalizeResult.success, finalizeResult.lastDetectedState)) clearQueueState(context)")
+        val clearCall = branch.indexOf("checkpointFinalRunAtHome(")
         val call = branch.indexOf("runDailyExtrasAfterCareer()")
         assertTrue(branch.indexOf("the game is parked on the home screen") in success until call)
         assertTrue(clearCall in success until call, "final-run finalize success must clear queue state before runDailyExtrasAfterCareer() closes the kill window")
+        assertTrue(branch.contains("shouldClearQueueStateAfterFinalFinalize(enableRunQueue, finalizeResult.success, finalizeResult.lastDetectedState)"))
         assertTrue(call < failure, "only on success")
         assertTrue(branch.lastIndexOf("runsDailyExtrasAfterFinalize(runScenario)", call) in success until call)
         assertFalse(branch.contains("SettingsHelper.getStringSetting(\"general\", \"scenario\")"), "final-run finalize must use the executed Game scenario, not reread mutable settings")
@@ -211,23 +212,111 @@ class DailyExtrasAfterCareerTest {
         val miscFinalize =
             start.substringAfter("if (postCareerAction == PostCareerAction.FINALIZE_TO_HOME && !runsCareerFinalizeForScenario(runScenario)) {")
                 .substringBefore("} else if (postCareerAction == PostCareerAction.FINALIZE_TO_HOME) {")
-        val miscClear = miscFinalize.indexOf("if (enableRunQueue) clearQueueState(context)")
-        val miscRefresh = miscFinalize.indexOf("refreshOpenLedger(ledger, completedRuns, StartModule.PHASE_LAUNCHING)")
         assertTrue(
-            miscClear in 0 until miscRefresh,
-            "misc final-run completion must clear queue state BEFORE refreshing open-session PHASE_LAUNCHING so a kill between them cannot replay the final run",
+            miscFinalize.contains("checkpointFinalRunAtHome(") &&
+                miscFinalize.contains("shouldClearQueueState = enableRunQueue") &&
+                miscFinalize.contains("clearQueueState = { clearQueueState(context) }") &&
+                miscFinalize.contains("refreshOpenSessionToLaunching = { refreshOpenLedger(ledger, completedRuns, StartModule.PHASE_LAUNCHING) }"),
+            "misc final-run completion must route through checkpointFinalRunAtHome so queueState clears before open-session PHASE_LAUNCHING refresh",
         )
 
         val finalize = start.indexOf("} else if (postCareerAction == PostCareerAction.FINALIZE_TO_HOME) {")
         val branch = block(start, finalize, 20)
         val success = branch.indexOf("if (finalFinalizeReachedHome(finalizeResult.success, finalizeResult.lastDetectedState)) {")
-        val clearCall = branch.indexOf("if (shouldClearQueueStateAfterFinalFinalize(enableRunQueue, finalizeResult.success, finalizeResult.lastDetectedState)) clearQueueState(context)")
+        val checkpointIdx = branch.indexOf("checkpointFinalRunAtHome(", success)
         val extrasCall = branch.indexOf("runDailyExtrasAfterCareer()")
-        val refreshIdx = branch.indexOf("refreshOpenLedger(ledger, completedRuns, StartModule.PHASE_LAUNCHING)", success)
         assertTrue(
-            clearCall in success until refreshIdx && refreshIdx < extrasCall,
-            "final-run finalize success must clear queue state BEFORE refreshing open-session PHASE_LAUNCHING and running Daily Extras",
+            checkpointIdx in success until extrasCall &&
+                branch.contains("clearQueueState = { clearQueueState(context) }") &&
+                branch.contains("refreshOpenSessionToLaunching = { refreshOpenLedger(ledger, completedRuns, StartModule.PHASE_LAUNCHING) }"),
+            "final-run finalize success must checkpoint queue clear and PHASE_LAUNCHING refresh before running Daily Extras",
         )
+
+        // End-to-end persisted queueState + open-session file test across every process-kill boundary:
+        // drives StartModule.writeQueueStateInTransaction + StartModule.loadQueueState + StartModule.checkpointFinalRunAtHome
+        // and reads resumable directly from the persisted queueState table rather than passing a hardcoded boolean.
+        val tmpDir = java.nio.file.Files.createTempDirectory("final-run-checkpoint").toFile()
+        try {
+            val dbFile = File(tmpDir, "SQLite/settings.db")
+            dbFile.parentFile.mkdirs()
+            dbFile.writeText("stub")
+            val queueRows = mutableMapOf<String, String>()
+            val openSessionFile = File(tmpDir, "open_session.json")
+
+            fun savePersistedQueue(active: Boolean, currentRun: Int = 0, totalRuns: Int = 0, phase: String = StartModule.PHASE_CAREER, completedRuns: Int? = null, nowMs: Long) {
+                StartModule.writeQueueStateInTransaction({}, {}, {}) {
+                    queueRows["active"] = active.toString()
+                    queueRows["currentRun"] = currentRun.toString()
+                    queueRows["totalRuns"] = totalRuns.toString()
+                    queueRows["phase"] = phase
+                    if (completedRuns != null) queueRows["completedRuns"] = completedRuns.toString()
+                    if (active) {
+                        queueRows["rotationOffset"] = "0"
+                        queueRows["queueIdentity"] = "q-id"
+                    }
+                    queueRows["timestamp"] = nowMs.toString()
+                }
+            }
+
+            fun isPersistedQueueResumable(nowMs: Long): Boolean =
+                StartModule.loadQueueState(tmpDir, { queueRows.toMap() }, nowMs = nowMs, throwOnError = true) != null
+
+            // Loop top of run 3 of 3 wrote active PHASE_CAREER(3, completedRuns = 2); TASK_RESULT_COMPLETE synced completedRuns = 3.
+            savePersistedQueue(active = true, currentRun = 3, totalRuns = 3, phase = StartModule.PHASE_CAREER, completedRuns = 2, nowMs = 4_000L)
+            val liveLedger =
+                SessionLedger("s-persisted-checkpoint", startedAt = 1_000L, appVersion = "1.10.0", pid = 1234).apply {
+                    queueEnabled = true
+                    totalRuns = 3
+                    startFromRun = 1
+                    completedRuns = 2
+                    currentRun = 3
+                    phase = StartModule.PHASE_CAREER
+                    addRun(RunRecord(run = 1, startedAt = 1_100L, endedAt = 2_000L, resultCode = "TASK_RESULT_COMPLETE", trainee = "Oguri_Cap", scenario = "Grandmasters", outcome = "COMPLETED", turn = 77))
+                    addRun(RunRecord(run = 2, startedAt = 2_100L, endedAt = 3_000L, resultCode = "TASK_RESULT_COMPLETE", trainee = "Oguri_Cap", scenario = "Grandmasters", outcome = "COMPLETED", turn = 77))
+                    addRun(RunRecord(run = 3, startedAt = 3_100L, endedAt = 4_000L, resultCode = "TASK_RESULT_COMPLETE", trainee = "Oguri_Cap", scenario = "Grandmasters", outcome = "COMPLETED", turn = 77))
+                }
+            StartModule.applyOpenLedgerRefresh(liveLedger, completedRuns = 3)
+            openSessionFile.writeText(liveLedger.openJson(now = 4_100L).toString())
+
+            // Crash point A: mid-finalize before Home -> queueState is still active (resumable = true, startFromRun = 3).
+            val stateBeforeHome = StartModule.loadQueueState(tmpDir, { queueRows.toMap() }, nowMs = 4_200L, throwOnError = true)
+            assertTrue(stateBeforeHome != null && stateBeforeHome.phase == StartModule.PHASE_CAREER)
+            assertEquals(3, StartModule.resumePlanFor(stateBeforeHome!!.phase, stateBeforeHome.currentRun, stateBeforeHome.completedRuns).startFromRun)
+
+            // Crash point B: SIGKILL right between clearQueueState and refreshOpenLedger inside checkpointFinalRunAtHome.
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException::class.java) {
+                StartModule.checkpointFinalRunAtHome(
+                    shouldClearQueueState = StartModule.shouldClearQueueStateAfterFinalFinalize(enableRunQueue = true, finalizeSucceeded = true, lastDetectedState = "HOME_SCREEN"),
+                    clearQueueState = { savePersistedQueue(active = false, nowMs = 4_300L) },
+                    refreshOpenSessionToLaunching = { throw IllegalStateException("simulated kill between clear and open-session refresh") },
+                )
+            }
+            assertFalse(
+                isPersistedQueueResumable(nowMs = 4_350L),
+                "a process kill right before open-session PHASE_LAUNCHING refresh must already see queueState cleared so run 3 cannot replay",
+            )
+
+            // Crash point C: full checkpoint completes, then process dies inside Daily Extras -> resumable = false, report says 'after finishing run 3 of 3'.
+            savePersistedQueue(active = true, currentRun = 3, totalRuns = 3, phase = StartModule.PHASE_CAREER, completedRuns = 2, nowMs = 4_400L)
+            StartModule.checkpointFinalRunAtHome(
+                shouldClearQueueState = StartModule.shouldClearQueueStateAfterFinalFinalize(enableRunQueue = true, finalizeSucceeded = true, lastDetectedState = "HOME_SCREEN"),
+                clearQueueState = { savePersistedQueue(active = false, nowMs = 4_500L) },
+                refreshOpenSessionToLaunching = {
+                    StartModule.applyOpenLedgerRefresh(liveLedger, completedRuns = 3, phase = StartModule.PHASE_LAUNCHING)
+                    openSessionFile.writeText(liveLedger.openJson(now = 4_550L).toString())
+                },
+            )
+            val resumableDuringExtras = isPersistedQueueResumable(nowMs = 4_600L)
+            assertFalse(resumableDuringExtras)
+            val diskOpenJson = org.json.JSONObject(openSessionFile.readText())
+            val diskReport = processEndedReport(diskOpenJson, exit = null, lastSeenAt = 5_000L, resumable = resumableDuringExtras)
+            assertEquals(3, diskReport.completedRuns)
+            assertFalse(diskReport.careerInFlight)
+            assertFalse(diskReport.resumable)
+            assertEquals("UMA Auto+ stopped unexpectedly after finishing run 3 of 3.", queueReportText(diskReport.toJson()).reason)
+        } finally {
+            tmpDir.deleteRecursively()
+        }
 
         val haltNotFinished = start.substringAfter("fun haltCareerNotFinished(run: Int) {").substringBefore("saveQueueState(context, active = true, currentRun = run")
         assertTrue(

@@ -94,3 +94,39 @@ internal fun settleResumedCareer(readScreen: () -> ResumeScreen, press: (ResumeS
     }
     return presses
 }
+
+/**
+ * Full post-Resume settle pass used after a Continue Career / Resume tap (in [Game.start] and
+ * mid-career lobby recovery): cancels any restored turn-committing confirmation or backs out of
+ * an in-career list, backs out of the Training selection screen if needed, and returns a fatal
+ * [TaskResult.Error] if a turn-committing dialog remains unsettled so the campaign never confirms it.
+ */
+internal fun runPostResumeSettle(
+    readScreen: () -> ResumeScreen,
+    press: (ResumeSettleStep) -> Boolean,
+    settle: () -> Unit,
+    onTrainingMenu: () -> Boolean,
+    onTrainingSelection: () -> Boolean,
+    backOutFromTrainingSelection: () -> Boolean,
+    onBackedOutOfTrainingSelection: () -> Unit = {},
+    onUnsettledError: (String) -> Unit = {},
+): TaskResult.Error? {
+    settleResumedCareer(readScreen, press, settle, onTrainingMenu)
+    if (onTrainingSelection() && backOutFromTrainingSelection()) {
+        onBackedOutOfTrainingSelection()
+    }
+    if (!onTrainingMenu()) {
+        val postSettleScreen = readScreen()
+        if (hasUnsettledResumeCommitDialog(postSettleScreen)) {
+            val unsettledLabel = resumeSettleStep(postSettleScreen)?.screen ?: "the ${postSettleScreen.dialogTitle ?: "open"} confirmation"
+            onUnsettledError(unsettledLabel)
+            return TaskResult.Error(
+                TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED,
+                "Could not dismiss $unsettledLabel on resume.",
+                reasonKey = "STUCK_ON_SCREEN",
+                careerStarted = true,
+            )
+        }
+    }
+    return null
+}

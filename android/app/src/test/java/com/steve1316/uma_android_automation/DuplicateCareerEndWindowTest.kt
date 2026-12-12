@@ -256,4 +256,62 @@ class DuplicateCareerEndWindowTest {
             )
         assertTrue(notFinished.contains("could not finish the prior credited career"))
     }
+
+    @Test
+    fun `buildDuplicateRelaunchFailureResolution propagates leftCareer into both careerInFlight and careerStarted`() {
+        // Case 1: finalize failed before Home (for example UNSPENT_SKILL_POINTS on CAREER_SUMMARY -> leftCareer == true).
+        val stuckFinalize =
+            NavigationResult(
+                success = false,
+                lastDetectedState = "CAREER_SUMMARY",
+                failureReason = "unspent skill points",
+                reasonKey = "UNSPENT_SKILL_POINTS",
+            )
+        val resOccupied =
+            StartModule.buildDuplicateRelaunchFailureResolution(
+                runIndex = 2,
+                navResult = stuckFinalize,
+                careerEndSeqBeforeRun = 4L,
+                seqAfterInitialDuplicate = 5L,
+                initialCareerInFlight = false,
+                stopRequested = false,
+                botStopReason = null,
+            )
+        assertEquals(5L, resOccupied.careerEndSeqBaseline)
+        assertTrue(resOccupied.careerInFlight, "leftCareer == true must set careerInFlight == true")
+        assertTrue(resOccupied.reportCareerInFlight)
+        assertEquals(StartModule.Companion.DuplicateExitKind.FINALIZE_FAILED, resOccupied.exitKind)
+        val occupiedErr = resOccupied.result as TaskResult.Error
+        assertTrue(occupiedErr.careerStarted, "leftCareer == true must set TaskResult.Error.careerStarted == true")
+        assertEquals("UNSPENT_SKILL_POINTS", occupiedErr.reasonKey)
+        assertTrue(occupiedErr.message.contains("Could not finish prior credited career before run 2"))
+
+        // Case 2: finalize cleared the slot to Home, then relaunch failed before starting run 2 (for example TP_EMPTY -> leftCareer == false).
+        val relaunchRefused =
+            NavigationResult(
+                success = false,
+                lastDetectedState = "TP_RESTORE_DIALOG",
+                failureReason = "not enough TP",
+                reasonKey = "TP_EMPTY",
+                careerStartTapped = false,
+            )
+        val resEmpty =
+            StartModule.buildDuplicateRelaunchFailureResolution(
+                runIndex = 2,
+                navResult = relaunchRefused,
+                careerEndSeqBeforeRun = 4L,
+                seqAfterInitialDuplicate = 5L,
+                initialCareerInFlight = true,
+                stopRequested = false,
+                botStopReason = null,
+            )
+        assertEquals(5L, resEmpty.careerEndSeqBaseline)
+        assertFalse(resEmpty.careerInFlight, "leftCareer == false must set careerInFlight == false")
+        assertFalse(resEmpty.reportCareerInFlight)
+        assertEquals(StartModule.Companion.DuplicateExitKind.FINALIZE_FAILED, resEmpty.exitKind)
+        val emptyErr = resEmpty.result as TaskResult.Error
+        assertFalse(emptyErr.careerStarted, "leftCareer == false must set TaskResult.Error.careerStarted == false")
+        assertEquals("TP_EMPTY", emptyErr.reasonKey)
+        assertTrue(emptyErr.message.contains("Could not launch run 2 after finishing the prior credited career"))
+    }
 }

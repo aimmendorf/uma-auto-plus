@@ -492,6 +492,71 @@ class ResumeSettleTest {
                 lobbySuccess.contains("game.settleResumedCareerAndCheckUnsettled()"),
                 "live lobby recovery must run game.settleResumedCareerAndCheckUnsettled() after Resume succeeds",
             )
+
+            // Behavioral coverage of runPostResumeSettle (the post-Resume confirmation settle + unsettled guard):
+            // 1) A restored confirmation (Race Details over Race List) after Resume cancels and backs out cleanly to the training menu.
+            val postResumeScreens =
+                mutableListOf<ResumeScreen?>(
+                    ResumeScreen(dialogTitle = "Race Details", raceList = true, cancel = true, back = true),
+                    ResumeScreen(raceList = true, back = true),
+                    null,
+                )
+            val postResumeActions = mutableListOf<ResumeSettleAction>()
+            val settledErr =
+                runPostResumeSettle(
+                    readScreen = { postResumeScreens.first() ?: ResumeScreen() },
+                    press = { step ->
+                        postResumeActions += step.action
+                        postResumeScreens.removeAt(0)
+                        true
+                    },
+                    settle = {},
+                    onTrainingMenu = { postResumeScreens.first() == null },
+                    onTrainingSelection = { false },
+                    backOutFromTrainingSelection = { false },
+                )
+            assertNull(settledErr)
+            assertEquals(listOf(ResumeSettleAction.CANCEL, ResumeSettleAction.BACK), postResumeActions)
+
+            // 2) Landing on Training selection after Resume backs out to the training menu.
+            var onSelection = true
+            var backedOutLogged = false
+            val selectionErr =
+                runPostResumeSettle(
+                    readScreen = { ResumeScreen(back = true) },
+                    press = { true },
+                    settle = {},
+                    onTrainingMenu = { !onSelection },
+                    onTrainingSelection = { onSelection },
+                    backOutFromTrainingSelection = {
+                        Game.backOutOfTrainingSelection(
+                            onTrainingSelection = { onSelection },
+                            pressBack = {
+                                onSelection = false
+                                true
+                            },
+                            settle = {},
+                            onTrainingMenu = { !onSelection },
+                        )
+                    },
+                    onBackedOutOfTrainingSelection = { backedOutLogged = true },
+                )
+            assertNull(selectionErr)
+            assertTrue(backedOutLogged)
+
+            // 3) An unsettled Rest confirmation after Resume returns a fatal STUCK_ON_SCREEN error with careerStarted = true.
+            val stuckPostResume =
+                runPostResumeSettle(
+                    readScreen = { ResumeScreen(dialogTitle = "Rest", cancel = true) },
+                    press = { false },
+                    settle = {},
+                    onTrainingMenu = { false },
+                    onTrainingSelection = { false },
+                    backOutFromTrainingSelection = { false },
+                )
+            assertEquals(TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED, stuckPostResume?.code)
+            assertEquals("STUCK_ON_SCREEN", stuckPostResume?.reasonKey)
+            assertEquals(true, stuckPostResume?.careerStarted)
         }
 
         private fun source(relative: String): String = File(kotlinRoot(), relative).readText().replace("\r\n", "\n")

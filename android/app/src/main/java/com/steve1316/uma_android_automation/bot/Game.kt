@@ -826,26 +826,21 @@ class Game(
      * recovery in [Campaign]), returning a fatal [TaskResult.Error] if a turn-committing dialog
      * could not be dismissed so [DialogHandler] can never confirm it blindly.
      */
-    internal fun settleResumedCareerAndCheckUnsettled(): TaskResult.Error? {
-        settleResumedCareer(::readResumeScreen, ::pressResumeSettle, { wait(1.0) }, ::isOnTrainingMenu)
-        if (isOnTrainingSelection() && backOutOfTrainingSelection(::isOnTrainingSelection, { ButtonBack.click(imageUtils) }, { wait(1.0) }, ::isOnTrainingMenu)) {
-            MessageLog.i(TAG, "[INFO] Resumed career landed on the Training selection screen. Pressed Back to return to the training menu.")
-        }
-        if (!isOnTrainingMenu()) {
-            val postSettleScreen = readResumeScreen()
-            if (hasUnsettledResumeCommitDialog(postSettleScreen)) {
-                val unsettledLabel = resumeSettleStep(postSettleScreen)?.screen ?: "the ${postSettleScreen.dialogTitle ?: "open"} confirmation"
+    internal fun settleResumedCareerAndCheckUnsettled(): TaskResult.Error? =
+        runPostResumeSettle(
+            readScreen = ::readResumeScreen,
+            press = ::pressResumeSettle,
+            settle = { wait(1.0) },
+            onTrainingMenu = ::isOnTrainingMenu,
+            onTrainingSelection = ::isOnTrainingSelection,
+            backOutFromTrainingSelection = { backOutOfTrainingSelection(::isOnTrainingSelection, { ButtonBack.click(imageUtils) }, { wait(1.0) }, ::isOnTrainingMenu) },
+            onBackedOutOfTrainingSelection = {
+                MessageLog.i(TAG, "[INFO] Resumed career landed on the Training selection screen. Pressed Back to return to the training menu.")
+            },
+            onUnsettledError = { unsettledLabel ->
                 MessageLog.e(TAG, "[ERROR] Post-resume settle could not dismiss $unsettledLabel; stopping before the campaign can confirm it.")
-                return TaskResult.Error(
-                    TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED,
-                    "Could not dismiss $unsettledLabel on resume.",
-                    reasonKey = "STUCK_ON_SCREEN",
-                    careerStarted = true,
-                )
-            }
-        }
-        return null
-    }
+            },
+        )
 
     /** On the in-career main screen with no modal dialog covering it: a normal training turn (Training/Rest buttons) or a mandatory race day (ribbon). */
     private fun isOnTrainingMenu(): Boolean {
