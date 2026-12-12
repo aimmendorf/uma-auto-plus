@@ -615,10 +615,64 @@ internal sealed class ReEnteredScenarioDecision {
 
     data object Retry : ReEnteredScenarioDecision()
 
+    data object RetryHeaderCovered : ReEnteredScenarioDecision()
+
     data object StopUnproven : ReEnteredScenarioDecision()
+
+    data object StopHeaderCovered : ReEnteredScenarioDecision()
 
     data class StopForeign(val foreign: String) : ReEnteredScenarioDecision()
 }
+
+/**
+ * True when Grand Concert matched only via the shared narrow Races button and both captures had a
+ * covered top band with no Grand Concert top-band markers, so Grand Concert could not be told apart
+ * from a locked-Tree Grandmasters career.
+ */
+internal fun isCoveredGrandConcertHeader(
+    configured: String,
+    first: ScenarioScreenRead,
+    second: ScenarioScreenRead,
+): Boolean =
+    configured == GrandConcertScenario.KEY &&
+        (GrandConcertScenario.KEY in first.scenarios || GrandConcertScenario.KEY in second.scenarios) &&
+        !first.grandConcertMarkersMatched &&
+        !second.grandConcertMarkersMatched &&
+        !first.headerClear &&
+        !second.headerClear
+
+internal fun reEnteredScenarioRetryLogMessage(
+    headerCovered: Boolean,
+    attempt: Int,
+    seenOther: Set<String> = emptySet(),
+): String =
+    when {
+        headerCovered ->
+            "[CONFIG_DRIFT] Top of the screen stayed covered so Grand Concert could not be told from Grandmasters, " +
+                "and the career screen did not hold for the recheck; checking again on the next pass ($attempt/$MAX_INCONCLUSIVE_SCENARIO_CHECKS)."
+        seenOther.isNotEmpty() ->
+            "[CONFIG_DRIFT] Scenario markers disagreed across two looks (saw ${seenOther.sorted().joinToString()}), " +
+                "and the career screen did not hold for the recheck; checking again on the next pass ($attempt/$MAX_INCONCLUSIVE_SCENARIO_CHECKS)."
+        else ->
+            "[CONFIG_DRIFT] No scenario button on two looks, but the career screen did not hold for the recheck; " +
+                "checking again on the next pass ($attempt/$MAX_INCONCLUSIVE_SCENARIO_CHECKS)."
+    }
+
+internal fun reEnteredScenarioUnprovenStopMessage(
+    configured: String,
+    seenOther: Set<String> = emptySet(),
+): String =
+    if (seenOther.isNotEmpty()) {
+        "Stopped: this career's screen showed ${seenOther.sorted().joinToString()} on one look and never confirmed $configured on two looks, " +
+            "so it may be another scenario's career. The career is kept in the game."
+    } else {
+        "Stopped: this career's screen did not show the $configured ${STEADY_SCENARIO_BUTTONS.getValue(configured)} on two looks, " +
+            "so it may be another scenario's career. The career is kept in the game."
+    }
+
+internal fun reEnteredScenarioHeaderCoveredStopMessage(): String =
+    "Stopped: the top of the screen stayed covered on two looks, so Grand Concert could not be told from Grandmasters. " +
+        "The career is kept in the game."
 
 /**
  * Pure two-look decision for a career screen whose scenario this run did not pick.
@@ -650,9 +704,10 @@ internal fun evaluateReEnteredCareerScenario(
     if (foreign != null) return ReEnteredScenarioDecision.StopForeign(foreign)
     val unproven = configured in STEADY_SCENARIO_BUTTONS && !proven
     if (unproven) {
+        val headerCovered = isCoveredGrandConcertHeader(configured, first, second)
         return when (scenarioCheckStep(unproven = true, screenHeld = screenHeldAfterMiss(), inconclusiveBefore = inconclusiveBefore)) {
-            ScenarioCheckStep.RETRY -> ReEnteredScenarioDecision.Retry
-            ScenarioCheckStep.STOP -> ReEnteredScenarioDecision.StopUnproven
+            ScenarioCheckStep.RETRY -> if (headerCovered) ReEnteredScenarioDecision.RetryHeaderCovered else ReEnteredScenarioDecision.Retry
+            ScenarioCheckStep.STOP -> if (headerCovered) ReEnteredScenarioDecision.StopHeaderCovered else ReEnteredScenarioDecision.StopUnproven
             ScenarioCheckStep.PLAY -> ReEnteredScenarioDecision.Play(confirmed = false)
         }
     }
@@ -1073,23 +1128,33 @@ abstract class Campaign(game: Game) : Task(game) {
                 screenHeldAfterMiss = { checkMainScreen() },
                 inconclusiveBefore = inconclusiveScenarioChecks,
             )
-        if (decision == ReEnteredScenarioDecision.Retry) {
+        val seenOther = (first.scenarios + second.scenarios) - game.scenario
+        if (decision == ReEnteredScenarioDecision.Retry || decision == ReEnteredScenarioDecision.RetryHeaderCovered) {
             inconclusiveScenarioChecks++
             MessageLog.i(
                 TAG,
-                "[CONFIG_DRIFT] No scenario button on two looks, but the career screen did not hold for the recheck; " +
-                    "checking again on the next pass ($inconclusiveScenarioChecks/$MAX_INCONCLUSIVE_SCENARIO_CHECKS).",
+                reEnteredScenarioRetryLogMessage(
+                    headerCovered = decision == ReEnteredScenarioDecision.RetryHeaderCovered,
+                    attempt = inconclusiveScenarioChecks,
+                    seenOther = seenOther,
+                ),
             )
             return false
         }
         inconclusiveScenarioChecks = 0
         when (decision) {
             ReEnteredScenarioDecision.StopUnproven -> {
-                val reason =
-                    "Stopped: this career's screen did not show the ${game.scenario} ${STEADY_SCENARIO_BUTTONS.getValue(game.scenario)} on two looks, " +
-                        "so it may be another scenario's career. The career is kept in the game."
+                val reason = reEnteredScenarioUnprovenStopMessage(game.scenario, seenOther)
                 MessageLog.e(TAG, "[CONFIG_DRIFT] $reason")
                 StartModule.queueStopKey = "CAREER_SCENARIO_UNPROVEN"
+                StartModule.queueStopReason = reason
+                StartModule.queueStopRequested = true
+                throw InterruptedException(reason)
+            }
+            ReEnteredScenarioDecision.StopHeaderCovered -> {
+                val reason = reEnteredScenarioHeaderCoveredStopMessage()
+                MessageLog.e(TAG, "[CONFIG_DRIFT] $reason")
+                StartModule.queueStopKey = "CAREER_SCENARIO_HEADER_COVERED"
                 StartModule.queueStopReason = reason
                 StartModule.queueStopRequested = true
                 throw InterruptedException(reason)
@@ -1101,7 +1166,7 @@ abstract class Campaign(game: Game) : Task(game) {
                 MessageLog.i(TAG, "[CONFIG_DRIFT] Career screen of a career whose scenario this run did not pick shows $seen; playing it as ${game.scenario}.")
                 return true
             }
-            ReEnteredScenarioDecision.Retry -> return false
+            ReEnteredScenarioDecision.Retry, ReEnteredScenarioDecision.RetryHeaderCovered -> return false
         }
     }
 

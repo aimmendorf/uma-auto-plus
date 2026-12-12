@@ -333,13 +333,15 @@ class ResumedCareerScenarioTest {
         fun `the inconclusive count rises only on a retry and resets on every other outcome`() {
             val body = campaign.substring(campaign.indexOf("private fun checkReEnteredCareerScenario(): Boolean {"), campaign.indexOf("private fun stopOnSlotScenarioMismatch("))
             val eval = body.indexOf("val decision =\n            evaluateReEnteredCareerScenario(")
-            val retry = body.indexOf("if (decision == ReEnteredScenarioDecision.Retry) {\n            inconclusiveScenarioChecks++")
+            val retry = body.indexOf("if (decision == ReEnteredScenarioDecision.Retry || decision == ReEnteredScenarioDecision.RetryHeaderCovered) {\n            inconclusiveScenarioChecks++")
             val retryReturn = body.indexOf("return false", retry)
             val reset = body.indexOf("inconclusiveScenarioChecks = 0")
             assertTrue(eval in 0 until retry, "decided once per pass")
             assertTrue(retryReturn in retry until reset, "a retry leaves before the reset")
             assertTrue(reset < body.indexOf("ReEnteredScenarioDecision.StopUnproven ->"), "a stop or a play resets it")
             assertEquals(1, Regex("inconclusiveScenarioChecks\\+\\+").findAll(campaign).count(), "counted in one place")
+            assertTrue(body.contains("StartModule.queueStopKey = \"CAREER_SCENARIO_HEADER_COVERED\""), "covered top band stops with its own key")
+            assertTrue("CAREER_SCENARIO_HEADER_COVERED" in REPORT_REASON_KEYS, "the covered-header stop has its own words for the player")
         }
 
         @Test
@@ -1027,17 +1029,57 @@ class ResumedCareerScenarioTest {
             assertTrue(needsSecondMainScenarioLook(gc, first))
             assertTrue(needsSecondRaceDayScenarioLook(gc, first))
             assertEquals(
-                ReEnteredScenarioDecision.StopUnproven,
+                ReEnteredScenarioDecision.StopHeaderCovered,
                 evaluateReEnteredCareerScenario(gc, first, second, { true }, inconclusiveBefore = 0),
             )
             assertEquals(
-                ReEnteredScenarioDecision.Retry,
+                ReEnteredScenarioDecision.RetryHeaderCovered,
                 evaluateReEnteredCareerScenario(gc, first, second, { false }, inconclusiveBefore = 0),
+            )
+            assertEquals(
+                ReEnteredScenarioDecision.StopHeaderCovered,
+                evaluateReEnteredCareerScenario(gc, first, second, { false }, inconclusiveBefore = MAX_INCONCLUSIVE_SCENARIO_CHECKS - 1),
             )
             assertEquals(
                 RaceDayScenarioDecision.LeaveUnconfirmed,
                 evaluateRaceDayCareerScenario(gc, first, second),
             )
+
+            // Stop text, Retry log line, and saved report explain the covered top band truthfully (never blaming a missing Races button).
+            val stopLine = com.steve1316.uma_android_automation.bot.reEnteredScenarioHeaderCoveredStopMessage()
+            assertTrue(stopLine.contains("top of the screen stayed covered") && stopLine.contains("Grand Concert could not be told from Grandmasters"))
+            assertTrue(stopLine.contains("career is kept"))
+            assertFalse(stopLine.contains("did not show"))
+            val retryLine = com.steve1316.uma_android_automation.bot.reEnteredScenarioRetryLogMessage(headerCovered = true, attempt = 1)
+            assertTrue(retryLine.contains("Top of the screen stayed covered") && retryLine.contains("Grand Concert could not be told from Grandmasters"))
+            assertFalse(retryLine.contains("No scenario button on two looks"))
+            assertTrue(com.steve1316.uma_android_automation.bot.reEnteredScenarioRetryLogMessage(headerCovered = false, attempt = 1).contains("No scenario button on two looks"))
+            // Foreign-then-empty under a steady scenario reports the conflicting scenario truthfully instead of claiming no button showed.
+            val conflictingRetry = com.steve1316.uma_android_automation.bot.reEnteredScenarioRetryLogMessage(headerCovered = false, attempt = 1, seenOther = setOf(tb))
+            assertTrue(conflictingRetry.contains("disagreed across two looks") && conflictingRetry.contains(tb))
+            assertFalse(conflictingRetry.contains("No scenario button on two looks"))
+            val conflictingStop = com.steve1316.uma_android_automation.bot.reEnteredScenarioUnprovenStopMessage(gm, seenOther = setOf(tb))
+            assertTrue(conflictingStop.contains("showed $tb on one look") && conflictingStop.contains("never confirmed $gm") && conflictingStop.contains("career is kept"))
+            assertFalse(conflictingStop.contains("did not show the"))
+            assertFalse(
+                com.steve1316.uma_android_automation.bot.shouldRecordCareerEnd(
+                    com.steve1316.uma_android_automation.bot.TaskResultCode.TASK_RESULT_MANUALLY_STOPPED,
+                    "CAREER_SCENARIO_HEADER_COVERED",
+                ),
+            )
+            val queueReport =
+                queueReportText(
+                    org.json.JSONObject()
+                        .put("kind", SessionEnd.STOPPED_BY_BOT.name)
+                        .put("queueEnabled", true)
+                        .put("totalRuns", 3)
+                        .put("completedRuns", 1)
+                        .put("resumable", true)
+                        .put("reasonKey", "CAREER_SCENARIO_HEADER_COVERED"),
+                )
+            assertTrue(queueReport.reason.contains("the top of the screen stayed covered, so Grand Concert could not be told from Grandmasters. The career is kept."))
+            assertFalse(queueReport.reason.contains("did not show"))
+            assertTrue(queueReport.nextAction.orEmpty().contains("to continue the queue"))
         }
 
         @Test
