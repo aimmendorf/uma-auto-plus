@@ -1083,6 +1083,73 @@ class ResumedCareerScenarioTest {
         }
 
         @Test
+        fun `header-clear wait logs one INFO line only when it retried or timed out`() {
+            val logged = mutableListOf<String>()
+
+            // Try 1 clear: silent (no log line).
+            awaitScenarioHeaderClear(
+                capture = { true },
+                isHeaderClear = { it },
+                waitSettle = {},
+                onFinished = { tries, cleared ->
+                    com.steve1316.uma_android_automation.bot.scenarioHeaderWaitLogMessage(tries, cleared)?.let(logged::add)
+                },
+            )
+            assertEquals(emptyList<String>(), logged)
+
+            // Cleared on try 3 (2 waits = 3.0s): one INFO line naming tries and seconds.
+            var idx = 0
+            val threeTries = listOf(false, false, true)
+            awaitScenarioHeaderClear(
+                capture = { threeTries[idx++] },
+                isHeaderClear = { it },
+                waitSettle = {},
+                onFinished = { tries, cleared ->
+                    com.steve1316.uma_android_automation.bot.scenarioHeaderWaitLogMessage(tries, cleared)?.let(logged::add)
+                },
+            )
+            assertEquals(listOf("[CONFIG_DRIFT] Top header cleared after 3 tries (3.0s wait)."), logged)
+
+            // Cleared on final 6th try (5 waits = 7.5s): still reports cleared, not covered.
+            logged.clear()
+            idx = 0
+            val sixthClears = listOf(false, false, false, false, false, true)
+            awaitScenarioHeaderClear(
+                capture = { sixthClears[idx++] },
+                isHeaderClear = { it },
+                waitSettle = {},
+                onFinished = { tries, cleared ->
+                    com.steve1316.uma_android_automation.bot.scenarioHeaderWaitLogMessage(tries, cleared)?.let(logged::add)
+                },
+            )
+            assertEquals(listOf("[CONFIG_DRIFT] Top header cleared after 6 tries (7.5s wait)."), logged)
+
+            // Timed out after 6 tries (5 waits = 7.5s): one INFO line naming tries, seconds, and covered state.
+            logged.clear()
+            awaitScenarioHeaderClear(
+                capture = { false },
+                isHeaderClear = { it },
+                waitSettle = {},
+                onFinished = { tries, cleared ->
+                    com.steve1316.uma_android_automation.bot.scenarioHeaderWaitLogMessage(tries, cleared)?.let(logged::add)
+                },
+            )
+            assertEquals(
+                listOf("[CONFIG_DRIFT] Top header stayed covered after 6 tries (7.5s wait); continuing scenario check."),
+                logged,
+            )
+
+            // Production captureClearScenarioBitmap wires onFinished into MessageLog.i.
+            val campaignSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt")
+            val captureBody = campaignSrc.substring(campaignSrc.indexOf("private fun captureClearScenarioBitmap("), campaignSrc.indexOf("private fun readScenarioScreen("))
+            assertTrue(
+                captureBody.contains("onFinished = { tries, cleared ->") &&
+                    captureBody.contains("scenarioHeaderWaitLogMessage(tries, cleared)?.let { MessageLog.i(TAG, it) }"),
+                "captureClearScenarioBitmap must log one INFO line via scenarioHeaderWaitLogMessage",
+            )
+        }
+
+        @Test
         fun `Grand Concert configured never skips look 2 and treats Grandmasters on either look as foreign`() {
             // Real Grand Concert turn 1 (Performance Points/Hype not unlocked yet, top Goal card white)
             // and mid-career Grand Concert (both top Goal card white and GC markers present) both confirm after look 2.

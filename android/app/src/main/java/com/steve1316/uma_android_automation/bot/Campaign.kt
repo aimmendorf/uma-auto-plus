@@ -567,15 +567,36 @@ internal inline fun <T> awaitScenarioHeaderClear(
     capture: () -> T,
     isHeaderClear: (T) -> Boolean,
     waitSettle: () -> Unit,
+    onFinished: (tries: Int, cleared: Boolean) -> Unit = { _, _ -> },
 ): T {
     var last = capture()
     var attempt = 1
-    while (!isHeaderClear(last) && attempt < maxTries) {
+    var cleared = isHeaderClear(last)
+    while (!cleared && attempt < maxTries) {
         waitSettle()
         last = capture()
         attempt++
+        cleared = isHeaderClear(last)
     }
+    onFinished(attempt, cleared)
     return last
+}
+
+/** One INFO log line when [awaitScenarioHeaderClear] needed more than one try or timed out; null when try 1 was clear. */
+internal fun scenarioHeaderWaitLogMessage(
+    tries: Int,
+    cleared: Boolean,
+    waitSecondsPerRetry: Double = SCENARIO_HEADER_CLEAR_WAIT_SECONDS,
+): String? {
+    if (cleared && tries <= 1) return null
+    val waitedSeconds = (tries - 1).coerceAtLeast(0) * waitSecondsPerRetry
+    val waitedText = String.format(java.util.Locale.US, "%.1f", waitedSeconds)
+    val tryLabel = if (tries == 1) "1 try" else "$tries tries"
+    return if (cleared) {
+        "[CONFIG_DRIFT] Top header cleared after $tryLabel (${waitedText}s wait)."
+    } else {
+        "[CONFIG_DRIFT] Top header stayed covered after $tryLabel (${waitedText}s wait); continuing scenario check."
+    }
 }
 
 /**
@@ -1065,6 +1086,9 @@ abstract class Campaign(game: Game) : Task(game) {
                 )
             },
             waitSettle = { game.wait(SCENARIO_HEADER_CLEAR_WAIT_SECONDS, skipWaitingForLoading = true) },
+            onFinished = { tries, cleared ->
+                scenarioHeaderWaitLogMessage(tries, cleared)?.let { MessageLog.i(TAG, it) }
+            },
         )
 
     private fun readScenarioScreen(bitmap: android.graphics.Bitmap): ScenarioScreenRead {
