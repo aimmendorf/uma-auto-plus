@@ -10,6 +10,14 @@ export const RELEASE_NOTES_BASE_URL = "https://github.com/lhceist41/uma-auto-plu
  * no dialog. To announce a new release, add its entry here.
  */
 export const whatsNewEntries: Record<string, WhatsNewEntry> = {
+    "1.10.1": {
+        highlights: [
+            "Fixed: a Grandmasters career you start by hand is no longer stopped on its first turns as Grand Concert, and resuming one with \"Wisdom Ready\" on the Tree no longer stops it either.",
+            "Fixed: with URA Finale, Unity Cup or Trackblazer selected, a Grandmasters or Grand Concert career is now stopped, also when the top of the screen is covered.",
+            "Fixed: with Grandmasters or Grand Concert selected, a stop now says when the top of the screen stayed covered, and the career is kept.",
+            "Fixed: queued careers with a renamed support deck no longer stop before Start Career.",
+        ],
+    },
     "1.10.0": {
         highlights: [
             "The bot now plays whole Grandmasters careers, from the first turn to the final race: it reads the fragment slots, absorbs Divine Wisdom and plays the Growth Race, WBC and SWBC special races and the final.",

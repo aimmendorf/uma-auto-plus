@@ -1,13 +1,13 @@
 <AppUpdater>
   <update>
-    <latestVersion>1.10.0</latestVersion>
+    <latestVersion>1.10.1</latestVersion>
     <url>https://github.com/lhceist41/uma-auto-plus/releases/latest</url>
     <releaseNotes>
-v1.10.0 - Grandmasters careers
+v1.10.1 - Grandmasters hotfix
 
-- New: plays whole Grandmasters careers, from the first turn to the final race, with a Grandmasters preset for every trainee.
-- Changed: a frozen race is restarted, Alarm Clock and Try Again limits are stricter, and a rotation can set a Support Deck and Preferred Borrow per trainee.
-- Fixed: a finished career is counted once, also across restarts.
+- Fixed: a Grandmasters career started by hand is no longer stopped on its first turns as Grand Concert.
+- Fixed: with URA Finale, Unity Cup or Trackblazer selected, a Grandmasters or Grand Concert career is now stopped, also when the top of the screen is covered.
+- Fixed: queued careers with a renamed support deck no longer stop before Start Career.
 
     </releaseNotes>
   </update>

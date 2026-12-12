@@ -10,6 +10,21 @@ New releases start with a one-line summary, then list what you need to do, what 
 
 ## [Unreleased]
 
+## [1.10.1] - 2026-12-13
+
+A hotfix for Grandmasters careers you start by hand, which could be stopped on their first turns as Grand Concert, and for careers of another scenario, which the bot now recognizes more strictly. Queued careers with a renamed support deck no longer stop before Start Career.
+
+### Changed
+
+- **Scenarios:** with Grandmasters or Grand Concert selected, when the top of the screen stays covered at Start (for example by a notification), the bot now says so when it stops, instead of saying the career's scenario button was missing. The career is kept.
+
+### Fixed
+
+- **Grandmasters:** a career started by hand is no longer stopped on its first turns as a Grand Concert career, also when the bot's own notification still covers the top of the screen at Start.
+- **Grandmasters:** a career resumed from turn 3 on is no longer stopped as a Grand Concert career when the Tree shows "Wisdom Ready" or the goal text is long.
+- **Scenarios:** when the bot is set to URA Finale, Unity Cup or Trackblazer and finds a Grandmasters or Grand Concert career on screen, it now stops, also when a notification covers the top of the screen. With Grand Concert selected, a Grandmasters career under a heads-up card is no longer played as Grand Concert.
+- **Run Queue:** queued careers no longer stop at Support Formation when the chosen deck has its own name. The bot now also reads the deck from the page dots under the cards, and still stops if it cannot confirm the deck.
+
 ## [1.10.0] - 2026-12-10
 
 The bot now plays whole Grandmasters careers, from the first turn to the final race, with a Grandmasters preset for every trainee. Also steadier racing, with a restart when a race freezes, tighter Alarm Clock and retry limits, and a queue that keeps better count of finished careers.
@@ -855,7 +870,8 @@ A reliability and content release. The bot survives long queues on MuMu, handles
 [1.3.2]: https://github.com/lhceist41/uma-auto-plus/releases/tag/v1.3.2
 [1.3.1]: https://github.com/lhceist41/uma-auto-plus/releases/tag/v1.3.1
 [1.3.0]: https://github.com/lhceist41/uma-auto-plus/releases/tag/v1.3.0
-[Unreleased]: https://github.com/lhceist41/uma-auto-plus/compare/v1.10.0...main
+[Unreleased]: https://github.com/lhceist41/uma-auto-plus/compare/v1.10.1...main
+[1.10.1]: https://github.com/lhceist41/uma-auto-plus/compare/v1.10.0...v1.10.1
 [1.10.0]: https://github.com/lhceist41/uma-auto-plus/compare/v1.9.1...v1.10.0
 [1.9.1]: https://github.com/lhceist41/uma-auto-plus/compare/v1.9.0...v1.9.1
 [1.9.0]: https://github.com/lhceist41/uma-auto-plus/compare/v1.8.0...v1.9.0
