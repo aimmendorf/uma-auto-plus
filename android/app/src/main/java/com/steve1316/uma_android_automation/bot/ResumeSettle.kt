@@ -29,6 +29,14 @@ internal data class ResumeSettleStep(val action: ResumeSettleAction, val screen:
 internal val TURN_COMMIT_DIALOG_TITLES: Set<String> =
     setOf("Rest", "Rest & Recreation", "Recreation", "Choose Recreation Partner", "Infirmary", "Race Details", "Confirm Use")
 
+/** Titles a Grand Concert lesson confirmation can read as via [DialogUtils.getTitle] ("Schedule" resolves to "Schedule Race"). */
+internal val GRAND_CONCERT_LESSON_DIALOG_TITLES: Set<String> =
+    setOf("Confirmation", "Schedule", "Schedule Race")
+
+/** Full-height green dialogs that fool the lesson-pill probe and must never be cancelled as a lesson confirmation. */
+private val GRAND_CONCERT_NON_LESSON_TITLES: Set<String> =
+    setOf("Options", "Umamusume Details", "Skill Evolution")
+
 internal fun resumeSettleStep(screen: ResumeScreen): ResumeSettleStep? =
     when {
         screen.dialogTitle in TURN_COMMIT_DIALOG_TITLES && screen.cancel -> ResumeSettleStep(ResumeSettleAction.CANCEL, "the ${screen.dialogTitle} confirmation")
@@ -36,8 +44,9 @@ internal fun resumeSettleStep(screen: ResumeScreen): ResumeSettleStep? =
             ResumeSettleStep(ResumeSettleAction.CANCEL, "the Purchase Alarm Clock confirmation")
         // Four dialogs share this title; only the skill Learn one carries Learn (a Grand Concert lesson confirmation resolves to it too).
         screen.dialogTitle == "Confirmation" && screen.learn && screen.cancel -> ResumeSettleStep(ResumeSettleAction.CANCEL, "a Learn confirmation")
-        // The game's Options dialog can show a green section header bar where the lesson pill sits.
-        screen.grandConcertDialog && screen.cancel && screen.dialogTitle != "Options" -> ResumeSettleStep(ResumeSettleAction.CANCEL, "a Grand Concert lesson confirmation")
+        // Tall dialogs such as Options and Skill Evolution can show coloured regions where the lesson pill sits.
+        screen.grandConcertDialog && screen.cancel && screen.dialogTitle !in GRAND_CONCERT_NON_LESSON_TITLES ->
+            ResumeSettleStep(ResumeSettleAction.CANCEL, "a Grand Concert lesson confirmation")
         screen.raceList && screen.back -> ResumeSettleStep(ResumeSettleAction.BACK, "the Race List")
         screen.grandConcertLessonList && screen.back -> ResumeSettleStep(ResumeSettleAction.BACK, "the Grand Concert lesson list")
         else -> null
@@ -62,13 +71,17 @@ internal fun isUnobstructedTrainingMenu(
  * [settleResumedCareer] returns (either because repeated Cancel presses failed to dismiss it or
  * because Cancel failed template detection). Handing such a frame to navigation or the campaign
  * loop would let [DialogHandler] press OK and spend the turn or enter the race.
+ *
+ * The Grand Concert lesson probe matches any tall green dialog whose top-right area has chroma
+ * >= 60 (such as the Close-only career-end Umamusume Details card), so without Cancel visible it
+ * requires a lesson dialog title ("Confirmation", "Schedule", or "Schedule Race").
  */
 internal fun hasUnsettledResumeCommitDialog(screen: ResumeScreen): Boolean =
     resumeSettleStep(screen)?.action == ResumeSettleAction.CANCEL ||
         screen.dialogTitle in TURN_COMMIT_DIALOG_TITLES ||
         (screen.dialogTitle == "Purchase Alarm Clock" && !screen.allowAlarmClockPurchase) ||
         (screen.dialogTitle == "Confirmation" && screen.learn) ||
-        (screen.grandConcertDialog && screen.dialogTitle != "Options")
+        (screen.grandConcertDialog && screen.dialogTitle in GRAND_CONCERT_LESSON_DIALOG_TITLES)
 
 internal fun settleResumedCareer(readScreen: () -> ResumeScreen, press: (ResumeSettleStep) -> Boolean, settle: () -> Unit, onTrainingMenu: () -> Boolean): Int {
     var presses = 0

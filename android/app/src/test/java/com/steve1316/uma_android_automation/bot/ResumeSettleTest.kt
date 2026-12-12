@@ -305,6 +305,49 @@ class ResumeSettleTest {
                 assertEquals(ResumeSettleAction.CANCEL, step(options.copy(dialogTitle = null)), "$name: only the title keeps it out")
             }
         }
+
+        @Test
+        fun `career-end Umamusume Details card and Skill Evolution dialog never abort resume as unsettled lesson confirmations`() {
+            // Real Grand Concert career-end "Umamusume Details" card: green header + sky blue at the pill sample, Close-only (no Cancel).
+            val detailsSampler = sampler("/fixtures/resumesettle/umamusume_details_top.png")
+            assertTrue(grandConcertLessonConfirmationPresent(detailsSampler), "probe matches the green header + sky-blue backdrop on Umamusume Details")
+            val detailsTitled = ResumeScreen(dialogTitle = "Umamusume Details", grandConcertDialog = true, cancel = false)
+            val detailsUnread = ResumeScreen(dialogTitle = null, grandConcertDialog = true, cancel = false)
+            assertNull(step(detailsTitled))
+            assertNull(step(detailsUnread))
+            assertEquals(false, hasUnsettledResumeCommitDialog(detailsTitled), "Close-only Umamusume Details card must be handed to navigation, not aborted")
+            assertEquals(false, hasUnsettledResumeCommitDialog(detailsUnread), "Umamusume Details with unread title and no Cancel must not abort")
+
+            // Two-skill Skill Evolution dialog also fools the lesson pill probe; its own title keeps it out of lesson cancel/abort.
+            for (name in listOf("skill_evolution_two_top", "skill_evolution_two_scrolled")) {
+                val evoSampler = sampler("/fixtures/postcareer/$name.png")
+                assertTrue(grandConcertLessonConfirmationPresent(evoSampler), "$name matches the lesson pill probe")
+                val evoWithCancel = ResumeScreen(dialogTitle = "Skill Evolution", grandConcertDialog = true, cancel = true)
+                val evoNoCancel = ResumeScreen(dialogTitle = "Skill Evolution", grandConcertDialog = true, cancel = false)
+                assertNull(step(evoWithCancel), "$name with Skill Evolution title must not be cancelled as a lesson confirmation")
+                assertEquals(false, hasUnsettledResumeCommitDialog(evoWithCancel), "$name with Skill Evolution title must not abort")
+                assertEquals(false, hasUnsettledResumeCommitDialog(evoNoCancel), "$name without Cancel must not abort")
+            }
+
+            // Real Grand Concert lesson confirmations keep aborting even when Cancel misses template detection, as long as their title is read.
+            for ((fixture, title) in listOf(
+                "learn_confirm_technique" to "Confirmation",
+                "schedule_confirm_technique" to "Schedule Race",
+                "schedule_confirm_song" to "Schedule Race",
+            )) {
+                val withTitleNoCancel = facts(gc(fixture), cancel = false, title = title)
+                assertTrue(withTitleNoCancel.grandConcertDialog, fixture)
+                assertTrue(
+                    hasUnsettledResumeCommitDialog(withTitleNoCancel),
+                    "$fixture ($title) with missed Cancel must still abort before navigation can confirm it",
+                )
+                val unreadTitleWithCancel = facts(gc(fixture), cancel = true, title = null)
+                assertTrue(
+                    hasUnsettledResumeCommitDialog(unreadTitleWithCancel),
+                    "$fixture with unread title and visible Cancel must still abort if Cancel fails to dismiss it",
+                )
+            }
+        }
     }
 
     @Nested
@@ -404,7 +447,11 @@ class ResumeSettleTest {
             assertEquals(false, hasUnsettledResumeCommitDialog(ResumeScreen(dialogTitle = "Purchase Alarm Clock", cancel = true, allowAlarmClockPurchase = true)))
             assertTrue(hasUnsettledResumeCommitDialog(ResumeScreen(dialogTitle = "Confirmation", learn = true, cancel = false)))
             assertEquals(false, hasUnsettledResumeCommitDialog(ResumeScreen(dialogTitle = "Confirmation", learn = false, cancel = true)))
-            assertTrue(hasUnsettledResumeCommitDialog(ResumeScreen(grandConcertDialog = true, cancel = false)))
+            assertTrue(hasUnsettledResumeCommitDialog(ResumeScreen(dialogTitle = "Confirmation", grandConcertDialog = true, cancel = false)))
+            assertTrue(hasUnsettledResumeCommitDialog(ResumeScreen(dialogTitle = "Schedule", grandConcertDialog = true, cancel = false)))
+            assertTrue(hasUnsettledResumeCommitDialog(ResumeScreen(dialogTitle = "Schedule Race", grandConcertDialog = true, cancel = false)))
+            assertTrue(hasUnsettledResumeCommitDialog(ResumeScreen(grandConcertDialog = true, cancel = true)))
+            assertEquals(false, hasUnsettledResumeCommitDialog(ResumeScreen(grandConcertDialog = true, cancel = false)))
             assertEquals(false, hasUnsettledResumeCommitDialog(ResumeScreen(dialogTitle = "Options", grandConcertDialog = true, cancel = true)))
             assertEquals(false, hasUnsettledResumeCommitDialog(ResumeScreen(dialogTitle = "Continue Career", cancel = true)))
             assertEquals(false, hasUnsettledResumeCommitDialog(ResumeScreen(raceList = true, back = true)))
