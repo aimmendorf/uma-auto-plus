@@ -41,12 +41,15 @@ import com.steve1316.automation_library.utils.NotificationUtils
 import com.steve1316.automation_library.utils.SettingsHelper
 import com.steve1316.automation_library.utils.StopServiceReceiver
 import com.steve1316.uma_android_automation.bot.CAREER_END_KEY_SETTING
+import com.steve1316.uma_android_automation.bot.CAREER_PROGRESS_SETTING
 import com.steve1316.uma_android_automation.bot.CareerEndKey
 import com.steve1316.uma_android_automation.bot.CareerFinalizeGate
 import com.steve1316.uma_android_automation.bot.ConnectionLostException
 import com.steve1316.uma_android_automation.bot.Game
 import com.steve1316.uma_android_automation.bot.GrandConcertScenario
+import com.steve1316.uma_android_automation.bot.Racing
 import com.steve1316.uma_android_automation.bot.SparkRerollGate
+import com.steve1316.uma_android_automation.bot.campaigns.Grandmasters
 import com.steve1316.uma_android_automation.bot.TaskResult
 import com.steve1316.uma_android_automation.bot.TaskResultCode
 import com.steve1316.uma_android_automation.bot.careerEndKeyAlreadyCredited
@@ -939,6 +942,20 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
         /** Clears `careerEndKey` once a freshly launched career replaces the previous one in the single slot. */
         internal fun clearPersistedCareerEndKey(context: Context) {
             setQueueStateValue(context, CAREER_END_KEY_SETTING, "")
+        }
+
+        /**
+         * Clears all persisted per-career in-flight state (career-end dedup key, finale progress
+         * snapshot, stall-restart budget, active race attempt, and Grandmasters special-race
+         * marker) as soon as a newly launched career replaces the slot, even if navigation later
+         * fails or is stopped before the run attaches.
+         */
+        internal fun clearPriorCareerInFlightState(context: Context) {
+            runCatching { clearPersistedCareerEndKey(context) }
+            runCatching { setQueueStateValue(context, CAREER_PROGRESS_SETTING, "") }
+            runCatching { Racing.resetStallRestartBudget(context) }
+            runCatching { Racing.resetActiveRaceAttempt(context) }
+            runCatching { Grandmasters.clearPendingSpecialRace(context) }
         }
 
         /** Clears the credited flag on `careerEndKey` when `haltCareerNotFinished` / `markFinishLost` revokes credit, only if it matches [expectedKey] and [expectedCreditedRun]. */
@@ -2970,7 +2987,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                 reportCareerInFlight = leftCareer,
             )
         }
-        if (navResult.careerLaunched) runCatching { clearPersistedCareerEndKey(context) }
+        if (navResult.careerLaunched) clearPriorCareerInFlightState(context)
         val relaunchedCareerInFlight = navResult.careerLaunched || navResult.careerResumed
         duplicateCareerEndInterruptResult(queueStopRequested || !BotService.isRunning, queueSkipRequested, queueStopReason)?.let { interrupted ->
             val (baseline, inFlight) =
@@ -3611,13 +3628,13 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                                 queueStopRequested = true
                                 coldStartConfirmedCareer = coldStartFailureConfirmedCareer(resumeReEntersCareer, navResult)
                                 if (navResult.careerResumed) resumeReEntersCareer = true
-                                if (coldStartFailureLaunchedNewCareer(navResult)) runCatching { clearPersistedCareerEndKey(context) }
+                                if (coldStartFailureLaunchedNewCareer(navResult)) clearPriorCareerInFlightState(context)
                             } else {
                                 coldStartConfirmedCareer = navResult.careerLaunched || navResult.careerResumed
                                 // Resume re-entered a career already in the slot, so the first run carries it on.
                                 if (navResult.careerResumed) resumeReEntersCareer = true
                                 nextRunCareerLaunched = navResult.careerLaunched
-                                if (navResult.careerLaunched) runCatching { clearPersistedCareerEndKey(context) }
+                                if (navResult.careerLaunched) clearPriorCareerInFlightState(context)
                                 nextRunScenarioPicked = navResult.scenarioPicked
                                 nextRunPickedScenario = navResult.pickedScenario
                             }
@@ -4326,7 +4343,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                                 attachCareerEndSparks(ledger, i, runCareerEndSeq)
                                 if (navResult.careerResumed) previousRunLeftCareer = true
                                 nextRunCareerLaunched = navResult.success && navResult.careerLaunched
-                                if (nextRunCareerLaunched) runCatching { clearPersistedCareerEndKey(context) }
+                                if (nextRunCareerLaunched || coldStartFailureLaunchedNewCareer(navResult)) clearPriorCareerInFlightState(context)
                                 nextRunScenarioPicked = navResult.success && navResult.scenarioPicked
                                 nextRunPickedScenario = if (navResult.success) navResult.pickedScenario else ""
 

@@ -304,12 +304,21 @@ class CareerEndRecordOnceTest {
             )
             assertTrue(
                 gameSrc.substringAfter("if (navResult.careerLaunched) {").substringBefore("}")
-                    .contains("StartModule.clearPersistedCareerEndKey(myContext)"),
-                "Game.start must clear careerEndKey when startup nav launches a fresh career",
+                    .contains("StartModule.clearPriorCareerInFlightState(myContext)"),
+                "Game.start must clear all persisted prior-career state when startup nav launches a fresh career",
             )
             assertTrue(
-                startSrc.contains("nextRunCareerLaunched = navResult.success && navResult.careerLaunched\n                                if (nextRunCareerLaunched) runCatching { clearPersistedCareerEndKey(context) }"),
-                "between-run launch must clear careerEndKey before the new career begins",
+                startSrc.contains("nextRunCareerLaunched = navResult.success && navResult.careerLaunched\n                                if (nextRunCareerLaunched || coldStartFailureLaunchedNewCareer(navResult)) clearPriorCareerInFlightState(context)"),
+                "between-run launch must clear all persisted prior-career state when a new career starts",
+            )
+            val clearHelper = startSrc.substringAfter("internal fun clearPriorCareerInFlightState(context: Context) {").substringBefore("\n        }")
+            assertTrue(
+                clearHelper.contains("clearPersistedCareerEndKey(context)") &&
+                    clearHelper.contains("CAREER_PROGRESS_SETTING") &&
+                    clearHelper.contains("Racing.resetStallRestartBudget(context)") &&
+                    clearHelper.contains("Racing.resetActiveRaceAttempt(context)") &&
+                    clearHelper.contains("Grandmasters.clearPendingSpecialRace(context)"),
+                "clearPriorCareerInFlightState must clear every persisted per-career row",
             )
             val duplicateReturnBlock = ledgerLine.substringAfter("if (careerEndAlreadyRecorded(").substringBefore("return \"[CAREER_END] Already recorded")
             assertTrue(
@@ -467,8 +476,7 @@ class CareerEndRecordOnceTest {
             val gameSrc = source("bot/Game.kt")
             val launchBranch = gameSrc.substringAfter("if (navResult.careerLaunched) {").substringBefore("\n                }\n")
             assertTrue(launchBranch.contains("careerLaunched = true"))
-            assertTrue(launchBranch.contains("StartModule.setQueueStateValue(myContext, CAREER_PROGRESS_SETTING, \"\")"))
-            assertTrue(launchBranch.contains("Racing.resetStallRestartBudget(myContext)"))
+            assertTrue(launchBranch.contains("StartModule.clearPriorCareerInFlightState(myContext)"))
 
             // Simulated restart after an incomplete same-trainee career followed by a Game.start launch:
             // clearing CAREER_PROGRESS_SETTING on launch prevents stale counts from restoring after a restart.

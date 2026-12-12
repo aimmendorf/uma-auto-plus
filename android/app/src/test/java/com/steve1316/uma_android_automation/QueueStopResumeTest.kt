@@ -796,6 +796,31 @@ class QueueStopResumeTest {
                 )
             }
 
+            // A pre-Home / resumed in-career Skip pill (launchFlowEntered=false, careerLaunchScreenSeen=false)
+            // must NOT latch careerStartTapped, or a later cold-start failure would wipe persisted state.
+            val resumedSkipPill =
+                applyLaunchStateLatch(
+                    detectedState = CareerLaunchNavigator.LaunchScreenState.TAP_TO_CONTINUE,
+                    rosterSelectionPending = false,
+                    finalizeToHomeMode = false,
+                    launchFlowEntered = false,
+                    current = LaunchLatchUpdate(),
+                )
+            assertFalse(
+                resumedSkipPill.careerStartTapped,
+                "a pre-Home or resumed TAP_TO_CONTINUE Skip pill must not latch careerStartTapped",
+            )
+            // Once PRE_RUN_CONFIRMATION was seen (careerLaunchScreenSeen=true), post-start screens still latch even without Home.
+            val afterPreRun =
+                applyLaunchStateLatch(
+                    detectedState = CareerLaunchNavigator.LaunchScreenState.TAP_TO_CONTINUE,
+                    rosterSelectionPending = false,
+                    finalizeToHomeMode = false,
+                    launchFlowEntered = false,
+                    current = LaunchLatchUpdate(careerLaunchInitiated = true, careerLaunchScreenSeen = true),
+                )
+            assertTrue(afterPreRun.careerStartTapped, "post-start TAP_TO_CONTINUE after PRE_RUN_CONFIRMATION still latches careerStartTapped")
+
             // PRE_RUN_CONFIRMATION latches careerLaunchInitiated/careerLaunchScreenSeen, NOT careerStartTapped.
             val preRunLatched =
                 applyLaunchStateLatch(
@@ -1214,8 +1239,8 @@ class QueueStopResumeTest {
                 "cold-start failure/stop branch must propagate careerStartTapped/careerResumed into coldStartConfirmedCareer",
             )
             assertTrue(
-                coldStartFail.contains("if (coldStartFailureLaunchedNewCareer(navResult)) runCatching { clearPersistedCareerEndKey(context) }"),
-                "cold-start post-tap failure must clear any stale persisted career-end key",
+                coldStartFail.contains("if (coldStartFailureLaunchedNewCareer(navResult)) clearPriorCareerInFlightState(context)"),
+                "cold-start post-tap failure must clear all stale persisted prior-career state",
             )
             val loopTop = start.substringAfter("for (i in startFromRun..totalRuns) {").substringBefore("queueSkipRequested = false")
             assertTrue(

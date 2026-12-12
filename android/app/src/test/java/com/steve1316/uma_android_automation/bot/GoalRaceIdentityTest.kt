@@ -684,7 +684,7 @@ class GoalRaceIdentityTest {
             val preTaskStart = gameSrc.substringAfter("RunConfigSnapshot.armFromSettings(").substringBefore("val taskResult: TaskResult = task.start(")
             assertTrue(preTaskStart.contains("(task as? Campaign)?.restoreActiveRaceAttemptForResumedCareer()"))
             val launchReset = gameSrc.substringAfter("if (navResult.careerLaunched) {").substringBefore("if (navResult.scenarioPicked")
-            assertTrue(launchReset.contains("Racing.resetActiveRaceAttempt(myContext)"))
+            assertTrue(launchReset.contains("StartModule.clearPriorCareerInFlightState(myContext)"))
             assertTrue(launchReset.contains("(task as? Campaign)?.resetActiveRaceAttemptForFreshCareer()"))
 
             val racingSrc = source("$botDir/Racing.kt")

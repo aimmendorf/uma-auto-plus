@@ -333,11 +333,12 @@ internal fun applyLaunchStateLatch(
     if (!isLatchState || previousCareerScreensAhead || !RosterLivenessPolicy.mayLatchCareerLaunch(rosterSelectionPending)) {
         return current
     }
+    val enteredLaunchFlow = launchFlowEntered || current.careerLaunchScreenSeen
     return LaunchLatchUpdate(
         careerLaunchInitiated = true,
         newCareerLaunched = current.newCareerLaunched || launchesNewCareer(finalizeToHomeMode, homeSeen = launchFlowEntered),
         careerLaunchScreenSeen = current.careerLaunchScreenSeen || isRealCareerLaunchScreen(detectedState, finalizeToHomeMode, launchFlowEntered),
-        careerStartTapped = current.careerStartTapped || isPostStartCareerScreen(detectedState),
+        careerStartTapped = current.careerStartTapped || (enteredLaunchFlow && isPostStartCareerScreen(detectedState)),
     )
 }
 
@@ -1763,7 +1764,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         // Legacy Select (which happens here, before the new career attaches) to the career that
         // attaches later - and, by minting fresh, can never carry the previous run's id. Any un-adopted
         // pending from a launch that never attached is discarded. The career adopts it in Game.start.
-        if (!resumeInProgressCareer) {
+        if (!resumeInProgressCareer && !finalizeToHome) {
             LaunchTransactionGate.beginLaunch(System.currentTimeMillis())
         }
         // Explicit saved-support-formation contract for THIS launch. 0 = off (null, legacy); a

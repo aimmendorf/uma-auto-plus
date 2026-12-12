@@ -50,9 +50,13 @@ internal object LaunchTransactionGate {
         return tx
     }
 
-    /** Career attachment boundary only. With no pending (resumed career, mid-career restart) a fresh id is minted that no lineage event can join. */
-    fun adopt(nowMs: Long): LaunchTransaction {
-        val adopted = pending ?: nextTransaction(nowMs)
+    /**
+     * Career attachment boundary only. When [acceptPending] is true (a freshly launched career),
+     * adopts [pending] if present; when false (a resumed or hand-started career), discards any
+     * unrelated [pending] and mints a fresh id that no prior launch's lineage or deck record can join.
+     */
+    fun adopt(nowMs: Long, acceptPending: Boolean = true): LaunchTransaction {
+        val adopted = if (acceptPending) pending ?: nextTransaction(nowMs) else nextTransaction(nowMs)
         active = adopted
         pending = null
         return adopted
