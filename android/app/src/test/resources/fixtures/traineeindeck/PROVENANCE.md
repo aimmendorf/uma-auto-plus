@@ -11,6 +11,7 @@ Every other fixture PNG is a negative.
 | support_formation_valid.png | The same Deck 7, including the same Agnes Tachyon card, with another trainee: no tag, Start Career enabled. |
 | borrow_picker_duplicate_support.png | The Borrow Card picker with red "Duplicate Support" tags on its rows. |
 | deck2_speed4_stamina2.png | The career-start Support Formation on Deck 2 with 3 Speed + 2 Stamina + borrowed Speed (legend reads Speed x4, Stamina x2). Top HUD band (`y = 0..225`) masked solid black to remove Team Rank badge, account number, TP/RP, money, Carats, and Menu; pixels below `y = 225` are unmodified from the live capture. |
+| deck1_renamed_masked.png | The career-start Support Formation on Deck 1 custom-renamed `"fan farmin"` (3 Speed + 2 Power, empty Friends slot, active green page dot 1 of 10). Top HUD band (`y = 0..225`) masked solid black to remove Team Rank badge, account number, TP/RP, money, Carats, and Menu; pixels below `y = 225` are unmodified from the live capture. |
 
 ## Source and colour
 
@@ -23,3 +24,9 @@ about an empty deck slot.
 (`sha256: 9f73068af259949848eaf97338716f561efcd9e9733fe14ad8c48c30f6eac2f5`). It documents the
 `tesseract_digits` miss that reported `Speed=0, Stamina=2` on a 4-Speed / 2-Stamina deck and pins
 `utils/SupportDeckTypeProbe.kt`.
+
+`deck1_renamed_masked.png` is a 1080x1920 RGBA capture masked over `y = 0..225`
+(`sha256: 057b664d06be07ce7d8546a4d92e75677e6b3823bdf15e446536e46e1960bd10`). It documents a
+custom-renamed Deck 1 (`"fan farmin"`) where label OCR cannot match `Deck N` and pins the
+fail-closed 10-dot page-indicator fallback in `utils/SupportDeckTypeProbe.kt` and
+`SupportDeckSelector.kt`.
