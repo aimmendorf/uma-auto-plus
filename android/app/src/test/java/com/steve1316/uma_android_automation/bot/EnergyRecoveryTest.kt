@@ -724,6 +724,29 @@ class EnergyRecoveryTest {
         }
 
         @Test
+        fun `completed group date chain marks completion and backs out without scanning chevrons`() {
+            assertFalse(isGroupDateChainComplete(completed = 0, total = 0), "unknown total never marks complete")
+            assertFalse(isGroupDateChainComplete(completed = 3, total = 5))
+            assertFalse(isGroupDateChainComplete(completed = 4, total = 5))
+            assertTrue(isGroupDateChainComplete(completed = 5, total = 5))
+            assertTrue(isGroupDateChainComplete(completed = 6, total = 5))
+
+            val campaign = sourceFile("bot/Campaign.kt").readText().replace("\r\n", "\n")
+            val handler = campaign.indexOf("open fun handleRecreationDate(")
+            val groupBranch =
+                campaign.substring(
+                    campaign.indexOf("getGroupEventProgress(", handler),
+                    campaign.indexOf("ScrollList.processWithFallback(", handler),
+                )
+            assertTrue(
+                groupBranch.contains("isGroupDateChainComplete(recreationOutingsStarted, recreationTotalOutingsKnown)") &&
+                    groupBranch.contains("recreationDateCompleted = true") &&
+                    groupBranch.contains("recreationChainComplete = true"),
+                "completed group progress must mark the chain done before ScrollList scans for chevrons",
+            )
+        }
+
+        @Test
         fun `success goes through the turn check and the stop uses the campaign breakpoint`() {
             assertTrue(body.contains("recoverEnergyAndConfirmTurn("))
             assertTrue(body.contains("turnMoved = { turnMovedSince(day, energyBefore.takeUnless { outingOpened }, moodBefore).also { moved = it } }"))

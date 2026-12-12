@@ -133,6 +133,12 @@ internal fun dismissPartnerDialog(
     return false
 }
 
+/** True when the Group Support Card partner dialog reports all outings in the chain already completed (e.g. 5/5). */
+internal fun isGroupDateChainComplete(
+    completed: Int,
+    total: Int,
+): Boolean = total > 0 && completed >= total
+
 /** Polls after tapping a Pal row's Event Progress pill so a modal still fading into the outing scene is not mistaken for an unselectable completed row. */
 internal const val EVENT_PROGRESS_CLOSE_POLLS = 4
 

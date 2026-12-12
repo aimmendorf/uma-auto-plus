@@ -3798,7 +3798,20 @@ abstract class Campaign(game: Game) : Task(game) {
                             MessageLog.i(TAG, "[RECREATION_DATE] Group event progress read as $completed/$total.")
                         }
 
-                        if (DatingSchedule.shouldHoldFinalOuting(recreationOutingsStarted, recreationTotalOutingsKnown, allowFinalOuting)) {
+                        if (isGroupDateChainComplete(recreationOutingsStarted, recreationTotalOutingsKnown)) {
+                            MessageLog.i(
+                                TAG,
+                                "[RECREATION_DATE] Group date chain is already complete ($recreationOutingsStarted/$recreationTotalOutingsKnown). Marking completed.",
+                            )
+                            recreationDateCompleted = true
+                            recreationChainComplete = true
+                            if (recoverMoodIfCompleted && LabelRecreationUmamusume.click(game.imageUtils)) {
+                                game.waitForLoading()
+                                true
+                            } else {
+                                cancelPartnerDialog()
+                            }
+                        } else if (DatingSchedule.shouldHoldFinalOuting(recreationOutingsStarted, recreationTotalOutingsKnown, allowFinalOuting)) {
                             // The next outing would complete the chain and trigger Pure Passion. This is not the Pure Passion turn, so back out and leave the final for that turn.
                             MessageLog.i(TAG, "[RECREATION_DATE] Next outing is the final one. Holding it for the Pure Passion turn. Backing out.")
                             cancelPartnerDialog()
