@@ -1352,6 +1352,9 @@ abstract class Campaign(game: Game) : Task(game) {
         racing.clearActiveRaceAttempt()
     }
 
+    /** Hook for scenario subclasses to clear scenario-scoped race markers whenever an active race attempt finishes. */
+    internal open fun onActiveRaceAttemptCleared() {}
+
     /**
      * Restores persisted active race-attempt state when [Game.start] attaches to a resumed career
      * so an open Try Again dialog or resumed paddock enforces the per-race retry limit and keeps

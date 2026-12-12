@@ -719,6 +719,7 @@ class Racing(private val game: Game, private val campaign: Campaign) {
         preserveRetriesOnNextStandaloneRun = false
         preselectedRaceStaged = false
         runCatching { resetActiveRaceAttempt(game.myContext) }
+        campaign.onActiveRaceAttemptCleared()
     }
 
     /** The fan count the goal text named at the last eligibility check, for the reason line; null when it named none. */
@@ -3838,9 +3839,9 @@ class Racing(private val game: Game, private val campaign: Campaign) {
                 // This is also the exit point for this function.
                 ButtonNextRaceEnd.click(game.imageUtils, sourceBitmap = bitmap, taps = 5) -> {
                     MessageLog.i(TAG, "[RACE] Clicked on Next (race end) button.")
+                    clearActiveRaceAttempt()
                     // Clicking this button triggers connection to server.
                     game.waitForLoading()
-                    clearActiveRaceAttempt()
                     return true
                 }
 

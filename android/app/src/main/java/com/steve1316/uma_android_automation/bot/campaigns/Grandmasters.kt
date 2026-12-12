@@ -124,6 +124,14 @@ class Grandmasters(game: Game) : Campaign(game) {
         racing.resetForSpecialRace(preserveRetries = false)
     }
 
+    override fun onActiveRaceAttemptCleared() {
+        if (inSpecialRace || pendingSpecialRace || restoredSpecialRaceRetries > 0) {
+            inSpecialRace = false
+            restoredSpecialRaceRetries = 0
+            setPendingSpecialRace(false)
+        }
+    }
+
     /**
      * Restores persisted or in-memory special-race state when [Game.start] enters a resumed career
      * without launching a new one (covers queue-disabled single-run restarts where `careerInFlight`

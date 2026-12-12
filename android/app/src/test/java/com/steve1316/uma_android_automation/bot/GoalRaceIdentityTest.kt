@@ -776,12 +776,36 @@ class GoalRaceIdentityTest {
             )
             val recoveryRaceEnd =
                 campaignSrc
-                    .substringAfter("private fun recoverFromUnknownScreen()")
+                    .substringAfter("private fun recoverFromUnknownScreen(count: Int) {")
                     .substringAfter("if (ButtonNextRaceEnd.click(game.imageUtils)) {")
                     .substringBefore("return")
             assertTrue(
+                campaignSrc.contains("private fun recoverFromUnknownScreen(count: Int) {"),
+                "delimiter must match the exact recoverFromUnknownScreen(count: Int) signature",
+            )
+            assertTrue(
                 recoveryRaceEnd.contains("racing.clearActiveRaceAttempt()"),
                 "Campaign.recoverFromUnknownScreen ButtonNextRaceEnd branch must clear active race attempt",
+            )
+            val racingNextRaceEnd =
+                racingSrc
+                    .substringAfter("ButtonNextRaceEnd.click(game.imageUtils, sourceBitmap = bitmap, taps = 5) -> {")
+                    .substringBefore("return true")
+            val clearBeforeWait = racingNextRaceEnd.indexOf("clearActiveRaceAttempt()")
+            val waitIdx = racingNextRaceEnd.indexOf("game.waitForLoading()")
+            assertTrue(
+                clearBeforeWait in 0 until waitIdx,
+                "Racing.kt ButtonNextRaceEnd branch must clearActiveRaceAttempt() BEFORE game.waitForLoading()",
+            )
+            assertTrue(
+                clearBody.contains("campaign.onActiveRaceAttemptCleared()"),
+                "Racing.clearActiveRaceAttempt() must notify campaign.onActiveRaceAttemptCleared() so Grandmasters clears pending special-race state",
+            )
+            val gmSrc = source("$botDir/campaigns/Grandmasters.kt")
+            val gmHook = gmSrc.substringAfter("override fun onActiveRaceAttemptCleared() {").substringBefore("\n    }\n")
+            assertTrue(
+                gmHook.contains("inSpecialRace = false") && gmHook.contains("setPendingSpecialRace(false)"),
+                "Grandmasters.onActiveRaceAttemptCleared() must clear inSpecialRace and persisted special-race marker",
             )
             val unityCupSrc = source("$botDir/campaigns/UnityCup.kt")
             val unityLogoEnd =
