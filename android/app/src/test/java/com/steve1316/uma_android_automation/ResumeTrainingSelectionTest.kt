@@ -105,9 +105,9 @@ class ResumeTrainingSelectionTest {
             val navigation = start.indexOf("if (!isMiscTask && !isOnTrainingMenu()) {")
             assertTrue(decide > start.indexOf("runDiagnostic()?.let { return it }"))
             assertTrue(backOut in decide until navigation)
-            assertEquals(2, count(game, "ButtonBack.click("), "no other Back in Game than this one and the resume settle's")
+            assertEquals(3, count(game, "ButtonBack.click("), "no other Back in Game than training-selection back-outs and the resume settle's")
             assertTrue(game.contains("ResumeSettleAction.BACK -> ButtonBack.click(imageUtils)"))
-            assertEquals(2, count(game, "backOutOfTrainingSelection("), "its definition and one call")
+            assertEquals(3, count(game, "backOutOfTrainingSelection("), "its definition, start() back-out, and post-resume settle back-out")
             assertTrue(game.contains("val bitmap = imageUtils.getSourceBitmap()\n        return TrainingSelectionProbe.isTrainingSelection("))
         }
 
@@ -122,7 +122,11 @@ class ResumeTrainingSelectionTest {
             assertTrue(navigator.contains("careerInFlight: Boolean = false,\n    ): NavigationResult {"))
             assertEquals(1, count(navigator, "careerInFlightMode = "), "set once per navigate()")
             assertTrue(navigator.contains("careerInFlightMode = careerInFlight\n"))
-            assertEquals(6, count(navigator, "careerInFlightMode"), "declaration, its mention in the navigate() KDoc, assignment, the pill decision and its log reason, and the event-choices handoff only")
+            assertEquals(
+                11,
+                count(navigator, "careerInFlightMode"),
+                "declaration, its mention in the navigate() KDoc, assignment, TP restore classification helpers and call, the pill decision and its log reason, and the event-choices handoff only",
+            )
             assertTrue(body(navigator, "private fun handleTapToContinue(").contains("careerInFlightMode || careerResumed) && IconTrainingEventHorseshoe.check("))
             assertTrue(navigator.contains("isLaunchQuickModePrompt(resumeInProgressCareerMode || careerInFlightMode, skipToggleAlreadyDone, previousCareerScreensAhead)"))
             // A launch that starts over from the title screen keeps it.

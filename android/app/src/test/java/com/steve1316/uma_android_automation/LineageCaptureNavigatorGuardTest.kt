@@ -66,7 +66,14 @@ class LineageCaptureNavigatorGuardTest {
 
     @Test
     fun `the Sparks-view return path is bounded`() {
-        assertTrue(captureBody().contains("for (attempt in 0 until 3)"), "the return-to-Legacy-Select retry is bounded")
+        assertTrue(
+            captureBody().contains("returnFromLegacySparksView(sparksViewProvenOpen = true)"),
+            "captureLineageTelemetry must return via returnFromLegacySparksView",
+        )
+        assertTrue(
+            nav.contains("runLegacySparksCloseLoop(") && nav.contains("repeat(maxAttempts)") && nav.contains("maxAttempts: Int = 3"),
+            "the return-to-Legacy-Select retry is bounded",
+        )
     }
 
     @Test
