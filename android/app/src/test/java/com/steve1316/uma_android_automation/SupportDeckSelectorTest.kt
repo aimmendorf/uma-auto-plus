@@ -314,6 +314,62 @@ class SupportDeckSelectorTest {
                 "readDeckNumberWithRaw must delegate directly to readDeckIdentityFromScreen",
             )
         }
+
+        @Test
+        fun `build-aware owned-deck contradiction blocks with REQUIRED_DECK and surfaces failed Friends-slot rollback`() {
+            val deckContradictionPre =
+                LaunchPreconditions(
+                    intentPresent = true,
+                    intentBuildAware = true,
+                    freshLocateUnique = true,
+                    borrowSelected = true,
+                    borrowIdentityVerified = true,
+                    ownedDeckIntact = false,
+                    upstreamLaunchGatesHeld = true,
+                    onSupportFormation = true,
+                    startCareerPresent = true,
+                    noDebugConflict = true,
+                )
+            val deckContradictionLaunch =
+                BuildAwareLaunchResult(
+                    state = BuildAwareLaunchGate.evaluate(deckContradictionPre),
+                    preconditions = deckContradictionPre,
+                    furthestStage = BuildAwareLaunchGate.furthestStageReached(deckContradictionPre),
+                    slotCommitted = true,
+                    deckNumberAtStart = 1,
+                    deckNumberAtEnd = null,
+                    reason = "precondition unmet",
+                )
+
+            val rolledBackFailure = CareerLaunchNavigator.buildBlockedBuildAwareFailure(deckContradictionLaunch, requiredDeck = 1, rollbackSucceeded = true)
+            assertEquals("REQUIRED_DECK", rolledBackFailure.reasonKey, "post-borrow deck contradiction must carry REQUIRED_DECK reasonKey")
+            assertTrue(rolledBackFailure.reason.contains("unreadable or disagreed with page dots"), rolledBackFailure.reason)
+            assertTrue(rolledBackFailure.recommendedAction.contains("Confirm Deck 1 is selected"), rolledBackFailure.recommendedAction)
+            assertFalse(rolledBackFailure.recommendedAction.contains("smart_borrow_intent.json"), rolledBackFailure.recommendedAction)
+
+            val failedRollback = CareerLaunchNavigator.buildBlockedBuildAwareFailure(deckContradictionLaunch, requiredDeck = 1, rollbackSucceeded = false)
+            assertEquals("REQUIRED_DECK", failedRollback.reasonKey)
+            assertTrue(failedRollback.reason.contains("rollback did not clear the Friends slot"), failedRollback.reason)
+            assertTrue(failedRollback.recommendedAction.contains("check or clear the Friends slot"), failedRollback.recommendedAction)
+
+            // Non-deck build-aware blocks keep empty reasonKey and intent-refresh guidance while still surfacing failed rollback.
+            val unverifiedBorrowPre = deckContradictionPre.copy(borrowIdentityVerified = false, ownedDeckIntact = true)
+            val unverifiedBorrowLaunch =
+                BuildAwareLaunchResult(
+                    state = BuildAwareLaunchGate.evaluate(unverifiedBorrowPre),
+                    preconditions = unverifiedBorrowPre,
+                    furthestStage = BuildAwareLaunchGate.furthestStageReached(unverifiedBorrowPre),
+                    slotCommitted = true,
+                    deckNumberAtStart = 1,
+                    deckNumberAtEnd = 1,
+                    reason = "borrow unverified",
+                )
+            val nonDeckCleanRollback = CareerLaunchNavigator.buildBlockedBuildAwareFailure(unverifiedBorrowLaunch, requiredDeck = 1, rollbackSucceeded = true)
+            assertEquals("", nonDeckCleanRollback.reasonKey)
+            assertTrue(nonDeckCleanRollback.recommendedAction.contains("smart_borrow_intent.json"))
+            val nonDeckFailedRollback = CareerLaunchNavigator.buildBlockedBuildAwareFailure(unverifiedBorrowLaunch, requiredDeck = 1, rollbackSucceeded = false)
+            assertTrue(nonDeckFailedRollback.recommendedAction.contains("check or clear the Friends slot"))
+        }
     }
 
     @Nested

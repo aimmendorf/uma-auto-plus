@@ -1262,6 +1262,46 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             return raw to SupportDeckSelector.resolveDeckIdentity(ocrDeck, dotDeck, raw)
         }
 
+        internal fun buildBlockedBuildAwareFailure(
+            launch: BuildAwareLaunchResult,
+            requiredDeck: Int?,
+            rollbackSucceeded: Boolean,
+        ): TransitionResult.Failed {
+            val deckIntegrityBlocked = launch.preconditions.borrowIdentityVerified && !launch.preconditions.ownedDeckIntact
+            val rollbackNote =
+                if (launch.slotCommitted && !rollbackSucceeded) {
+                    " Committed borrow rollback did not clear the Friends slot; check or clear the Friends slot on Support Formation before restarting."
+                } else {
+                    ""
+                }
+            if (deckIntegrityBlocked) {
+                val deckDetail =
+                    when {
+                        launch.deckNumberAtEnd == null ->
+                            "active support deck identity was unreadable or disagreed with page dots after the borrow (started on Deck ${launch.deckNumberAtStart ?: "?"})"
+                        else ->
+                            "active support deck changed from Deck ${launch.deckNumberAtStart ?: "?"} to Deck ${launch.deckNumberAtEnd} during the borrow"
+                    }
+                val action =
+                    if (requiredDeck != null) {
+                        "Confirm Deck $requiredDeck is selected on the Support Formation screen and restart the queue.$rollbackNote"
+                    } else {
+                        "Confirm the intended support deck is selected on the Support Formation screen and restart the queue.$rollbackNote"
+                    }
+                return TransitionResult.Failed(
+                    reason = "Build-aware launch blocked (${launch.state}): $deckDetail. Start Career refused; no legacy fallback.$rollbackNote",
+                    transition = "SUPPORT_DECK_SCREEN -> PRE_RUN_CONFIRMATION",
+                    recommendedAction = action,
+                    reasonKey = "REQUIRED_DECK",
+                )
+            }
+            return TransitionResult.Failed(
+                reason = "Build-aware launch blocked: ${launch.state}${launch.reason?.let { " ($it)" } ?: ""}. Start Career refused; no legacy fallback.$rollbackNote",
+                transition = "SUPPORT_DECK_SCREEN -> PRE_RUN_CONFIRMATION",
+                recommendedAction = "Push a fresh BUILD_AWARE intent (outcomes/smart_borrow_intent.json) for this target, or disable Build-Aware Launch to use the legacy borrow.$rollbackNote",
+            )
+        }
+
         /** Resets the session-scoped TP restore counter and derives the session's cap from the
          * configured queue length. Called when a new bot session starts. */
         internal fun resetTpRestoresForSession(totalRuns: Int = 1) {
@@ -6703,20 +6743,20 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             lastBuildAwareLaunchResult = launch
             if (!BuildAwareLaunchGate.canStartCareer(launch.state)) {
                 // Part 5 failure cleanup: reverse any committed borrow, drop the pending launch id, fail closed.
-                if (launch.slotCommitted) {
-                    val rolled = rollbackCommittedBorrow()
-                    MessageLog.w(TAG, "[NAV] [LAUNCH] Build-aware launch blocked (${launch.state}); committed borrow rolled back (empty=$rolled). No career started.")
-                }
+                val rolledBack =
+                    if (launch.slotCommitted) {
+                        val rolled = rollbackCommittedBorrow()
+                        MessageLog.w(TAG, "[NAV] [LAUNCH] Build-aware launch blocked (${launch.state}); committed borrow rolled back (empty=$rolled). No career started.")
+                        rolled
+                    } else {
+                        true
+                    }
                 // Launch-transaction telemetry (Part 4) needs no explicit cancel here: this launch never
                 // adopted its pending id, and the next navigate()'s beginLaunch discards any un-adopted
                 // pending before minting a fresh one, so a blocked attempt cannot poison the next career's
                 // lineage correlation. The active id belongs to a career and is untouched by a pre-tap block.
                 buildAwareLaunchBlocked = true
-                return TransitionResult.Failed(
-                    reason = "Build-aware launch blocked: ${launch.state}${launch.reason?.let { " ($it)" } ?: ""}. Start Career refused; no legacy fallback.",
-                    transition = "SUPPORT_DECK_SCREEN -> PRE_RUN_CONFIRMATION",
-                    recommendedAction = "Push a fresh BUILD_AWARE intent (outcomes/smart_borrow_intent.json) for this target, or disable Build-Aware Launch to use the legacy borrow.",
-                )
+                return buildBlockedBuildAwareFailure(launch, requiredDeck, rolledBack)
             }
             // READY. Required-deck belt-and-suspenders on top of the module's deck-unchanged check: the
             // active deck must be exactly the required one before the tap (the 2026-08-13 wrong-deck rule).
