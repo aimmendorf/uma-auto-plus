@@ -84,7 +84,7 @@ class ResumedCareerHandoffTest {
         @Test
         fun `after a Resume any screen but the dialog is handed over before a launch handler can act on it`() {
             val loop = block(navigator, "val detectedState =\n", "handleState(currentState, reuseLastLaunchSetup, autoFillSupports)")
-            val guard = "if (resumeHandoverPending && detectedState != LaunchScreenState.CONTINUE_CAREER_DIALOG) {"
+            val guard = "if (shouldHandOverResumedCareer(resumeHandoverPending, detectedState, resumeInProgressCareerMode)) {"
             val at = loop.indexOf(guard)
             assertTrue(at >= 0, "the handover is checked on every detected screen")
             assertTrue(at < loop.indexOf("if (detectedState != LaunchScreenState.UNKNOWN) {"), "before stuck counting, unknown handling and any relaunch")
@@ -267,6 +267,41 @@ class ResumedCareerHandoffTest {
             assertTrue(
                 handleState.contains("if (resumeInProgressCareerMode)") && handleState.contains("resumeInProgressRefusalReason(state)"),
                 "handleState must refuse fresh-career setup screens before dispatching when resumeInProgressCareerMode is true",
+            )
+            val handoverBlock =
+                navigator.substring(
+                    navigator.indexOf("After a Resume the career belongs to the campaign:"),
+                    navigator.indexOf("if (detectedState != LaunchScreenState.UNKNOWN)"),
+                )
+            assertTrue(
+                handoverBlock.contains("shouldHandOverResumedCareer("),
+                "resumeHandoverPending must delegate to shouldHandOverResumedCareer so setup screens after Resume are refused instead of handed over",
+            )
+            // Pure behavior checks for shouldHandOverResumedCareer: live lobby recovery refuses setup screens and Home,
+            // while handing over real in-career screens.
+            for (state in refusedStates + CareerLaunchNavigator.LaunchScreenState.HOME_SCREEN) {
+                assertFalse(
+                    CareerLaunchNavigator.shouldHandOverResumedCareer(
+                        resumeHandoverPending = true,
+                        detectedState = state,
+                        resumeInProgressCareerMode = true,
+                    ),
+                    "live lobby recovery must not hand over $state as a resumed career",
+                )
+            }
+            assertTrue(
+                CareerLaunchNavigator.shouldHandOverResumedCareer(
+                    resumeHandoverPending = true,
+                    detectedState = CareerLaunchNavigator.LaunchScreenState.ACTIVE_TRAINING_MENU,
+                    resumeInProgressCareerMode = true,
+                ),
+            )
+            assertFalse(
+                CareerLaunchNavigator.shouldHandOverResumedCareer(
+                    resumeHandoverPending = true,
+                    detectedState = CareerLaunchNavigator.LaunchScreenState.CONTINUE_CAREER_DIALOG,
+                    resumeInProgressCareerMode = true,
+                ),
             )
             assertTrue(
                 navigator.contains("if (!resumeInProgressCareer) {\n            LaunchTransactionGate.beginLaunch("),

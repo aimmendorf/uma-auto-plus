@@ -1147,6 +1147,26 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 else -> null
             }
 
+        /**
+         * True when a post-Resume screen should hand control back to the campaign. In
+         * [resumeInProgressCareerMode] (live lobby recovery), landing on Home or any fresh-career
+         * setup screen must NOT hand over as success; falling through to [handleState] refuses it
+         * with `CAREER_SLOT_EMPTY_MID_RUN` instead of letting the campaign loop proceed unverified.
+         */
+        internal fun shouldHandOverResumedCareer(
+            resumeHandoverPending: Boolean,
+            detectedState: LaunchScreenState,
+            resumeInProgressCareerMode: Boolean,
+        ): Boolean {
+            if (!resumeHandoverPending || detectedState == LaunchScreenState.CONTINUE_CAREER_DIALOG) return false
+            if (resumeInProgressCareerMode &&
+                (detectedState == LaunchScreenState.HOME_SCREEN || resumeInProgressRefusalReason(detectedState) != null)
+            ) {
+                return false
+            }
+            return true
+        }
+
         /** Resets the session-scoped TP restore counter and derives the session's cap from the
          * configured queue length. Called when a new bot session starts. */
         internal fun resetTpRestoresForSession(totalRuns: Int = 1) {
@@ -1964,8 +1984,9 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             MessageLog.i(TAG, "[NAV] Attempt $attempt: Detected state = $detectedState (previous = $currentState)")
             if (detectedState != LaunchScreenState.DIALOG_HANDLED || pendingBetweenRunDialog != BetweenRunDialog.DATA_DOWNLOAD) betweenRunRecovery.dataDownloadPromptGone()
             // After a Resume the career belongs to the campaign: only the Continue Career dialog itself is
-            // still tapped here, every other screen is handed over rather than driven by launch handlers.
-            if (resumeHandoverPending && detectedState != LaunchScreenState.CONTINUE_CAREER_DIALOG) {
+            // still tapped here, every other screen is handed over rather than driven by launch handlers
+            // (except fresh setup or Home during live mid-career recovery, which fall through to refusal).
+            if (shouldHandOverResumedCareer(resumeHandoverPending, detectedState, resumeInProgressCareerMode)) {
                 MessageLog.i(TAG, "[NAV] The resumed career is on $detectedState; handing it to the campaign.")
                 return NavigationResult(success = true, lastDetectedState = detectedState.name, careerResumed = true)
             }

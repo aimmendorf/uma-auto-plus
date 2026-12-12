@@ -363,7 +363,7 @@ class ResumeSettleTest {
             assertTrue(settle > start.indexOf("runDiagnostic()?.let { return it }"))
             assertTrue(settle < start.indexOf("val onTrainingSelection = !isMiscTask && isOnTrainingSelection()"))
             assertTrue(settle < start.indexOf("navigator.navigate("))
-            assertEquals(2, Regex(Regex.escape("settleResumedCareer(")).findAll(game + settleSource).count(), "its definition and one call")
+            assertEquals(3, Regex(Regex.escape("settleResumedCareer(")).findAll(game + settleSource).count(), "its definition, pre-navigation settle, and post-Resume settle")
         }
 
         @Test
@@ -453,6 +453,8 @@ class ResumeSettleTest {
             assertTrue(hasUnsettledResumeCommitDialog(ResumeScreen(grandConcertDialog = true, cancel = true)))
             assertEquals(false, hasUnsettledResumeCommitDialog(ResumeScreen(grandConcertDialog = true, cancel = false)))
             assertEquals(false, hasUnsettledResumeCommitDialog(ResumeScreen(dialogTitle = "Options", grandConcertDialog = true, cancel = true)))
+            assertEquals(null, resumeSettleStep(ResumeScreen(dialogTitle = "Umamusume Details", grandConcertDialog = true, cancel = true)))
+            assertEquals(false, hasUnsettledResumeCommitDialog(ResumeScreen(dialogTitle = "Umamusume Details", grandConcertDialog = true, cancel = true)))
             assertEquals(false, hasUnsettledResumeCommitDialog(ResumeScreen(dialogTitle = "Continue Career", cancel = true)))
             assertEquals(false, hasUnsettledResumeCommitDialog(ResumeScreen(raceList = true, back = true)))
 
@@ -470,6 +472,26 @@ class ResumeSettleTest {
             assertTrue(guardBlock.contains("return TaskResult.Error("))
             assertTrue(guardBlock.contains("reasonKey = \"STUCK_ON_SCREEN\""))
             assertTrue(guardBlock.contains("careerStarted = true"))
+
+            // After navigator Resume or live lobby recovery returns careerResumed, a second settle+unsettled
+            // check must run before campaign processing so a restored Rest/Infirmary/Race/Recreation/Learn
+            // confirmation cannot reach DialogHandler's generic OK click.
+            val afterNav = start.substring(start.indexOf("if (navResult.careerLaunched)"))
+            val taskStartIdx = afterNav.indexOf("val taskResult: TaskResult = task.start(")
+            assertTrue(
+                afterNav.substring(0, taskStartIdx).contains("if (navResult.careerResumed)") &&
+                    afterNav.substring(0, taskStartIdx).contains("settleResumedCareerAndCheckUnsettled()"),
+                "Game.start must run a second settleResumedCareerAndCheckUnsettled() after navResult.careerResumed before task.start()",
+            )
+            val campaignSrc = source("bot/Campaign.kt")
+            val lobbySuccess =
+                campaignSrc
+                    .substringAfter("val result = navigator.navigate(reuseLastLaunchSetup = true, resumeInProgressCareer = true)")
+                    .substringBefore("if (result.reasonKey == \"CAREER_SLOT_EMPTY_MID_RUN\")")
+            assertTrue(
+                lobbySuccess.contains("game.settleResumedCareerAndCheckUnsettled()"),
+                "live lobby recovery must run game.settleResumedCareerAndCheckUnsettled() after Resume succeeds",
+            )
         }
 
         private fun source(relative: String): String = File(kotlinRoot(), relative).readText().replace("\r\n", "\n")
