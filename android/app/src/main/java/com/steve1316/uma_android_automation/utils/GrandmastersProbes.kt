@@ -224,9 +224,9 @@ fun grandmastersCareerScreenMarkersPresent(
     val mapped = screen.onScreen(ScreenBand.TOP, width, height)
     if (grandmastersTopHeaderAt(mapped, width, height, canonicalYOffset = 0)) return true
     val ref16x9Height = (width * 1920L / 1080L).toInt()
-    if (height > ref16x9Height && screenTopInset == 0) {
+    if (height > ref16x9Height) {
         val maxCanonicalOffset = (((height - ref16x9Height) * 1080.0 / width).toInt()).coerceAtMost(180)
-        var offset = 8
+        var offset = 0
         while (offset <= maxCanonicalOffset) {
             if (grandmastersTopHeaderAt(screen, width, height, canonicalYOffset = offset)) return true
             offset += 8
