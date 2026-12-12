@@ -127,10 +127,16 @@ class DailyExtrasAfterCareerTest {
         assertEquals(2, staleReport.completedRuns)
         assertTrue(staleReport.careerInFlight)
 
-        // With completedRuns synced on TASK_RESULT_COMPLETE and phase switched out of PHASE_CAREER on Home reach,
-        // a kill during Daily Extras keeps all 3 completed runs and reports no career in flight.
-        ledger.completedRuns = 3
-        ledger.phase = StartModule.PHASE_LAUNCHING
+        // Step 1: TASK_RESULT_COMPLETE syncs completedRuns while leaving phase in PHASE_CAREER until Home is reached.
+        StartModule.applyOpenLedgerRefresh(ledger, completedRuns = 3)
+        assertEquals(3, ledger.completedRuns)
+        assertEquals(StartModule.PHASE_CAREER, ledger.phase)
+        val midFinalizeReport = processEndedReport(ledger.openJson(now = 4_550L), exit = null, lastSeenAt = 5_000L, resumable = false)
+        assertEquals(3, midFinalizeReport.completedRuns)
+        assertTrue(midFinalizeReport.careerInFlight)
+
+        // Step 2: Home reach switches phase out of PHASE_CAREER so a kill during Daily Extras keeps all 3 runs and reports no career in flight.
+        StartModule.applyOpenLedgerRefresh(ledger, completedRuns = 3, phase = StartModule.PHASE_LAUNCHING)
         val freshReport = processEndedReport(ledger.openJson(now = 4_600L), exit = null, lastSeenAt = 5_000L, resumable = false)
         assertEquals(3, freshReport.completedRuns)
         assertFalse(freshReport.careerInFlight)
@@ -162,16 +168,23 @@ class DailyExtrasAfterCareerTest {
 
         val refreshHelper = body(start, "private fun refreshOpenLedger(")
         assertTrue(
-            refreshHelper.contains("ledger.completedRuns = completedRuns") &&
-                refreshHelper.contains("if (phase != null) ledger.phase = phase") &&
+            refreshHelper.contains("applyOpenLedgerRefresh(ledger, completedRuns, phase)") &&
                 refreshHelper.contains("QueueLedger.refreshOpenSession(context, ledger.sessionId, ledger.openJson())"),
-            "refreshOpenLedger must sync completedRuns and optional phase before refreshing the open-session snapshot",
+            "refreshOpenLedger must delegate to applyOpenLedgerRefresh before refreshing the open-session snapshot",
         )
 
         val completeCase = start.substringAfter("TaskResultCode.TASK_RESULT_COMPLETE -> {").substringBefore("TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE -> {")
         assertTrue(
             completeCase.contains("refreshOpenLedger(ledger, completedRuns)"),
             "TASK_RESULT_COMPLETE must sync ledger.completedRuns and refresh the open-session snapshot before FINALIZE_TO_HOME",
+        )
+
+        val miscFinalize =
+            start.substringAfter("if (postCareerAction == PostCareerAction.FINALIZE_TO_HOME && !runsCareerFinalizeForScenario(runScenario)) {")
+                .substringBefore("} else if (postCareerAction == PostCareerAction.FINALIZE_TO_HOME) {")
+        assertTrue(
+            miscFinalize.contains("refreshOpenLedger(ledger, completedRuns, StartModule.PHASE_LAUNCHING)"),
+            "misc final-run completion must refresh the open-session snapshot before clearing queue state",
         )
 
         val finalize = start.indexOf("} else if (postCareerAction == PostCareerAction.FINALIZE_TO_HOME) {")

@@ -902,6 +902,12 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     "run $runIndex could not launch after finalizing the prior credited career: $detail"
             }
 
+        /** Syncs updated completion count and optional post-career phase into [ledger] before refreshing the open-session snapshot. */
+        internal fun applyOpenLedgerRefresh(ledger: SessionLedger, completedRuns: Int, phase: String? = null) {
+            ledger.completedRuns = completedRuns
+            if (phase != null) ledger.phase = phase
+        }
+
         /** Marks the recorded `careerEndKey` row credited to [creditedRun] when `completedRuns` increments, only if it matches [expectedKey]. */
         internal fun markPersistedCareerEndCredited(
             context: Context,
@@ -3077,8 +3083,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
     }
 
     private fun refreshOpenLedger(ledger: SessionLedger, completedRuns: Int, phase: String? = null) {
-        ledger.completedRuns = completedRuns
-        if (phase != null) ledger.phase = phase
+        applyOpenLedgerRefresh(ledger, completedRuns, phase)
         QueueLedger.refreshOpenSession(context, ledger.sessionId, ledger.openJson())
     }
 

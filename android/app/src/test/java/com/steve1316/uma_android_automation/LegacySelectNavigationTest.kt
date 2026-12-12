@@ -127,22 +127,41 @@ class LegacySelectNavigationTest {
 
         @Test
         fun `confirmed Legacy Select after lineage capture advances when Next succeeds`() {
-            var captureRan = false
-            var nextClicked = false
+            val events = mutableListOf<String>()
             val outcome =
                 stepLegacySelectAfterAutoSelect(
                     runLineageCapture = true,
-                    captureLineage = { captureRan = true },
-                    isLegacySelectVisible = { true },
+                    captureLineage = { events += "capture" },
+                    isLegacySelectVisible = {
+                        events += "visible"
+                        true
+                    },
                     clickNext = {
-                        nextClicked = true
+                        events += "next"
                         true
                     },
                     priorNextFailures = 0,
                 )
             assertEquals(LegacyPostAutoSelectOutcome.ADVANCED, outcome)
-            assertTrue(captureRan)
-            assertTrue(nextClicked)
+            assertEquals(listOf("capture", "visible", "next"), events)
+
+            val skipEvents = mutableListOf<String>()
+            val skippedCapture =
+                stepLegacySelectAfterAutoSelect(
+                    runLineageCapture = false,
+                    captureLineage = { skipEvents += "capture" },
+                    isLegacySelectVisible = {
+                        skipEvents += "visible"
+                        true
+                    },
+                    clickNext = {
+                        skipEvents += "next"
+                        true
+                    },
+                    priorNextFailures = 0,
+                )
+            assertEquals(LegacyPostAutoSelectOutcome.ADVANCED, skippedCapture)
+            assertEquals(listOf("next"), skipEvents)
         }
 
         @Test
@@ -241,6 +260,23 @@ class LegacySelectNavigationTest {
             assertTrue(handle.contains("LegacyPostAutoSelectOutcome.REDETECT_SCREEN ->"), "must return Continue to re-detect when Legacy Select is no longer on screen")
             assertTrue(handle.contains("LegacyPostAutoSelectOutcome.RETRY_NEXT ->"), "must retry Next when confirmed Legacy Select misses ButtonNext transiently")
             assertTrue(handle.contains("legacyNextClickFailures"), "must track consecutive ButtonNext misses up to the retry cap")
+            assertTrue(
+                handle.contains("LegacyPostAutoSelectOutcome.ADVANCED -> {\n                    legacyNextClickFailures = 0") &&
+                    handle.contains("LegacyPostAutoSelectOutcome.REDETECT_SCREEN -> {\n                    legacyNextClickFailures = 0") &&
+                    handle.contains("LegacyPostAutoSelectOutcome.RETRY_NEXT -> {\n                    legacyNextClickFailures++") &&
+                    handle.contains("LegacyPostAutoSelectOutcome.FAILED -> {\n                    legacyNextClickFailures = 0"),
+                "every Legacy Select post-Auto-Select outcome must update or clear legacyNextClickFailures",
+            )
+        }
+
+        @Test
+        fun `every navigation resets legacyNextClickFailures before entering the loop, including startLaunchOver`() {
+            val navStart = navigator.indexOf("fun navigate(")
+            val restartBranch = navigator.indexOf("if (restartingLaunch) {\n            restartingLaunch = false\n        } else {", navStart)
+            val reset = navigator.indexOf("        legacyNextClickFailures = 0\n", restartBranch)
+            val loop = navigator.indexOf("for (attempt in 0 until MAX_DETECTION_ATTEMPTS) {", restartBranch)
+            assertTrue(restartBranch in navStart until loop, "restartingLaunch branch precedes the loop")
+            assertTrue(reset in restartBranch until loop, "navigate() must reset legacyNextClickFailures = 0 after restartingLaunch so a second navigation never inherits an old miss count")
         }
     }
 
