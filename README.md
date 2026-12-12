@@ -10,6 +10,8 @@
 
 A free, open-source hands-off training bot for Umamusume: Pretty Derby on Android and MuMu. Pick a trainee, press Start and walk away: it plays whole careers for you in all five scenarios, now including Grandmasters, and starts the next one by itself. Built on [steve1316/uma-android-automation](https://github.com/steve1316/uma-android-automation).
 
+Website: https://lhceist41.github.io/uma-auto-plus/
+
 Questions, help and career results: join the [UMA Auto+ Discord](https://discord.gg/JNhCDs4MSF).
 
 If UMA Auto+ saves you time, a star on GitHub helps other players find it.
