@@ -68,7 +68,7 @@ internal object SupportDeckSelector {
             requestedIndexOrNull(queueDeckIndex)
         }
 
-    private val deckLabelRegex = Regex("""deck\s*(\d{1,2})""", RegexOption.IGNORE_CASE)
+    private val deckLabelRegex = Regex("""deck\s*(\d{1,2})(?!\d)""", RegexOption.IGNORE_CASE)
     private val deckOneGlyphRegex = Regex("""(?i:deck)\s*[lI|](?![A-Za-z0-9])""")
 
     /**

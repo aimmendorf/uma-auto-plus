@@ -107,6 +107,8 @@ class SupportDeckSelectorTest {
             assertNull(SupportDeckSelector.parseDeckLabel("Deck 0"))
             assertNull(SupportDeckSelector.parseDeckLabel("Deck 11"))
             assertNull(SupportDeckSelector.parseDeckLabel("Deck 12"))
+            assertNull(SupportDeckSelector.parseDeckLabel("Deck 17"))
+            assertNull(SupportDeckSelector.parseDeckLabel("Deck 100"))
         }
 
         @Test
