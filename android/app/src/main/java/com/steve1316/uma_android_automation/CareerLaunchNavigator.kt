@@ -445,6 +445,66 @@ internal fun isLaunchTpRestorePrompt(
     return true
 }
 
+internal enum class TpRestorePromptKind {
+    LAUNCH,
+    SPARKS_REROLL,
+    NONE,
+}
+
+/**
+ * Classifies a `ButtonNo` dialog's body OCR into a career-launch TP prompt (which may restore
+ * or fail closed with `TP_EMPTY`), a career-end sparks-reroll TP prompt (which is declined with
+ * `No` so the original sparks can be kept and career finalization continues), or neither.
+ */
+internal fun classifyTpRestorePrompt(
+    ocrBody: String,
+    launchFlowEntered: Boolean,
+    finalizeToHomeMode: Boolean,
+    previousCareerCompleteMode: Boolean,
+    resumeInProgressCareerMode: Boolean,
+): TpRestorePromptKind {
+    val upper = ocrBody.uppercase()
+    if (!Regex("\\bTP\\b").containsMatchIn(upper)) return TpRestorePromptKind.NONE
+    if (Regex("\\b(REROLL|SPARKS?)\\b").containsMatchIn(upper)) return TpRestorePromptKind.SPARKS_REROLL
+    if (isLaunchTpRestorePrompt(ocrBody, launchFlowEntered, finalizeToHomeMode, previousCareerCompleteMode, resumeInProgressCareerMode)) {
+        return TpRestorePromptKind.LAUNCH
+    }
+    if ((finalizeToHomeMode || previousCareerCompleteMode) && !launchFlowEntered) {
+        return TpRestorePromptKind.SPARKS_REROLL
+    }
+    return TpRestorePromptKind.NONE
+}
+
+/**
+ * Dismisses an unavailable spark-reroll prompt inline: clicks `No` first (for the "Restore TP?"
+ * dialog, which offers No / Restore rather than Cancel), falling back to `Cancel` only when a
+ * spend-confirmation dialog is up instead.
+ */
+internal fun dismissUnavailableRerollPrompt(
+    clickNo: () -> Boolean,
+    clickCancel: () -> Boolean,
+): Boolean = clickNo() || clickCancel()
+
+internal data class SparksRerollTpDeclineResult(
+    val clickedNo: Boolean,
+    val markRerollAttempted: Boolean,
+    val continuesNavigation: Boolean,
+)
+
+/**
+ * Pure step for `SPARKS_REROLL_TP_PROMPT`: clicks `No` once, marks the reroll attempted so the
+ * returning Sparks screen keeps the original sparks instead of reopening the same prompt, and
+ * continues navigation without ever raising `TP_EMPTY`.
+ */
+internal fun declineSparksRerollTpPrompt(clickNo: () -> Boolean): SparksRerollTpDeclineResult {
+    val clicked = clickNo()
+    return SparksRerollTpDeclineResult(
+        clickedNo = clicked,
+        markRerollAttempted = true,
+        continuesNavigation = true,
+    )
+}
+
 /**
  * Logo checks on Scenario Select for a carousel the bot has [knownCards] logos for: a full cycle with room for two cards a game update
  * added before their logos exist here, plus one re-check for a misread or a chevron tap that did not page.
@@ -879,6 +939,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 LaunchScreenState.CONTINUE_CAREER_DIALOG,
                 LaunchScreenState.SPARKS_SCREEN,
                 LaunchScreenState.CONFIRM_REROLL_DIALOG,
+                LaunchScreenState.SPARKS_REROLL_TP_PROMPT,
                 LaunchScreenState.SPARKS_REROLLED_RESULT,
                 LaunchScreenState.SPARK_SELECTION_INTRO,
                 LaunchScreenState.SPARK_SELECTION_PAGER,
@@ -1035,6 +1096,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 LaunchScreenState.COMPLETE_CAREER_CONFIRMATION,
                 LaunchScreenState.SPARKS_SCREEN,
                 LaunchScreenState.CONFIRM_REROLL_DIALOG,
+                LaunchScreenState.SPARKS_REROLL_TP_PROMPT,
                 LaunchScreenState.SPARKS_REROLLED_RESULT,
                 LaunchScreenState.SPARK_SELECTION_INTRO,
                 LaunchScreenState.SPARK_SELECTION_PAGER,
@@ -1126,6 +1188,10 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
          * this career's transaction holds an approved spend, as a recovery net for a missed
          * inline spend click; its green button is the spend and must never be pressed blind. */
         CONFIRM_REROLL_DIALOG,
+
+        /** Career-end "You need N more TP to reroll Sparks. Restore TP?" prompt (No / Restore).
+         * Declined with No so the original sparks can be kept and career finalization continues. */
+        SPARKS_REROLL_TP_PROMPT,
 
         /** "Sparks Rerolled" result screen after a successful spend: the redrawn set + Next. */
         SPARKS_REROLLED_RESULT,
@@ -2661,9 +2727,16 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                         scale = 2.0,
                         debugName = "nav_tp_dialog_ocr",
                     )
-                if (isLaunchTpRestorePrompt(body, launchFlowEntered, finalizeToHomeMode, previousCareerCompleteMode, resumeInProgressCareerMode)) {
-                    MessageLog.i(TAG, "[NAV] Restore-TP confirmation detected: \"${body.replace("\n", " ").take(70)}\"")
-                    return LaunchScreenState.TP_RESTORE_DIALOG
+                when (classifyTpRestorePrompt(body, launchFlowEntered, finalizeToHomeMode, previousCareerCompleteMode, resumeInProgressCareerMode)) {
+                    TpRestorePromptKind.LAUNCH -> {
+                        MessageLog.i(TAG, "[NAV] Restore-TP confirmation detected: \"${body.replace("\n", " ").take(70)}\"")
+                        return LaunchScreenState.TP_RESTORE_DIALOG
+                    }
+                    TpRestorePromptKind.SPARKS_REROLL -> {
+                        MessageLog.i(TAG, "[NAV] Sparks-reroll Restore-TP prompt detected: \"${body.replace("\n", " ").take(70)}\"")
+                        return LaunchScreenState.SPARKS_REROLL_TP_PROMPT
+                    }
+                    TpRestorePromptKind.NONE -> Unit
                 }
             } catch (e: InterruptedException) {
                 throw e
@@ -2968,6 +3041,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             LaunchScreenState.COMPLETE_CAREER_CONFIRMATION -> handleCompleteCareerConfirmation()
             LaunchScreenState.SPARKS_SCREEN -> handleSparksScreen()
             LaunchScreenState.CONFIRM_REROLL_DIALOG -> handleConfirmRerollDialog()
+            LaunchScreenState.SPARKS_REROLL_TP_PROMPT -> handleSparksRerollTpPrompt()
             LaunchScreenState.SPARKS_REROLLED_RESULT -> handleSparksRerolledResult()
             LaunchScreenState.SPARK_SELECTION_INTRO -> handleSparkSelectionIntro()
             LaunchScreenState.SPARK_SELECTION_PAGER -> handleSparkSelectionPager()
@@ -3966,7 +4040,10 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 return TransitionResult.Continue
             }
             MessageLog.w(TAG, "[REROLL] The spend was not available (dialog never opened, or TP is short with item restore off/exhausted). Keeping the original set.")
-            ButtonCancel.click(iu)
+            dismissUnavailableRerollPrompt(
+                clickNo = { ButtonNo.click(iu) },
+                clickCancel = { ButtonCancel.click(iu) },
+            )
             liveTransaction.declineSpend("spend unavailable (no dialog, or TP short with restore off/exhausted)")
             sparksRerollAttempted = true
             waitSafe(1.0)
@@ -3977,6 +4054,19 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         sparksRerollAttempted = true
         waitSafe(4.0)
         captureRerollChoiceScreen()
+        return TransitionResult.Continue
+    }
+
+    /**
+     * SPARKS_REROLL_TP_PROMPT: career-end "Restore TP?" prompt opened for a sparks reroll (e.g.
+     * after a restart while the prompt was open). Declines with No so the returning Sparks screen
+     * keeps the original sparks and career finalization continues, without raising TP_EMPTY.
+     */
+    private fun handleSparksRerollTpPrompt(): TransitionResult {
+        val step = declineSparksRerollTpPrompt(clickNo = { ButtonNo.click(iu) })
+        MessageLog.i(TAG, "[REROLL] Declining sparks-reroll Restore TP prompt (No clicked=${step.clickedNo}); keeping the original sparks.")
+        if (step.markRerollAttempted) sparksRerollAttempted = true
+        waitSafe(1.0)
         return TransitionResult.Continue
     }
 

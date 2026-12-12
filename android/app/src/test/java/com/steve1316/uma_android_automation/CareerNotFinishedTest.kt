@@ -168,6 +168,7 @@ class CareerNotFinishedTest {
                     CareerLaunchNavigator.LaunchScreenState.COMPLETE_CAREER_CONFIRMATION,
                     CareerLaunchNavigator.LaunchScreenState.SPARKS_SCREEN,
                     CareerLaunchNavigator.LaunchScreenState.CONFIRM_REROLL_DIALOG,
+                    CareerLaunchNavigator.LaunchScreenState.SPARKS_REROLL_TP_PROMPT,
                     CareerLaunchNavigator.LaunchScreenState.SPARKS_REROLLED_RESULT,
                     CareerLaunchNavigator.LaunchScreenState.SPARK_SELECTION_INTRO,
                     CareerLaunchNavigator.LaunchScreenState.SPARK_SELECTION_PAGER,

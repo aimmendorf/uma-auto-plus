@@ -547,6 +547,7 @@ internal val STUCK_SCREEN_LABELS: Map<String, String> =
         "UNMATCHED_CONFIRM_DIALOG" to "an unrecognised confirmation dialog",
         "SPARKS_SCREEN" to "the Sparks screen",
         "CONFIRM_REROLL_DIALOG" to "the Confirm Reroll dialog",
+        "SPARKS_REROLL_TP_PROMPT" to "the Sparks reroll Restore TP dialog",
         "SPARKS_REROLLED_RESULT" to "the Sparks Rerolled screen",
         "SPARK_SELECTION_INTRO" to "the Spark Selection intro dialog",
         "SPARK_SELECTION_PAGER" to "the Spark Selection screen",
