@@ -1324,8 +1324,9 @@ class ResumedCareerScenarioTest {
         fun `non-Grandmasters non-Grand Concert settings stop on mixed or covered-header Grandmasters and Grand Concert reads`() {
             val gmTurn1 = loadPng("fixtures/grandmasters/main_turn1_top.png")
             val gcTurn1 = loadPng("fixtures/grandconcert/career_main_turn1.png")
+            val realBannerTop = loadPng("fixtures/resumedscenario/gm_turn1_banner_cover_top.png")
             val gmRead = readFromTurn1Top(fullScreenTopBandSampler(gmTurn1), 1080, 1920, buttonMatches = setOf(gc))
-            val gmBannerCovered = readFromTurn1Top(fullScreenTopBandSampler(gmTurn1) { _, y -> y < 240 }, 1080, 1920, buttonMatches = setOf(gc))
+            val gmBannerCovered = readFromTurn1Top(fullScreenTopBandSampler(realBannerTop), 1080, 1920, buttonMatches = setOf(gc))
             val gcBannerCovered = readFromTurn1Top(fullScreenTopBandSampler(gcTurn1) { _, y -> y < 240 }, gcTurn1.width, gcTurn1.height, buttonMatches = setOf(gc))
             val gcClear = ScenarioScreenRead(setOf(gc), grandConcertMarkersMatched = false, headerClear = true)
 
