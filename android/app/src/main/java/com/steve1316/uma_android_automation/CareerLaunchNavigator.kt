@@ -10935,20 +10935,30 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
 
     /** OCR each factor-row name of one accepted ancestor block against [bitmap], pairing it with the
      * pixel-classified kind and stars. An unreadable name stays as empty evidence, never dropped. */
-    private fun ocrLineageAncestorBlock(bitmap: Bitmap, block: LegacyAncestorBlock): LineageAncestorObservation {
+    internal fun ocrLineageAncestorBlock(
+        block: LegacyAncestorBlock,
+        readRegion: (IntArray) -> String,
+    ): LineageAncestorObservation {
         val factors =
             block.rows.map { row ->
                 val region = legacyNameOcrRegion(row.rowY)
                 val name =
                     try {
-                        iu.performOCROnRegion(bitmap, region[0], region[1], region[2], region[3], debugName = "legacy_factor").trim()
-                    } catch (e: Exception) {
+                        readRegion(region).trim()
+                    } catch (e: InterruptedException) {
+                        throw e
+                    } catch (_: Exception) {
                         ""
                     }
                 LineageFactorObservation(row.kind, name, row.filledStars, row.ambiguousStars > 0, row.clipped)
             }
         return LineageAncestorObservation(portraitObserved = block.statRow?.portraitOnRail ?: false, factors = factors)
     }
+
+    private fun ocrLineageAncestorBlock(bitmap: Bitmap, block: LegacyAncestorBlock): LineageAncestorObservation =
+        ocrLineageAncestorBlock(block) { region ->
+            iu.performOCROnRegion(bitmap, region[0], region[1], region[2], region[3], debugName = "legacy_factor")
+        }
 
     private fun isLegacySelectVisible(bitmap: Bitmap = iu.getSourceBitmap()): Boolean =
         ButtonAutoSelect.check(iu, sourceBitmap = bitmap) || LabelLegacySelectTitle.check(iu, sourceBitmap = bitmap)

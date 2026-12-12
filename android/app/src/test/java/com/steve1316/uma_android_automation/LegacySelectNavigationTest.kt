@@ -434,6 +434,34 @@ class LegacySelectNavigationTest {
         }
 
         @Test
+        fun `ocrLineageAncestorBlock rethrows InterruptedException while keeping non-interrupt OCR failures as empty factor names`() {
+            val sparksFrame = loadFixturePng("fixtures/legacy/legacy_sparks_first.png")
+            val sparksRows = readLegacySparkRows(SparkPixelSampler { x, y -> sparksFrame.getRGB(x, y) }, sparksFrame.height)
+            val block = com.steve1316.uma_android_automation.utils.LegacyAncestorBlock(index = 0, rows = sparksRows.take(3))
+            assertEquals(3, block.rows.size)
+            val nav = CareerLaunchNavigator(android.content.ContextWrapper(null))
+
+            var calls = 0
+            val observed =
+                nav.ocrLineageAncestorBlock(block) {
+                    calls++
+                    if (calls == 2) throw RuntimeException("ocr failed on row 2")
+                    "  Speed  "
+                }
+            assertEquals(listOf("Speed", "", "Speed"), observed.factors.map { it.displayText })
+
+            var interruptedRowCalls = 0
+            assertThrows(InterruptedException::class.java) {
+                nav.ocrLineageAncestorBlock(block) {
+                    interruptedRowCalls++
+                    if (interruptedRowCalls == 2) throw InterruptedException("stop requested during lineage OCR")
+                    "Speed"
+                }
+            }
+            assertEquals(2, interruptedRowCalls, "InterruptedException must abort ancestor OCR immediately instead of continuing into row 3")
+        }
+
+        @Test
         fun `every navigation resets legacyPostAutoSelectState before entering the loop, including startLaunchOver`() {
             val navStart = navigator.indexOf("fun navigate(")
             val restartBranch = navigator.indexOf("if (restartingLaunch) {\n            restartingLaunch = false\n        } else {", navStart)
