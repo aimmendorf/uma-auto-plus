@@ -170,12 +170,29 @@ private fun isGmSubCalendarWarmFill(r: Int, g: Int, b: Int): Boolean =
 private fun isGmGoalCardWhite(r: Int, g: Int, b: Int): Boolean =
     r >= 235 && g >= 235 && b >= 235
 
-/** Every scenario's Goal badge at (295, 165) is bright and chromatic, never a dark or light heads-up card or white modal. */
-private fun isGoalBadgeUncovered(r: Int, g: Int, b: Int): Boolean {
-    val maxChannel = maxOf(r, g, b)
-    val minChannel = minOf(r, g, b)
-    return maxChannel >= 180 && (maxChannel - minChannel) >= 40
-}
+private fun isGcLavenderGoalBadge(r: Int, g: Int, b: Int): Boolean =
+    b >= 215 && b - r >= 45 && b - g >= 60 && r >= g - 10 && r - g <= 35
+
+private fun isUnityCupCyanGoalBadge(r: Int, g: Int, b: Int): Boolean =
+    b >= 200 && g >= 115 && r <= 95 && b > g && g - r >= 55 && b - r >= 120
+
+private fun isCoralOrOrangeGoalBadge(r: Int, g: Int, b: Int): Boolean =
+    r >= 200 && r >= g && g >= b - 15 && r - g >= 100 && r - b >= 100
+
+private fun isTrackblazerYellowGoalBadge(r: Int, g: Int, b: Int): Boolean =
+    r >= 200 && g >= 150 && b <= 75 && r >= g && r - b >= 150 && g - b >= 110
+
+/**
+ * Matches only the five real scenario Goal-badge palettes at (295, 165): Grand Concert lavender,
+ * Unity Cup cyan, Grandmasters coral, URA Finale orange, and Trackblazer golden yellow. Muted
+ * chromatic cards (such as a warm salmon event card), dark/light heads-up cards, and white modals
+ * all fail so a covered Goal badge never reads header-clear.
+ */
+private fun isGoalBadgeUncovered(r: Int, g: Int, b: Int): Boolean =
+    isGcLavenderGoalBadge(r, g, b) ||
+        isUnityCupCyanGoalBadge(r, g, b) ||
+        isCoralOrOrangeGoalBadge(r, g, b) ||
+        isTrackblazerYellowGoalBadge(r, g, b)
 
 /** Blank left calendar-card corner, Goal-badge anchor, upper-right clearance margin (above Trackblazer's Result Pts gauge), and Grandmasters header lower-right Goal margin (below upper status toasts). */
 internal const val GM_CALENDAR_CARD_WHITE_X = 42
