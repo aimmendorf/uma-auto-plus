@@ -1528,19 +1528,25 @@ class ResumedCareerScenarioTest {
                     )
                 }
 
-                // Two banner-covered shared-Races reads under a third scenario still stop as foreign Grand Concert.
+                // Two banner-covered shared-Races reads under a third scenario cannot tell Grandmasters from
+                // Grand Concert and must word the foreign stop as "Grandmasters or Grand Concert" instead of naming one.
+                val ambiguousPair = com.steve1316.uma_android_automation.bot.AMBIGUOUS_NARROW_FOREIGN_SCENARIO
                 for (covered in listOf(gmBannerCovered, gcBannerCovered)) {
                     assertEquals(
-                        ReEnteredScenarioDecision.StopForeign(gc),
+                        ReEnteredScenarioDecision.StopForeign(ambiguousPair),
                         evaluateReEnteredCareerScenario(configured, covered, covered, { true }, inconclusiveBefore = 0),
-                        "$configured with two banner-covered GC reads must stop as foreign Grand Concert",
+                        "$configured with two banner-covered shared-Races reads must stop as foreign '$ambiguousPair'",
                     )
                     assertEquals(
-                        RaceDayScenarioDecision.StopForeign(gc),
+                        RaceDayScenarioDecision.StopForeign(ambiguousPair),
                         evaluateRaceDayCareerScenario(configured, covered, covered),
-                        "$configured race day with two banner-covered GC reads must stop as foreign Grand Concert",
+                        "$configured race day with two banner-covered shared-Races reads must stop as foreign '$ambiguousPair'",
                     )
                 }
+                assertTrue(
+                    com.steve1316.uma_android_automation.bot.foreignScenarioMismatchMessage(ambiguousPair, configured)
+                        .contains("is a Grandmasters or Grand Concert career, but this run loaded $configured settings"),
+                )
             }
 
             // Grandmasters and Grand Concert still report covered header instead of false StopForeign.
@@ -1611,6 +1617,30 @@ class ResumedCareerScenarioTest {
                 RaceDayScenarioDecision.Confirm,
                 evaluateRaceDayCareerScenario(tb, tbClear, gmBannerCovered),
             )
+            // Upper status toast covering (880, 115) while leaving the coral header and lower-right Goal margin (860, 182) exposed
+            // keeps Grandmasters header identification intact via its dedicated white sample point.
+            val upperToastTop = loadPng("fixtures/resumedscenario/gm_turn1_upper_toast_cover_top.png")
+            val upperToastSampler = fullScreenTopBandSampler(upperToastTop)
+            assertFalse(
+                com.steve1316.uma_android_automation.utils.scenarioTopBandGoalCardWhite(upperToastSampler, 1080, 1920),
+                "upper toast covering (880, 115) must read headerClear=false",
+            )
+            assertTrue(
+                com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(upperToastSampler, 1080, 1920),
+                "Grandmasters header probe must still identify Grandmasters via its own (860, 182) sample when (880, 115) is covered",
+            )
+            val upperToastRead = readFromTurn1Top(upperToastSampler, 1080, 1920, buttonMatches = setOf(gc))
+            assertEquals(setOf(gm), upperToastRead.scenarios)
+            assertEquals(
+                ReEnteredScenarioDecision.Play(confirmed = true),
+                evaluateReEnteredCareerScenario(gm, upperToastRead, upperToastRead, { true }, inconclusiveBefore = 0),
+            )
+            for (other in listOf(gc, ura, uc, tb)) {
+                assertEquals(
+                    ReEnteredScenarioDecision.StopForeign(gm),
+                    evaluateReEnteredCareerScenario(other, upperToastRead, upperToastRead, { true }, inconclusiveBefore = 0),
+                )
+            }
         }
 
         @Test
@@ -1767,15 +1797,17 @@ class ResumedCareerScenarioTest {
                 com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(withPatch(42, 230, neutralGrey), 1080, 1920),
                 "dropping the warm sub-calendar check at (42, 230) must fail",
             )
+            val gmHeaderWhiteX = com.steve1316.uma_android_automation.utils.GM_HEADER_GOAL_WHITE_X
+            val gmHeaderWhiteY = com.steve1316.uma_android_automation.utils.GM_HEADER_GOAL_WHITE_Y
             val whiteX = com.steve1316.uma_android_automation.utils.GM_GOAL_CARD_WHITE_X
             val whiteY = com.steve1316.uma_android_automation.utils.GM_GOAL_CARD_WHITE_Y
             assertFalse(
-                com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(withPatch(whiteX, whiteY, salmonCard), 1080, 1920),
-                "dropping the white Goal-card check at ($whiteX, $whiteY) must fail on a warm event card",
+                com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(withPatch(gmHeaderWhiteX, gmHeaderWhiteY, salmonCard), 1080, 1920),
+                "dropping the Grandmasters header white Goal-card check at ($gmHeaderWhiteX, $gmHeaderWhiteY) must fail on a warm event card",
             )
             assertFalse(
-                com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(withPatch(whiteX, whiteY, modalDimmed), 1080, 1920),
-                "dropping the white Goal-card check at ($whiteX, $whiteY) must fail on a dimmed modal",
+                com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(withPatch(gmHeaderWhiteX, gmHeaderWhiteY, modalDimmed), 1080, 1920),
+                "dropping the Grandmasters header white Goal-card check at ($gmHeaderWhiteX, $gmHeaderWhiteY) must fail on a dimmed modal",
             )
             assertFalse(
                 com.steve1316.uma_android_automation.utils.scenarioTopBandGoalCardWhite(withPatch(whiteX, whiteY, salmonCard), 1080, 1920),
