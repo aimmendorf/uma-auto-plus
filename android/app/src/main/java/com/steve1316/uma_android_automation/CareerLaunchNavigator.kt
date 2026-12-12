@@ -1262,6 +1262,50 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             return raw to SupportDeckSelector.resolveDeckIdentity(ocrDeck, dotDeck, raw)
         }
 
+        internal fun formatDeckNumberDiagnosticLines(
+            ocrLabel: () -> String,
+            sampler: SparkPixelSampler,
+            width: Int,
+            height: Int,
+            boxX: Int,
+            boxY: Int,
+            boxW: Int,
+            boxH: Int,
+        ): List<String> {
+            val dotDeck = SupportDeckTypeProbe.readActiveDeckDot(sampler = sampler, width = width, height = height)
+            var ocrError: String? = null
+            val raw =
+                try {
+                    ocrLabel()
+                } catch (e: InterruptedException) {
+                    throw e
+                } catch (e: Exception) {
+                    ocrError = e.message ?: "error"
+                    ""
+                }
+            val ocrDeck = if (ocrError != null) null else SupportDeckSelector.parseDeckLabel(raw, dotDeck)
+            val resolved = if (ocrError != null) dotDeck else SupportDeckSelector.resolveDeckIdentity(ocrDeck, dotDeck, raw)
+            val rawDisplay = if (ocrError != null) "<ocr failed: $ocrError>" else raw.replace("\n", " ").trim()
+            val guidance =
+                when {
+                    resolved != null && ocrDeck == null ->
+                        "Resolved Deck $resolved from Support Formation page dots (custom deck name or unreadable OCR label; no OCR box tuning needed)."
+                    resolved != null ->
+                        "Resolved Deck $resolved (production identity matches)."
+                    ocrDeck != null && dotDeck != null && ocrDeck != dotDeck ->
+                        "Blocked: OCR parsed Deck $ocrDeck while Support Formation page dots read Deck $dotDeck (contradiction fails closed in production)."
+                    dotDeck == null && ocrDeck == null ->
+                        "Unresolved: neither OCR nor Support Formation page dots identified a deck. Park on Support Formation or check deckNumberColFraction / deckNumberRowYFraction / deckNumberBox*."
+                    else ->
+                        "Blocked: OCR label '$rawDisplay' was rejected as malformed without matching page-dot confirmation."
+                }
+            return listOf(
+                "[DECK-NUM-TEST] ===== Deck-number read-only diagnostic (${width}x${height}) =====",
+                "[DECK-NUM-TEST] raw OCR='$rawDisplay' -> ocrDeck=$ocrDeck dotDeck=$dotDeck resolved=$resolved (box x=$boxX y=$boxY w=$boxW h=$boxH)",
+                "[DECK-NUM-TEST] $guidance ===== end =====",
+            )
+        }
+
         internal fun buildBlockedBuildAwareFailure(
             launch: BuildAwareLaunchResult,
             requiredDeck: Int?,
@@ -7329,17 +7373,22 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         val boxH = (bitmap.height * deckNumberBoxH).toInt()
         val x = (bitmap.width * deckNumberColFraction).toInt() - boxW / 2
         val y = (bitmap.height * deckNumberRowYFraction).toInt()
-        MessageLog.i(TAG, "[DECK-NUM-TEST] ===== Deck-number read-only diagnostic (${bitmap.width}x${bitmap.height}) =====")
-        val raw =
-            try {
-                iu.performOCROnRegion(bitmap, x, y, boxW, boxH, useThreshold = true, useGrayscale = true, scale = 2.0, debugName = "support_deck_number")
-            } catch (e: InterruptedException) {
-                throw e
-            } catch (e: Exception) {
-                "<ocr failed: ${e.message}>"
-            }
-        MessageLog.i(TAG, "[DECK-NUM-TEST] raw OCR='${raw.replace("\n", " ").trim()}' -> parsed=${SupportDeckSelector.parseDeckLabel(raw)} (box x=$x y=$y w=$boxW h=$boxH)")
-        MessageLog.i(TAG, "[DECK-NUM-TEST] If the parsed number is wrong or null, tune deckNumberColFraction / deckNumberRowYFraction / deckNumberBox*. ===== end =====")
+        val lines =
+            formatDeckNumberDiagnosticLines(
+                ocrLabel = {
+                    iu.performOCROnRegion(bitmap, x, y, boxW, boxH, useThreshold = true, useGrayscale = true, scale = 2.0, debugName = "support_deck_number")
+                },
+                sampler = SparkPixelSampler { px, py -> bitmap.getPixel(px, py) },
+                width = bitmap.width,
+                height = bitmap.height,
+                boxX = x,
+                boxY = y,
+                boxW = boxW,
+                boxH = boxH,
+            )
+        for (line in lines) {
+            MessageLog.i(TAG, line)
+        }
     }
 
     /**

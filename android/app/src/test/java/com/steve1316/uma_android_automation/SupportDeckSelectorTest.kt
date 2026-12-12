@@ -370,6 +370,42 @@ class SupportDeckSelectorTest {
             val nonDeckFailedRollback = CareerLaunchNavigator.buildBlockedBuildAwareFailure(unverifiedBorrowLaunch, requiredDeck = 1, rollbackSucceeded = false)
             assertTrue(nonDeckFailedRollback.recommendedAction.contains("check or clear the Friends slot"))
         }
+
+        @Test
+        fun `debugDeckNumberRead reports reconciled production identity on renamed decks and flags OCR vs page-dot contradictions`() {
+            val img = loadFixture("traineeindeck/deck1_renamed_masked.png")
+            val formationSampler = SparkPixelSampler { x, y -> img.getRGB(x, y) }
+
+            val renamedLines =
+                CareerLaunchNavigator.formatDeckNumberDiagnosticLines(
+                    ocrLabel = { "fan farmin" },
+                    sampler = formationSampler,
+                    width = img.width,
+                    height = img.height,
+                    boxX = 85,
+                    boxY = 339,
+                    boxW = 220,
+                    boxH = 65,
+                )
+            assertTrue(renamedLines[1].contains("ocrDeck=null dotDeck=1 resolved=1"), renamedLines[1])
+            assertTrue(renamedLines[2].contains("no OCR box tuning needed"), renamedLines[2])
+            assertFalse(renamedLines[2].contains("deckNumberBox*"), renamedLines[2])
+
+            val contradictionLines =
+                CareerLaunchNavigator.formatDeckNumberDiagnosticLines(
+                    ocrLabel = { "Deck 2" },
+                    sampler = formationSampler,
+                    width = img.width,
+                    height = img.height,
+                    boxX = 85,
+                    boxY = 339,
+                    boxW = 220,
+                    boxH = 65,
+                )
+            assertTrue(contradictionLines[1].contains("ocrDeck=2 dotDeck=1 resolved=null"), contradictionLines[1])
+            assertTrue(contradictionLines[2].contains("contradiction fails closed in production"), contradictionLines[2])
+            assertFalse(contradictionLines[2].contains("deckNumberBox*"), contradictionLines[2])
+        }
     }
 
     @Nested
