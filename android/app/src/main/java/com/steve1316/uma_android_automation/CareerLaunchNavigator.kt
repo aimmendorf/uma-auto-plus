@@ -496,15 +496,16 @@ internal data class SparksRerollTpDeclineResult(
 )
 
 /**
- * Pure step for `SPARKS_REROLL_TP_PROMPT`: clicks `No` once, marks the reroll attempted so the
- * returning Sparks screen keeps the original sparks instead of reopening the same prompt, and
- * continues navigation without ever raising `TP_EMPTY`.
+ * Pure step for `SPARKS_REROLL_TP_PROMPT`: clicks `No` once, marks the reroll attempted only
+ * when `No` actually landed so the returning Sparks screen keeps the original sparks (a missed
+ * tap retries on the next tick until bounded stuck bail), and continues navigation without ever
+ * raising `TP_EMPTY`.
  */
 internal fun declineSparksRerollTpPrompt(clickNo: () -> Boolean): SparksRerollTpDeclineResult {
     val clicked = clickNo()
     return SparksRerollTpDeclineResult(
         clickedNo = clicked,
-        markRerollAttempted = true,
+        markRerollAttempted = clicked,
         continuesNavigation = true,
     )
 }
@@ -4015,58 +4016,68 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             return confirmSparks(bitmap)
         }
 
-        if (!ButtonRerollSparks.click(iu, sourceBitmap = bitmap)) {
-            MessageLog.w(TAG, "[REROLL] Failed to click Reroll Sparks. Keeping the original set.")
-            liveTransaction.declineSpend("Reroll Sparks click failed")
-            return confirmSparks(bitmap)
-        }
-        waitSafe(1.5)
-        // The dialog's GREEN button is the SPEND action - the one career-end screen where green
-        // is not a safe advance. This click is the deliberate 30 TP spend. tries=3 rides out a
-        // slow dialog-open animation with fresh captures per attempt.
-        if (!ButtonRerollSparksConfirm.click(iu, tries = 3)) {
-            // Capture whatever is actually on screen: the spend button's template has never
-            // matched a live TP-sufficient confirm dialog (three priced-positive rerolls lost
-            // 2026-07-12), and these pixels are the recapture material for fixing that.
-            runCatching {
-                iu.saveBitmap(filename = "reroll_confirm_fail_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}", fullRes = true)
+        try {
+            if (!ButtonRerollSparks.click(iu, sourceBitmap = bitmap)) {
+                MessageLog.w(TAG, "[REROLL] Failed to click Reroll Sparks. Keeping the original set.")
+                liveTransaction.declineSpend("Reroll Sparks click failed")
+                return confirmSparks(bitmap)
             }
-            // With TP < 30 the game swaps the spend dialog for "You need N more TP to reroll
-            // Sparks. Restore TP?" (seen live 2026-07-10). Restore and retry once when item
-            // restore is enabled: the next career start draws on the same items anyway, and a
-            // confirmed set can never be rerolled, so declining here saves nothing.
-            if (tryRestoreTpForReroll() && retryRerollSpend()) {
-                MessageLog.i(TAG, "[REROLL] Spent 30 TP to reroll sparks after restoring TP (${verdict.reason}).")
-                liveTransaction.confirmSpend(System.currentTimeMillis(), restoreSource = "item_restore")
+            waitSafe(1.5)
+            // The dialog's GREEN button is the SPEND action - the one career-end screen where green
+            // is not a safe advance. This click is the deliberate 30 TP spend. tries=3 rides out a
+            // slow dialog-open animation with fresh captures per attempt.
+            if (!ButtonRerollSparksConfirm.click(iu, tries = 3)) {
+                // Capture whatever is actually on screen: the spend button's template has never
+                // matched a live TP-sufficient confirm dialog (three priced-positive rerolls lost
+                // 2026-07-12), and these pixels are the recapture material for fixing that.
+                runCatching {
+                    iu.saveBitmap(filename = "reroll_confirm_fail_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}", fullRes = true)
+                }
+                // With TP < 30 the game swaps the spend dialog for "You need N more TP to reroll
+                // Sparks. Restore TP?" (seen live 2026-07-10). Restore and retry once when item
+                // restore is enabled: the next career start draws on the same items anyway, and a
+                // confirmed set can never be rerolled, so declining here saves nothing.
+                if (tryRestoreTpForReroll() && retryRerollSpend()) {
+                    MessageLog.i(TAG, "[REROLL] Spent 30 TP to reroll sparks after restoring TP (${verdict.reason}).")
+                    liveTransaction.confirmSpend(System.currentTimeMillis(), restoreSource = "item_restore")
+                    sparksRerollAttempted = true
+                    waitSafe(4.0)
+                    captureRerollChoiceScreen()
+                    return TransitionResult.Continue
+                }
+                MessageLog.w(TAG, "[REROLL] The spend was not available (dialog never opened, or TP is short with item restore off/exhausted). Keeping the original set.")
+                dismissUnavailableRerollPrompt(
+                    clickNo = { ButtonNo.click(iu) },
+                    clickCancel = { ButtonCancel.click(iu) },
+                )
+                liveTransaction.declineSpend("spend unavailable (no dialog, or TP short with restore off/exhausted)")
                 sparksRerollAttempted = true
-                waitSafe(4.0)
-                captureRerollChoiceScreen()
+                waitSafe(1.0)
                 return TransitionResult.Continue
             }
-            MessageLog.w(TAG, "[REROLL] The spend was not available (dialog never opened, or TP is short with item restore off/exhausted). Keeping the original set.")
-            dismissUnavailableRerollPrompt(
-                clickNo = { ButtonNo.click(iu) },
-                clickCancel = { ButtonCancel.click(iu) },
-            )
-            liveTransaction.declineSpend("spend unavailable (no dialog, or TP short with restore off/exhausted)")
+            MessageLog.i(TAG, "[REROLL] Spent 30 TP to reroll sparks (${verdict.reason}).")
+            liveTransaction.confirmSpend(System.currentTimeMillis())
             sparksRerollAttempted = true
-            waitSafe(1.0)
+            waitSafe(4.0)
+            captureRerollChoiceScreen()
             return TransitionResult.Continue
+        } finally {
+            if (liveTransaction.state == SparkTxState.SPEND_APPROVED) {
+                liveTransaction.declineSpend("reroll spend aborted before confirmation")
+            }
         }
-        MessageLog.i(TAG, "[REROLL] Spent 30 TP to reroll sparks (${verdict.reason}).")
-        liveTransaction.confirmSpend(System.currentTimeMillis())
-        sparksRerollAttempted = true
-        waitSafe(4.0)
-        captureRerollChoiceScreen()
-        return TransitionResult.Continue
     }
 
     /**
      * SPARKS_REROLL_TP_PROMPT: career-end "Restore TP?" prompt opened for a sparks reroll (e.g.
-     * after a restart while the prompt was open). Declines with No so the returning Sparks screen
-     * keeps the original sparks and career finalization continues, without raising TP_EMPTY.
+     * after a restart while the prompt was open). Declines with No and revokes any active
+     * SPEND_APPROVED transaction so the returning Sparks screen keeps the original sparks and
+     * career finalization continues without raising TP_EMPTY or spending 30 TP later.
      */
     private fun handleSparksRerollTpPrompt(): TransitionResult {
+        SparkRerollGate.transaction
+            ?.takeIf { it.state == SparkTxState.SPEND_APPROVED }
+            ?.declineSpend("declined sparks-reroll Restore TP prompt")
         val step = declineSparksRerollTpPrompt(clickNo = { ButtonNo.click(iu) })
         MessageLog.i(TAG, "[REROLL] Declining sparks-reroll Restore TP prompt (No clicked=${step.clickedNo}); keeping the original sparks.")
         if (step.markRerollAttempted) sparksRerollAttempted = true

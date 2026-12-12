@@ -416,14 +416,14 @@ internal object SparkRerollGate {
     }
 
     /**
-     * The navigator reached Home. Clears only a transaction that committed 30 TP or reached a terminal state. A
-     * pre-spend one survives: Home is also crossed on the way into a career and by the daily-reset bounce mid-career,
-     * and clearing it there left a live career unable to price its redraw. It authorizes only lossless actions, and the
-     * next attachment replaces it.
+     * The navigator reached Home. Clears any transaction that committed 30 TP, approved a spend, or
+     * reached a terminal state. Only lossless pre-spend states (`IDLE`, `ORIGINAL_CAPTURED`) survive:
+     * Home is also crossed on the way into a career and by the daily-reset bounce mid-career, and
+     * clearing it there left a live career unable to price its redraw.
      */
     fun clearOnHome(): Boolean {
         val current = transaction ?: return false
-        if (current.preSpend) return false
+        if (current.preSpend && current.state != SparkTxState.SPEND_APPROVED) return false
         transaction = null
         return true
     }

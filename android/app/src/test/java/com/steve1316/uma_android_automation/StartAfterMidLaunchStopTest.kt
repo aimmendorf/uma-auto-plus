@@ -453,14 +453,18 @@ class StartAfterMidLaunchStopTest {
                 classifyTpRestorePrompt("Delete this saved career?", launchFlowEntered = true, finalizeToHomeMode = false, previousCareerCompleteMode = false, resumeInProgressCareerMode = false),
             )
 
-            // Restart decline step clicks No once, sets sparksRerollAttempted so the returning Sparks screen
-            // keeps the original sparks, and continues navigation without TP_EMPTY.
+            // Restart decline step clicks No once, sets sparksRerollAttempted only when No actually landed,
+            // and continues navigation without TP_EMPTY.
             var restartNoClicks = 0
             val decline = declineSparksRerollTpPrompt(clickNo = { restartNoClicks++; true })
             assertEquals(1, restartNoClicks)
             assertTrue(decline.clickedNo)
             assertTrue(decline.markRerollAttempted)
             assertTrue(decline.continuesNavigation)
+            val failedDecline = declineSparksRerollTpPrompt(clickNo = { false })
+            assertFalse(failedDecline.clickedNo)
+            assertFalse(failedDecline.markRerollAttempted, "a missed No click must not mark the reroll handled")
+            assertTrue(failedDecline.continuesNavigation)
             assertTrue(CareerLaunchNavigator.isPositiveCareerSignalState(CareerLaunchNavigator.LaunchScreenState.SPARKS_REROLL_TP_PROMPT))
             assertTrue(CareerLaunchNavigator.LaunchScreenState.SPARKS_REROLL_TP_PROMPT in BetweenRunRecovery.CAREER_END_STATES)
 
@@ -513,9 +517,18 @@ class StartAfterMidLaunchStopTest {
                     .substringAfter("private fun handleSparksRerollTpPrompt(): TransitionResult {")
                     .substringBefore("\n    }\n")
             assertTrue(handler.contains("declineSparksRerollTpPrompt(clickNo = { ButtonNo.click(iu) })"))
-            assertTrue(handler.contains("sparksRerollAttempted = true"))
+            assertTrue(handler.contains("SparkTxState.SPEND_APPROVED") && handler.contains(".declineSpend("))
+            assertTrue(handler.contains("if (step.markRerollAttempted) sparksRerollAttempted = true"))
             assertTrue(handler.contains("return TransitionResult.Continue"))
             assertFalse(handler.contains("TP_EMPTY"), "sparks-reroll TP prompt must never return TP_EMPTY")
+            val sparksScreen =
+                navigator
+                    .substringAfter("val approved = liveTransaction.approveSpend(verdict.reason)")
+                    .substringBefore("private fun handleSparksRerollTpPrompt()")
+            assertTrue(
+                sparksScreen.contains("finally {\n            if (liveTransaction.state == SparkTxState.SPEND_APPROVED) {\n                liveTransaction.declineSpend("),
+                "handleSparksScreen must decline an unconfirmed SPEND_APPROVED transaction if an exception aborts mid-spend",
+            )
         }
 
         @Test
