@@ -1233,6 +1233,35 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             return true
         }
 
+        /**
+         * Reconciles the Support Formation deck identity from [ocrLabel] and the 10-dot page
+         * indicator sampled from [sampler]. Extracted so JVM tests exercise the real reconciliation
+         * path (including custom-renamed dot fallback and non-formation rejection) directly.
+         */
+        internal fun readDeckIdentityFromScreen(
+            ocrLabel: () -> String,
+            sampler: SparkPixelSampler,
+            width: Int,
+            height: Int,
+        ): Pair<String, Int?> {
+            val raw =
+                try {
+                    ocrLabel()
+                } catch (e: InterruptedException) {
+                    throw e
+                } catch (_: Exception) {
+                    ""
+                }
+            val dotDeck =
+                SupportDeckTypeProbe.readActiveDeckDot(
+                    sampler = sampler,
+                    width = width,
+                    height = height,
+                )
+            val ocrDeck = SupportDeckSelector.parseDeckLabel(raw, dotDeck)
+            return raw to SupportDeckSelector.resolveDeckIdentity(ocrDeck, dotDeck, raw)
+        }
+
         /** Resets the session-scoped TP restore counter and derives the session's cap from the
          * configured queue length. Called when a new bot session starts. */
         internal fun resetTpRestoresForSession(totalRuns: Int = 1) {
@@ -7209,8 +7238,8 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         val boxH = (bitmap.height * deckNumberBoxH).toInt()
         val x = (bitmap.width * deckNumberColFraction).toInt() - boxW / 2
         val y = (bitmap.height * deckNumberRowYFraction).toInt()
-        val raw =
-            try {
+        return readDeckIdentityFromScreen(
+            ocrLabel = {
                 iu.performOCROnRegion(
                     bitmap,
                     x,
@@ -7222,19 +7251,11 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                     scale = 2.0,
                     debugName = "support_deck_number",
                 )
-            } catch (e: InterruptedException) {
-                throw e
-            } catch (_: Exception) {
-                ""
-            }
-        val dotDeck =
-            SupportDeckTypeProbe.readActiveDeckDot(
-                sampler = SparkPixelSampler { px, py -> bitmap.getPixel(px, py) },
-                width = bitmap.width,
-                height = bitmap.height,
-            )
-        val ocrDeck = SupportDeckSelector.parseDeckLabel(raw, dotDeck)
-        return raw to SupportDeckSelector.resolveDeckIdentity(ocrDeck, dotDeck, raw)
+            },
+            sampler = SparkPixelSampler { px, py -> bitmap.getPixel(px, py) },
+            width = bitmap.width,
+            height = bitmap.height,
+        )
     }
 
     /**

@@ -256,18 +256,63 @@ class SupportDeckSelectorTest {
                 }
             assertNull(SupportDeckTypeProbe.readActiveDeckDot(zeroGreenDots, img.width, img.height))
 
-            // Non-formation screens must return null.
+            // Non-formation screens must return null even if a valid 10-dot indicator row is painted onto them.
             val borrowPicker = loadFixture("traineeindeck/borrow_picker_duplicate_support.png")
             assertNull(SupportDeckTypeProbe.readActiveDeckDot(SparkPixelSampler { x, y -> borrowPicker.getRGB(x, y) }, borrowPicker.width, borrowPicker.height))
+            val borrowPickerWithPaintedDots =
+                SparkPixelSampler { x, y ->
+                    if (y in 1430..1455) img.getRGB(x, y) else borrowPicker.getRGB(x, y)
+                }
+            assertNull(
+                SupportDeckTypeProbe.readActiveDeckDot(borrowPickerWithPaintedDots, borrowPicker.width, borrowPicker.height),
+                "non-formation screen with a valid 10-dot row painted in must still fail closed via the 6-slot Support Formation gate",
+            )
+            assertNull(
+                CareerLaunchNavigator.readDeckIdentityFromScreen({ "" }, borrowPickerWithPaintedDots, borrowPicker.width, borrowPicker.height).second,
+                "navigator deck read must reject a non-formation screen even when valid page dots are present",
+            )
         }
 
         @Test
-        fun `navigator readDeckNumberWithRaw reconciles OCR label with SupportDeckTypeProbe page dots`() {
+        fun `navigator readDeckNumberWithRaw returns page-dot identity when OCR gives no number and fails closed on disagreement`() {
+            val img = loadFixture("traineeindeck/deck1_renamed_masked.png")
+            val formationSampler = SparkPixelSampler { x, y -> img.getRGB(x, y) }
+
+            val renamedRead =
+                CareerLaunchNavigator.readDeckIdentityFromScreen(
+                    ocrLabel = { "fan farmin" },
+                    sampler = formationSampler,
+                    width = img.width,
+                    height = img.height,
+                )
+            assertEquals("fan farmin", renamedRead.first)
+            assertEquals(1, renamedRead.second, "navigator deck read must return the page-dot deck when OCR yields a custom deck name")
+
+            val ocrFailureRead =
+                CareerLaunchNavigator.readDeckIdentityFromScreen(
+                    ocrLabel = { throw RuntimeException("OCR failed") },
+                    sampler = formationSampler,
+                    width = img.width,
+                    height = img.height,
+                )
+            assertEquals("", ocrFailureRead.first)
+            assertEquals(1, ocrFailureRead.second, "navigator deck read must fall back to verified page dots when OCR returns empty")
+
+            val contradictedRead =
+                CareerLaunchNavigator.readDeckIdentityFromScreen(
+                    ocrLabel = { "Deck 2" },
+                    sampler = formationSampler,
+                    width = img.width,
+                    height = img.height,
+                )
+            assertNull(contradictedRead.second, "navigator deck read must fail closed when OCR and page dots disagree")
+
             val nav = sourceFile("CareerLaunchNavigator.kt").readText().replace("\r\n", "\n")
             val fn = nav.substringAfter("private fun readDeckNumberWithRaw(").substringBefore("private fun tapDeckArrow(")
-            assertTrue(fn.contains("SupportDeckSelector.parseDeckLabel(raw, dotDeck)"), "must parse OCR deck label with dot corroboration")
-            assertTrue(fn.contains("SupportDeckTypeProbe.readActiveDeckDot("), "must read page dots for renamed decks")
-            assertTrue(fn.contains("SupportDeckSelector.resolveDeckIdentity(ocrDeck, dotDeck, raw)"), "must reconcile OCR and page dots fail-closed")
+            assertTrue(
+                fn.contains("return readDeckIdentityFromScreen("),
+                "readDeckNumberWithRaw must delegate directly to readDeckIdentityFromScreen",
+            )
         }
     }
 
