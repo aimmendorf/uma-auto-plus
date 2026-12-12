@@ -1550,6 +1550,29 @@ class ResumedCareerScenarioTest {
         }
 
         @Test
+        fun `Trackblazer Result Pts MAX gauge at the lower-right Goal margin still reads header-clear on try 1`() {
+            val tbMaxTop = loadPng("fixtures/resumedscenario/tb_result_pts_max_top.png")
+            val sampler = fullScreenTopBandSampler(tbMaxTop)
+            // Confirm this fixture really carries the yellow Result Pts MAX gauge at the old (860, 182) spot.
+            val oldRgb = tbMaxTop.getRGB(860, 182)
+            assertTrue(((oldRgb ushr 16) and 0xFF) >= 240 && ((oldRgb ushr 8) and 0xFF) >= 220 && (oldRgb and 0xFF) <= 150)
+
+            var tries = 0
+            var waits = 0
+            awaitScenarioHeaderClear(
+                capture = {
+                    tries++
+                    sampler
+                },
+                isHeaderClear = { s -> com.steve1316.uma_android_automation.utils.scenarioTopBandGoalCardWhite(s, 1080, 1920) },
+                waitSettle = { waits++ },
+            )
+            assertEquals(1, tries, "Trackblazer MAX gauge must read header-clear on try 1 without waiting 7.5s")
+            assertEquals(0, waits)
+            assertFalse(com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(sampler, 1080, 1920))
+        }
+
+        @Test
         fun `tall-phone Grandmasters top-band probe recovers from wrong nonzero stored inset without false positives`() {
             val turn1Top = loadPng("fixtures/grandmasters/main_turn1_top.png")
             val shiftedTall =
