@@ -695,10 +695,36 @@ internal fun reEnteredScenarioHeaderCoveredStopMessage(): String =
     "Stopped: the top of the screen stayed covered on two looks, so Grand Concert could not be told from Grandmasters. " +
         "The career is kept in the game."
 
+private val SHARED_NARROW_SCENARIOS: Set<String> = setOf(GrandmastersScenario.KEY, GrandConcertScenario.KEY)
+
+/**
+ * When [configured] is neither Grandmasters nor Grand Concert, two non-empty looks that stay
+ * strictly within the shared narrow-Races pair (Grandmasters / Grand Concert) still prove the
+ * career belongs to that foreign pair, even if the looks split across the pair or both had a
+ * covered top band.
+ */
+private fun sharedNarrowForeignScenario(
+    configured: String,
+    first: ScenarioScreenRead,
+    second: ScenarioScreenRead,
+): String? {
+    if (configured in SHARED_NARROW_SCENARIOS) return null
+    if (first.scenarios.isEmpty() || second.scenarios.isEmpty()) return null
+    if (!first.scenarios.all { it in SHARED_NARROW_SCENARIOS } || !second.scenarios.all { it in SHARED_NARROW_SCENARIOS }) {
+        return null
+    }
+    return if (GrandmastersScenario.KEY in first.scenarios || GrandmastersScenario.KEY in second.scenarios) {
+        GrandmastersScenario.KEY
+    } else {
+        GrandConcertScenario.KEY
+    }
+}
+
 /**
  * Pure two-look decision for a career screen whose scenario this run did not pick.
  * - Under Grand Concert settings, Grandmasters seen on either look stops as a foreign mismatch.
  * - Another scenario seen on both looks without proving [configured] stops as a foreign mismatch.
+ * - Under a third scenario, two looks that stay within Grandmasters/Grand Concert stop as foreign.
  * - Scenarios in [STEADY_SCENARIO_BUTTONS] never play on unless [configured] was proven on at
  *   least one look (including when the top band stayed covered on every capture or a non-matching
  *   first look was followed by an empty second look).
@@ -724,7 +750,7 @@ internal fun evaluateReEnteredCareerScenario(
         } else {
             (first.scenarios intersect second.scenarios).singleOrNull()?.takeIf { other ->
                 other != configured && provesScenario(other, first) && provesScenario(other, second)
-            }
+            } ?: sharedNarrowForeignScenario(configured, first, second)
         }
     if (foreign != null) return ReEnteredScenarioDecision.StopForeign(foreign)
     val unproven = configured in STEADY_SCENARIO_BUTTONS && !proven
@@ -776,7 +802,7 @@ internal fun evaluateRaceDayCareerScenario(
     val foreign =
         (first.scenarios intersect second.scenarios).singleOrNull()?.takeIf { other ->
             other != configured && provesScenario(other, first) && provesScenario(other, second)
-        }
+        } ?: sharedNarrowForeignScenario(configured, first, second)
     if (foreign != null) return RaceDayScenarioDecision.StopForeign(foreign)
     return RaceDayScenarioDecision.LeaveUnconfirmed
 }

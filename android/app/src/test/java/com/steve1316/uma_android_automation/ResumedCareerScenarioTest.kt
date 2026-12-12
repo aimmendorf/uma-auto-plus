@@ -1321,6 +1321,97 @@ class ResumedCareerScenarioTest {
         }
 
         @Test
+        fun `non-Grandmasters non-Grand Concert settings stop on mixed or covered-header Grandmasters and Grand Concert reads`() {
+            val gmTurn1 = loadPng("fixtures/grandmasters/main_turn1_top.png")
+            val gcTurn1 = loadPng("fixtures/grandconcert/career_main_turn1.png")
+            val gmRead = readFromTurn1Top(fullScreenTopBandSampler(gmTurn1), 1080, 1920, buttonMatches = setOf(gc))
+            val gmBannerCovered = readFromTurn1Top(fullScreenTopBandSampler(gmTurn1) { _, y -> y < 240 }, 1080, 1920, buttonMatches = setOf(gc))
+            val gcBannerCovered = readFromTurn1Top(fullScreenTopBandSampler(gcTurn1) { _, y -> y < 240 }, gcTurn1.width, gcTurn1.height, buttonMatches = setOf(gc))
+            val gcClear = ScenarioScreenRead(setOf(gc), grandConcertMarkersMatched = false, headerClear = true)
+
+            assertEquals(setOf(gm), gmRead.scenarios)
+            assertEquals(setOf(gc), gmBannerCovered.scenarios)
+            assertFalse(gmBannerCovered.headerClear)
+            assertFalse(gmBannerCovered.grandConcertMarkersMatched)
+            assertEquals(setOf(gc), gcBannerCovered.scenarios)
+            assertFalse(gcBannerCovered.headerClear)
+            assertFalse(gcBannerCovered.grandConcertMarkersMatched)
+
+            for (configured in listOf(ura, uc, tb)) {
+                // Split Grandmasters / Grand Concert looks in either order stop as foreign Grandmasters.
+                for (gcLook in listOf(gmBannerCovered, gcClear)) {
+                    assertEquals(
+                        ReEnteredScenarioDecision.StopForeign(gm),
+                        evaluateReEnteredCareerScenario(configured, gmRead, gcLook, { true }, inconclusiveBefore = 0),
+                        "$configured with (GM, GC) must stop as foreign Grandmasters",
+                    )
+                    assertEquals(
+                        ReEnteredScenarioDecision.StopForeign(gm),
+                        evaluateReEnteredCareerScenario(configured, gcLook, gmRead, { true }, inconclusiveBefore = 0),
+                        "$configured with (GC, GM) must stop as foreign Grandmasters",
+                    )
+                    assertEquals(
+                        RaceDayScenarioDecision.StopForeign(gm),
+                        evaluateRaceDayCareerScenario(configured, gmRead, gcLook),
+                        "$configured race day with (GM, GC) must stop as foreign Grandmasters",
+                    )
+                    assertEquals(
+                        RaceDayScenarioDecision.StopForeign(gm),
+                        evaluateRaceDayCareerScenario(configured, gcLook, gmRead),
+                        "$configured race day with (GC, GM) must stop as foreign Grandmasters",
+                    )
+                }
+
+                // Two banner-covered shared-Races reads under a third scenario still stop as foreign Grand Concert.
+                for (covered in listOf(gmBannerCovered, gcBannerCovered)) {
+                    assertEquals(
+                        ReEnteredScenarioDecision.StopForeign(gc),
+                        evaluateReEnteredCareerScenario(configured, covered, covered, { true }, inconclusiveBefore = 0),
+                        "$configured with two banner-covered GC reads must stop as foreign Grand Concert",
+                    )
+                    assertEquals(
+                        RaceDayScenarioDecision.StopForeign(gc),
+                        evaluateRaceDayCareerScenario(configured, covered, covered),
+                        "$configured race day with two banner-covered GC reads must stop as foreign Grand Concert",
+                    )
+                }
+            }
+
+            // Grandmasters and Grand Concert still report covered header instead of false StopForeign.
+            for (configured in listOf(gm, gc)) {
+                assertEquals(
+                    ReEnteredScenarioDecision.StopHeaderCovered,
+                    evaluateReEnteredCareerScenario(configured, gmBannerCovered, gmBannerCovered, { true }, inconclusiveBefore = 0),
+                )
+                assertEquals(
+                    RaceDayScenarioDecision.LeaveUnconfirmed,
+                    evaluateRaceDayCareerScenario(configured, gmBannerCovered, gmBannerCovered),
+                )
+            }
+
+            // Foreign-then-empty under URA and ambiguous multi-scenario reads stay untouched.
+            val empty = ScenarioScreenRead(emptySet(), grandConcertMarkersMatched = false, headerClear = true)
+            assertEquals(
+                ReEnteredScenarioDecision.Play(confirmed = false),
+                evaluateReEnteredCareerScenario(ura, gmRead, empty, { true }, inconclusiveBefore = 0),
+            )
+            val gcAndTb = ScenarioScreenRead(setOf(gc, tb), grandConcertMarkersMatched = false, headerClear = true)
+            assertEquals(
+                ReEnteredScenarioDecision.Play(confirmed = false),
+                evaluateReEnteredCareerScenario(ura, gcAndTb, gcAndTb, { true }, inconclusiveBefore = 0),
+            )
+            val tbClear = ScenarioScreenRead(setOf(tb), grandConcertMarkersMatched = false, headerClear = true)
+            assertEquals(
+                ReEnteredScenarioDecision.Play(confirmed = true),
+                evaluateReEnteredCareerScenario(tb, tbClear, gmBannerCovered, { true }, inconclusiveBefore = 0),
+            )
+            assertEquals(
+                RaceDayScenarioDecision.Confirm,
+                evaluateRaceDayCareerScenario(tb, tbClear, gmBannerCovered),
+            )
+        }
+
+        @Test
         fun `tall-phone Grandmasters top-band probe recovers from wrong nonzero stored inset without false positives`() {
             val turn1Top = loadPng("fixtures/grandmasters/main_turn1_top.png")
             val shiftedTall =
