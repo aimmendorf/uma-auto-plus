@@ -566,7 +566,10 @@ class ResumedCareerScenarioTest {
                     current = LaunchLatchUpdate(),
                 )
             assertTrue(existingCareerCinematic.careerLaunchInitiated)
-            assertTrue(existingCareerCinematic.careerStartTapped)
+            assertFalse(
+                existingCareerCinematic.careerStartTapped,
+                "landing directly on an existing career's CINEMATIC_INTRO without Home or PRE_RUN_CONFIRMATION must not latch careerStartTapped",
+            )
             assertFalse(existingCareerCinematic.newCareerLaunched)
             assertFalse(
                 existingCareerCinematic.careerLaunchScreenSeen,

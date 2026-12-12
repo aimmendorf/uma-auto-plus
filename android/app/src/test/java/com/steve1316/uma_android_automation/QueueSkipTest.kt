@@ -115,7 +115,35 @@ class QueueSkipTest {
 
         @Test
         fun `a run whose own launch stopped keeps its reason, and its trainee's own stop skips or halts`() {
-            assertTrue(start.contains("val launchStop = (result as? TaskResult.Error)?.takeIf { enableRunQueue && it.reasonKey.isNotEmpty() }"))
+            assertTrue(start.contains("val launchStop = (result as? TaskResult.Error)?.takeIf { isPreCareerLaunchStop(enableRunQueue, it) }"))
+            assertTrue(
+                StartModule.isPreCareerLaunchStop(
+                    enableRunQueue = true,
+                    result = com.steve1316.uma_android_automation.bot.TaskResult.Error(com.steve1316.uma_android_automation.bot.TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED, "blocked", reasonKey = "STUCK_ON_SCREEN", careerStarted = false),
+                ),
+            )
+            assertFalse(
+                StartModule.isPreCareerLaunchStop(
+                    enableRunQueue = true,
+                    result = com.steve1316.uma_android_automation.bot.TaskResult.Error(com.steve1316.uma_android_automation.bot.TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED, "unsettled resume", reasonKey = "STUCK_ON_SCREEN", careerStarted = true),
+                ),
+                "an error on an already-started career must not attach as a pre-career launch stop",
+            )
+            assertTrue(
+                StartModule.advancesQueuePhaseOnSkip(
+                    com.steve1316.uma_android_automation.bot.TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE,
+                    careerInSlot = false,
+                ),
+                "skipping a run with no career in the slot durably advances to PHASE_LAUNCHING",
+            )
+            assertFalse(
+                StartModule.advancesQueuePhaseOnSkip(
+                    com.steve1316.uma_android_automation.bot.TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE,
+                    careerInSlot = true,
+                ),
+                "skipping a run whose career is still in the slot keeps PHASE_CAREER",
+            )
+            assertTrue(start.contains("if (runFinished || advancesQueuePhaseOnSkip(effectiveResult.code, careerInSlot))"))
             assertTrue(start.contains("val unplayable = if (queueSkipRequested || queueStopRequested) null else launchStop?.let { unplayableRunStep(it.reasonKey, rotation.enabled) }"))
             val effective = after("val effectiveResult =").substringBefore("if (finishesLastCareer(")
             assertTrue(effective.indexOf("unplayable == UnplayableRunStep.SKIP ->") > effective.indexOf("queueStopRequested ->"), "a Stop or a skip request wins")

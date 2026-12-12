@@ -805,6 +805,12 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
          * career, apply the next rotation slot's settings over it, or start a misc task stranded
          * inside the open career; pausing preserves `PHASE_CAREER(i)` for clean resume.
          */
+        internal fun isPreCareerLaunchStop(enableRunQueue: Boolean, result: TaskResult): Boolean =
+            enableRunQueue && result is TaskResult.Error && result.reasonKey.isNotEmpty() && !result.careerStarted
+
+        internal fun advancesQueuePhaseOnSkip(resultCode: TaskResultCode, careerInSlot: Boolean): Boolean =
+            resultCode == TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE && !careerInSlot
+
         internal fun haltsQueueForInFlightCareerError(
             enableRunQueue: Boolean,
             result: TaskResult,
@@ -3876,7 +3882,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     }
 
                     // A launch stopped by its trainee's own conflict started no career: a rotation skips it, else it halts.
-                    val launchStop = (result as? TaskResult.Error)?.takeIf { enableRunQueue && it.reasonKey.isNotEmpty() }
+                    val launchStop = (result as? TaskResult.Error)?.takeIf { isPreCareerLaunchStop(enableRunQueue, it) }
                     val unplayable = if (queueSkipRequested || queueStopRequested) null else launchStop?.let { unplayableRunStep(it.reasonKey, rotation.enabled) }
 
                     // Determine the effective result considering queue flags. A stop (user or bot halt)
@@ -4226,13 +4232,13 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         // queue above.
                         val runFinished = effectiveResult.code == TaskResultCode.TASK_RESULT_COMPLETE
                         var careerFinished = completedCareerForScenario(effectiveResult.code, runScenario)
-                        if (runFinished) {
+                        var careerInSlot = runLeftCareerInFlight(effectiveResult, enteredWithCareerInFlight)
+                        if (runFinished || advancesQueuePhaseOnSkip(effectiveResult.code, careerInSlot)) {
                             saveQueueState(context, active = true, currentRun = i, totalRuns = totalRuns, phase = PHASE_LAUNCHING, completedRuns = completedRuns)
                             ledger.phase = StartModule.PHASE_LAUNCHING
                         }
                         ledger.completedRuns = completedRuns
                         QueueLedger.refreshOpenSession(context, ledger.sessionId, ledger.openJson())
-                        var careerInSlot = runLeftCareerInFlight(effectiveResult, enteredWithCareerInFlight)
                         previousRunLeftCareer = careerInSlot
 
                         // The player's stop after this career: run i finished and the resume record
