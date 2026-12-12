@@ -112,6 +112,40 @@ class ConnectionOutageTest {
         }
 
         @Test
+        fun `a stop or service shutdown wins over a simultaneous queue skip and suppresses resumed-halt career ends`() {
+            assertEquals(
+                TaskResultCode.TASK_RESULT_MANUALLY_STOPPED,
+                Task.interruptResultCode(skipRequested = true, stopRequested = true, serviceRunning = true, connectionLost = false),
+            )
+            assertEquals(
+                TaskResultCode.TASK_RESULT_MANUALLY_STOPPED,
+                Task.interruptResultCode(skipRequested = true, stopRequested = false, serviceRunning = false, connectionLost = false),
+            )
+            val botStop =
+                com.steve1316.uma_android_automation.StartModule.duplicateCareerEndInterruptResult(
+                    stopRequested = true,
+                    skipRequested = true,
+                    botStopReason = "Scenario mismatch",
+                )
+            assertEquals(TaskResultCode.TASK_RESULT_MANUALLY_STOPPED, botStop?.code)
+            val playerStop =
+                com.steve1316.uma_android_automation.StartModule.duplicateCareerEndInterruptResult(
+                    stopRequested = true,
+                    skipRequested = true,
+                    botStopReason = null,
+                )
+            assertEquals(TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED, playerStop?.code)
+            for (key in listOf("CAREER_SCENARIO_UNPROVEN", "CAREER_SCENARIO_MISMATCH", "SCENARIO_MISMATCH", "TRAINEE_MISMATCH")) {
+                assertFalse(
+                    shouldRecordCareerEnd(TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE, key),
+                    "simultaneous skip must not record a career end for halt key $key",
+                )
+            }
+            assertTrue(shouldRecordCareerEnd(TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE, null))
+            assertTrue(shouldRecordCareerEnd(TaskResultCode.TASK_RESULT_COMPLETE, "CAREER_SCENARIO_MISMATCH"))
+        }
+
+        @Test
         fun `other internal interrupts stay unhandled exceptions`() {
             assertEquals(TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION, Task.interruptResultCode(false, false, true, false))
         }
@@ -228,6 +262,26 @@ class ConnectionOutageTest {
             assertTrue(route.contains("ButtonRetry.click("))
             assertFalse(route.contains("TitleScreen"), "the outage route must never tap Title Screen")
             assertFalse(route.contains(".ok("), "dialog.ok() is not the route: it must be Retry by name")
+        }
+
+        @Test
+        fun `queueStopRequested takes precedence over queueSkipRequested in StartModule effectiveResult`() {
+            val startSrc = source("$base/StartModule.kt")
+            val effective = block(startSrc, "val effectiveResult =", "if (finishesLastCareer(")
+            assertTrue(
+                effective.indexOf("queueStopRequested ->") in 0 until effective.indexOf("queueSkipRequested ->"),
+                "queueStopRequested must take precedence over queueSkipRequested in effectiveResult",
+            )
+            val manualStopBranch = block(startSrc, "TaskResultCode.TASK_RESULT_MANUALLY_STOPPED -> {", "TaskResultCode.TASK_RESULT_COMPLETE -> {")
+            assertFalse(
+                manualStopBranch.contains("if (!queueSkipRequested)"),
+                "TASK_RESULT_MANUALLY_STOPPED must always run stop cleanup and break even if queueSkipRequested was also set",
+            )
+            val dupEarly = block(startSrc, "duplicateCareerEndInterruptResult(stopRequested, skipRequested, queueStopReason)?.let", "return DuplicateCareerEndResolution(")
+            assertTrue(
+                dupEarly.contains("if (stopRequested) DuplicateExitKind.STOPPED_BEFORE_RELAUNCH else DuplicateExitKind.SKIPPED_BEFORE_RELAUNCH"),
+                "resolveDuplicateCareerEnd early exit must give stopRequested precedence over skipRequested",
+            )
         }
 
         @Test
