@@ -340,42 +340,48 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                 val dbFile = File(context.filesDir, "SQLite/settings.db")
                 if (!dbFile.exists()) return
                 val db = SettingsDatabase.get(context)
-                db.execSQL(
-                    "INSERT OR REPLACE INTO settings (category, key, value) VALUES (?, ?, ?)",
-                    arrayOf("queueState", "active", active.toString()),
-                )
-                db.execSQL(
-                    "INSERT OR REPLACE INTO settings (category, key, value) VALUES (?, ?, ?)",
-                    arrayOf("queueState", "currentRun", currentRun.toString()),
-                )
-                db.execSQL(
-                    "INSERT OR REPLACE INTO settings (category, key, value) VALUES (?, ?, ?)",
-                    arrayOf("queueState", "totalRuns", totalRuns.toString()),
-                )
-                db.execSQL(
-                    "INSERT OR REPLACE INTO settings (category, key, value) VALUES (?, ?, ?)",
-                    arrayOf("queueState", "phase", phase),
-                )
-                if (completedRuns != null) {
+                db.beginTransaction()
+                try {
                     db.execSQL(
                         "INSERT OR REPLACE INTO settings (category, key, value) VALUES (?, ?, ?)",
-                        arrayOf("queueState", "completedRuns", completedRuns.toString()),
+                        arrayOf("queueState", "active", active.toString()),
                     )
+                    db.execSQL(
+                        "INSERT OR REPLACE INTO settings (category, key, value) VALUES (?, ?, ?)",
+                        arrayOf("queueState", "currentRun", currentRun.toString()),
+                    )
+                    db.execSQL(
+                        "INSERT OR REPLACE INTO settings (category, key, value) VALUES (?, ?, ?)",
+                        arrayOf("queueState", "totalRuns", totalRuns.toString()),
+                    )
+                    db.execSQL(
+                        "INSERT OR REPLACE INTO settings (category, key, value) VALUES (?, ?, ?)",
+                        arrayOf("queueState", "phase", phase),
+                    )
+                    if (completedRuns != null) {
+                        db.execSQL(
+                            "INSERT OR REPLACE INTO settings (category, key, value) VALUES (?, ?, ?)",
+                            arrayOf("queueState", "completedRuns", completedRuns.toString()),
+                        )
+                    }
+                    if (active) {
+                        db.execSQL(
+                            "INSERT OR REPLACE INTO settings (category, key, value) VALUES (?, ?, ?)",
+                            arrayOf("queueState", "rotationOffset", rotationCursorOffset.toString()),
+                        )
+                        db.execSQL(
+                            "INSERT OR REPLACE INTO settings (category, key, value) VALUES (?, ?, ?)",
+                            arrayOf("queueState", "queueIdentity", queueIdentity),
+                        )
+                    }
+                    db.execSQL(
+                        "INSERT OR REPLACE INTO settings (category, key, value) VALUES (?, ?, ?)",
+                        arrayOf("queueState", "timestamp", System.currentTimeMillis().toString()),
+                    )
+                    db.setTransactionSuccessful()
+                } finally {
+                    db.endTransaction()
                 }
-                if (active) {
-                    db.execSQL(
-                        "INSERT OR REPLACE INTO settings (category, key, value) VALUES (?, ?, ?)",
-                        arrayOf("queueState", "rotationOffset", rotationCursorOffset.toString()),
-                    )
-                    db.execSQL(
-                        "INSERT OR REPLACE INTO settings (category, key, value) VALUES (?, ?, ?)",
-                        arrayOf("queueState", "queueIdentity", queueIdentity),
-                    )
-                }
-                db.execSQL(
-                    "INSERT OR REPLACE INTO settings (category, key, value) VALUES (?, ?, ?)",
-                    arrayOf("queueState", "timestamp", System.currentTimeMillis().toString()),
-                )
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to save queue state: ${e.message}")
             }

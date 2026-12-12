@@ -113,6 +113,19 @@ class QueueResumeIdentityTest {
         }
 
         @Test
+        fun `saveQueueState commits run, phase, and queue metadata in a single SQLite transaction`() {
+            val save = body("fun saveQueueState(")
+            val begin = save.indexOf("db.beginTransaction()")
+            val firstWrite = save.indexOf("db.execSQL(")
+            val lastWrite = save.lastIndexOf("db.execSQL(")
+            val commit = save.indexOf("db.setTransactionSuccessful()")
+            val end = save.indexOf("db.endTransaction()")
+            assertTrue(begin in 0 until firstWrite, "transaction must begin before the first execSQL")
+            assertTrue(commit in lastWrite until end, "setTransactionSuccessful must follow the last execSQL before endTransaction")
+            assertTrue(save.contains("finally {\n                    db.endTransaction()"), "endTransaction must run in finally")
+        }
+
+        @Test
         fun `the identity comes from the launch snapshot and is set before the record is read or written`() {
             assertTrue(body("private fun readLaunchSnapshot(").contains("launchSnapshotRows = rows"))
             val reset = session.indexOf("launchSnapshotRows = emptyMap()")
