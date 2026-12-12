@@ -109,6 +109,7 @@ class DeckTypeCountsTest {
     fun existingSupportFormationFixturesReadExact() {
         val expected =
             mapOf(
+                "traineeindeck/deck1_renamed_masked.png" to intArrayOf(3, 0, 2, 0, 0),
                 "traineeindeck/support_formation_valid.png" to intArrayOf(4, 0, 1, 0, 1),
                 "traineeindeck/trainee_in_deck_slot2.png" to intArrayOf(4, 0, 1, 0, 1),
                 "traineeindeck/trainee_in_deck_slot4.png" to intArrayOf(5, 0, 1, 0, 0),
@@ -188,6 +189,7 @@ class DeckTypeCountsTest {
         val fixturesRoot = repoFile("android/app/src/test/resources/fixtures")
         val formationNames =
             setOf(
+                "deck1_renamed_masked.png",
                 "deck2_speed4_stamina2.png",
                 "support_formation_valid.png",
                 "trainee_in_deck_before_borrow.png",

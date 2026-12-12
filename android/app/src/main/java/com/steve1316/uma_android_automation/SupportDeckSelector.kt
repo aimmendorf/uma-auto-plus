@@ -69,18 +69,36 @@ internal object SupportDeckSelector {
         }
 
     private val deckLabelRegex = Regex("""deck\s*(\d{1,2})""", RegexOption.IGNORE_CASE)
+    private val deckOneGlyphRegex = Regex("""(?i:deck)\s*[lI|](?![A-Za-z0-9])""")
 
     /**
      * Parse the OCR of the deck-selector label into an exact 1..10 identity. Requires a recognizable
      * "Deck" token immediately before the number, so a stray count elsewhere in the crop cannot be
      * read as the deck; a number outside 1..10, a missing token, or an empty read is UNKNOWN (null).
+     * Accepts a standalone `l`, `I`, or `|` directly after "Deck" as `1` (common OCR misreads of
+     * "Deck 1"), while rejecting words, multi-character tokens, and out-of-range digits.
      * No fuzzy nearest-deck: an unreadable label fails closed upstream, it never guesses.
      */
     fun parseDeckLabel(ocrText: String): Int? {
-        val match = deckLabelRegex.find(ocrText) ?: return null
-        val parsed = match.groupValues[1].toIntOrNull() ?: return null
-        return if (parsed in MIN_DECK..MAX_DECK) parsed else null
+        val match = deckLabelRegex.find(ocrText)
+        if (match != null) {
+            val parsed = match.groupValues[1].toIntOrNull() ?: return null
+            return if (parsed in MIN_DECK..MAX_DECK) parsed else null
+        }
+        return if (deckOneGlyphRegex.containsMatchIn(ocrText)) MIN_DECK else null
     }
+
+    /**
+     * Reconciles the OCR deck label with the 10-dot page indicator. When both read a deck they
+     * must agree (any disagreement fails closed as null); when a deck has a custom name (OCR is
+     * null), the verified page-dot index supplies its exact 1..10 slot.
+     */
+    fun resolveDeckIdentity(ocrDeck: Int?, dotDeck: Int?): Int? =
+        when {
+            ocrDeck != null && dotDeck != null -> if (ocrDeck == dotDeck) ocrDeck else null
+            ocrDeck != null -> ocrDeck
+            else -> dotDeck
+        }
 
     /** The arrow to tap to move one step from [current] toward [requested], or null when already there. */
     fun stepToward(current: Int, requested: Int): Direction? =

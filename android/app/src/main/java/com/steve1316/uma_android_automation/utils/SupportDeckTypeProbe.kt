@@ -42,6 +42,11 @@ object SupportDeckTypeProbe {
     private const val LEGEND_BG_TOP_Y = 1222
     private const val LEGEND_BG_BOTTOM_Y = 1332
 
+    private const val FIRST_PAGE_DOT_X = 432
+    private const val PAGE_DOT_PITCH_X = 24
+    private const val PAGE_DOT_Y = 1442
+    private const val PAGE_DOT_COUNT = 10
+
     enum class CardSlotType {
         SPEED,
         STAMINA,
@@ -304,6 +309,50 @@ object SupportDeckTypeProbe {
         val power = ocrCounts[LEGEND_POWER_INDEX]
         if (power !in 1 until pixelRead.powerOrFriendCount) return null
         return ocrCounts.copyOf()
+    }
+
+    private fun dotPatchMeanRgb(sampler: SparkPixelSampler, cx1080: Int, cy1080: Int, width: Int, height: Int): Triple<Int, Int, Int> {
+        var rSum = 0
+        var gSum = 0
+        var bSum = 0
+        var count = 0
+        for (dy in -2..2 step 2) {
+            val py = mapY(cy1080 + dy, width, height)
+            for (dx in -2..2 step 2) {
+                val px = mapX(cx1080 + dx, width)
+                val argb = sampler.argb(px, py)
+                rSum += (argb shr 16) and 0xFF
+                gSum += (argb shr 8) and 0xFF
+                bSum += argb and 0xFF
+                count++
+            }
+        }
+        return Triple(rSum / count, gSum / count, bSum / count)
+    }
+
+    /**
+     * Reads the active 1..10 deck slot from the 10 page-indicator dots below Reset / Auto-Fill on
+     * a verified 6-slot Support Formation screen. Fails closed (null) unless the Support Formation
+     * chrome matches and all 10 dots classify cleanly as exactly 1 active green dot and 9 inactive
+     * brown dots.
+     */
+    fun readActiveDeckDot(sampler: SparkPixelSampler, width: Int, height: Int): Int? {
+        if (!isSixSlotSupportFormation(sampler, width, height)) return null
+        var activeSlot: Int? = null
+        for (i in 0 until PAGE_DOT_COUNT) {
+            val (r, g, b) = dotPatchMeanRgb(sampler, FIRST_PAGE_DOT_X + i * PAGE_DOT_PITCH_X, PAGE_DOT_Y, width, height)
+            val isActiveGreen = g >= 180 && r in 100..205 && b <= 80 && g - r >= 35 && g - b >= 120
+            val isInactiveBrown = r in 80..170 && g in 35..110 && b <= 70 && r - g >= 30 && g - b >= 15
+            when {
+                isActiveGreen -> {
+                    if (activeSlot != null) return null
+                    activeSlot = i + 1
+                }
+                isInactiveBrown -> Unit
+                else -> return null
+            }
+        }
+        return activeSlot
     }
 
     private fun isPanelWhite(argb: Int): Boolean {

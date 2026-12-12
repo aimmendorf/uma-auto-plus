@@ -6887,7 +6887,14 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             } catch (_: Exception) {
                 ""
             }
-        return raw to SupportDeckSelector.parseDeckLabel(raw)
+        val ocrDeck = SupportDeckSelector.parseDeckLabel(raw)
+        val dotDeck =
+            SupportDeckTypeProbe.readActiveDeckDot(
+                sampler = SparkPixelSampler { px, py -> bitmap.getPixel(px, py) },
+                width = bitmap.width,
+                height = bitmap.height,
+            )
+        return raw to SupportDeckSelector.resolveDeckIdentity(ocrDeck, dotDeck)
     }
 
     /**

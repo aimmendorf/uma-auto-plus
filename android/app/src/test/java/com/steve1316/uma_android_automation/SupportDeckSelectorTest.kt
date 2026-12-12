@@ -1,5 +1,8 @@
 package com.steve1316.uma_android_automation
 
+import com.steve1316.uma_android_automation.utils.FixturePng
+import com.steve1316.uma_android_automation.utils.SparkPixelSampler
+import com.steve1316.uma_android_automation.utils.SupportDeckTypeProbe
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -8,6 +11,7 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 import java.io.File
+import kotlin.math.roundToInt
 
 /**
  * Explicit saved-support-formation selection safety.
@@ -73,6 +77,21 @@ class SupportDeckSelectorTest {
             assertEquals(5, SupportDeckSelector.parseDeckLabel("Deck 5"))
             assertEquals(10, SupportDeckSelector.parseDeckLabel("Deck 10"))
             assertEquals(1, SupportDeckSelector.parseDeckLabel("Deck 1"))
+            assertEquals(1, SupportDeckSelector.parseDeckLabel("Deck l"))
+            assertEquals(1, SupportDeckSelector.parseDeckLabel("Deck I"))
+            assertEquals(1, SupportDeckSelector.parseDeckLabel("Deck |"))
+            assertEquals(1, SupportDeckSelector.parseDeckLabel("Deckl"))
+        }
+
+        @Test
+        fun `rejects lookalike letters when part of a word or wrong case`() {
+            assertNull(SupportDeckSelector.parseDeckLabel("Deck list"))
+            assertNull(SupportDeckSelector.parseDeckLabel("Deck Info"))
+            assertNull(SupportDeckSelector.parseDeckLabel("Deck l0"))
+            assertNull(SupportDeckSelector.parseDeckLabel("Deck I1"))
+            assertNull(SupportDeckSelector.parseDeckLabel("Deck L"))
+            assertNull(SupportDeckSelector.parseDeckLabel("Deck i"))
+            assertNull(SupportDeckSelector.parseDeckLabel("fan farmin"))
         }
 
         @Test
@@ -101,6 +120,103 @@ class SupportDeckSelectorTest {
             assertNull(SupportDeckSelector.parseDeckLabel(""))
             assertNull(SupportDeckSelector.parseDeckLabel("Deck"))
             assertNull(SupportDeckSelector.parseDeckLabel("Support Formation"))
+        }
+    }
+
+    @Nested
+    @DisplayName("page-dot fallback and identity reconciliation (fail closed)")
+    inner class PageDotIdentity {
+        private fun loadFixture(relative: String): FixturePng {
+            val stream = requireNotNull(javaClass.getResourceAsStream("/fixtures/$relative")) { "missing fixture $relative" }
+            return stream.use { FixturePng.read(it) }
+        }
+
+        private fun scaledSampler(img: FixturePng, targetW: Int, targetH: Int): SparkPixelSampler =
+            SparkPixelSampler { x, y ->
+                val sx = (x * img.width.toDouble() / targetW).roundToInt().coerceIn(0, img.width - 1)
+                val sy = (y * img.height.toDouble() / targetH).roundToInt().coerceIn(0, img.height - 1)
+                img.getRGB(sx, sy)
+            }
+
+        @Test
+        fun `resolveDeckIdentity agrees, falls back to dots on renamed decks, and fails closed on contradiction`() {
+            assertEquals(1, SupportDeckSelector.resolveDeckIdentity(ocrDeck = 1, dotDeck = 1))
+            assertEquals(1, SupportDeckSelector.resolveDeckIdentity(ocrDeck = null, dotDeck = 1))
+            assertEquals(7, SupportDeckSelector.resolveDeckIdentity(ocrDeck = 7, dotDeck = null))
+            assertNull(SupportDeckSelector.resolveDeckIdentity(ocrDeck = 2, dotDeck = 1))
+            assertNull(SupportDeckSelector.resolveDeckIdentity(ocrDeck = null, dotDeck = null))
+        }
+
+        @Test
+        fun `renamed Deck 1 capture with masked top HUD resolves to Deck 1 via page dots at 720p, 1080p, and 1440p`() {
+            val img = loadFixture("traineeindeck/deck1_renamed_masked.png")
+            assertEquals(1080, img.width)
+            assertEquals(1920, img.height)
+            // Confirm top HUD band (y = 0..225) is solid black with no identifying account data.
+            for (y in listOf(0, 60, 120, 180, 225)) {
+                for (x in 0 until img.width step 40) {
+                    assertEquals(0xFF000000.toInt(), img.getRGB(x, y), "expected masked black pixel at ($x,$y)")
+                }
+            }
+            assertNull(SupportDeckSelector.parseDeckLabel("fan farmin"))
+            val sampler = SparkPixelSampler { x, y -> img.getRGB(x, y) }
+            assertEquals(1, SupportDeckTypeProbe.readActiveDeckDot(sampler, img.width, img.height))
+            assertEquals(1, SupportDeckSelector.resolveDeckIdentity(SupportDeckSelector.parseDeckLabel("fan farmin"), SupportDeckTypeProbe.readActiveDeckDot(sampler, img.width, img.height)))
+            assertEquals(1, SupportDeckTypeProbe.readActiveDeckDot(scaledSampler(img, 720, 1280), 720, 1280))
+            assertEquals(1, SupportDeckTypeProbe.readActiveDeckDot(scaledSampler(img, 1440, 2560), 1440, 2560))
+        }
+
+        @Test
+        fun `existing Support Formation captures read their exact active deck slot from the page dots`() {
+            val expected =
+                mapOf(
+                    "traineeindeck/deck2_speed4_stamina2.png" to 2,
+                    "traineeindeck/support_formation_valid.png" to 7,
+                    "traineeindeck/trainee_in_deck_before_borrow.png" to 7,
+                    "traineeindeck/trainee_in_deck_slot2.png" to 7,
+                    "traineeindeck/trainee_in_deck_slot4.png" to 7,
+                )
+            for ((path, want) in expected) {
+                val img = loadFixture(path)
+                val sampler = SparkPixelSampler { x, y -> img.getRGB(x, y) }
+                assertEquals(want, SupportDeckTypeProbe.readActiveDeckDot(sampler, img.width, img.height), "wrong active deck dot on $path")
+            }
+        }
+
+        @Test
+        fun `corrupted, covered, duplicate, or missing dots and non-formation screens fail closed`() {
+            val img = loadFixture("traineeindeck/deck1_renamed_masked.png")
+            // Covered dot 5 (white overlay at x=528, y=1442): fails closed.
+            val coveredDot =
+                SparkPixelSampler { x, y ->
+                    if (x in 520..536 && y in 1434..1450) 0xFFFFFFFF.toInt() else img.getRGB(x, y)
+                }
+            assertNull(SupportDeckTypeProbe.readActiveDeckDot(coveredDot, img.width, img.height))
+            // Two active green dots (dot 1 and dot 3): fails closed.
+            val twoGreenDots =
+                SparkPixelSampler { x, y ->
+                    if (x in 474..486 && y in 1436..1448) 0xFF9CDE18.toInt() else img.getRGB(x, y)
+                }
+            assertNull(SupportDeckTypeProbe.readActiveDeckDot(twoGreenDots, img.width, img.height))
+            // Zero active green dots (dot 1 painted inactive brown): fails closed.
+            val zeroGreenDots =
+                SparkPixelSampler { x, y ->
+                    if (x in 426..438 && y in 1436..1448) 0xFF794016.toInt() else img.getRGB(x, y)
+                }
+            assertNull(SupportDeckTypeProbe.readActiveDeckDot(zeroGreenDots, img.width, img.height))
+
+            // Non-formation screens must return null.
+            val borrowPicker = loadFixture("traineeindeck/borrow_picker_duplicate_support.png")
+            assertNull(SupportDeckTypeProbe.readActiveDeckDot(SparkPixelSampler { x, y -> borrowPicker.getRGB(x, y) }, borrowPicker.width, borrowPicker.height))
+        }
+
+        @Test
+        fun `navigator readDeckNumberWithRaw reconciles OCR label with SupportDeckTypeProbe page dots`() {
+            val nav = sourceFile("CareerLaunchNavigator.kt").readText().replace("\r\n", "\n")
+            val fn = nav.substringAfter("private fun readDeckNumberWithRaw(").substringBefore("private fun tapDeckArrow(")
+            assertTrue(fn.contains("SupportDeckSelector.parseDeckLabel(raw)"), "must still parse OCR deck label")
+            assertTrue(fn.contains("SupportDeckTypeProbe.readActiveDeckDot("), "must read page dots for renamed decks")
+            assertTrue(fn.contains("SupportDeckSelector.resolveDeckIdentity("), "must reconcile OCR and page dots fail-closed")
         }
     }
 
