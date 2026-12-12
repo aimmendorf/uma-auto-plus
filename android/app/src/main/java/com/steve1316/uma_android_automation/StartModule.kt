@@ -3805,6 +3805,8 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                             nowMs = System.currentTimeMillis(),
                         )
                         sendQueueProgressEvent(i, totalRuns, "retrying")
+                        careerEndSeqBeforeRun = lastCareerEndSeq
+                        currentRunCareerEndKey = null
                         if (enableRunQueue && rotation.enabled) reapplyLiveRotationSlot(i)
                         nextRunCareerInFlight = runCareerInFlight
                         result = runSingleGame()

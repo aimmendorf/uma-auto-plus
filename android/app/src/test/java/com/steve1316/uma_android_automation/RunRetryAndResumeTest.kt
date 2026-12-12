@@ -220,6 +220,15 @@ class RunRetryAndResumeTest {
             for (forbidden in listOf("saveQueueState(", "applyRotationForRun(", "navigateWithDeadline(", "completedRuns")) assertFalse(retryBlock.contains(forbidden), forbidden)
             assertTrue(retryBlock.contains("runRetriesLeft--"))
             assertTrue(retryBlock.contains("CareerFinalizeGate.beginCareer("), "the re-entered career gets its own finalize identity")
+            assertTrue(retryBlock.contains("careerEndSeqBeforeRun = lastCareerEndSeq"), "retry baseline advances past first-attempt career-end outcome")
+            assertTrue(retryBlock.contains("currentRunCareerEndKey = null"), "retry clears first-attempt career-end key before rerunning")
+            val attempt1Stash = CareerEndStash(seq = 5L, trainee = "Oguri_Cap", scenario = "Grandmasters", outcome = "INCOMPLETE", turn = 12, traineeName = "Oguri Cap", result = null)
+            org.junit.jupiter.api.Assertions.assertNull(
+                careerEndForRun(seqBeforeRun = 5L, stash = attempt1Stash),
+                "halted retry that wrote no new career end must not inherit attempt 1's outcome",
+            )
+            val attempt2Stash = attempt1Stash.copy(seq = 6L, outcome = "COMPLETE", turn = 78, result = null)
+            assertEquals(attempt2Stash, careerEndForRun(seqBeforeRun = 5L, stash = attempt2Stash), "retry that finishes its own career still records attempt 2's outcome")
         }
 
         @Test
