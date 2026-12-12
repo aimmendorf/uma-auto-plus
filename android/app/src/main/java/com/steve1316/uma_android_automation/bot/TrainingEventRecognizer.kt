@@ -120,6 +120,7 @@ class TrainingEventRecognizer(private val game: Game, private val imageUtils: Cu
         val eventOptionRewards: ArrayList<String>,
         val character: String,
         val special: Boolean = false,
+        val ambiguousOwner: Boolean = false,
     )
 
     /**
@@ -255,14 +256,51 @@ class TrainingEventRecognizer(private val game: Game, private val imageUtils: Cu
             candidateExactFull: Boolean,
             bestScore: Double,
             bestExactFull: Boolean,
-        ): Boolean =
-            candidateScore > bestScore || (candidateScore == bestScore && candidateExactFull && !bestExactFull)
+            candidateOwnsTrainee: Boolean = false,
+            bestOwnsTrainee: Boolean = false,
+        ): Boolean {
+            if (candidateScore != bestScore) return candidateScore > bestScore
+            if (candidateExactFull != bestExactFull) return candidateExactFull
+            return candidateOwnsTrainee && !bestOwnsTrainee
+        }
+
+        internal fun hasMultipleCharacterOwners(characterEventData: JSONObject?, eventTitle: String): Boolean {
+            if (characterEventData == null || eventTitle.isEmpty()) return false
+            var owners = 0
+            val keys = characterEventData.keys()
+            while (keys.hasNext()) {
+                val characterKey = keys.next()
+                val events = characterEventData.optJSONObject(characterKey) ?: continue
+                if (events.has(eventTitle)) {
+                    owners++
+                    if (owners > 1) return true
+                }
+            }
+            return false
+        }
+
+        internal fun eventMatchCacheKey(ocrResult: String, activeTraineeName: String): String =
+            "${activeTraineeName.trim().lowercase()}\u0000$ocrResult"
+
+        internal fun lookupOrComputeCachedEventMatch(
+            cache: MutableMap<String, MatchingResult>,
+            ocrResult: String,
+            activeTraineeName: String,
+            compute: () -> MatchingResult,
+        ): MatchingResult {
+            val key = eventMatchCacheKey(ocrResult, activeTraineeName)
+            cache[key]?.let { return it }
+            val computed = compute()
+            cache[key] = computed
+            return computed
+        }
 
         /**
          * Scores [ocrResult] across the scenario, character, and support catalogs and returns the
          * highest-scoring match across the whole pool rather than returning the first key over the
          * confidence floor. Ties prefer an exact full-key match over a first-line-only match, then
-         * catalog order (scenario, character, support).
+         * the active trainee's own character record when known, then catalog order (scenario,
+         * character, support).
          */
         internal fun findBestEventMatch(
             ocrResult: String,
@@ -278,6 +316,7 @@ class TrainingEventRecognizer(private val game: Game, private val imageUtils: Cu
         ): MatchingResult {
             var confidence = 0.0
             var bestExactFull = false
+            var bestOwnsTrainee = false
             var category = ""
             var eventTitle = ""
             var supportCardTitle = ""
@@ -307,6 +346,7 @@ class TrainingEventRecognizer(private val game: Game, private val imageUtils: Cu
                     if (isBetterEventMatch(score, exactFull, confidence, bestExactFull)) {
                         confidence = score
                         bestExactFull = exactFull
+                        bestOwnsTrainee = false
                         eventTitle = eventName
                         supportCardTitle = ""
                         eventOptionRewards = readOptions(scenarioEvents, eventName)
@@ -322,6 +362,7 @@ class TrainingEventRecognizer(private val game: Game, private val imageUtils: Cu
             // Character catalog.
             characterEventData?.keys()?.forEach { characterKey ->
                 val characterEvents = characterEventData.getJSONObject(characterKey)
+                val ownsTrainee = ownerMatchesActiveTrainee(characterKey, activeTraineeName)
                 val keys = characterEvents.keys()
                 while (keys.hasNext()) {
                     val eventName = keys.next()
@@ -335,19 +376,31 @@ class TrainingEventRecognizer(private val game: Game, private val imageUtils: Cu
                     val score = scoreEventTitle(processedResult, eventName, similarity)
                     onScore?.invoke("CHARACTER", characterKey, eventName, cleanedEventName, score)
                     val exactFull = processedResult.isNotEmpty() && cleanedEventName == processedResult
-                    if (isBetterEventMatch(score, exactFull, confidence, bestExactFull)) {
+                    if (isBetterEventMatch(score, exactFull, confidence, bestExactFull, ownsTrainee, bestOwnsTrainee)) {
                         confidence = score
                         bestExactFull = exactFull
+                        bestOwnsTrainee = ownsTrainee
                         eventTitle = eventName
                         supportCardTitle = ""
                         eventOptionRewards = eventOptions
                         category = "character"
                         character = characterKey
-                        if (exactFull && score >= 1.0) {
-                            return MatchingResult(confidence, category, eventTitle, supportCardTitle, eventOptionRewards, character)
+                        if (exactFull && score >= 1.0 && (activeTraineeName.isEmpty() || ownsTrainee)) {
+                            val ambiguous = activeTraineeName.isEmpty() && hasMultipleCharacterOwners(characterEventData, eventTitle)
+                            return MatchingResult(confidence, category, eventTitle, supportCardTitle, eventOptionRewards, character, ambiguousOwner = ambiguous)
                         }
                     }
                 }
+            }
+
+            if (bestExactFull && confidence >= 1.0) {
+                val ambiguous =
+                    activeTraineeName.isEmpty() &&
+                        category == "character" &&
+                        character.isNotEmpty() &&
+                        character != scenario &&
+                        hasMultipleCharacterOwners(characterEventData, eventTitle)
+                return MatchingResult(confidence, category, eventTitle, supportCardTitle, eventOptionRewards, character, ambiguousOwner = ambiguous)
             }
 
             // Support catalog.
@@ -363,6 +416,7 @@ class TrainingEventRecognizer(private val game: Game, private val imageUtils: Cu
                     if (isBetterEventMatch(score, exactFull, confidence, bestExactFull)) {
                         confidence = score
                         bestExactFull = exactFull
+                        bestOwnsTrainee = false
                         eventTitle = eventName
                         supportCardTitle = supportName
                         eventOptionRewards = readOptions(supportEvents, eventName)
@@ -375,7 +429,13 @@ class TrainingEventRecognizer(private val game: Game, private val imageUtils: Cu
                 }
             }
 
-            return MatchingResult(confidence, category, eventTitle, supportCardTitle, eventOptionRewards, character)
+            val ambiguous =
+                activeTraineeName.isEmpty() &&
+                    category == "character" &&
+                    character.isNotEmpty() &&
+                    character != scenario &&
+                    hasMultipleCharacterOwners(characterEventData, eventTitle)
+            return MatchingResult(confidence, category, eventTitle, supportCardTitle, eventOptionRewards, character, ambiguousOwner = ambiguous)
         }
 
         /**
@@ -658,44 +718,51 @@ class TrainingEventRecognizer(private val game: Game, private val imageUtils: Cu
             }
         }
 
-        // Check the cache first to avoid redundant similarity calculations.
-        ocrMatchingCache[ocrResult]?.let {
+        // Check the trainee-scoped cache first to avoid redundant similarity calculations.
+        var computed = false
+        val result =
+            lookupOrComputeCachedEventMatch(ocrMatchingCache, ocrResult, activeTraineeName) {
+                computed = true
+                findBestEventMatch(
+                    ocrResult = ocrResult,
+                    scenario = game.scenario,
+                    scenarioEventData = scenarioEventData,
+                    characterEventData = characterEventData,
+                    supportEventData = supportEventData,
+                    activeTraineeName = activeTraineeName,
+                    visibleOptionCount = visibleOptionCount,
+                    singleOwnerSpecialFamilyKeys = singleOwnerSpecialFamilyKeys,
+                    similarity = stringSimilarityService,
+                    onScore =
+                        if (hideComparisonResults) {
+                            null
+                        } else {
+                            { pool, owner, eventName, cleanedEventName, score ->
+                                val processed = cleanTitle(ocrResult)
+                                val formatted = if (pool == "SUPPORT") score.toString() else game.decimalFormat.format(score)
+                                MessageLog.i(
+                                    TAG,
+                                    "[$pool] $owner \"$processed\" vs. \"$cleanedEventName\" (from \"$eventName\") confidence: $formatted",
+                                )
+                            }
+                        },
+                )
+            }
+        if (!computed) {
             MessageLog.i(TAG, "[TRAINING_EVENT_RECOGNIZER] Using cached result for: $ocrResult")
-            return it
+            return result
         }
 
-        // Initialize result variables with default values.
-        val result =
-            findBestEventMatch(
-                ocrResult = ocrResult,
-                scenario = game.scenario,
-                scenarioEventData = scenarioEventData,
-                characterEventData = characterEventData,
-                supportEventData = supportEventData,
-                activeTraineeName = activeTraineeName,
-                visibleOptionCount = visibleOptionCount,
-                singleOwnerSpecialFamilyKeys = singleOwnerSpecialFamilyKeys,
-                similarity = stringSimilarityService,
-                onScore =
-                    if (hideComparisonResults) {
-                        null
-                    } else {
-                        { pool, owner, eventName, cleanedEventName, score ->
-                            val processed = cleanTitle(ocrResult)
-                            val formatted = if (pool == "SUPPORT") score.toString() else game.decimalFormat.format(score)
-                            MessageLog.i(
-                                TAG,
-                                "[$pool] $owner \"$processed\" vs. \"$cleanedEventName\" (from \"$eventName\") confidence: $formatted",
-                            )
-                        }
-                    },
-            )
-
         MessageLog.i(TAG, "${if (!hideComparisonResults) "\n" else ""}[TRAINING_EVENT_RECOGNIZER] Finished process to find similar string.")
+        if (result.ambiguousOwner) {
+            MessageLog.w(
+                TAG,
+                "[WARN] findMostSimilarString:: Event \"${result.eventTitle.replace("\n", " ")}\" is shared by multiple characters " +
+                    "and the active trainee is unknown; using ${result.character}'s copy.",
+            )
+        }
         MessageLog.i(TAG, "[TRAINING_EVENT_RECOGNIZER] Event data fetched for \"${result.eventTitle}\".")
 
-        // Cache the result before returning.
-        ocrMatchingCache[ocrResult] = result
         return result
     }
 

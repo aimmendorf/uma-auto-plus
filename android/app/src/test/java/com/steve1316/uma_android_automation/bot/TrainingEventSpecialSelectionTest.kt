@@ -1336,6 +1336,144 @@ class TrainingEventSpecialSelectionTest {
             assertEquals("Invitation to the SWBC", swbc.eventTitle)
             assertEquals(1.0, swbc.confidence, 1e-9)
         }
+
+        @Test
+        fun `shared character event titles resolve to the active trainee's own copy`() {
+            val bourbonDance =
+                TrainingEventRecognizer.findBestEventMatch(
+                    ocrResult = "Dance Lesson",
+                    scenario = "URA Finale",
+                    scenarioEventData = shippedScenarios,
+                    characterEventData = shippedCharacters,
+                    supportEventData = shippedSupports,
+                    activeTraineeName = "Mihono Bourbon",
+                )
+            assertEquals("character", bourbonDance.category)
+            assertEquals("Mihono Bourbon", bourbonDance.character)
+            assertEquals("Dance Lesson", bourbonDance.eventTitle)
+            assertEquals(listOf("Skill points +20", "Stamina +10"), bourbonDance.eventOptionRewards)
+            assertFalse(bourbonDance.ambiguousOwner)
+
+            val specialWeekLittleMore =
+                TrainingEventRecognizer.findBestEventMatch(
+                    ocrResult = "Just a Little More",
+                    scenario = "URA Finale",
+                    scenarioEventData = shippedScenarios,
+                    characterEventData = shippedCharacters,
+                    supportEventData = shippedSupports,
+                    activeTraineeName = "Special Week",
+                )
+            assertEquals("Special Week", specialWeekLittleMore.character)
+            assertEquals("Just a Little More", specialWeekLittleMore.eventTitle)
+            assertFalse(specialWeekLittleMore.ambiguousOwner)
+
+            val winningTicketRain =
+                TrainingEventRecognizer.findBestEventMatch(
+                    ocrResult = "Rain or Shine",
+                    scenario = "URA Finale",
+                    scenarioEventData = shippedScenarios,
+                    characterEventData = shippedCharacters,
+                    supportEventData = shippedSupports,
+                    activeTraineeName = "Winning Ticket",
+                )
+            assertEquals("Winning Ticket", winningTicketRain.character)
+            assertEquals("Rain or Shine", winningTicketRain.eventTitle)
+            assertFalse(winningTicketRain.ambiguousOwner)
+
+            val specialWeekDaysPast =
+                TrainingEventRecognizer.findBestEventMatch(
+                    ocrResult = "The Days Past and the Days to Come",
+                    scenario = "URA Finale",
+                    scenarioEventData = shippedScenarios,
+                    characterEventData = shippedCharacters,
+                    supportEventData = shippedSupports,
+                    activeTraineeName = "Special Week",
+                )
+            assertEquals("Special Week", specialWeekDaysPast.character)
+            assertEquals("The Days Past and the Days to Come", specialWeekDaysPast.eventTitle)
+            assertFalse(specialWeekDaysPast.ambiguousOwner)
+
+            val admireVegaDance =
+                TrainingEventRecognizer.findBestEventMatch(
+                    ocrResult = "Dance Lesson",
+                    scenario = "URA Finale",
+                    scenarioEventData = shippedScenarios,
+                    characterEventData = shippedCharacters,
+                    supportEventData = shippedSupports,
+                    activeTraineeName = "Admire Vega",
+                )
+            assertEquals("Admire Vega", admireVegaDance.character)
+            assertEquals("Dance Lesson", admireVegaDance.eventTitle)
+            assertFalse(admireVegaDance.ambiguousOwner)
+
+            // Unknown trainee preserves catalog order and marks the shared owner as ambiguous.
+            val firstCatalogDanceOwner =
+                shippedCharacters.keys().asSequence().first { shippedCharacters.getJSONObject(it).has("Dance Lesson") }
+            val unknownTraineeDance =
+                TrainingEventRecognizer.findBestEventMatch(
+                    ocrResult = "Dance Lesson",
+                    scenario = "URA Finale",
+                    scenarioEventData = shippedScenarios,
+                    characterEventData = shippedCharacters,
+                    supportEventData = shippedSupports,
+                    activeTraineeName = "",
+                )
+            assertEquals(firstCatalogDanceOwner, unknownTraineeDance.character)
+            assertTrue(unknownTraineeDance.ambiguousOwner)
+        }
+
+        @Test
+        fun `event match cache separates identical OCR titles across trainees`() {
+            val cache = mutableMapOf<String, TrainingEventRecognizer.MatchingResult>()
+            var computeCalls = 0
+
+            val first =
+                TrainingEventRecognizer.lookupOrComputeCachedEventMatch(cache, "Dance Lesson", "Admire Vega") {
+                    computeCalls++
+                    TrainingEventRecognizer.findBestEventMatch(
+                        ocrResult = "Dance Lesson",
+                        scenario = "URA Finale",
+                        scenarioEventData = shippedScenarios,
+                        characterEventData = shippedCharacters,
+                        supportEventData = shippedSupports,
+                        activeTraineeName = "Admire Vega",
+                    )
+                }
+            val second =
+                TrainingEventRecognizer.lookupOrComputeCachedEventMatch(cache, "Dance Lesson", "Mihono Bourbon") {
+                    computeCalls++
+                    TrainingEventRecognizer.findBestEventMatch(
+                        ocrResult = "Dance Lesson",
+                        scenario = "URA Finale",
+                        scenarioEventData = shippedScenarios,
+                        characterEventData = shippedCharacters,
+                        supportEventData = shippedSupports,
+                        activeTraineeName = "Mihono Bourbon",
+                    )
+                }
+            val secondCached =
+                TrainingEventRecognizer.lookupOrComputeCachedEventMatch(cache, "Dance Lesson", "Mihono Bourbon") {
+                    computeCalls++
+                    throw AssertionError("same trainee and OCR text should hit the cache")
+                }
+
+            assertEquals("Admire Vega", first.character)
+            assertEquals("Mihono Bourbon", second.character)
+            assertEquals(listOf("Skill points +20", "Stamina +10"), second.eventOptionRewards)
+            assertEquals(second, secondCached)
+            assertEquals(2, computeCalls)
+
+            // Production lookup path must use the trainee-scoped cache helper rather than raw ocrResult keys.
+            val source = loadRepoFile("android/app/src/main/java/com/steve1316/uma_android_automation/bot/TrainingEventRecognizer.kt")
+            assertTrue(
+                source.contains("lookupOrComputeCachedEventMatch(ocrMatchingCache, ocrResult, activeTraineeName)"),
+                "findMostSimilarString must key ocrMatchingCache by both OCR title and active trainee",
+            )
+            assertFalse(
+                source.contains("ocrMatchingCache[ocrResult]"),
+                "ocrMatchingCache must not be indexed by raw ocrResult alone",
+            )
+        }
     }
 
     private fun loadRepoFile(relativePath: String): String {
