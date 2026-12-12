@@ -634,9 +634,12 @@ class GrandConcert(game: Game) : Campaign(game) {
     override fun onBeforeMainScreenUpdate() {
         stopOnUnsupportedScreen()
         if (lessonVisitsThisRun >= MAX_LESSON_VISITS_PER_RUN) return
+        if (!date.dayObserved) {
+            updateDate(isOnMainScreen = true)
+        }
         syncCycleToDate()
         val visitDay = cycle.visitTurn(date.day)
-        if (visitDay > 1 && visitDay == lastNoBuyVisitDay) return
+        if (!shouldOpenLessonShopForDate(date.dayObserved, visitDay, lastNoBuyVisitDay, lessonVisitsThisRun, MAX_LESSON_VISITS_PER_RUN)) return
 
         val careerBitmap = game.imageUtils.getSourceBitmap()
         val sampler = SparkPixelSampler { x, y -> careerBitmap.getPixel(x, y) }
@@ -1171,6 +1174,22 @@ class GrandConcert(game: Game) : Campaign(game) {
             dayObserved: Boolean,
             day: Int,
         ): Boolean = !dayObserved || day !in 2..CONCERT_TURNS[CONCERT_TURNS.size - 2]
+
+        /**
+         * True when the Lesson shop may open on this tick. Refuses to open before the date has been
+         * read (which would log turn 1 after a resume and revisit the same turn once the real date
+         * is read) and enforces the per-run cap and same-turn no-buy guard.
+         */
+        internal fun shouldOpenLessonShopForDate(
+            dayObserved: Boolean,
+            visitDay: Int,
+            lastNoBuyVisitDay: Int,
+            visitsThisRun: Int,
+            maxVisits: Int = MAX_LESSON_VISITS_PER_RUN,
+        ): Boolean =
+            dayObserved &&
+                visitsThisRun < maxVisits &&
+                !(visitDay > 1 && visitDay == lastNoBuyVisitDay)
 
         /** Convenience for callers that only have the raw settings string. */
         fun isGrandConcert(scenario: String?): Boolean = GrandConcertScenario.matches(scenario)
