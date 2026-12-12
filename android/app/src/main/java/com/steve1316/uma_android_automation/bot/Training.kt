@@ -2025,6 +2025,9 @@ class Training(private val game: Game, private val campaign: Campaign) {
                     }
                 }
             }
+            if (GrandmastersScenario.matches(game.scenario)) {
+                campaign.onTrainingFacilityAnalyzed(statName, StatName.entries.indexOf(statName), sourceBitmap)
+            }
 
             // For Unity Cup in parallel mode, run Spirit Explosion Gauge analysis synchronously before moving to next training.
             // This ensures if retry is needed, it can take a new screenshot while still on the correct training.
@@ -3191,6 +3194,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
                         firstTrainingCheck = false
                         advanced = true
                         campaign.clearUnmovedEnergyRecoveries()
+                        campaign.onTrainingExecuted(StatName.WIT)
                         campaign.decisionTracer?.let { tracer ->
                             // recommendTraining() already recorded selected=null for this empty-map turn; record the authoritative WIT selection now that
                             // the forced tap succeeded, so lastOrNull() makes it the pick. Never runs on the failed-tap recovery branch, so a rest is never
@@ -3350,6 +3354,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
 
             MessageLog.v(TAG, "[TRAINING] Process to execute training completed.")
             campaign.clearUnmovedEnergyRecoveries()
+            campaign.onTrainingExecuted(trainingSelected)
         } else {
             MessageLog.v(TAG, "[TRAINING] Conditions have not been met so training will not be done.")
         }

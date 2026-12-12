@@ -450,4 +450,111 @@ class GrandmastersFragmentTest {
             assertEquals(GoddessColor.RED, reads720[StatName.WIT]?.color)
         }
     }
+
+    @Nested
+    @DisplayName("Progenitors and Guides fragment steering")
+    inner class ProgenitorsFragmentSteering {
+        private val eventTitle = "A Change of Pace with the Goddesses\nRandomly after training (repeatable)"
+        private val shippedRewards =
+            listOf(
+                "Skill points +4 / +9\nGain a red fragment\n(random) Get Pure Passion: Progenitors and Guides status\nProgenitors and Guides bond +5",
+                "Speed +4\n(random) Skill points +4\nGain a blue fragment\n(random) Get Pure Passion: Progenitors and Guides status\nProgenitors and Guides bond +5",
+                "Stamina +4\n(random) Skill points +4\nGain a yellow fragment\n(random) Get Pure Passion: Progenitors and Guides status\nProgenitors and Guides bond +5",
+            )
+        // Under typical Speed-prioritized stat weights, Blue (Speed +4 -> ~104) beats Yellow (Stamina +4 -> ~14) and Red (Skill points +4/+9 -> ~13).
+        private val typicalStatWeights = listOf(13, 104, 14)
+
+        @Test
+        fun `4 slots filled with slot 1 red on turn 69 (3 before 72) picks the red option instead of stat-weighted blue`() {
+            val fourSlotsRedLead =
+                listOf(
+                    GoddessColor.RED,
+                    GoddessColor.BLUE,
+                    GoddessColor.YELLOW,
+                    GoddessColor.BLUE,
+                    null,
+                    null,
+                    null,
+                    null,
+                )
+            // Without tree steering, stat weights pick option 1 (Blue).
+            assertEquals(1, typicalStatWeights.indexOf(typicalStatWeights.max()))
+            assertEquals(
+                0,
+                com.steve1316.uma_android_automation.utils.selectProgenitorsFragmentEventOption(
+                    eventTitle = eventTitle,
+                    eventRewards = shippedRewards,
+                    selectionWeights = typicalStatWeights,
+                    slots = fourSlotsRedLead,
+                    day = 69,
+                ),
+                "4 slots filled with slot 1 red on turn 69 must pick the red option (index 0)",
+            )
+        }
+
+        @Test
+        fun `steers slots 1, 5, and live 6-8 counts inside and outside pre-48 and pre-72 windows while leaving slots 2-4 and clinched trees to stat weights`() {
+            // Slot 1 (0 filled): picks Red inside pre-48 (turn 45) and pre-72 (turn 68) windows, keeps stat weighting outside (turn 30).
+            val emptyTree = List<GoddessColor?>(8) { null }
+            assertEquals(0, com.steve1316.uma_android_automation.utils.selectProgenitorsFragmentEventOption(eventTitle, shippedRewards, typicalStatWeights, emptyTree, day = 45))
+            assertEquals(0, com.steve1316.uma_android_automation.utils.selectProgenitorsFragmentEventOption(eventTitle, shippedRewards, typicalStatWeights, emptyTree, day = 68))
+            assertNull(com.steve1316.uma_android_automation.utils.selectProgenitorsFragmentEventOption(eventTitle, shippedRewards, typicalStatWeights, emptyTree, day = 30))
+
+            // Slots 2-4 (1..3 filled): always return null so normal stat weighting decides.
+            for (filled in 1..3) {
+                val partial = List(8) { idx -> if (idx < filled) GoddessColor.RED else null }
+                assertNull(
+                    com.steve1316.uma_android_automation.utils.selectProgenitorsFragmentEventOption(eventTitle, shippedRewards, typicalStatWeights, partial, day = 69),
+                    "filled=$filled must keep stat weighting",
+                )
+            }
+
+            // Slot 5 outside the red window locks slot 1's colour (Yellow -> index 2).
+            val fourYellowFirst = listOf(GoddessColor.YELLOW, GoddessColor.BLUE, GoddessColor.RED, GoddessColor.BLUE, null, null, null, null)
+            assertEquals(2, com.steve1316.uma_android_automation.utils.selectProgenitorsFragmentEventOption(eventTitle, shippedRewards, typicalStatWeights, fourYellowFirst, day = 30))
+
+            // Slots 6-8 when slot 1 == slot 5 (already locked) or when one colour already clinched majority -> null (stat weighting).
+            val lockedRed = listOf(GoddessColor.RED, GoddessColor.BLUE, GoddessColor.YELLOW, GoddessColor.BLUE, GoddessColor.RED, null, null, null)
+            assertNull(com.steve1316.uma_android_automation.utils.selectProgenitorsFragmentEventOption(eventTitle, shippedRewards, typicalStatWeights, lockedRed, day = 70))
+            val clinchedAtSlot8 = listOf(GoddessColor.BLUE, GoddessColor.BLUE, GoddessColor.BLUE, GoddessColor.BLUE, GoddessColor.YELLOW, GoddessColor.YELLOW, GoddessColor.RED, null)
+            assertNull(com.steve1316.uma_android_automation.utils.selectProgenitorsFragmentEventOption(eventTitle, shippedRewards, typicalStatWeights, clinchedAtSlot8, day = 30))
+
+            // Live slot 7 count (slot 1 RED = 1, slot 5 YELLOW = 2, 2 empty slots left):
+            // inside pre-72 window picks RED (0); outside window picks leading YELLOW (2).
+            val liveSix = listOf(GoddessColor.RED, GoddessColor.BLUE, GoddessColor.BLUE, GoddessColor.BLUE, GoddessColor.YELLOW, GoddessColor.YELLOW, null, null)
+            assertEquals(0, com.steve1316.uma_android_automation.utils.selectProgenitorsFragmentEventOption(eventTitle, shippedRewards, typicalStatWeights, liveSix, day = 70))
+            assertEquals(2, com.steve1316.uma_android_automation.utils.selectProgenitorsFragmentEventOption(eventTitle, shippedRewards, typicalStatWeights, liveSix, day = 30))
+
+            // Post-training projection: 3 slots filled on main screen + 1 single training fragment advances carried slots to 4 filled (slot 5 next),
+            // and x2 training badge advances 2 slots.
+            val threeOnMain = listOf(GoddessColor.RED, GoddessColor.YELLOW, GoddessColor.YELLOW, null, null, null, null, null)
+            val afterSingleTrain =
+                com.steve1316.uma_android_automation.utils.projectSlotsAfterTraining(
+                    threeOnMain,
+                    com.steve1316.uma_android_automation.utils.FragmentRead(GoddessColor.BLUE, FragmentStat.SPEED, isDouble = false),
+                )
+            assertEquals(4, afterSingleTrain.count { it != null })
+            assertEquals(0, com.steve1316.uma_android_automation.utils.selectProgenitorsFragmentEventOption(eventTitle, shippedRewards, typicalStatWeights, afterSingleTrain, day = 69))
+
+            val afterDoubleTrain =
+                com.steve1316.uma_android_automation.utils.projectSlotsAfterTraining(
+                    threeOnMain,
+                    com.steve1316.uma_android_automation.utils.FragmentRead(GoddessColor.BLUE, FragmentStat.SPEED, isDouble = true),
+                )
+            assertEquals(5, afterDoubleTrain.count { it != null })
+
+            // Non-Progenitors events are untouched.
+            assertNull(
+                com.steve1316.uma_android_automation.utils.selectProgenitorsFragmentEventOption(
+                    "The Goddesses Rest\nAfter first training",
+                    listOf("Energy +7\nAll stats +2"),
+                    listOf(100),
+                    fourSlotsRedLeadOr(fourYellowFirst),
+                    day = 69,
+                ),
+            )
+        }
+
+        private fun fourSlotsRedLeadOr(fallback: List<GoddessColor?>): List<GoddessColor?> = fallback
+    }
 }

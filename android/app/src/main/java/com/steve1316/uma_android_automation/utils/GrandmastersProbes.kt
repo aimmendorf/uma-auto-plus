@@ -521,6 +521,114 @@ fun predictWisdomColor(slots: List<GoddessColor?>): GoddessColor? {
     return if (rightCount > leftCount) rightRow2 else leftRow2
 }
 
+internal const val PROGENITORS_FRAGMENT_EVENT_PREFIX = "A Change of Pace with the Goddesses"
+
+/**
+ * True inside the 7-turn fragment-building windows immediately preceding turns 48 (Classic Arima
+ * Kinen / WBC) and 72 (Senior Arima Kinen / SWBC): turns 41-47 and 65-71.
+ */
+fun isInProgenitorsRedWindow(day: Int): Boolean =
+    day > 0 && ((48 - day) in 1..7 || (72 - day) in 1..7)
+
+/**
+ * Projects the 8-slot Fragments tree after a committed training grants [fragment] (1 copy normally,
+ * 2 copies on an x2 badge), leaving an already-full 8/8 tree or null [fragment] unchanged.
+ */
+fun projectSlotsAfterTraining(
+    slots: List<GoddessColor?>,
+    fragment: FragmentRead?,
+): List<GoddessColor?> {
+    if (slots.size != 8 || fragment == null) return slots
+    val firstEmpty = slots.indexOfFirst { it == null }
+    if (firstEmpty < 0) return slots
+    val copies = if (fragment.isDouble) 2 else 1
+    val updated = slots.toMutableList()
+    for (offset in 0 until copies) {
+        val idx = firstEmpty + offset
+        if (idx >= 8) break
+        updated[idx] = fragment.color
+    }
+    return updated
+}
+
+/**
+ * Chooses the fragment colour for "A Change of Pace with the Goddesses" in Grandmasters when the
+ * next fragment lands in 1-based slot 1 (index 0) or slot 5 (index 4), or decides the count
+ * between the slot-1 and slot-5 colours (indices 5..7 while `slot1 != slot5` and neither has
+ * clinched a majority over the remaining empty slots). Returns null when normal stat weighting
+ * should stay in charge (slots 2-4, full or clinched tree, or malformed slot list).
+ */
+fun chooseProgenitorsFragmentColor(
+    slots: List<GoddessColor?>,
+    day: Int,
+    tieBreakColor: (GoddessColor, GoddessColor) -> GoddessColor = { c1, _ -> c1 },
+): GoddessColor? {
+    if (slots.size != 8) return null
+    val nextIndex = slots.indexOfFirst { it == null }
+    if (nextIndex < 0) return null
+    if (slots.subList(nextIndex, 8).any { it != null }) return null
+    val wantRed = isInProgenitorsRedWindow(day)
+    return when (nextIndex) {
+        0 -> if (wantRed) GoddessColor.RED else null
+        in 1..3 -> null
+        4 -> {
+            val c1 = slots[0] ?: return null
+            if (wantRed) GoddessColor.RED else c1
+        }
+        in 5..7 -> {
+            val c1 = slots[0] ?: return null
+            val c5 = slots[4] ?: return null
+            if (c1 == c5) return null
+            val count1 = slots.count { it == c1 }
+            val count5 = slots.count { it == c5 }
+            val remaining = 8 - nextIndex
+            if (kotlin.math.abs(count1 - count5) > remaining) return null
+            when {
+                wantRed && (c1 == GoddessColor.RED || c5 == GoddessColor.RED) -> GoddessColor.RED
+                count1 > count5 -> c1
+                count5 > count1 -> c5
+                else -> tieBreakColor(c1, c5)
+            }
+        }
+        else -> null
+    }
+}
+
+internal fun parseEventOptionFragmentColor(rewardText: String): GoddessColor? {
+    val lower = rewardText.lowercase()
+    return when {
+        lower.contains("gain a red fragment") -> GoddessColor.RED
+        lower.contains("gain a blue fragment") -> GoddessColor.BLUE
+        lower.contains("gain a yellow fragment") -> GoddessColor.YELLOW
+        else -> null
+    }
+}
+
+fun selectProgenitorsFragmentEventOption(
+    eventTitle: String,
+    eventRewards: List<String>,
+    selectionWeights: List<Int>,
+    slots: List<GoddessColor?>,
+    day: Int,
+): Int? {
+    if (!eventTitle.startsWith(PROGENITORS_FRAGMENT_EVENT_PREFIX, ignoreCase = true)) return null
+    if (eventRewards.isEmpty() || selectionWeights.size != eventRewards.size) return null
+    val indexByColor = LinkedHashMap<GoddessColor, Int>()
+    eventRewards.forEachIndexed { idx, reward ->
+        parseEventOptionFragmentColor(reward)?.let { color ->
+            indexByColor.putIfAbsent(color, idx)
+        }
+    }
+    if (indexByColor.size < 3) return null
+    val desired =
+        chooseProgenitorsFragmentColor(slots, day) { c1, c5 ->
+            val w1 = selectionWeights.getOrElse(indexByColor.getValue(c1)) { 0 }
+            val w5 = selectionWeights.getOrElse(indexByColor.getValue(c5)) { 0 }
+            if (w5 > w1) c5 else c1
+        } ?: return null
+    return indexByColor[desired]
+}
+
 private fun gmScaledCount(baseAt1080: Int, width: Int): Int {
     val scale = width / 1080.0
     return (baseAt1080 * scale * scale).toInt().coerceAtLeast(1)

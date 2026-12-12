@@ -21,6 +21,10 @@ import com.steve1316.uma_android_automation.components.ButtonTryAgain
 import com.steve1316.uma_android_automation.components.DialogInterface
 import com.steve1316.uma_android_automation.components.DialogUtils
 import com.steve1316.uma_android_automation.components.IconOneFreePerDayTooltip
+import android.graphics.Bitmap
+import com.steve1316.uma_android_automation.types.StatName
+import com.steve1316.uma_android_automation.utils.FragmentRead
+import com.steve1316.uma_android_automation.utils.GoddessColor
 import com.steve1316.uma_android_automation.utils.GrandmastersGeometry
 import com.steve1316.uma_android_automation.utils.GrandmastersTryAgainAction
 import com.steve1316.uma_android_automation.utils.ScreenBand
@@ -35,8 +39,11 @@ import com.steve1316.uma_android_automation.utils.grandmastersWisdomAcquiredDial
 import com.steve1316.uma_android_automation.utils.grandmastersWisdomReadyOnMain
 import com.steve1316.uma_android_automation.utils.grandmastersWisdomReadyOnRaceDay
 import com.steve1316.uma_android_automation.utils.predictWisdomColor
+import com.steve1316.uma_android_automation.utils.projectSlotsAfterTraining
 import com.steve1316.uma_android_automation.utils.readGrandmastersFragmentSlots
 import com.steve1316.uma_android_automation.utils.readGrandmastersInsightTreeWisdomColor
+import com.steve1316.uma_android_automation.utils.readGrandmastersTrainingFragments
+import com.steve1316.uma_android_automation.utils.selectProgenitorsFragmentEventOption
 
 /**
  * Grandmasters scenario ("Grandmasters: Legacies Immortal"): extends the shared [Campaign] loop
@@ -55,6 +62,15 @@ class Grandmasters(game: Game) : Campaign(game) {
 
     /** Bounds repeated failed post-entry special-race runs so a stuck playback or finalize yields to recovery. */
     private val specialRaceRunAbortGuard = RaceScreenAbortGuard()
+
+    /** Carried 8-slot Fragments sidebar state from the main screen (projected forward on training) for event steering. */
+    internal var carriedFragmentSlots: List<GoddessColor?> = List(8) { null }
+
+    /** True once [onMainScreenEntry] has observed the Fragments sidebar in this career session. */
+    internal var carriedFragmentSlotsObserved: Boolean = false
+
+    /** Passive per-turn training badge read used to advance [carriedFragmentSlots] before post-training events fire. */
+    private var turnTrainingFragments: Map<StatName, FragmentRead?>? = null
 
     override fun resetRaceScreenAbortGuards() {
         super.resetRaceScreenAbortGuards()
@@ -122,6 +138,9 @@ class Grandmasters(game: Game) : Campaign(game) {
         restoredSpecialRaceRetries = 0
         specialRaceRunAbortGuard.reset()
         racing.resetForSpecialRace(preserveRetries = false)
+        carriedFragmentSlots = List(8) { null }
+        carriedFragmentSlotsObserved = false
+        turnTrainingFragments = null
     }
 
     override fun onActiveRaceAttemptCleared() {
@@ -266,11 +285,14 @@ class Grandmasters(game: Game) : Campaign(game) {
         specialRaceRunAbortGuard.reset()
         val bitmap = game.imageUtils.getSourceBitmap()
         val sampler = SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }
+        val slots = readGrandmastersFragmentSlots(sampler, bitmap.width, bitmap.height)
+        carriedFragmentSlots = slots
+        carriedFragmentSlotsObserved = true
+        turnTrainingFragments = null
         if (!grandmastersWisdomReadyOnMain(sampler, bitmap.width, bitmap.height)) return
         val day = if (date.dayObserved) date.day else -1
         if (day > 0 && day == lastWisdomHeldDay) return
 
-        val slots = readGrandmastersFragmentSlots(sampler, bitmap.width, bitmap.height)
         val predicted = predictWisdomColor(slots)
         val restingTurn = trainee.energy in 0 until REST_ENERGY_THRESHOLD
         val isRaceDay = cachedMandatoryRaceDay || cachedScheduledRaceDay
@@ -462,6 +484,43 @@ class Grandmasters(game: Game) : Campaign(game) {
         val tapX = x1080 * width / 1080.0
         val tapY = gameY(y1920.toDouble(), band, width, height)
         game.tap(tapX, tapY)
+    }
+
+    override fun onTrainingFacilityAnalyzed(
+        statName: StatName,
+        selectedIndex: Int,
+        sourceBitmap: Bitmap,
+    ) {
+        if (turnTrainingFragments != null) return
+        turnTrainingFragments =
+            readGrandmastersTrainingFragments(
+                sampler = SparkPixelSampler { x, y -> sourceBitmap.getPixel(x, y) },
+                width = sourceBitmap.width,
+                height = sourceBitmap.height,
+                selectedIndex = selectedIndex,
+            )
+    }
+
+    override fun onTrainingExecuted(statName: StatName) {
+        if (carriedFragmentSlotsObserved) {
+            carriedFragmentSlots = projectSlotsAfterTraining(carriedFragmentSlots, turnTrainingFragments?.get(statName))
+        }
+        turnTrainingFragments = null
+    }
+
+    override fun selectScenarioEventOptionOverride(
+        eventTitle: String,
+        eventRewards: List<String>,
+        selectionWeights: List<Int>,
+    ): Int? {
+        if (!carriedFragmentSlotsObserved) return null
+        val day = if (date.dayObserved) date.day else -1
+        val chosen = selectProgenitorsFragmentEventOption(eventTitle, eventRewards, selectionWeights, carriedFragmentSlots, day) ?: return null
+        MessageLog.i(
+            TAG,
+            "[GRANDMASTERS] [PROGENITORS] Steered fragment event option=${chosen + 1} for slots=${carriedFragmentSlots.count { it != null }}/8 on day=$day.",
+        )
+        return chosen
     }
 
     /**

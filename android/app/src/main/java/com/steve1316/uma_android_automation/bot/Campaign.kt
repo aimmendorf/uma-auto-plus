@@ -1399,6 +1399,23 @@ abstract class Campaign(game: Game) : Task(game) {
     /** Hook for scenario subclasses to clear scenario-scoped race markers whenever an active race attempt finishes. */
     internal open fun onActiveRaceAttemptCleared() {}
 
+    /** Hook for scenario subclasses to sample passive training-screen state once per turn during [Training.analyzeTrainings]. */
+    internal open fun onTrainingFacilityAnalyzed(
+        statName: StatName,
+        selectedIndex: Int,
+        sourceBitmap: Bitmap,
+    ) {}
+
+    /** Hook for scenario subclasses when [Training] commits a facility tap for the turn. */
+    internal open fun onTrainingExecuted(statName: StatName) {}
+
+    /** Hook for scenario subclasses to steer normal training-event option picks using carried scenario state. */
+    internal open fun selectScenarioEventOptionOverride(
+        eventTitle: String,
+        eventRewards: List<String>,
+        selectionWeights: List<Int>,
+    ): Int? = null
+
     /**
      * Restores persisted active race-attempt state when [Game.start] attaches to a resumed career
      * so an open Try Again dialog or resumed paddock enforces the per-race retry limit and keeps
