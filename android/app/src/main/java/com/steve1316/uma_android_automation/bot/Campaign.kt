@@ -553,6 +553,41 @@ internal fun scenarioCheckStep(unproven: Boolean, screenHeld: Boolean, inconclus
         else -> ScenarioCheckStep.RETRY
     }
 
+/**
+ * Combines raw scenario-button template hits with the pixel probes for the Grandmasters Tree slot,
+ * top-band Goal-card clearance, Grand Concert Performance Points/Hype markers, and Grandmasters
+ * top-band chrome into one [ScenarioScreenRead].
+ */
+internal fun readScenarioScreenFromProbes(
+    matchedButtons: Set<String>,
+    sampler: SparkPixelSampler,
+    width: Int,
+    height: Int,
+): ScenarioScreenRead {
+    val matched = matchedButtons.toMutableSet()
+    if (GrandmastersScenario.KEY !in matched && grandmastersTreeButtonPresent(sampler, width, height)) {
+        matched.add(GrandmastersScenario.KEY)
+    }
+    val headerClear = scenarioTopBandGoalCardWhite(sampler, width, height)
+    val grandConcertMarkers = grandConcertCareerScreenMarkersPresent(sampler, width, height)
+    val grandmastersHeader =
+        GrandmastersScenario.KEY !in matched &&
+            !grandConcertMarkers &&
+            (matched - GrandConcertScenario.KEY).isEmpty() &&
+            grandmastersCareerScreenMarkersPresent(sampler, width, height)
+    val scenarios =
+        resolveDetectedCareerScenarios(
+            buttonMatches = matched,
+            grandConcertMarkersMatched = grandConcertMarkers,
+            grandmastersHeaderMatched = grandmastersHeader,
+        )
+    return ScenarioScreenRead(
+        scenarios = scenarios,
+        grandConcertMarkersMatched = grandConcertMarkers,
+        headerClear = headerClear,
+    )
+}
+
 /** One capture's detected scenarios plus whether Grand Concert's own markers or an unobstructed Goal card were seen. */
 internal data class ScenarioScreenRead(
     val scenarios: Set<String>,
@@ -1116,32 +1151,11 @@ abstract class Campaign(game: Game) : Task(game) {
                 matched.add(scenario)
             }
         }
-        // An animated chibi on the Grand Concert main screen can cover the bottom-right Races
-        // button; evaluate the top-band Grand Concert markers (Performance Points column + Hype
-        // Level title band) unconditionally so Grand Concert's own chrome is always distinguished
-        // from the shared narrow 4-button Races slot, and only allow the Grandmasters turn-1/2
-        // header fallback when no other scenario's exclusive marker matched on the same frame.
-        val sampler = SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }
-        if (GrandmastersScenario.KEY !in matched && grandmastersTreeButtonPresent(sampler, bitmap.width, bitmap.height)) {
-            matched.add(GrandmastersScenario.KEY)
-        }
-        val headerClear = scenarioTopBandGoalCardWhite(sampler, bitmap.width, bitmap.height)
-        val grandConcertMarkers = grandConcertCareerScreenMarkersPresent(sampler, bitmap.width, bitmap.height)
-        val grandmastersHeader =
-            GrandmastersScenario.KEY !in matched &&
-                !grandConcertMarkers &&
-                (matched - GrandConcertScenario.KEY).isEmpty() &&
-                grandmastersCareerScreenMarkersPresent(sampler, bitmap.width, bitmap.height)
-        val scenarios =
-            resolveDetectedCareerScenarios(
-                buttonMatches = matched,
-                grandConcertMarkersMatched = grandConcertMarkers,
-                grandmastersHeaderMatched = grandmastersHeader,
-            )
-        return ScenarioScreenRead(
-            scenarios = scenarios,
-            grandConcertMarkersMatched = grandConcertMarkers,
-            headerClear = headerClear,
+        return readScenarioScreenFromProbes(
+            matchedButtons = matched,
+            sampler = SparkPixelSampler { x, y -> bitmap.getPixel(x, y) },
+            width = bitmap.width,
+            height = bitmap.height,
         )
     }
 

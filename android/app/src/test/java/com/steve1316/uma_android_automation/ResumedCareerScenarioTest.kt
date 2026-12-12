@@ -726,10 +726,19 @@ class ResumedCareerScenarioTest {
             val campaignSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt")
             val onScreen = campaignSrc.substring(campaignSrc.indexOf("private fun readScenarioScreen("), campaignSrc.indexOf("private fun checkReEnteredCareerScenario()"))
             assertTrue(
-                onScreen.contains("val grandConcertMarkers = grandConcertCareerScreenMarkersPresent(sampler, bitmap.width, bitmap.height)") &&
-                    onScreen.contains("grandConcertMarkersMatched = grandConcertMarkers"),
-                "readScenarioScreen must pass grandConcertCareerScreenMarkersPresent into resolveDetectedCareerScenarios even when the Races button is occluded",
+                onScreen.contains("readScenarioScreenFromProbes("),
+                "readScenarioScreen must delegate to readScenarioScreenFromProbes",
             )
+            val chibiFrame = loadPng("fixtures/resumedscenario/gc_summer_chibi_races_1.png")
+            val chibiRead =
+                com.steve1316.uma_android_automation.bot.readScenarioScreenFromProbes(
+                    matchedButtons = emptySet(),
+                    sampler = com.steve1316.uma_android_automation.utils.SparkPixelSampler { x, y -> chibiFrame.getRGB(x, y) },
+                    width = chibiFrame.width,
+                    height = chibiFrame.height,
+                )
+            assertEquals(setOf(gc), chibiRead.scenarios, "readScenarioScreenFromProbes must prove Grand Concert via top-band markers when Races is occluded")
+            assertTrue(chibiRead.grandConcertMarkersMatched)
             assertFalse(campaignSrc.contains("grandConcertMainScreenThemePresent"), "unsafe pink stat-row probe must be removed")
         }
     }
@@ -867,12 +876,8 @@ class ResumedCareerScenarioTest {
             val campaignSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt")
             val onScreen = campaignSrc.substring(campaignSrc.indexOf("private fun readScenarioScreen("), campaignSrc.indexOf("private fun checkReEnteredCareerScenario()"))
             assertTrue(
-                onScreen.contains("val grandConcertMarkers = grandConcertCareerScreenMarkersPresent(sampler, bitmap.width, bitmap.height)") &&
-                    onScreen.contains("GrandmastersScenario.KEY !in matched &&") &&
-                    onScreen.contains("!grandConcertMarkers &&") &&
-                    onScreen.contains("(matched - GrandConcertScenario.KEY).isEmpty() &&") &&
-                    onScreen.contains("grandmastersCareerScreenMarkersPresent(sampler, bitmap.width, bitmap.height)"),
-                "readScenarioScreen must prove Grandmasters via grandmastersCareerScreenMarkersPresent only when no exclusive non-GM marker matched",
+                onScreen.contains("readScenarioScreenFromProbes("),
+                "readScenarioScreen must delegate to readScenarioScreenFromProbes",
             )
             val turn1Sampler = com.steve1316.uma_android_automation.utils.SparkPixelSampler { x, y -> turn1Top.getRGB(x, y) }
             val gmHeaderOnTurn1 = com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(turn1Sampler, turn1Top.width, turn1Top.height)
@@ -949,6 +954,23 @@ class ResumedCareerScenarioTest {
                     grandmastersHeaderMatched = false,
                 ),
             )
+            // Tree button plus Grand Concert's own top-band markers keeps Grand Concert (never suppressed).
+            assertEquals(
+                setOf(gm, gc),
+                com.steve1316.uma_android_automation.bot.resolveDetectedCareerScenarios(
+                    buttonMatches = setOf(gm),
+                    grandConcertMarkersMatched = true,
+                    grandmastersHeaderMatched = false,
+                ),
+            )
+            assertEquals(
+                setOf(gm, gc),
+                com.steve1316.uma_android_automation.bot.resolveDetectedCareerScenarios(
+                    buttonMatches = setOf(gm, gc),
+                    grandConcertMarkersMatched = true,
+                    grandmastersHeaderMatched = false,
+                ),
+            )
         }
 
         private fun readFromTurn1Top(
@@ -956,25 +978,13 @@ class ResumedCareerScenarioTest {
             width: Int,
             height: Int,
             buttonMatches: Set<String>,
-        ): ScenarioScreenRead {
-            val headerClear = com.steve1316.uma_android_automation.utils.scenarioTopBandGoalCardWhite(sampler, width, height)
-            val gcMarkers = com.steve1316.uma_android_automation.utils.grandConcertCareerScreenMarkersPresent(sampler, width, height)
-            val gmHeader =
-                gm !in buttonMatches &&
-                    !gcMarkers &&
-                    (buttonMatches - gc).isEmpty() &&
-                    com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(sampler, width, height)
-            return ScenarioScreenRead(
-                scenarios =
-                    com.steve1316.uma_android_automation.bot.resolveDetectedCareerScenarios(
-                        buttonMatches = buttonMatches,
-                        grandConcertMarkersMatched = gcMarkers,
-                        grandmastersHeaderMatched = gmHeader,
-                    ),
-                grandConcertMarkersMatched = gcMarkers,
-                headerClear = headerClear,
+        ): ScenarioScreenRead =
+            com.steve1316.uma_android_automation.bot.readScenarioScreenFromProbes(
+                matchedButtons = buttonMatches,
+                sampler = sampler,
+                width = width,
+                height = height,
             )
-        }
 
         private fun fullScreenTopBandSampler(
             topCrop: com.steve1316.uma_android_automation.utils.FixturePng,
@@ -1687,13 +1697,16 @@ class ResumedCareerScenarioTest {
                 "turn-1 padlocked '?' bottom row must not match grandmastersTreeButtonPresent",
             )
 
-            // Campaign.readScenarioScreen wires grandmastersTreeButtonPresent into matched scenario buttons.
-            val campaignSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt")
-            val readScreen = campaignSrc.substring(campaignSrc.indexOf("private fun readScenarioScreen("), campaignSrc.indexOf("private fun checkReEnteredCareerScenario()"))
-            assertTrue(
-                readScreen.contains("grandmastersTreeButtonPresent(sampler, bitmap.width, bitmap.height)"),
-                "readScenarioScreen must call grandmastersTreeButtonPresent when ButtonTreeGrandmasters misses",
-            )
+            // Production readScenarioScreenFromProbes detects the Wisdom Ready Tree button even with a dark top band.
+            val sampleWisdomBottom = fullScreenBottomBandSampler(loadPng("fixtures/grandmasters/main_turn3_wisdom_ready_1_bottom.png"), cropStartY = 1560)
+            val probeRead =
+                com.steve1316.uma_android_automation.bot.readScenarioScreenFromProbes(
+                    matchedButtons = setOf(gc),
+                    sampler = sampleWisdomBottom,
+                    width = 1080,
+                    height = 1920,
+                )
+            assertEquals(setOf(gm), probeRead.scenarios, "readScenarioScreenFromProbes must prove GM via Tree slot even when top band is dark")
         }
     }
 
