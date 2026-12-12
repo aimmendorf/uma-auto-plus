@@ -119,6 +119,7 @@ import com.steve1316.uma_android_automation.utils.SkipFixOutcome
 import com.steve1316.uma_android_automation.utils.SparkPixelSampler
 import com.steve1316.uma_android_automation.utils.grandConcertCareerScreenMarkersPresent
 import com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent
+import com.steve1316.uma_android_automation.utils.grandmastersTreeButtonPresent
 import com.steve1316.uma_android_automation.utils.scenarioTopBandGoalCardWhite
 import com.steve1316.uma_android_automation.utils.PagedHelpGeometry
 import com.steve1316.uma_android_automation.utils.miscNextBackSwapStreak
@@ -1027,6 +1028,9 @@ abstract class Campaign(game: Game) : Task(game) {
         // from the shared narrow 4-button Races slot, and only allow the Grandmasters turn-1/2
         // header fallback when no other scenario's exclusive marker matched on the same frame.
         val sampler = SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }
+        if (GrandmastersScenario.KEY !in matched && grandmastersTreeButtonPresent(sampler, bitmap.width, bitmap.height)) {
+            matched.add(GrandmastersScenario.KEY)
+        }
         val headerClear = scenarioTopBandGoalCardWhite(sampler, bitmap.width, bitmap.height)
         val grandConcertMarkers = grandConcertCareerScreenMarkersPresent(sampler, bitmap.width, bitmap.height)
         val grandmastersHeader =

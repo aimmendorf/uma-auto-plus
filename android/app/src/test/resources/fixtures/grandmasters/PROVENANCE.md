@@ -8,6 +8,8 @@ Captured on Global at 1080x1920 during a full Grandmasters career, with trainer-
 - `quick_mode_settings_gm.png`: Quick Mode Settings dialog shown at Grandmasters career start.
 - `main_turn1_top.png`: Top-band crop (1080x280) of a Grandmasters turn-1 career main screen (`11 turn(s) left`, coral-red calendar and Goal header, warm reddish `?` sub-calendar box before the Fragments panel unlocks).
 - `main_turn1_bottom_row.png`: Bottom action-row crop (1080x260) of the same Grandmasters turn-1 career main screen showing the padlocked grey `?` slot where the Tree button unlocks on turn 3, plus padlocked Races.
+- `main_turn3_long_goal_1_top.png` to `main_turn3_long_goal_5_top.png`: Top-band crops (1080x280) of five turn-3+ Grandmasters career main screens with a long goal line ("Place top 3 in Tenno Sho (Spring)"), verifying the Goal-card white margin sample and Grandmasters top-band markers.
+- `main_turn3_wisdom_ready_1_bottom.png` to `main_turn3_wisdom_ready_5_bottom.png`: Bottom action-row crops (1080x300) of the same five turn-3+ Grandmasters career main screens with the pulsing "Wisdom Ready" badge over the Tree button, verifying the Tree-button crystal and coral-base probe.
 - `main_turn_predebut.png`: First Grandmasters career main screen (Junior Year Pre-Debut, Fragments sidebar, 4-button bottom row with Tree button).
 - `continue_career_gm.png`: Continue Career resume dialog showing the Grandmasters logo, Cancel, Resume, and Delete Data (never tapped).
 - `special_race_gr_main.png`: Standalone Growth Race special race day main screen (Skills + pink GR Race Day button).

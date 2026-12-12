@@ -170,8 +170,12 @@ private fun isGmSubCalendarWarmFill(r: Int, g: Int, b: Int): Boolean =
 private fun isGmGoalCardWhite(r: Int, g: Int, b: Int): Boolean =
     r >= 235 && g >= 235 && b >= 235
 
+/** Blank lower-right Goal-card margin, below long line-1 race names and right of line-2 status text. */
+internal const val GM_GOAL_CARD_WHITE_X = 860
+internal const val GM_GOAL_CARD_WHITE_Y = 182
+
 /**
- * True when the canonical white Goal-card patch (820, 135) in the top band reads white, meaning
+ * True when the canonical white Goal-card margin patch (860, 182) in the top band reads white, meaning
  * no heads-up notification, Connecting banner, or modal scrim is covering the top chrome.
  */
 fun scenarioTopBandGoalCardWhite(
@@ -181,9 +185,9 @@ fun scenarioTopBandGoalCardWhite(
 ): Boolean {
     if (width < 500 || height < 250) return false
     val mapped = screen.onScreen(ScreenBand.TOP, width, height)
-    val y = (135 * (width / 1080.0)).toInt()
+    val y = (GM_GOAL_CARD_WHITE_Y * (width / 1080.0)).toInt()
     if (y >= height) return false
-    val (wr, wg, wb) = gmMeanRgb(mapped, gmScaleX(820, width), y, width, height)
+    val (wr, wg, wb) = gmMeanRgb(mapped, gmScaleX(GM_GOAL_CARD_WHITE_X, width), y, width, height)
     return isGmGoalCardWhite(wr, wg, wb)
 }
 
@@ -202,8 +206,97 @@ private fun grandmastersTopHeaderAt(
     if (!isGmGoalCoralFill(gr, gg, gb)) return false
     val (sr, sg, sb) = gmMeanRgb(sampler, gmScaleX(42, width), yAt(230), width, height)
     if (!isGmSubCalendarWarmFill(sr, sg, sb)) return false
-    val (wr, wg, wb) = gmMeanRgb(sampler, gmScaleX(820, width), yAt(135), width, height)
+    val (wr, wg, wb) = gmMeanRgb(sampler, gmScaleX(GM_GOAL_CARD_WHITE_X, width), yAt(GM_GOAL_CARD_WHITE_Y), width, height)
     return isGmGoalCardWhite(wr, wg, wb)
+}
+
+private fun isTreeCrystalYellow(r: Int, g: Int, b: Int): Boolean =
+    r >= 210 && g >= 140 && b <= 120 && r - b >= 110
+
+private fun isTreeCrystalBlue(r: Int, g: Int, b: Int): Boolean =
+    b >= 180 && b - r >= 75 && g >= 70
+
+private fun isTreeCoralBase(r: Int, g: Int, b: Int): Boolean =
+    r >= 200 && g <= 105 && b <= 105 && r - g >= 115 && abs(g - b) <= 25
+
+private fun grandmastersTreeSlotAt(
+    screen: SparkPixelSampler,
+    width: Int,
+    height: Int,
+    leftX0: Int,
+    leftX1: Int,
+    rightX0: Int,
+    rightX1: Int,
+    crystalY0: Int,
+    crystalY1: Int,
+    baseX0: Int,
+    baseX1: Int,
+    baseY0: Int,
+    baseY1: Int,
+): Boolean {
+    val scale = width / 1080.0
+    val ref16x9Height = (width * 1920L / 1080L).toInt()
+    val bottomExtraY = (height - ref16x9Height).coerceAtLeast(0)
+    fun sx(x1080: Int): Int = (x1080 * scale).toInt().coerceIn(0, width - 1)
+    fun sy(y1920: Int): Int = (bottomExtraY + (y1920 * scale).toInt()).coerceIn(0, height - 1)
+
+    var leftYellow = 0
+    var leftBlue = 0
+    var rightBlue = 0
+    var rightYellow = 0
+    for (y in crystalY0..crystalY1 step 4) {
+        val py = sy(y)
+        for (x in leftX0..leftX1 step 4) {
+            val argb = screen.argb(sx(x), py)
+            val r = (argb ushr 16) and 0xFF
+            val g = (argb ushr 8) and 0xFF
+            val b = argb and 0xFF
+            if (isTreeCrystalYellow(r, g, b)) leftYellow++
+            if (isTreeCrystalBlue(r, g, b)) leftBlue++
+        }
+        for (x in rightX0..rightX1 step 4) {
+            val argb = screen.argb(sx(x), py)
+            val r = (argb ushr 16) and 0xFF
+            val g = (argb ushr 8) and 0xFF
+            val b = argb and 0xFF
+            if (isTreeCrystalBlue(r, g, b)) rightBlue++
+            if (isTreeCrystalYellow(r, g, b)) rightYellow++
+        }
+    }
+    if (leftYellow < 25 || rightBlue < 45 || leftBlue > 10 || rightYellow > 25) return false
+
+    var coralBase = 0
+    var whiteLabel = 0
+    for (y in baseY0..baseY1 step 4) {
+        val py = sy(y)
+        for (x in baseX0..baseX1 step 4) {
+            val argb = screen.argb(sx(x), py)
+            val r = (argb ushr 16) and 0xFF
+            val g = (argb ushr 8) and 0xFF
+            val b = argb and 0xFF
+            if (isTreeCoralBase(r, g, b)) coralBase++
+            if (isGmGoalCardWhite(r, g, b)) whiteLabel++
+        }
+    }
+    return coralBase >= 150 && whiteLabel >= 30
+}
+
+/**
+ * True when the Grandmasters Tree button's lower crystals (gold left, blue right) and coral-red
+ * white-labelled base show in either the normal-turn or race-day slot. Survives the pink "Wisdom
+ * Ready" badge and pulse animation that hide the top edge from [ButtonTreeGrandmasters] template
+ * matching, while staying negative on locked "?" slots and every other scenario's bottom row.
+ */
+fun grandmastersTreeButtonPresent(
+    screen: SparkPixelSampler,
+    width: Int = 1080,
+    height: Int = 1920,
+): Boolean {
+    if (width < 500 || height < 800) return false
+    // Normal-turn Tree button (center ~663, 1720)
+    if (grandmastersTreeSlotAt(screen, width, height, 565, 635, 690, 760, 1655, 1735, 575, 750, 1725, 1790)) return true
+    // Race-day Tree button (center ~894, 1660)
+    return grandmastersTreeSlotAt(screen, width, height, 810, 875, 920, 985, 1580, 1645, 820, 970, 1645, 1705)
 }
 
 /**

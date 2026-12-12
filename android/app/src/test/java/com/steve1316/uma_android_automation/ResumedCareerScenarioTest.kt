@@ -1231,17 +1231,19 @@ class ResumedCareerScenarioTest {
                 com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(withPatch(42, 230, neutralGrey), 1080, 1920),
                 "dropping the warm sub-calendar check at (42, 230) must fail",
             )
+            val whiteX = com.steve1316.uma_android_automation.utils.GM_GOAL_CARD_WHITE_X
+            val whiteY = com.steve1316.uma_android_automation.utils.GM_GOAL_CARD_WHITE_Y
             assertFalse(
-                com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(withPatch(820, 135, salmonCard), 1080, 1920),
-                "dropping the white Goal-card check at (820, 135) must fail on a warm event card",
+                com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(withPatch(whiteX, whiteY, salmonCard), 1080, 1920),
+                "dropping the white Goal-card check at ($whiteX, $whiteY) must fail on a warm event card",
             )
             assertFalse(
-                com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(withPatch(820, 135, modalDimmed), 1080, 1920),
-                "dropping the white Goal-card check at (820, 135) must fail on a dimmed modal",
+                com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(withPatch(whiteX, whiteY, modalDimmed), 1080, 1920),
+                "dropping the white Goal-card check at ($whiteX, $whiteY) must fail on a dimmed modal",
             )
             assertFalse(
-                com.steve1316.uma_android_automation.utils.scenarioTopBandGoalCardWhite(withPatch(820, 135, salmonCard), 1080, 1920),
-                "scenarioTopBandGoalCardWhite must reject a non-white card at (820, 135)",
+                com.steve1316.uma_android_automation.utils.scenarioTopBandGoalCardWhite(withPatch(whiteX, whiteY, salmonCard), 1080, 1920),
+                "scenarioTopBandGoalCardWhite must reject a non-white card at ($whiteX, $whiteY)",
             )
 
             // Verify 720p and 1440p scaling on both positive Grandmasters turn 1 and negative Grand Concert turn 1.
@@ -1275,6 +1277,58 @@ class ResumedCareerScenarioTest {
         }
 
         @Test
+        fun `long goal text on Grandmasters, Grand Concert, and Trackblazer top bands stays clear on try 1 without misreading scenarios`() {
+            val gmLongGoals =
+                (1..5).map { idx -> "fixtures/grandmasters/main_turn3_long_goal_${idx}_top.png" }
+            for (path in gmLongGoals) {
+                val img = loadPng(path)
+                val full = fullScreenTopBandSampler(img)
+                var tries = 0
+                var waits = 0
+                awaitScenarioHeaderClear(
+                    capture = {
+                        tries++
+                        full
+                    },
+                    isHeaderClear = { s -> com.steve1316.uma_android_automation.utils.scenarioTopBandGoalCardWhite(s, 1080, 1920) },
+                    waitSettle = { waits++ },
+                )
+                assertEquals(1, tries, "$path with long goal text must clear header on try 1")
+                assertEquals(0, waits, "$path with long goal text must not wait for header clear")
+                assertTrue(
+                    com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(full, 1080, 1920),
+                    "$path with long goal text must prove Grandmasters via top-band chrome",
+                )
+            }
+
+            for (path in listOf("fixtures/resumedscenario/gc_long_goal_top.png", "fixtures/resumedscenario/tb_long_goal_top.png")) {
+                val img = loadPng(path)
+                val w = img.width
+                val h = (w * 1920L / 1080L).toInt()
+                val full =
+                    com.steve1316.uma_android_automation.utils.SparkPixelSampler { x, y ->
+                        if (y in 0 until img.height) img.getRGB(x.coerceIn(0, img.width - 1), y) else 0xFF000000.toInt()
+                    }
+                var tries = 0
+                var waits = 0
+                awaitScenarioHeaderClear(
+                    capture = {
+                        tries++
+                        full
+                    },
+                    isHeaderClear = { s -> com.steve1316.uma_android_automation.utils.scenarioTopBandGoalCardWhite(s, w, h) },
+                    waitSettle = { waits++ },
+                )
+                assertEquals(1, tries, "$path with long goal text must clear header on try 1")
+                assertEquals(0, waits, "$path with long goal text must not wait for header clear")
+                assertFalse(
+                    com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(full, w, h),
+                    "$path must never match Grandmasters top-band markers",
+                )
+            }
+        }
+
+        @Test
         fun `URA Finale, Unity Cup, Trackblazer, and Grand Concert turn-1 and portrait fixtures never match Grandmasters markers`() {
             val namedNegatives =
                 listOf(
@@ -1297,7 +1351,7 @@ class ResumedCareerScenarioTest {
             val ucGreen = ucHeader.getRGB(ucHeader.width - 10, ucHeader.height / 2)
             val syntheticUnityCupTop =
                 com.steve1316.uma_android_automation.utils.SparkPixelSampler { x, y ->
-                    if (x in 780..860 && y in 110..160) 0xFFFFFFFF.toInt() else ucGreen
+                    if (x in 780..890 && y in 110..195) 0xFFFFFFFF.toInt() else ucGreen
                 }
             assertFalse(
                 com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(syntheticUnityCupTop, 1080, 1920),
@@ -1331,9 +1385,95 @@ class ResumedCareerScenarioTest {
                         com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(sampler, img.width, img.height),
                         "non-Grandmasters fixture $rel must not match Grandmasters markers",
                     )
+                    assertFalse(
+                        com.steve1316.uma_android_automation.utils.grandmastersTreeButtonPresent(sampler, img.width, img.height),
+                        "non-Grandmasters fixture $rel must not match Grandmasters Tree button probe",
+                    )
                     checkedNegatives++
                 }
             assertTrue(checkedNegatives >= 100, "expected full-screen negative fixture sweep to cover >= 100 captures, got $checkedNegatives")
+        }
+
+        private fun fullScreenBottomBandSampler(
+            bottomCrop: com.steve1316.uma_android_automation.utils.FixturePng,
+            cropStartY: Int,
+            extraBottomY: Int = 0,
+        ): com.steve1316.uma_android_automation.utils.SparkPixelSampler =
+            com.steve1316.uma_android_automation.utils.SparkPixelSampler { x, y ->
+                val srcY = y - extraBottomY - cropStartY
+                if (srcY in 0 until bottomCrop.height) bottomCrop.getRGB(x.coerceIn(0, bottomCrop.width - 1), srcY) else 0xFF000000.toInt()
+            }
+
+        @Test
+        fun `Grandmasters Tree button with Wisdom Ready badge proves Grandmasters across resolutions and rejects locked turn-1`() {
+            val treeTemplate = assetPng("components/button/tree_grandmasters.png")
+            val bar = scenarioButtonConfidence(0.8)
+            for (idx in 1..5) {
+                val path = "fixtures/grandmasters/main_turn3_wisdom_ready_${idx}_bottom.png"
+                val crop = loadPng(path)
+                val templateScore = bestGrayNcc(crop, treeTemplate)
+                assertTrue(
+                    templateScore < bar,
+                    "$path with Wisdom Ready badge misses ButtonTreeGrandmasters template ($templateScore < $bar)",
+                )
+                val full = fullScreenBottomBandSampler(crop, cropStartY = 1560)
+                assertTrue(
+                    com.steve1316.uma_android_automation.utils.grandmastersTreeButtonPresent(full, 1080, 1920),
+                    "$path must prove Grandmasters via grandmastersTreeButtonPresent even with top band dark",
+                )
+                val tallFull = fullScreenBottomBandSampler(crop, cropStartY = 1560, extraBottomY = 396)
+                assertTrue(
+                    com.steve1316.uma_android_automation.utils.grandmastersTreeButtonPresent(tallFull, 1080, 2316),
+                    "$path must prove Grandmasters on tall 1080x2316 screens",
+                )
+                for ((w, h) in listOf(720 to 1280, 1440 to 2560)) {
+                    val scaled =
+                        com.steve1316.uma_android_automation.utils.SparkPixelSampler { x, y ->
+                            val sx = (x * 1080.0 / w).toInt().coerceIn(0, 1079)
+                            val sy = (y * 1920.0 / h).toInt().coerceIn(0, 1919)
+                            full.argb(sx, sy)
+                        }
+                    assertTrue(
+                        com.steve1316.uma_android_automation.utils.grandmastersTreeButtonPresent(scaled, w, h),
+                        "$path must prove Grandmasters at ${w}x$h",
+                    )
+                }
+            }
+
+            // All existing full-screen Grandmasters main screens (normal turns and race days) match.
+            val fullGmPositives =
+                listOf(
+                    "fixtures/grandmasters/main_turn_predebut.png",
+                    "fixtures/grandmasters/main_wisdom_ready_8slots.png",
+                    "fixtures/grandmasters/main_x2_badges.png",
+                    "fixtures/grandmasters/main_raceday_wisdom_ready.png",
+                    "fixtures/grandmasters/main_gm_phase_5turns.png",
+                    "fixtures/grandmasters/main_gm_finale_race_day.png",
+                )
+            for (path in fullGmPositives) {
+                val img = loadPng(path)
+                val sampler = com.steve1316.uma_android_automation.utils.SparkPixelSampler { x, y -> img.getRGB(x, y) }
+                assertTrue(
+                    com.steve1316.uma_android_automation.utils.grandmastersTreeButtonPresent(sampler, img.width, img.height),
+                    "$path must match grandmastersTreeButtonPresent",
+                )
+            }
+
+            // Turn-1 padlocked '?' bottom row stays negative so turn 1 continues to rely on the top-band check.
+            val turn1Bottom = loadPng("fixtures/grandmasters/main_turn1_bottom_row.png")
+            val turn1Full = fullScreenBottomBandSampler(turn1Bottom, cropStartY = 1600)
+            assertFalse(
+                com.steve1316.uma_android_automation.utils.grandmastersTreeButtonPresent(turn1Full, 1080, 1920),
+                "turn-1 padlocked '?' bottom row must not match grandmastersTreeButtonPresent",
+            )
+
+            // Campaign.readScenarioScreen wires grandmastersTreeButtonPresent into matched scenario buttons.
+            val campaignSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt")
+            val readScreen = campaignSrc.substring(campaignSrc.indexOf("private fun readScenarioScreen("), campaignSrc.indexOf("private fun checkReEnteredCareerScenario()"))
+            assertTrue(
+                readScreen.contains("grandmastersTreeButtonPresent(sampler, bitmap.width, bitmap.height)"),
+                "readScenarioScreen must call grandmastersTreeButtonPresent when ButtonTreeGrandmasters misses",
+            )
         }
     }
 
