@@ -1567,6 +1567,32 @@ class ResumedCareerScenarioTest {
                 com.steve1316.uma_android_automation.utils.scenarioTopBandGoalCardWhite(lightCardOverBadge, 1080, 1920),
                 "achromatic light heads-up card over the Goal badge must not pass scenarioTopBandGoalCardWhite",
             )
+
+            // A chromatic card over the Goal badge (such as the warm salmon card RGB(223, 160, 149))
+            // with both white samples exposed must also fail the Goal-badge guard and never confirm Grand Concert.
+            val salmonCard = 0xFFDFA095.toInt()
+            val salmonCardOverBadge =
+                com.steve1316.uma_android_automation.utils.SparkPixelSampler { x, y ->
+                    if (x in 220..360 && y in 110..175) salmonCard else fullScreenTopBandSampler(gmTurn1).argb(x, y)
+                }
+            assertFalse(
+                com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(salmonCardOverBadge, 1080, 1920),
+            )
+            assertFalse(
+                com.steve1316.uma_android_automation.utils.scenarioTopBandGoalCardWhite(salmonCardOverBadge, 1080, 1920),
+                "salmon card RGB(223, 160, 149) over the Goal badge must not pass scenarioTopBandGoalCardWhite",
+            )
+            val salmonLook = readFromTurn1Top(salmonCardOverBadge, 1080, 1920, buttonMatches = setOf(gc))
+            assertFalse(salmonLook.headerClear)
+            assertEquals(
+                ReEnteredScenarioDecision.StopHeaderCovered,
+                evaluateReEnteredCareerScenario(gc, salmonLook, salmonLook, { true }, inconclusiveBefore = 0),
+                "salmon card over a locked-Tree Grandmasters Goal badge must never Play(true) under Grand Concert settings",
+            )
+            assertEquals(
+                RaceDayScenarioDecision.LeaveUnconfirmed,
+                evaluateRaceDayCareerScenario(gc, salmonLook, salmonLook),
+            )
         }
 
         @Test
