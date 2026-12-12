@@ -72,26 +72,48 @@ class SupportDeckSelectorTest {
     @DisplayName("parseDeckLabel (exact identity, no fuzzy)")
     inner class ParseDeckLabel {
         @Test
-        fun `reads a clean Deck N label`() {
+        fun `reads a clean Deck N label and accepts standalone Deck 1 glyphs only with dot 1`() {
             assertEquals(2, SupportDeckSelector.parseDeckLabel("Deck 2"))
             assertEquals(5, SupportDeckSelector.parseDeckLabel("Deck 5"))
             assertEquals(10, SupportDeckSelector.parseDeckLabel("Deck 10"))
             assertEquals(1, SupportDeckSelector.parseDeckLabel("Deck 1"))
-            assertEquals(1, SupportDeckSelector.parseDeckLabel("Deck l"))
-            assertEquals(1, SupportDeckSelector.parseDeckLabel("Deck I"))
-            assertEquals(1, SupportDeckSelector.parseDeckLabel("Deck |"))
-            assertEquals(1, SupportDeckSelector.parseDeckLabel("Deckl"))
+            for (glyphLabel in listOf("Deck l", "Deck I", "Deck |", "Deckl", "Deck l\nStart Career")) {
+                assertNull(SupportDeckSelector.parseDeckLabel(glyphLabel), "$glyphLabel must be null when dotDeck is null")
+                assertNull(SupportDeckSelector.parseDeckLabel(glyphLabel, dotDeck = 2), "$glyphLabel must be null when dotDeck is not 1")
+                assertEquals(1, SupportDeckSelector.parseDeckLabel(glyphLabel, dotDeck = 1), "$glyphLabel must resolve to 1 when dotDeck is 1")
+            }
         }
 
         @Test
-        fun `rejects lookalike letters when part of a word or wrong case`() {
-            assertNull(SupportDeckSelector.parseDeckLabel("Deck list"))
-            assertNull(SupportDeckSelector.parseDeckLabel("Deck Info"))
-            assertNull(SupportDeckSelector.parseDeckLabel("Deck l0"))
-            assertNull(SupportDeckSelector.parseDeckLabel("Deck I1"))
-            assertNull(SupportDeckSelector.parseDeckLabel("Deck L"))
-            assertNull(SupportDeckSelector.parseDeckLabel("Deck i"))
-            assertNull(SupportDeckSelector.parseDeckLabel("fan farmin"))
+        fun `rejects lookalike letters, repeated bars, split digits, and digit-lookalike suffixes`() {
+            val malformed =
+                listOf(
+                    "Deck list",
+                    "Deck Info",
+                    "Deck l0",
+                    "Deck I1",
+                    "Deck L",
+                    "Deck i",
+                    "Deck ||",
+                    "Deck I|",
+                    "Deck l|",
+                    "Deck l 2",
+                    "Deck I 0",
+                    "Deck l\n3",
+                    "Deck I/",
+                    "Deck 7l",
+                    "Deck 1|",
+                    "Deck 1 0",
+                    "fan farmin",
+                )
+            for (raw in malformed) {
+                assertNull(SupportDeckSelector.parseDeckLabel(raw), "expected null with null dots for '$raw'")
+                assertNull(SupportDeckSelector.parseDeckLabel(raw, dotDeck = 1), "malformed '$raw' must not match Deck 1 lookalike even with dot 1")
+                assertNull(
+                    SupportDeckSelector.resolveDeckIdentity(SupportDeckSelector.parseDeckLabel(raw, dotDeck = null), dotDeck = null, ocrText = raw),
+                    "expected null reconciled identity with null dots for '$raw'",
+                )
+            }
         }
 
         @Test
@@ -141,12 +163,39 @@ class SupportDeckSelectorTest {
             }
 
         @Test
-        fun `resolveDeckIdentity agrees, falls back to dots on renamed decks, and fails closed on contradiction`() {
-            assertEquals(1, SupportDeckSelector.resolveDeckIdentity(ocrDeck = 1, dotDeck = 1))
-            assertEquals(1, SupportDeckSelector.resolveDeckIdentity(ocrDeck = null, dotDeck = 1))
-            assertEquals(7, SupportDeckSelector.resolveDeckIdentity(ocrDeck = 7, dotDeck = null))
-            assertNull(SupportDeckSelector.resolveDeckIdentity(ocrDeck = 2, dotDeck = 1))
+        fun `resolveDeckIdentity agrees, requires dot 1 for Deck 1 glyphs, falls back to dots on renamed decks, and fails closed on contradiction`() {
+            assertEquals(1, SupportDeckSelector.resolveDeckIdentity(ocrDeck = 1, dotDeck = 1, ocrText = "Deck 1"))
+            assertEquals(1, SupportDeckSelector.resolveDeckIdentity(ocrDeck = null, dotDeck = 1, ocrText = "fan farmin"))
+            assertEquals(7, SupportDeckSelector.resolveDeckIdentity(ocrDeck = 7, dotDeck = null, ocrText = "Deck 7"))
+            assertNull(SupportDeckSelector.resolveDeckIdentity(ocrDeck = 2, dotDeck = 1, ocrText = "Deck 2"))
             assertNull(SupportDeckSelector.resolveDeckIdentity(ocrDeck = null, dotDeck = null))
+            for (raw in listOf("Deck l", "Deck ||", "Deck I|", "Deck l 2", "Deck I 0")) {
+                val parsed = SupportDeckSelector.parseDeckLabel(raw, dotDeck = null)
+                assertNull(SupportDeckSelector.resolveDeckIdentity(parsed, dotDeck = null, ocrText = raw), "null dots + '$raw' must fail closed")
+                val outcome =
+                    SupportDeckSelector.run(
+                        requested = 1,
+                        readDeck = { SupportDeckSelector.resolveDeckIdentity(parsed, dotDeck = null, ocrText = raw) },
+                        tapArrow = {},
+                    )
+                assertTrue(outcome is SupportDeckSelector.Outcome.Blocked, "null dots + '$raw' must block Deck 1 selection")
+            }
+            assertEquals(
+                1,
+                SupportDeckSelector.resolveDeckIdentity(
+                    SupportDeckSelector.parseDeckLabel("Deck l", dotDeck = 1),
+                    dotDeck = 1,
+                    ocrText = "Deck l",
+                ),
+            )
+            assertNull(
+                SupportDeckSelector.resolveDeckIdentity(
+                    SupportDeckSelector.parseDeckLabel("Deck l", dotDeck = 2),
+                    dotDeck = 2,
+                    ocrText = "Deck l",
+                ),
+                "standalone Deck 1 glyph must fail closed when page dot reads another deck",
+            )
         }
 
         @Test
@@ -216,9 +265,9 @@ class SupportDeckSelectorTest {
         fun `navigator readDeckNumberWithRaw reconciles OCR label with SupportDeckTypeProbe page dots`() {
             val nav = sourceFile("CareerLaunchNavigator.kt").readText().replace("\r\n", "\n")
             val fn = nav.substringAfter("private fun readDeckNumberWithRaw(").substringBefore("private fun tapDeckArrow(")
-            assertTrue(fn.contains("SupportDeckSelector.parseDeckLabel(raw)"), "must still parse OCR deck label")
+            assertTrue(fn.contains("SupportDeckSelector.parseDeckLabel(raw, dotDeck)"), "must parse OCR deck label with dot corroboration")
             assertTrue(fn.contains("SupportDeckTypeProbe.readActiveDeckDot("), "must read page dots for renamed decks")
-            assertTrue(fn.contains("SupportDeckSelector.resolveDeckIdentity("), "must reconcile OCR and page dots fail-closed")
+            assertTrue(fn.contains("SupportDeckSelector.resolveDeckIdentity(ocrDeck, dotDeck, raw)"), "must reconcile OCR and page dots fail-closed")
         }
     }
 
