@@ -276,11 +276,12 @@ class ResumedCareerScenarioTest {
         @Test
         fun `the navigation exports the pick and the run's scenario checks read it`() {
             assertTrue(
-                navigator.contains(
-                    "careerLaunched = exportsCareerLaunched(careerLaunchInitiated, careerLaunchScreenSeen),\n" +
-                        "                        scenarioPicked = launchPickedScenario(careerLaunchInitiated, scenarioSelectAdvanced),\n" +
-                        "                        pickedScenario = launchPickedScenarioName(careerLaunchInitiated, scenarioSelectAdvanced, scenarioSelectPickedName),\n",
-                ),
+                navigator.contains("is TransitionResult.Success -> {\n                    return buildTransitionSuccessResult(currentState.name)") &&
+                    navigator.contains(
+                        "careerLaunched = exportsCareerLaunched(careerLaunchInitiated, careerLaunchScreenSeen),\n" +
+                            "            scenarioPicked = launchPickedScenario(careerLaunchInitiated, scenarioSelectAdvanced),\n" +
+                            "            pickedScenario = launchPickedScenarioName(careerLaunchInitiated, scenarioSelectAdvanced, scenarioSelectPickedName),\n",
+                    ),
             )
             assertEquals(1, Regex("scenarioPicked = ").findAll(navigator).count(), "no other result claims a pick")
             assertEquals(1, Regex("pickedScenario = ").findAll(navigator).count(), "no other result exports a picked scenario name")
@@ -533,7 +534,14 @@ class ResumedCareerScenarioTest {
             assertTrue(preRun.careerLaunchScreenSeen, "launch screen must mark careerLaunchScreenSeen")
             assertEquals(1, Regex(Regex.escape("careerLaunchScreenSeen = false")).findAll(navigator).count(), "reset once per navigation")
             assertEquals(1, Regex(Regex.escape("careerLaunchScreenSeen = updatedLatch.careerLaunchScreenSeen")).findAll(navigator).count(), "updated only from applyLaunchStateLatch")
-            assertTrue(navigator.contains("lastDetectedState = currentState.name,\n                        careerLaunched = exportsCareerLaunched(careerLaunchInitiated, careerLaunchScreenSeen),\n"))
+            assertTrue(
+                navigator.contains("is TransitionResult.Success -> {\n                    return buildTransitionSuccessResult(currentState.name)") &&
+                    navigator.contains(
+                        "lastDetectedState = lastDetectedState,\n" +
+                            "            careerResumed = careerResumed,\n" +
+                            "            careerLaunched = exportsCareerLaunched(careerLaunchInitiated, careerLaunchScreenSeen),\n",
+                    ),
+            )
             assertTrue(
                 navigator.contains("return NavigationResult(success = true, lastDetectedState = detectedState.name, careerResumed = true)"),
                 "a resume never claims a launch",

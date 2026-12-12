@@ -56,8 +56,10 @@ class ResumedCareerHandoffTest {
 
         @Test
         fun `the obligation ends and the resume is recorded as soon as the Resume tap lands, before any wait`() {
-            val click = handler.indexOf("if (ButtonResume.click(iu)) {")
-            val wait = handler.indexOf("waitSafe(3.0)", click)
+            assertTrue(handler.contains("clickResume = { ButtonResume.click(iu) }"))
+            assertTrue(handler.contains("waitAfterClick = { waitSafe(3.0) }"))
+            val click = handler.indexOf("if (clickResume()) {")
+            val wait = handler.indexOf("waitAfterClick()", click)
             assertTrue(click >= 0 && wait > click)
             val beforeWait = handler.substring(click, wait)
             assertTrue(beforeWait.contains("rosterSelectionPending = false"))
@@ -66,9 +68,10 @@ class ResumedCareerHandoffTest {
 
         @Test
         fun `the career goes to the campaign only once the Continue Career dialog is gone`() {
+            assertTrue(handler.contains("isResumeStillVisible = { ButtonResume.check(iu) }"))
             val success = handler.indexOf("return TransitionResult.Success")
             assertTrue(success >= 0, "a Resume hands the career over")
-            val guard = handler.lastIndexOf("if (!ButtonResume.check(iu)) {", success)
+            val guard = handler.lastIndexOf("if (!isResumeStillVisible()) {", success)
             assertTrue(guard in 0 until success, "Success only after the dialog is verified gone")
             assertTrue(handler.substring(success).contains("return TransitionResult.Continue"), "a dialog still shown is re-detected, not handed over")
         }
