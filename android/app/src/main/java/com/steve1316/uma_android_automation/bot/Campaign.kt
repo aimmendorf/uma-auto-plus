@@ -6031,6 +6031,16 @@ abstract class Campaign(game: Game) : Task(game) {
                     lobbyReentryAttempts = 0
                     return
                 }
+                if (result.reasonKey == "CAREER_SLOT_EMPTY_MID_RUN") {
+                    val reason =
+                        "Stopped: mid-career lobby recovery found no in-progress career to re-enter (game opened fresh career setup). " +
+                            "No new career was started and no TP was spent."
+                    MessageLog.e(TAG, "[RECOVERY] $reason")
+                    StartModule.queueStopKey = "CAREER_SLOT_EMPTY_MID_RUN"
+                    StartModule.queueStopReason = reason
+                    StartModule.queueStopRequested = true
+                    throw InterruptedException(reason)
+                }
                 MessageLog.w(TAG, "[RECOVERY] Lobby re-entry failed (${result.failureReason.ifBlank { "fresh career launch refused" }}); falling through to the standard recovery ladder.")
             }
         }

@@ -254,7 +254,7 @@ class ResumedCareerHandoffTest {
             for (state in CareerLaunchNavigator.LaunchScreenState.entries) {
                 val reason = CareerLaunchNavigator.resumeInProgressRefusalReason(state)
                 if (state in refusedStates) {
-                    assertEquals("STUCK_ON_SCREEN", reason, "$state must be refused in resume-in-progress mode")
+                    assertEquals("CAREER_SLOT_EMPTY_MID_RUN", reason, "$state must be refused in resume-in-progress mode with its own reason key")
                 } else {
                     assertEquals(null, reason, "$state must stay allowed in resume-in-progress mode")
                 }
@@ -277,6 +277,28 @@ class ResumedCareerHandoffTest {
                 lobby.contains("if (result.success && !result.careerLaunched) {"),
                 "mid-career lobby recovery must refuse a result that launched a new career",
             )
+            assertTrue(
+                lobby.contains("if (result.reasonKey == \"CAREER_SLOT_EMPTY_MID_RUN\")") &&
+                    lobby.contains("StartModule.queueStopKey = \"CAREER_SLOT_EMPTY_MID_RUN\""),
+                "mid-career lobby recovery must stop with CAREER_SLOT_EMPTY_MID_RUN when the game opened fresh career setup",
+            )
+            assertFalse(
+                com.steve1316.uma_android_automation.bot.shouldRecordCareerEnd(
+                    com.steve1316.uma_android_automation.bot.TaskResultCode.TASK_RESULT_MANUALLY_STOPPED,
+                    "CAREER_SLOT_EMPTY_MID_RUN",
+                ),
+            )
+            val report =
+                queueReportText(
+                    org.json.JSONObject()
+                        .put("kind", SessionEnd.STOPPED_BY_BOT.name)
+                        .put("queueEnabled", true)
+                        .put("totalRuns", 3)
+                        .put("completedRuns", 1)
+                        .put("resumable", true)
+                        .put("reasonKey", "CAREER_SLOT_EMPTY_MID_RUN"),
+                )
+            assertTrue(report.reason.contains("opened new-career setup instead of resuming the career") && report.reason.contains("without starting a new career or spending TP"))
         }
     }
 }

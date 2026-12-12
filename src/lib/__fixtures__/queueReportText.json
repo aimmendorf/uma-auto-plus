@@ -2769,6 +2769,41 @@
                 "reason": "The bot stopped the run: the top of the screen stayed covered, so Grand Concert could not be told from Grandmasters. The career is kept.",
                 "nextAction": "Clear any notification or overlay at the top of the screen, then press Start in UMA Auto+."
             }
+        },
+        {
+            "name": "bot stop: mid-career lobby recovery found no career in slot, queue kept",
+            "report": {
+                "kind": "STOPPED_BY_BOT",
+                "queueEnabled": true,
+                "totalRuns": 3,
+                "completedRuns": 1,
+                "resumable": true,
+                "reasonKey": "CAREER_SLOT_EMPTY_MID_RUN"
+            },
+            "text": {
+                "title": "Queue paused",
+                "reason": "The bot stopped the queue with 1 of 3 runs done: after returning to Home mid-career, the game opened new-career setup instead of resuming the career, so the bot stopped without starting a new career or spending TP.",
+                "nextAction": "Check the game's Home screen, then press Start in UMA Auto+ within 24 hours, with Run Queue on and the same number of runs, to continue the queue."
+            }
+        },
+        {
+            "name": "single run: mid-career lobby recovery found no career in slot",
+            "report": {
+                "kind": "SINGLE_RUN_ENDED",
+                "totalRuns": 1,
+                "reasonKey": "CAREER_SLOT_EMPTY_MID_RUN",
+                "runs": [
+                    {
+                        "run": 1,
+                        "resultCode": "TASK_RESULT_MANUALLY_STOPPED"
+                    }
+                ]
+            },
+            "text": {
+                "title": "Run stopped",
+                "reason": "The bot stopped the run: after returning to Home mid-career, the game opened new-career setup instead of resuming the career, so the bot stopped without starting a new career or spending TP.",
+                "nextAction": "Check the game's Home screen, then press Start in UMA Auto+."
+            }
         }
     ]
 }

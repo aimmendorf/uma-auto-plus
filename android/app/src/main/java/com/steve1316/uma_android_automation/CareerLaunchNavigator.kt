@@ -1138,7 +1138,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 LaunchScreenState.TP_RESTORE_DIALOG,
                 LaunchScreenState.RECOVER_TP_QUANTITY,
                 LaunchScreenState.VETERAN_UMAMUSUME_MAX,
-                -> STUCK_ON_SCREEN
+                -> "CAREER_SLOT_EMPTY_MID_RUN"
                 else -> null
             }
 
@@ -3006,8 +3006,8 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 return TransitionResult.Failed(
                     reason = "Mid-career lobby recovery refused fresh-career screen ${state.name}.",
                     transition = "${state.name} -> ACTIVE_TRAINING_MENU (refused in resume-in-progress mode)",
-                    isRecoverable = true,
-                    recommendedAction = "Return to the in-progress career and restart the bot.",
+                    isRecoverable = false,
+                    recommendedAction = "Check the game: the in-progress career was no longer in the slot.",
                     reasonKey = refusalKey,
                 )
             }

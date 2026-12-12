@@ -508,6 +508,11 @@ internal val REPORT_REASON_KEYS =
                 "the top of the screen stayed covered, so Grand Concert could not be told from Grandmasters. The career is kept.",
                 "Clear any notification or overlay at the top of the screen",
             ),
+        "CAREER_SLOT_EMPTY_MID_RUN" to
+            KeyText(
+                "after returning to Home mid-career, the game opened new-career setup instead of resuming the career, so the bot stopped without starting a new career or spending TP.",
+                "Check the game's Home screen",
+            ),
     )
 
 private val DECK_TEXT get() = KeyText("the support deck for the next career could not be set up.", "Set up the deck in the game (or change Required Support Deck)")
