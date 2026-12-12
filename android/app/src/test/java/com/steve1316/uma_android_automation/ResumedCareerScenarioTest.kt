@@ -1204,15 +1204,29 @@ class ResumedCareerScenarioTest {
                 evaluateReEnteredCareerScenario(gc, realGcMid, realGcMid, { true }, inconclusiveBefore = 0),
             )
 
-            // Even if look 1 only had a partial cover over the coral bar (leaving the white card clear
-            // so look 1 read shared Races as GC), look 2 sees Grandmasters and stops as foreign.
+            // A partial left cover over the coral bar also covers the left calendar card, so
+            // headerClear stays false: persistent partial cover or partial-then-empty never confirms
+            // Grand Concert on a locked-Tree Grandmasters screen, while a clear look 2 stops as foreign.
             val gmTurn1 = loadPng("fixtures/grandmasters/main_turn1_top.png")
             val partialCover = fullScreenTopBandSampler(gmTurn1) { x, y -> x < 400 && y < 240 }
             val clearGm = fullScreenTopBandSampler(gmTurn1)
             val look1 = readFromTurn1Top(partialCover, 1080, 1920, buttonMatches = setOf(gc))
             val look2 = readFromTurn1Top(clearGm, 1080, 1920, buttonMatches = setOf(gc))
+            assertFalse(look1.headerClear, "left partial cover over coral header must not read headerClear")
             assertEquals(setOf(gc), look1.scenarios)
             assertEquals(setOf(gm), look2.scenarios)
+            assertEquals(
+                ReEnteredScenarioDecision.StopHeaderCovered,
+                evaluateReEnteredCareerScenario(gc, look1, look1, { true }, inconclusiveBefore = 0),
+            )
+            assertEquals(
+                ReEnteredScenarioDecision.StopHeaderCovered,
+                evaluateReEnteredCareerScenario(gc, look1, ScenarioScreenRead(emptySet(), headerClear = false), { true }, inconclusiveBefore = 0),
+            )
+            assertEquals(
+                RaceDayScenarioDecision.LeaveUnconfirmed,
+                evaluateRaceDayCareerScenario(gc, look1, look1),
+            )
             assertTrue(needsSecondMainScenarioLook(gc, look1))
             assertTrue(needsSecondRaceDayScenarioLook(gc, look1))
             assertEquals(
@@ -1288,11 +1302,19 @@ class ResumedCareerScenarioTest {
                 }
             val savedInset = com.steve1316.uma_android_automation.utils.screenTopInset
             try {
-                for (wrongInset in listOf(40, 150)) {
+                for (wrongInset in listOf(0, 40, 150)) {
                     com.steve1316.uma_android_automation.utils.screenTopInset = wrongInset
                     assertTrue(
                         com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(shiftedTall, 1080, 2316),
                         "shifted tall GM capture must recover when stored inset is wrong ($wrongInset)",
+                    )
+                    assertTrue(
+                        com.steve1316.uma_android_automation.utils.scenarioTopBandGoalCardWhite(shiftedTall, 1080, 2316),
+                        "shifted tall GM Goal-card header clear must recover when stored inset is wrong ($wrongInset)",
+                    )
+                    assertTrue(
+                        com.steve1316.uma_android_automation.utils.scenarioTopBandGoalCardWhite(shiftedGcTall, 1080, 2316),
+                        "shifted tall GC Goal-card header clear must recover when stored inset is wrong ($wrongInset)",
                     )
                     assertFalse(
                         com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(shiftedGcTall, 1080, 2316),
@@ -1303,6 +1325,21 @@ class ResumedCareerScenarioTest {
                         "shifted tall Trackblazer capture must stay negative when stored inset is $wrongInset",
                     )
                 }
+                // Larger tall-screen displacement (196 px, past the old 176 px scan cap) also recovers,
+                // while a covered top band (y < 240) on the shifted capture stays non-clear.
+                val deepShiftedTall =
+                    com.steve1316.uma_android_automation.utils.SparkPixelSampler { x, y ->
+                        val shifted = y - 196
+                        if (shifted in 0 until turn1Top.height) turn1Top.getRGB(x.coerceIn(0, turn1Top.width - 1), shifted) else 0xFF000000.toInt()
+                    }
+                val coveredShiftedTall =
+                    com.steve1316.uma_android_automation.utils.SparkPixelSampler { x, y ->
+                        if (y < 240) 0xFF1F2329.toInt() else shiftedTall.argb(x, y)
+                    }
+                com.steve1316.uma_android_automation.utils.screenTopInset = 0
+                assertTrue(com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(deepShiftedTall, 1080, 2316))
+                assertTrue(com.steve1316.uma_android_automation.utils.scenarioTopBandGoalCardWhite(deepShiftedTall, 1080, 2316))
+                assertFalse(com.steve1316.uma_android_automation.utils.scenarioTopBandGoalCardWhite(coveredShiftedTall, 1080, 2316))
                 com.steve1316.uma_android_automation.utils.screenTopInset = 94
                 assertTrue(
                     com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(unshiftedTall, 1080, 2316),
@@ -1353,6 +1390,12 @@ class ResumedCareerScenarioTest {
             assertFalse(
                 com.steve1316.uma_android_automation.utils.scenarioTopBandGoalCardWhite(withPatch(whiteX, whiteY, salmonCard), 1080, 1920),
                 "scenarioTopBandGoalCardWhite must reject a non-white card at ($whiteX, $whiteY)",
+            )
+            val calX = com.steve1316.uma_android_automation.utils.GM_CALENDAR_CARD_WHITE_X
+            val calY = com.steve1316.uma_android_automation.utils.GM_CALENDAR_CARD_WHITE_Y
+            assertFalse(
+                com.steve1316.uma_android_automation.utils.scenarioTopBandGoalCardWhite(withPatch(calX, calY, salmonCard), 1080, 1920),
+                "scenarioTopBandGoalCardWhite must reject a covered left calendar card at ($calX, $calY)",
             )
 
             // Verify 720p and 1440p scaling on both positive Grandmasters turn 1 and negative Grand Concert turn 1.
