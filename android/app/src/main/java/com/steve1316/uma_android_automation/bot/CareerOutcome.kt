@@ -27,7 +27,10 @@ private val RESUME_HALT_STOP_KEYS =
  * `TRAINEE_MISMATCH`) leaves the career running in the game's slot and must not record a career end.
  */
 internal fun shouldRecordCareerEnd(resultCode: TaskResultCode, queueStopKey: String?): Boolean =
-    !(resultCode == TaskResultCode.TASK_RESULT_MANUALLY_STOPPED && queueStopKey in RESUME_HALT_STOP_KEYS)
+    !(
+        (resultCode == TaskResultCode.TASK_RESULT_MANUALLY_STOPPED || resultCode == TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE) &&
+            queueStopKey in RESUME_HALT_STOP_KEYS
+    )
 
 /** The queueState row holding the [CareerEndKey]. */
 internal const val CAREER_END_KEY_SETTING = "careerEndKey"

@@ -183,7 +183,7 @@ class QueueStopResumeTest {
 
         @Test
         fun `the record points Start at that run's launch, never at a career in flight`() {
-            val stop = body(start, "TaskResultCode.TASK_RESULT_MANUALLY_STOPPED -> {")
+            val stop = start.substring(start.indexOf("TaskResultCode.TASK_RESULT_MANUALLY_STOPPED -> {"), start.indexOf("TaskResultCode.TASK_RESULT_COMPLETE -> {"))
             val own = stop.indexOf("if (enableRunQueue && stopEndedRunLaunch(result, runCareerInFlight)) {")
             assertTrue(own >= 0)
             val ownBranch = stop.substring(own, stop.indexOf("stopLeftCareer = runScenario", own))

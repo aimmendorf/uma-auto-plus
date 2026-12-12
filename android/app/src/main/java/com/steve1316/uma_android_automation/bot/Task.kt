@@ -93,8 +93,8 @@ abstract class Task(game: Game) : DialogHandler(game) {
          */
         internal fun interruptResultCode(skipRequested: Boolean, stopRequested: Boolean, serviceRunning: Boolean, connectionLost: Boolean): TaskResultCode =
             when {
-                skipRequested -> TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE
                 stopRequested || !serviceRunning -> TaskResultCode.TASK_RESULT_MANUALLY_STOPPED
+                skipRequested -> TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE
                 connectionLost -> TaskResultCode.TASK_RESULT_CONNECTION_ERROR
                 else -> TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION
             }

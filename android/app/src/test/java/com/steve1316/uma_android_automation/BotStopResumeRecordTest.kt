@@ -151,8 +151,8 @@ class BotStopResumeRecordTest {
             val branch = startModule.substring(startModule.indexOf("TaskResultCode.TASK_RESULT_MANUALLY_STOPPED -> {"), startModule.indexOf("TaskResultCode.TASK_RESULT_COMPLETE -> {"))
             assertTrue(
                 branch.contains(
-                    "} else {\n                                    stopLeftCareer = runScenario != \"Daily Races\" && runScenario != \"Team Trials\"\n" +
-                        "                                }\n                                break",
+                    "} else {\n                                stopLeftCareer = runScenario != \"Daily Races\" && runScenario != \"Team Trials\"\n" +
+                        "                            }\n                            break",
                 ),
                 "the stopped run's own branch, misc runs and a stopped launch excluded",
             )

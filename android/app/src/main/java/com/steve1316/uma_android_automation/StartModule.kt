@@ -854,7 +854,6 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             botStopReason: String? = null,
         ): TaskResult? =
             when {
-                skipRequested -> TaskResult.Success(TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE, "Run was skipped by queue on an already-credited career-end screen.")
                 stopRequested && botStopReason != null -> TaskResult.Success(TaskResultCode.TASK_RESULT_MANUALLY_STOPPED, botStopReason)
                 stopRequested ->
                     TaskResult.Error(
@@ -862,6 +861,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         message = "User stopped the bot on an already-credited career-end screen.",
                         careerStarted = false,
                     )
+                skipRequested -> TaskResult.Success(TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE, "Run was skipped by queue on an already-credited career-end screen.")
                 else -> null
             }
 
@@ -2845,7 +2845,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     initialCareerInFlight = initialCareerInFlight,
                     relaunchCareerInFlight = false,
                 )
-            val kind = if (skipRequested) DuplicateExitKind.SKIPPED_BEFORE_RELAUNCH else DuplicateExitKind.STOPPED_BEFORE_RELAUNCH
+            val kind = if (stopRequested) DuplicateExitKind.STOPPED_BEFORE_RELAUNCH else DuplicateExitKind.SKIPPED_BEFORE_RELAUNCH
             return DuplicateCareerEndResolution(
                 interrupted,
                 baseline,
@@ -2962,6 +2962,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             val kind =
                 when {
                     relaunchedCareerInFlight -> DuplicateExitKind.NONE
+                    queueStopRequested || !BotService.isRunning -> DuplicateExitKind.STOPPED_BEFORE_RELAUNCH
                     queueSkipRequested -> DuplicateExitKind.SKIPPED_BEFORE_RELAUNCH
                     else -> DuplicateExitKind.STOPPED_BEFORE_RELAUNCH
                 }
@@ -3821,16 +3822,17 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     val launchStop = (result as? TaskResult.Error)?.takeIf { enableRunQueue && it.reasonKey.isNotEmpty() }
                     val unplayable = if (queueSkipRequested || queueStopRequested) null else launchStop?.let { unplayableRunStep(it.reasonKey, rotation.enabled) }
 
-                    // Determine the effective result considering queue flags.
+                    // Determine the effective result considering queue flags. A stop (user or bot halt)
+                    // takes precedence over a simultaneous queue skip.
                     val effectiveResult =
                         when {
-                            queueSkipRequested -> {
-                                MessageLog.i(TAG, "[QUEUE] Run $i was skipped by queue.")
-                                TaskResult.Success(TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE, "Run was skipped by queue.")
-                            }
                             queueStopRequested -> {
                                 MessageLog.i(TAG, "[QUEUE] Run $i stopped: ${queueStopReason?.trimEnd('.') ?: "user stop"}.")
                                 resultForStoppedRun(result, queueStopReason)
+                            }
+                            queueSkipRequested -> {
+                                MessageLog.i(TAG, "[QUEUE] Run $i was skipped by queue.")
+                                TaskResult.Success(TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE, "Run was skipped by queue.")
                             }
                             unplayable == UnplayableRunStep.SKIP -> {
                                 MessageLog.w(TAG, "[QUEUE] Run $i cannot start its trainee (${launchStop?.reasonKey}). Skipping it; the rotation goes on with the next trainee.")
@@ -3952,21 +3954,19 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                             // A genuine user Stop OR a deliberate internal queue-stop (e.g. the
                             // trainee-mismatch guard, which sets queueStopReason). Either way we exit the
                             // queue; the reason makes the log honest about which one it actually was.
-                            if (!queueSkipRequested) {
-                                MessageLog.i(TAG, "[QUEUE] ${queueStopReason?.trimEnd('.') ?: "User stopped the bot"}. Exiting queue.")
-                                if (enableRunQueue && stopEndedRunLaunch(result, runCareerInFlight)) {
-                                    // Re-entering would run a fresh launch as a career in flight, so Start launches this run again instead.
-                                    runLaunchStopped = i > 1
-                                    if (runLaunchStopped) {
-                                        saveQueueState(context, active = true, currentRun = i - 1, totalRuns = totalRuns, phase = PHASE_LAUNCHING, completedRuns = completedRuns)
-                                    } else {
-                                        clearQueueState(context)
-                                    }
+                            MessageLog.i(TAG, "[QUEUE] ${queueStopReason?.trimEnd('.') ?: "User stopped the bot"}. Exiting queue.")
+                            if (enableRunQueue && stopEndedRunLaunch(result, runCareerInFlight)) {
+                                // Re-entering would run a fresh launch as a career in flight, so Start launches this run again instead.
+                                runLaunchStopped = i > 1
+                                if (runLaunchStopped) {
+                                    saveQueueState(context, active = true, currentRun = i - 1, totalRuns = totalRuns, phase = PHASE_LAUNCHING, completedRuns = completedRuns)
                                 } else {
-                                    stopLeftCareer = runScenario != "Daily Races" && runScenario != "Team Trials"
+                                    clearQueueState(context)
                                 }
-                                break
+                            } else {
+                                stopLeftCareer = runScenario != "Daily Races" && runScenario != "Team Trials"
                             }
+                            break
                         }
                         // completedRuns counts finished careers only. A skipped, errored or
                         // breakpointed run is in the ledger's run records with its own result.
