@@ -503,6 +503,11 @@ internal val REPORT_REASON_KEYS =
                 "it could not enter the Grandmasters special race after several tries. The career is kept.",
                 "Enter or finish the Grandmasters special race in the game",
             ),
+        "CAREER_SCENARIO_HEADER_COVERED" to
+            KeyText(
+                "the top of the screen stayed covered, so Grand Concert could not be told from Grandmasters. The career is kept.",
+                "Clear any notification or overlay at the top of the screen",
+            ),
     )
 
 private val DECK_TEXT get() = KeyText("the support deck for the next career could not be set up.", "Set up the deck in the game (or change Required Support Deck)")
