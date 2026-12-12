@@ -2364,13 +2364,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
 
             when (transitionResult) {
                 is TransitionResult.Success -> {
-                    return NavigationResult(
-                        success = true,
-                        lastDetectedState = currentState.name,
-                        careerLaunched = exportsCareerLaunched(careerLaunchInitiated, careerLaunchScreenSeen),
-                        scenarioPicked = launchPickedScenario(careerLaunchInitiated, scenarioSelectAdvanced),
-                        pickedScenario = launchPickedScenarioName(careerLaunchInitiated, scenarioSelectAdvanced, scenarioSelectPickedName),
-                    )
+                    return buildTransitionSuccessResult(currentState.name)
                 }
                 is TransitionResult.Continue -> {
                     waitSafe(1.5)
@@ -3048,7 +3042,17 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
     // State Transitions
     // ////////////////////////////////////////////////////////////////////////////
 
-    private sealed class TransitionResult {
+    internal fun buildTransitionSuccessResult(lastDetectedState: String): NavigationResult =
+        NavigationResult(
+            success = true,
+            lastDetectedState = lastDetectedState,
+            careerResumed = careerResumed,
+            careerLaunched = exportsCareerLaunched(careerLaunchInitiated, careerLaunchScreenSeen),
+            scenarioPicked = launchPickedScenario(careerLaunchInitiated, scenarioSelectAdvanced),
+            pickedScenario = launchPickedScenarioName(careerLaunchInitiated, scenarioSelectAdvanced, scenarioSelectPickedName),
+        )
+
+    internal sealed class TransitionResult {
         /** Navigation is complete - we reached the training menu, or resumed a career for the campaign. */
         object Success : TransitionResult()
 
@@ -3641,15 +3645,27 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         }
         MessageLog.i(TAG, "[NAV] Continue Career dialog detected. Clicking 'Resume'...")
 
-        if (ButtonResume.click(iu)) {
+        return stepContinueCareerDialog(
+            clickResume = { ButtonResume.click(iu) },
+            waitAfterClick = { waitSafe(3.0) },
+            isResumeStillVisible = { ButtonResume.check(iu) },
+        )
+    }
+
+    internal fun stepContinueCareerDialog(
+        clickResume: () -> Boolean,
+        waitAfterClick: () -> Unit,
+        isResumeStillVisible: () -> Boolean,
+    ): TransitionResult {
+        if (clickResume()) {
             // A Resume starts no career and selects no trainee, so no Trainee Select is owed: the
             // resumed career's own Next screens (GOAL COMPLETE) would otherwise read as a misread
             // roster and fail the launch (2026-09-28).
             careerResumed = true
             resumeHandoverPending = true
             rosterSelectionPending = false
-            waitSafe(3.0)
-            if (!ButtonResume.check(iu)) {
+            waitAfterClick()
+            if (!isResumeStillVisible()) {
                 MessageLog.i(TAG, "[NAV] Resumed the career in progress; handing it to the campaign.")
                 return TransitionResult.Success
             }
