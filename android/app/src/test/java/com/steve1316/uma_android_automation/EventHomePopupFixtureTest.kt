@@ -4,6 +4,7 @@ import com.steve1316.automation_library.utils.TextUtils
 import com.steve1316.uma_android_automation.components.ButtonCancel
 import com.steve1316.uma_android_automation.components.DialogEventHome
 import com.steve1316.uma_android_automation.components.DialogObjects
+import com.steve1316.uma_android_automation.components.DialogUmamusumeDetails
 import com.steve1316.uma_android_automation.components.DialogUtils
 import com.steve1316.uma_android_automation.utils.FixturePng
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -110,6 +111,19 @@ class EventHomePopupFixtureTest {
     fun `every other title still reads as itself`() {
         for (title in DialogObjects.items.map { it.title }) assertEquals(title, DialogUtils.matchDialogTitle(title), title)
         assertEquals("Date Changed", DialogUtils.matchDialogTitle("Date Chanqed"))
+
+        // Garbled thresholded OCR (e.g. "A R") retries without thresholding instead of failing immediately.
+        var fallbackReads = 0
+        assertEquals(
+            DialogUmamusumeDetails.title,
+            DialogUtils.resolveDialogTitleFallback("A R", {
+                fallbackReads++
+                "Umamusume Details"
+            }),
+        )
+        assertEquals(1, fallbackReads)
+        assertNull(DialogUtils.resolveDialogTitleFallback("A R", { "" }))
+        assertTrue(source("components/Dialog.kt").contains("resolveDialogTitleFallback(text, ::readTitleWithoutThreshold)"))
     }
 
     @Test

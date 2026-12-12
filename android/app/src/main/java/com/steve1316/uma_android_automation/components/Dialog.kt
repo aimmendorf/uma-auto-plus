@@ -274,24 +274,27 @@ object DialogUtils {
                 debugName = "dialogTitle",
             )
 
-        // Low-contrast banners blank out under thresholding: the green "Umamusume Details" header
-        // renders at ~222 gray, below the 230 ocrThreshold, so THRESH_BINARY blacks the whole region
-        // and OCR returns "" — wedging the bot in the "no known screen" fallback. On an empty read,
-        // retry without thresholding so the engine reads the grayscale banner directly.
+        // Low-contrast banners blank out or fragment under thresholding (for example reading "" or
+        // garbled "A R" on a ~222-gray banner below the 230 ocrThreshold). Retry without
+        // thresholding on an empty or unmatched read so the engine reads the grayscale banner directly.
+        fun readTitleWithoutThreshold(): String =
+            imageUtils.performOCROnRegion(
+                bitmap,
+                bbox.x,
+                bbox.y,
+                bbox.w,
+                bbox.h,
+                useThreshold = false,
+                useGrayscale = true,
+                scale = 1.0,
+                ocrEngine = "mlkit",
+                debugName = "dialogTitleNoThreshold",
+            )
+
+        var retriedWithoutThreshold = false
         if (text == "") {
-            text =
-                imageUtils.performOCROnRegion(
-                    bitmap,
-                    bbox.x,
-                    bbox.y,
-                    bbox.w,
-                    bbox.h,
-                    useThreshold = false,
-                    useGrayscale = true,
-                    scale = 1.0,
-                    ocrEngine = "mlkit",
-                    debugName = "dialogTitleNoThreshold",
-                )
+            text = readTitleWithoutThreshold()
+            retriedWithoutThreshold = true
         }
 
         if (text == "") {
@@ -300,6 +303,15 @@ object DialogUtils {
 
         // Perform fuzzy matching against known dialog titles.
         val match: String? = matchDialogTitle(text)
+        if (match != null) {
+            return match
+        }
+        if (!retriedWithoutThreshold) {
+            val fallbackMatch = resolveDialogTitleFallback(text, ::readTitleWithoutThreshold)
+            if (fallbackMatch != null) {
+                return fallbackMatch
+            }
+        }
 
         // Attempt to find known titles with different fonts if detection fails.
         if (match == null) {
@@ -330,6 +342,24 @@ object DialogUtils {
         }
 
         return match
+    }
+
+    /**
+     * Retries title matching on an unthresholded grayscale read when the thresholded pass returned
+     * unmatched noise (e.g. "A R"). Returns the matched canonical dialog title, or null if the
+     * unthresholded read is also blank or unmatched.
+     */
+    internal fun resolveDialogTitleFallback(
+        thresholdedText: String,
+        readUnthresholded: () -> String,
+        matchTitle: (String) -> String? = ::matchDialogTitle,
+    ): String? {
+        if (thresholdedText.isNotEmpty() && matchTitle(thresholdedText) != null) {
+            return matchTitle(thresholdedText)
+        }
+        val fallback = readUnthresholded()
+        if (fallback.isEmpty()) return null
+        return matchTitle(fallback)
     }
 
     /** The known dialog title [text] reads as, or null. */
