@@ -43,6 +43,8 @@ import com.steve1316.uma_android_automation.utils.projectSlotsAfterTraining
 import com.steve1316.uma_android_automation.utils.readGrandmastersFragmentSlots
 import com.steve1316.uma_android_automation.utils.readGrandmastersInsightTreeWisdomColor
 import com.steve1316.uma_android_automation.utils.readGrandmastersTrainingFragments
+import com.steve1316.uma_android_automation.utils.readGrandmastersWisdomAcquiredColor
+import com.steve1316.uma_android_automation.utils.resolveReadyWisdomColor
 import com.steve1316.uma_android_automation.utils.selectProgenitorsFragmentEventOption
 
 /**
@@ -71,6 +73,9 @@ class Grandmasters(game: Game) : Campaign(game) {
 
     /** Passive per-turn training badge read used to advance [carriedFragmentSlots] before post-training events fire. */
     private var turnTrainingFragments: Map<StatName, FragmentRead?>? = null
+
+    /** Actual goddess color observed on the "Wisdom Acquired!" dialog or Insight Tree peek (resolves coin-flip ties). */
+    internal var lastAcquiredWisdomColor: GoddessColor? = null
 
     override fun resetRaceScreenAbortGuards() {
         super.resetRaceScreenAbortGuards()
@@ -141,6 +146,7 @@ class Grandmasters(game: Game) : Campaign(game) {
         carriedFragmentSlots = List(8) { null }
         carriedFragmentSlotsObserved = false
         turnTrainingFragments = null
+        lastAcquiredWisdomColor = null
     }
 
     override fun onActiveRaceAttemptCleared() {
@@ -240,15 +246,19 @@ class Grandmasters(game: Game) : Campaign(game) {
     override fun handleDialogs(dialog: DialogInterface?, args: Map<String, Any>): DialogHandlerResult {
         val resolved = dialog ?: DialogUtils.getDialog(game.imageUtils)
         if (resolved?.name == "wisdom_acquired") {
+            val dialogBitmap = game.imageUtils.getSourceBitmap()
+            val dialogSampler = SparkPixelSampler { x, y -> dialogBitmap.getPixel(x, y) }
+            readGrandmastersWisdomAcquiredColor(dialogSampler, dialogBitmap.width, dialogBitmap.height)?.let {
+                lastAcquiredWisdomColor = it
+            }
             MessageLog.i(TAG, "[GRANDMASTERS] Closed \"Wisdom Acquired!\" dialog; deferring absorb decision to main screen.")
             if (!resolved.close(game.imageUtils)) {
-                val bitmap = game.imageUtils.getSourceBitmap()
                 tapMapped(
                     GrandmastersGeometry.WISDOM_DIALOG_CLOSE_X,
                     GrandmastersGeometry.WISDOM_DIALOG_BUTTON_Y,
                     ScreenBand.DIALOG,
-                    bitmap.width,
-                    bitmap.height,
+                    dialogBitmap.width,
+                    dialogBitmap.height,
                 )
             }
             game.wait(1.0, skipWaitingForLoading = true)
@@ -261,7 +271,10 @@ class Grandmasters(game: Game) : Campaign(game) {
         val bitmap = game.imageUtils.getSourceBitmap()
         val sampler = SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }
         if (grandmastersWisdomAcquiredDialogPresent(sampler, bitmap.width, bitmap.height)) {
-            // Pixel-probe fallback when dialog OCR misses "Wisdom Acquired!": close so main screen runs with fresh state.
+            // Pixel-probe fallback when dialog OCR misses "Wisdom Acquired!": capture the real goddess color, then close.
+            readGrandmastersWisdomAcquiredColor(sampler, bitmap.width, bitmap.height)?.let {
+                lastAcquiredWisdomColor = it
+            }
             MessageLog.i(TAG, "[GRANDMASTERS] Closed \"Wisdom Acquired!\" dialog via pixel fallback; deferring absorb decision to main screen.")
             tapMapped(GrandmastersGeometry.WISDOM_DIALOG_CLOSE_X, GrandmastersGeometry.WISDOM_DIALOG_BUTTON_Y, ScreenBand.DIALOG, bitmap.width, bitmap.height)
             game.wait(1.0, skipWaitingForLoading = true)
@@ -289,17 +302,30 @@ class Grandmasters(game: Game) : Campaign(game) {
         carriedFragmentSlots = slots
         carriedFragmentSlotsObserved = true
         turnTrainingFragments = null
-        if (!grandmastersWisdomReadyOnMain(sampler, bitmap.width, bitmap.height)) return
+        if (!grandmastersWisdomReadyOnMain(sampler, bitmap.width, bitmap.height)) {
+            lastAcquiredWisdomColor = null
+            return
+        }
         val day = if (date.dayObserved) date.day else -1
         if (day > 0 && day == lastWisdomHeldDay) return
 
-        val predicted = predictWisdomColor(slots)
+        var readyColor = resolveReadyWisdomColor(slots, lastAcquiredWisdomColor)
+        var treeOpenedForPeek = false
+        if (readyColor == null) {
+            tapMapped(GrandmastersGeometry.TREE_BUTTON_NORMAL_X, GrandmastersGeometry.TREE_BUTTON_NORMAL_Y, ScreenBand.BOTTOM, bitmap.width, bitmap.height)
+            game.wait(1.2, skipWaitingForLoading = true)
+            val treeBmp = game.imageUtils.getSourceBitmap()
+            val treeSampler = SparkPixelSampler { x, y -> treeBmp.getPixel(x, y) }
+            readyColor = readGrandmastersInsightTreeWisdomColor(treeSampler, treeBmp.width, treeBmp.height)
+            if (readyColor != null) lastAcquiredWisdomColor = readyColor
+            treeOpenedForPeek = true
+        }
         val restingTurn = trainee.energy in 0 until REST_ENERGY_THRESHOLD
         val isRaceDay = cachedMandatoryRaceDay || cachedScheduledRaceDay
         val verdict =
             GrandmastersAbsorbPolicy.decide(
                 GrandmastersAbsorbInput(
-                    readyColor = predicted,
+                    readyColor = readyColor,
                     slotsFilled = slots.count { it != null },
                     day = day,
                     energyPercent = trainee.energy,
@@ -310,15 +336,26 @@ class Grandmasters(game: Game) : Campaign(game) {
             )
         MessageLog.i(TAG, verdict.logLine)
         if (verdict.decision == GrandmastersAbsorbDecision.ABSORB) {
-            tapMapped(GrandmastersGeometry.TREE_BUTTON_NORMAL_X, GrandmastersGeometry.TREE_BUTTON_NORMAL_Y, ScreenBand.BOTTOM, bitmap.width, bitmap.height)
-            game.wait(1.2, skipWaitingForLoading = true)
+            if (!treeOpenedForPeek) {
+                tapMapped(GrandmastersGeometry.TREE_BUTTON_NORMAL_X, GrandmastersGeometry.TREE_BUTTON_NORMAL_Y, ScreenBand.BOTTOM, bitmap.width, bitmap.height)
+                game.wait(1.2, skipWaitingForLoading = true)
+            }
             if (absorbFromOpenInsightTree()) {
                 // Darley's Wisdom restores energy and mood; refresh before decideNextAction() picks Rest vs Train.
                 trainee.updateEnergy(game.imageUtils)
                 trainee.updateMood(game.imageUtils)
             }
-        } else if (day > 0) {
-            lastWisdomHeldDay = day
+        } else {
+            if (treeOpenedForPeek) {
+                val peekBmp = game.imageUtils.getSourceBitmap()
+                val peekSampler = SparkPixelSampler { x, y -> peekBmp.getPixel(x, y) }
+                closeInsightTreeIfOpen(peekSampler, peekBmp.width, peekBmp.height) {
+                    closeInsightTree(peekBmp.width, peekBmp.height)
+                }
+            }
+            if (day > 0) {
+                lastWisdomHeldDay = day
+            }
         }
     }
 
@@ -357,15 +394,17 @@ class Grandmasters(game: Game) : Campaign(game) {
 
         val day = if (date.dayObserved) date.day else -1
         val slots = readGrandmastersFragmentSlots(sampler, bitmap.width, bitmap.height)
-        val predicted = predictWisdomColor(slots)
+        val predicted = resolveReadyWisdomColor(slots, lastAcquiredWisdomColor)
 
-        // On GM Finale race day the left Fragments panel is hidden, so peek at Insight Tree to read the ready goddess.
+        // When the left Fragments panel is hidden (GM Finale race day) or the 8-slot count is tied without a dialog read,
+        // peek at the Insight Tree to read the ready goddess directly.
         if (predicted == null) {
             tapMapped(GrandmastersGeometry.TREE_BUTTON_RACEDAY_X, GrandmastersGeometry.TREE_BUTTON_RACEDAY_Y, ScreenBand.BOTTOM, bitmap.width, bitmap.height)
             game.wait(1.2, skipWaitingForLoading = true)
             val treeBmp = game.imageUtils.getSourceBitmap()
             val treeSampler = SparkPixelSampler { x, y -> treeBmp.getPixel(x, y) }
             val treeColor = readGrandmastersInsightTreeWisdomColor(treeSampler, treeBmp.width, treeBmp.height)
+            if (treeColor != null) lastAcquiredWisdomColor = treeColor
             val verdict =
                 GrandmastersAbsorbPolicy.decide(
                     GrandmastersAbsorbInput(
@@ -461,6 +500,7 @@ class Grandmasters(game: Game) : Campaign(game) {
                     }
                 }
                 lastWisdomHeldDay = -1
+                lastAcquiredWisdomColor = null
                 return true
             }
             game.wait(0.8, skipWaitingForLoading = true)

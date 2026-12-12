@@ -505,10 +505,12 @@ private fun dominantGoddessColor(red: Int, blue: Int, yellow: Int, minCount: Int
 }
 
 /**
- * Predicts the Divine Wisdom color produced by an 8-fragment Insight Tree.
+ * Predicts the Divine Wisdom color produced by an 8-fragment Insight Tree when deterministic.
  * Row-1 crystals take the left parent of each pair (slots 0, 2, 4, 6); row-2 crystals take slots 0
  * and 4. If both row-2 crystals match, that goddess wins; otherwise whichever of those two colors
- * appears more often across all 8 fragments wins (third color ignored; ties break to slot 0).
+ * appears more often across all 8 fragments wins (third color ignored). On an equal count between
+ * distinct row-2 colors, the game flips a coin, so prediction returns null and callers read the
+ * actual goddess from the "Wisdom Acquired!" dialog or the Insight Tree.
  */
 fun predictWisdomColor(slots: List<GoddessColor?>): GoddessColor? {
     if (slots.size != 8 || slots.any { it == null }) return null
@@ -518,8 +520,19 @@ fun predictWisdomColor(slots: List<GoddessColor?>): GoddessColor? {
     if (leftRow2 == rightRow2) return leftRow2
     val leftCount = filled.count { it == leftRow2 }
     val rightCount = filled.count { it == rightRow2 }
+    if (leftCount == rightCount) return null
     return if (rightCount > leftCount) rightRow2 else leftRow2
 }
+
+/**
+ * Resolves the ready Divine Wisdom color from deterministic 8-slot prediction first, falling back
+ * to the actual goddess color read from the "Wisdom Acquired!" dialog or an Insight Tree peek when
+ * the 8-slot count is tied (or when the sidebar is hidden on Finale race day).
+ */
+fun resolveReadyWisdomColor(
+    slots: List<GoddessColor?>,
+    observedDialogOrTreeColor: GoddessColor?,
+): GoddessColor? = predictWisdomColor(slots) ?: observedDialogOrTreeColor
 
 internal const val PROGENITORS_FRAGMENT_EVENT_PREFIX = "A Change of Pace with the Goddesses"
 

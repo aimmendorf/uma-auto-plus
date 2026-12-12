@@ -19,6 +19,7 @@ import com.steve1316.uma_android_automation.utils.readGrandmastersTrainingFragme
 import com.steve1316.uma_android_automation.utils.readGrandmastersWisdomAcquiredColor
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
@@ -74,7 +75,7 @@ class GrandmastersFragmentTest {
         }
 
         @Test
-        fun `predicts Wisdom color from row-2 crystals and plurality across all 8 fragments, breaking ties to left row-2`() {
+        fun `predicts Wisdom color from row-2 crystals and plurality across all 8 fragments, returning null on coin-flip ties and resolving from dialog or tree`() {
             // Row-2 crystals: slot 0 = YELLOW, slot 4 = RED; counts: Y=2, R=4, B=2 -> RED wins.
             val redMajority =
                 listOf(
@@ -89,7 +90,7 @@ class GrandmastersFragmentTest {
                 )
             assertEquals(GoddessColor.RED, predictWisdomColor(redMajority))
 
-            // Row-2 crystals: slot 0 = YELLOW, slot 4 = RED; tie Y=3, R=3, B=2 -> left row-2 (YELLOW) wins.
+            // Row-2 crystals: slot 0 = YELLOW, slot 4 = RED; tie Y=3, R=3, B=2 -> coin flip in game, so prediction returns null.
             val tieYellowLeft =
                 listOf(
                     GoddessColor.YELLOW,
@@ -101,7 +102,58 @@ class GrandmastersFragmentTest {
                     GoddessColor.BLUE,
                     GoddessColor.RED,
                 )
-            assertEquals(GoddessColor.YELLOW, predictWisdomColor(tieYellowLeft))
+            assertNull(predictWisdomColor(tieYellowLeft))
+
+            // Tie slots (3 red, 3 blue, slots 1/5 red and blue) must NOT predict RED for a hold decision;
+            // the real color read from "Wisdom Acquired!" or the Insight Tree decides whether to absorb or hold.
+            val tieRedBlue =
+                listOf(
+                    GoddessColor.RED,
+                    GoddessColor.YELLOW,
+                    GoddessColor.RED,
+                    GoddessColor.YELLOW,
+                    GoddessColor.BLUE,
+                    GoddessColor.RED,
+                    GoddessColor.BLUE,
+                    GoddessColor.BLUE,
+                )
+            assertNull(predictWisdomColor(tieRedBlue), "tied 3 red / 3 blue slots must not predict RED")
+
+            // When the coin flip landed on Blue (or Yellow on the Insight Tree fixture), turn 46 (2 before 48) absorbs immediately instead of holding as fake RED.
+            val yellowTree = loadFixture("grandmasters", "insight_tree_yellow_learnable")
+            val treeObserved = readGrandmastersInsightTreeWisdomColor(sampler(yellowTree), yellowTree.width, yellowTree.height)
+            assertEquals(GoddessColor.YELLOW, treeObserved)
+            val resolvedNonRed = com.steve1316.uma_android_automation.utils.resolveReadyWisdomColor(tieRedBlue, GoddessColor.BLUE)
+            assertEquals(GoddessColor.BLUE, resolvedNonRed)
+            val nonRedVerdict =
+                GrandmastersAbsorbPolicy.decide(
+                    GrandmastersAbsorbInput(
+                        readyColor = resolvedNonRed,
+                        slotsFilled = 8,
+                        day = 46,
+                        energyPercent = 70,
+                    ),
+                )
+            assertEquals(GrandmastersAbsorbDecision.ABSORB, nonRedVerdict.decision, "tied slots resolved as BLUE must absorb instead of holding as fake RED")
+            assertNotEquals("red_hold_for_scenario_race", nonRedVerdict.rule)
+
+            // When the real "Wisdom Acquired!" dialog read RED, resolveReadyWisdomColor carries RED and holds for turn 48.
+            val acquiredRed = loadFixture("grandmasters", "wisdom_acquired_red")
+            val dialogObserved = readGrandmastersWisdomAcquiredColor(sampler(acquiredRed), acquiredRed.width, acquiredRed.height)
+            assertEquals(GoddessColor.RED, dialogObserved)
+            val resolvedRed = com.steve1316.uma_android_automation.utils.resolveReadyWisdomColor(tieRedBlue, dialogObserved)
+            assertEquals(GoddessColor.RED, resolvedRed)
+            val redVerdict =
+                GrandmastersAbsorbPolicy.decide(
+                    GrandmastersAbsorbInput(
+                        readyColor = resolvedRed,
+                        slotsFilled = 8,
+                        day = 46,
+                        energyPercent = 70,
+                    ),
+                )
+            assertEquals(GrandmastersAbsorbDecision.HOLD, redVerdict.decision)
+            assertEquals("red_hold_for_scenario_race", redVerdict.rule)
         }
     }
 
