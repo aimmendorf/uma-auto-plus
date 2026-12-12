@@ -228,6 +228,32 @@ class LaunchDeckObservationTest {
             assertFalse(launchDeckJson(LaunchDeckObservation.forCareer(adopted.id)).getBoolean("observed"))
             assertEquals(3, built.slot)
         }
+
+        @Test
+        @DisplayName("a resumed career restores its persisted launch deck and borrow when trainee, scenario, and age match")
+        fun resumedCareerRestoresPersistedDeck() {
+            val saved = observation(id = "proc-1", slot = 5)
+            val raw = persistedLaunchDeckValue(saved, trainee = "[Emerald Shimmer] Silence Suzuka", scenario = "Unity Cup", atMs = 10_000L)
+
+            val restored =
+                restoreLaunchDeckForResumedCareer(
+                    careerResumed = true,
+                    raw = raw,
+                    trainee = "Silence_Suzuka",
+                    scenario = "Unity Cup",
+                    nowMs = 20_000L,
+                )
+            assertEquals(saved, restored)
+            assertEquals(" deck=5 borrow=\"[Fire at My Heels] Kitasan Black\"", launchDeckLedgerTokens(restored))
+
+            // Mismatched trainee, mismatched scenario, non-resumed run, expired age, or blank input all stay null.
+            assertNull(restoreLaunchDeckForResumedCareer(true, raw, "Oguri_Cap", "Unity Cup", 20_000L))
+            assertNull(restoreLaunchDeckForResumedCareer(true, raw, "Silence_Suzuka", "URA Finale", 20_000L))
+            assertNull(restoreLaunchDeckForResumedCareer(false, raw, "Silence_Suzuka", "Unity Cup", 20_000L))
+            assertNull(restoreLaunchDeckForResumedCareer(true, raw, "Silence_Suzuka", "Unity Cup", 10_000L + CAREER_END_KEY_MAX_AGE_MS + 1L))
+            assertNull(restoreLaunchDeckForResumedCareer(true, "", "Silence_Suzuka", "Unity Cup", 20_000L))
+            assertNull(restoreLaunchDeckForResumedCareer(true, "{broken", "Silence_Suzuka", "Unity Cup", 20_000L))
+        }
     }
 
     @Nested
@@ -239,7 +265,9 @@ class LaunchDeckObservationTest {
         @DisplayName("the career record takes the deck by the adopted launch id and the ledger line carries its tokens")
         fun campaignWiring() {
             val campaign = source("$base/bot/Campaign.kt")
-            assertTrue(campaign.contains("val launchDeck = LaunchDeckObservation.forCareer(LaunchTransactionGate.active?.id)"))
+            assertTrue(campaign.contains("LaunchDeckObservation.forCareer(LaunchTransactionGate.active?.id)"))
+            assertTrue(campaign.contains("restoreLaunchDeckForResumedCareer("))
+            assertTrue(campaign.contains("LAUNCH_DECK_OBSERVATION_SETTING"))
             assertTrue(campaign.contains("put(\"deck\", launchDeckJson(launchDeck))"))
             assertTrue(campaign.contains("append(launchDeckLedgerTokens(launchDeck))"))
         }

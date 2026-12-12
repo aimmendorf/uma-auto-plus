@@ -50,6 +50,103 @@ internal data class LaunchDeckObservation(
 internal const val LAUNCH_DECK_NOT_OBSERVED = "launch not observed by this process (resumed, restarted or hand-started career)"
 internal const val LAUNCH_DECK_CARDS_NOT_READ = "not read: the launch reads no per-card identity"
 
+/** The queueState row holding the active career's launch deck record across a mid-career Stop/Start. */
+internal const val LAUNCH_DECK_OBSERVATION_SETTING = "launchDeckObservation"
+
+private val LEADING_OUTFIT_BRACKET = Regex("^\\[[^\\]]*]\\s*")
+private val MULTI_SPACE = Regex("\\s+")
+
+internal fun normalizeLaunchDeckIdentity(name: String): String =
+    name
+        .trim()
+        .replace(LEADING_OUTFIT_BRACKET, "")
+        .replace('_', ' ')
+        .replace(MULTI_SPACE, " ")
+        .trim()
+        .lowercase()
+
+internal fun persistedLaunchDeckValue(
+    observation: LaunchDeckObservation,
+    trainee: String,
+    scenario: String,
+    atMs: Long,
+): String =
+    JSONObject().apply {
+        put("trainee", normalizeLaunchDeckIdentity(trainee))
+        put("scenario", scenario.trim())
+        put("atMs", atMs)
+        put("launchTransactionId", observation.launchTransactionId)
+        put("slot", observation.slot ?: JSONObject.NULL)
+        observation.slotReason?.let { put("slotReason", it) }
+        observation.typeCounts?.let { counts ->
+            put("typeCounts", org.json.JSONArray(counts))
+        }
+        observation.typeCountsReason?.let { put("typeCountsReason", it) }
+        observation.borrow?.let { b ->
+            put(
+                "borrow",
+                JSONObject().apply {
+                    put("entry", b.entry ?: JSONObject.NULL)
+                    put("character", b.character ?: JSONObject.NULL)
+                    put("outfit", b.outfit ?: JSONObject.NULL)
+                    put("limitBreak", b.limitBreak ?: JSONObject.NULL)
+                    put("source", b.source)
+                },
+            )
+        }
+        observation.borrowReason?.let { put("borrowReason", it) }
+    }.toString()
+
+internal fun restoreLaunchDeckForResumedCareer(
+    careerResumed: Boolean,
+    raw: String?,
+    trainee: String,
+    scenario: String,
+    nowMs: Long,
+    maxAgeMs: Long = CAREER_END_KEY_MAX_AGE_MS,
+): LaunchDeckObservation? {
+    if (!careerResumed || raw.isNullOrBlank()) return null
+    val expectedTrainee = normalizeLaunchDeckIdentity(trainee)
+    val expectedScenario = scenario.trim()
+    if (expectedTrainee.isEmpty() || expectedScenario.isEmpty()) return null
+    return runCatching {
+        val json = JSONObject(raw)
+        val atMs = json.optLong("atMs", -1L)
+        if (atMs <= 0L || nowMs - atMs !in 0..maxAgeMs) return null
+        val savedTrainee = normalizeLaunchDeckIdentity(json.optString("trainee", ""))
+        val savedScenario = json.optString("scenario", "").trim()
+        if (savedTrainee != expectedTrainee || !savedScenario.equals(expectedScenario, ignoreCase = true)) return null
+        val txId = json.optString("launchTransactionId", "").ifBlank { return null }
+        val slot = if (json.isNull("slot")) null else json.optInt("slot", -1).takeIf { it > 0 }
+        val slotReason = json.optString("slotReason", "").ifBlank { null }
+        val typeCounts =
+            json.optJSONArray("typeCounts")?.let { arr ->
+                if (arr.length() == TYPE_COUNT_KEYS.size) List(arr.length()) { arr.getInt(it) } else null
+            }
+        val typeCountsReason = json.optString("typeCountsReason", "").ifBlank { null }
+        val borrow =
+            json.optJSONObject("borrow")?.let { b ->
+                LaunchBorrow(
+                    entry = if (b.isNull("entry")) null else b.optString("entry", "").ifBlank { null },
+                    character = if (b.isNull("character")) null else b.optString("character", "").ifBlank { null },
+                    outfit = if (b.isNull("outfit")) null else b.optString("outfit", "").ifBlank { null },
+                    limitBreak = if (b.isNull("limitBreak")) null else b.optInt("limitBreak", -1).takeIf { it >= 0 },
+                    source = b.optString("source", "default"),
+                )
+            }
+        val borrowReason = json.optString("borrowReason", "").ifBlank { null }
+        LaunchDeckObservation(
+            launchTransactionId = txId,
+            slot = slot,
+            slotReason = slotReason,
+            typeCounts = typeCounts,
+            typeCountsReason = typeCountsReason,
+            borrow = borrow,
+            borrowReason = borrowReason,
+        )
+    }.getOrNull()
+}
+
 private val BORROW_BRACKET = Regex("[\\[(]([^\\])]*)[\\])]")
 
 /**

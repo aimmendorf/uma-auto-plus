@@ -8080,6 +8080,22 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
     private fun publishLaunchDeckObservation(observation: LaunchDeckObservation?) {
         if (observation == null) return
         LaunchDeckObservation.latest = observation
+        val scenarioToken = SettingsHelper.getStringSetting("general", "scenario").trim()
+        val traineeToken = borrowLaunchTraineeTarget.trim()
+        if (traineeToken.isNotEmpty() && scenarioToken.isNotEmpty()) {
+            runCatching {
+                StartModule.setQueueStateValue(
+                    context,
+                    com.steve1316.uma_android_automation.bot.LAUNCH_DECK_OBSERVATION_SETTING,
+                    com.steve1316.uma_android_automation.bot.persistedLaunchDeckValue(
+                        observation = observation,
+                        trainee = traineeToken,
+                        scenario = scenarioToken,
+                        atMs = System.currentTimeMillis(),
+                    ),
+                )
+            }
+        }
         MessageLog.i(TAG, launchDeckLogLine(observation))
     }
 

@@ -5250,8 +5250,17 @@ abstract class Campaign(game: Game) : Task(game) {
         StartModule.lastCareerEndSeq++
         if (outcome != "INCOMPLETE") ProgressTracker.noteProgress(ProgressEvent.CAREER_END)
         val quality = classifyCareerQuality(outcome, totalFinaleRaces, totalFinaleWins)
-        // The deck this career's launch read, claimed by launch id only: a resumed or restarted career records "not observed".
-        val launchDeck = LaunchDeckObservation.forCareer(LaunchTransactionGate.active?.id)
+        // The deck this career's launch read: claimed by launch id on the live launch, or restored for a resumed
+        // career when trainee, scenario, and age match the last launch that clicked Start Career.
+        val launchDeck =
+            LaunchDeckObservation.forCareer(LaunchTransactionGate.active?.id)
+                ?: restoreLaunchDeckForResumedCareer(
+                    careerResumed = careerResumed,
+                    raw = StartModule.queueStateValue(game.myContext, LAUNCH_DECK_OBSERVATION_SETTING),
+                    trainee = resolvedName,
+                    scenario = scenarioToken,
+                    nowMs = nowMs,
+                )
         val skillPts = reportedSkillPoints(trainee.skillPoints, trainee.skillPointsReads)
 
         // A restart or a lost Finish re-enters an end screen already recorded: the hand-off above still runs for the sparks, the records do not.
@@ -5264,6 +5273,7 @@ abstract class Campaign(game: Game) : Task(game) {
             StartModule.lastCareerEndKey = recordedKey
             if (completed) {
                 runCatching { StartModule.setQueueStateValue(game.myContext, CAREER_PROGRESS_SETTING, "") }
+                runCatching { StartModule.setQueueStateValue(game.myContext, LAUNCH_DECK_OBSERVATION_SETTING, "") }
                 runCatching { Racing.resetStallRestartBudget(game.myContext) }
                 runCatching { Racing.resetActiveRaceAttempt(game.myContext) }
             }
