@@ -1413,6 +1413,39 @@ class ResumedCareerScenarioTest {
         }
 
         @Test
+        fun `heads-up card covering the Goal badge never reads header-clear or confirms Grand Concert`() {
+            val headsupTop = loadPng("fixtures/resumedscenario/gm_turn1_headsup_cover_top.png")
+            val headsupSampler = fullScreenTopBandSampler(headsupTop)
+            assertFalse(
+                com.steve1316.uma_android_automation.utils.scenarioTopBandGoalCardWhite(headsupSampler, 1080, 1920),
+                "heads-up card covering the Goal badge must not pass scenarioTopBandGoalCardWhite even when the lower Goal margin is white",
+            )
+            val look = readFromTurn1Top(headsupSampler, 1080, 1920, buttonMatches = setOf(gc))
+            assertFalse(look.headerClear)
+            assertEquals(setOf(gc), look.scenarios)
+            assertEquals(
+                ReEnteredScenarioDecision.StopHeaderCovered,
+                evaluateReEnteredCareerScenario(gc, look, look, { true }, inconclusiveBefore = 0),
+                "Grand Concert settings must never Play(true) on a turn-1 Grandmasters frame whose Goal badge is covered by a heads-up card",
+            )
+            assertEquals(
+                RaceDayScenarioDecision.LeaveUnconfirmed,
+                evaluateRaceDayCareerScenario(gc, look, look),
+            )
+
+            // A light-mode heads-up card (white over the badge) also fails the chromatic Goal-badge guard.
+            val gmTurn1 = loadPng("fixtures/grandmasters/main_turn1_top.png")
+            val lightCardOverBadge =
+                com.steve1316.uma_android_automation.utils.SparkPixelSampler { x, y ->
+                    if (x in 220..360 && y in 110..175) 0xFFF5F5F5.toInt() else fullScreenTopBandSampler(gmTurn1).argb(x, y)
+                }
+            assertFalse(
+                com.steve1316.uma_android_automation.utils.scenarioTopBandGoalCardWhite(lightCardOverBadge, 1080, 1920),
+                "achromatic light heads-up card over the Goal badge must not pass scenarioTopBandGoalCardWhite",
+            )
+        }
+
+        @Test
         fun `tall-phone Grandmasters top-band probe recovers from wrong nonzero stored inset without false positives`() {
             val turn1Top = loadPng("fixtures/grandmasters/main_turn1_top.png")
             val shiftedTall =

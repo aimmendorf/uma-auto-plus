@@ -170,9 +170,18 @@ private fun isGmSubCalendarWarmFill(r: Int, g: Int, b: Int): Boolean =
 private fun isGmGoalCardWhite(r: Int, g: Int, b: Int): Boolean =
     r >= 235 && g >= 235 && b >= 235
 
-/** Blank left calendar-card corner and lower-right Goal-card margin, clear of long goal text. */
+/** Every scenario's Goal badge at (295, 165) is bright and chromatic, never a dark or light heads-up card or white modal. */
+private fun isGoalBadgeUncovered(r: Int, g: Int, b: Int): Boolean {
+    val maxChannel = maxOf(r, g, b)
+    val minChannel = minOf(r, g, b)
+    return maxChannel >= 180 && (maxChannel - minChannel) >= 40
+}
+
+/** Blank left calendar-card corner, Goal-badge anchor, and lower-right Goal-card margin, clear of long goal text. */
 internal const val GM_CALENDAR_CARD_WHITE_X = 42
 internal const val GM_CALENDAR_CARD_WHITE_Y = 180
+internal const val GM_GOAL_BADGE_X = 295
+internal const val GM_GOAL_BADGE_Y = 165
 internal const val GM_GOAL_CARD_WHITE_X = 860
 internal const val GM_GOAL_CARD_WHITE_Y = 182
 
@@ -191,6 +200,8 @@ private fun scenarioTopHeaderClearAt(
     if (yAt(205) >= height) return false
     val (lr, lg, lb) = gmMeanRgb(sampler, gmScaleX(GM_CALENDAR_CARD_WHITE_X, width), yAt(GM_CALENDAR_CARD_WHITE_Y), width, height)
     if (!isGmGoalCardWhite(lr, lg, lb)) return false
+    val (gr, gg, gb) = gmMeanRgb(sampler, gmScaleX(GM_GOAL_BADGE_X, width), yAt(GM_GOAL_BADGE_Y), width, height)
+    if (!isGoalBadgeUncovered(gr, gg, gb)) return false
     val (wr, wg, wb) = gmMeanRgb(sampler, gmScaleX(GM_GOAL_CARD_WHITE_X, width), yAt(GM_GOAL_CARD_WHITE_Y), width, height)
     if (!isGmGoalCardWhite(wr, wg, wb)) return false
     if (!requireBorders) return true
