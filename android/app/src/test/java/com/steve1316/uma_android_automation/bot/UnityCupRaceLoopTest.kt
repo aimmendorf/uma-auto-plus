@@ -486,11 +486,32 @@ class UnityCupRaceLoopTest {
         val state = UnityCupOpponentSelectionState()
 
         // Showdown 1: none of the three opponents clears 6 (scores 2, 4, 3); fallback picks opponent #2 (index 1).
-        assertEquals(UnityCupConfirmationDecision.CHECK_NEXT_OPPONENT, state.decideConfirmation { state.recordPredictionScore(2) })
+        assertEquals(
+            UnityCupConfirmationDecision.CHECK_NEXT_OPPONENT,
+            state.handleConfirmationDialog(
+                analyzePrediction = { state.recordPredictionScore(2) },
+                confirmDialog = { true },
+                closeDialog = { true },
+            ),
+        )
         assertEquals(1, state.selectedOpponentIndex)
-        assertEquals(UnityCupConfirmationDecision.CHECK_NEXT_OPPONENT, state.decideConfirmation { state.recordPredictionScore(4) })
+        assertEquals(
+            UnityCupConfirmationDecision.CHECK_NEXT_OPPONENT,
+            state.handleConfirmationDialog(
+                analyzePrediction = { state.recordPredictionScore(4) },
+                confirmDialog = { true },
+                closeDialog = { true },
+            ),
+        )
         assertEquals(2, state.selectedOpponentIndex)
-        assertEquals(UnityCupConfirmationDecision.FALLBACK_TO_BEST, state.decideConfirmation { state.recordPredictionScore(3) })
+        assertEquals(
+            UnityCupConfirmationDecision.FALLBACK_TO_BEST,
+            state.handleConfirmationDialog(
+                analyzePrediction = { state.recordPredictionScore(3) },
+                confirmDialog = { true },
+                closeDialog = { true },
+            ),
+        )
         assertEquals(1, state.selectedOpponentIndex)
         assertEquals(4, state.bestPredictionScore)
         assertEquals(1, state.bestPredictionIndex)
@@ -500,10 +521,14 @@ class UnityCupRaceLoopTest {
         var analyzedOnOverride = false
         assertEquals(
             UnityCupConfirmationDecision.CONFIRM,
-            state.decideConfirmation {
-                analyzedOnOverride = true
-                false
-            },
+            state.handleConfirmationDialog(
+                analyzePrediction = {
+                    analyzedOnOverride = true
+                    false
+                },
+                confirmDialog = { true },
+                closeDialog = { true },
+            ),
         )
         assertFalse(analyzedOnOverride, "fallback confirmation skips re-analyzing the chosen opponent")
         assertFalse(state.overrideOpponentSelection, "fallback override is consumed on confirmation")
@@ -521,10 +546,14 @@ class UnityCupRaceLoopTest {
         var analyzedSecondShowdown = false
         assertEquals(
             UnityCupConfirmationDecision.CHECK_NEXT_OPPONENT,
-            state.decideConfirmation {
-                analyzedSecondShowdown = true
-                state.recordPredictionScore(3)
-            },
+            state.handleConfirmationDialog(
+                analyzePrediction = {
+                    analyzedSecondShowdown = true
+                    state.recordPredictionScore(3)
+                },
+                confirmDialog = { true },
+                closeDialog = { true },
+            ),
         )
         assertTrue(analyzedSecondShowdown, "second showdown entered on opponent selection must analyze opponent #1")
         assertEquals(1, state.selectedOpponentIndex)
@@ -544,6 +573,131 @@ class UnityCupRaceLoopTest {
             completionBranch.contains("resetOpponentSelection()"),
             "natural showdown completion branch must call resetOpponentSelection() so stale selection state cannot leak",
         )
+    }
+
+    @Test
+    fun `failed close on rejected opponent keeps selection state unchanged instead of confirming the rejected dialog on retry`() {
+        val state = UnityCupOpponentSelectionState()
+        var confirmCalls = 0
+        var fallbackCalls = 0
+
+        // Opponents #1 and #2 fail the bar and close cleanly; best is #2 (index 1, score 4).
+        assertEquals(
+            UnityCupConfirmationDecision.CHECK_NEXT_OPPONENT,
+            state.handleConfirmationDialog(
+                analyzePrediction = { state.recordPredictionScore(2) },
+                confirmDialog = {
+                    confirmCalls++
+                    true
+                },
+                closeDialog = { true },
+            ),
+        )
+        assertEquals(1, state.selectedOpponentIndex)
+
+        // Failed close on opponent #2 must not advance to opponent #3.
+        assertEquals(
+            UnityCupConfirmationDecision.CHECK_NEXT_OPPONENT,
+            state.handleConfirmationDialog(
+                analyzePrediction = { state.recordPredictionScore(4) },
+                confirmDialog = {
+                    confirmCalls++
+                    true
+                },
+                closeDialog = { false },
+            ),
+        )
+        assertEquals(1, state.selectedOpponentIndex, "failed close must not advance selectedOpponentIndex")
+        assertFalse(state.overrideOpponentSelection)
+
+        // Retry close on opponent #2 succeeds and advances to opponent #3.
+        assertEquals(
+            UnityCupConfirmationDecision.CHECK_NEXT_OPPONENT,
+            state.handleConfirmationDialog(
+                analyzePrediction = { state.recordPredictionScore(4) },
+                confirmDialog = {
+                    confirmCalls++
+                    true
+                },
+                closeDialog = { true },
+            ),
+        )
+        assertEquals(2, state.selectedOpponentIndex)
+
+        // Opponent #3 (score 3) fails the bar, and closeDialog() misses: the rejected dialog stays
+        // open, so fallback override MUST NOT arm yet and the next tick must retry close instead of
+        // tapping OK on opponent #3.
+        assertEquals(
+            UnityCupConfirmationDecision.FALLBACK_TO_BEST,
+            state.handleConfirmationDialog(
+                analyzePrediction = { state.recordPredictionScore(3) },
+                confirmDialog = {
+                    confirmCalls++
+                    true
+                },
+                closeDialog = { false },
+                onFallbackToBest = { _, _ -> fallbackCalls++ },
+            ),
+        )
+        assertEquals(2, state.selectedOpponentIndex, "failed close on opponent #3 must keep index 2")
+        assertFalse(state.overrideOpponentSelection, "failed close on opponent #3 must not arm fallback override")
+        assertEquals(0, fallbackCalls)
+        assertEquals(0, confirmCalls)
+
+        // Next tick sees the same still-open opponent #3 dialog and closes it cleanly.
+        assertEquals(
+            UnityCupConfirmationDecision.FALLBACK_TO_BEST,
+            state.handleConfirmationDialog(
+                analyzePrediction = { state.recordPredictionScore(3) },
+                confirmDialog = {
+                    confirmCalls++
+                    true
+                },
+                closeDialog = { true },
+                onFallbackToBest = { _, _ -> fallbackCalls++ },
+            ),
+        )
+        assertEquals(1, state.selectedOpponentIndex, "successful close switches selection to best opponent #2")
+        assertTrue(state.overrideOpponentSelection, "successful close arms fallback override")
+        assertEquals(1, fallbackCalls)
+        assertEquals(0, confirmCalls, "rejected opponent #3 must never be confirmed")
+
+        // Failed OK tap on the chosen fallback opponent keeps override armed until OK succeeds.
+        assertEquals(
+            UnityCupConfirmationDecision.CONFIRM,
+            state.handleConfirmationDialog(
+                analyzePrediction = { error("fallback confirmation must not re-analyze") },
+                confirmDialog = {
+                    confirmCalls++
+                    false
+                },
+                closeDialog = { true },
+            ),
+        )
+        assertTrue(state.overrideOpponentSelection, "failed OK must keep fallback override armed for retry")
+        assertEquals(1, confirmCalls)
+
+        assertEquals(
+            UnityCupConfirmationDecision.CONFIRM,
+            state.handleConfirmationDialog(
+                analyzePrediction = { error("fallback confirmation must not re-analyze") },
+                confirmDialog = {
+                    confirmCalls++
+                    true
+                },
+                closeDialog = { true },
+            ),
+        )
+        assertFalse(state.overrideOpponentSelection, "successful OK clears fallback override")
+        assertEquals(2, confirmCalls)
+
+        val confirmBranch =
+            unityCup
+                .substringAfter("\"unity_cup_confirmation\" -> {")
+                .substringBefore("else -> {")
+        assertTrue(confirmBranch.contains("opponentSelection.handleConfirmationDialog("))
+        assertTrue(confirmBranch.contains("confirmDialog = { result.dialog.ok(game.imageUtils) }"))
+        assertTrue(confirmBranch.contains("closeDialog = { result.dialog.close(game.imageUtils) }"))
     }
 
     private fun sourceFile(relative: String): File {

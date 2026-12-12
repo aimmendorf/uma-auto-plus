@@ -64,19 +64,19 @@ class UnityCup(game: Game) : Campaign(game) {
             }
 
             "unity_cup_confirmation" -> {
-                when (opponentSelection.decideConfirmation(::analyzeOpponentRacePrediction)) {
-                    UnityCupConfirmationDecision.CONFIRM -> result.dialog.ok(game.imageUtils)
-                    UnityCupConfirmationDecision.FALLBACK_TO_BEST -> {
-                        result.dialog.close(game.imageUtils)
+                opponentSelection.handleConfirmationDialog(
+                    analyzePrediction = ::analyzeOpponentRacePrediction,
+                    confirmDialog = { result.dialog.ok(game.imageUtils) },
+                    closeDialog = { result.dialog.close(game.imageUtils) },
+                    onFallbackToBest = { bestIndex, bestScore ->
                         // None cleared the confident-win bar: race the best-scoring opponent (ties already resolved
                         // toward the easier one).
                         MessageLog.w(
                             TAG,
-                            "[WARN] handleDialogs:: No opponent cleared the confident-win bar. Falling back to opponent #${opponentSelection.bestPredictionIndex + 1} (best prediction score: ${opponentSelection.bestPredictionScore}).",
+                            "[WARN] handleDialogs:: No opponent cleared the confident-win bar. Falling back to opponent #${bestIndex + 1} (best prediction score: $bestScore).",
                         )
-                    }
-                    UnityCupConfirmationDecision.CHECK_NEXT_OPPONENT -> result.dialog.close(game.imageUtils)
-                }
+                    },
+                )
                 game.wait(0.5)
                 return DialogHandlerResult.Handled(result.dialog)
             }
@@ -445,19 +445,37 @@ internal class UnityCupOpponentSelectionState(
         return score >= confidentWinPredictionScore
     }
 
-    fun decideConfirmation(analyzePrediction: () -> Boolean): UnityCupConfirmationDecision {
-        if (isFinals) return UnityCupConfirmationDecision.CONFIRM
-        if (overrideOpponentSelection) {
-            overrideOpponentSelection = false
+    fun handleConfirmationDialog(
+        analyzePrediction: () -> Boolean,
+        confirmDialog: () -> Boolean,
+        closeDialog: () -> Boolean,
+        onFallbackToBest: (bestIndex: Int, bestScore: Int) -> Unit = { _, _ -> },
+    ): UnityCupConfirmationDecision {
+        if (isFinals) {
+            confirmDialog()
             return UnityCupConfirmationDecision.CONFIRM
         }
-        if (analyzePrediction()) return UnityCupConfirmationDecision.CONFIRM
+        if (overrideOpponentSelection) {
+            if (confirmDialog()) {
+                overrideOpponentSelection = false
+            }
+            return UnityCupConfirmationDecision.CONFIRM
+        }
+        if (analyzePrediction()) {
+            confirmDialog()
+            return UnityCupConfirmationDecision.CONFIRM
+        }
         return if (selectedOpponentIndex >= 2) {
-            selectedOpponentIndex = bestPredictionIndex
-            overrideOpponentSelection = true
+            if (closeDialog()) {
+                selectedOpponentIndex = bestPredictionIndex
+                overrideOpponentSelection = true
+                onFallbackToBest(bestPredictionIndex, bestPredictionScore)
+            }
             UnityCupConfirmationDecision.FALLBACK_TO_BEST
         } else {
-            selectedOpponentIndex++
+            if (closeDialog()) {
+                selectedOpponentIndex++
+            }
             UnityCupConfirmationDecision.CHECK_NEXT_OPPONENT
         }
     }
