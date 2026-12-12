@@ -1566,6 +1566,42 @@ class ResumedCareerScenarioTest {
                 ReEnteredScenarioDecision.Play(confirmed = false),
                 evaluateReEnteredCareerScenario(ura, gcAndTb, gcAndTb, { true }, inconclusiveBefore = 0),
             )
+            // Under URA Finale, Unity Cup, or Trackblazer settings, a look that mixes Grandmasters or
+            // Grand Concert with a third non-configured scenario's button and agrees on the second look
+            // must stop as foreign instead of retrying into Play(false), matching 1.10.0.
+            val gmAndTb = ScenarioScreenRead(setOf(gm, tb), grandConcertMarkersMatched = false, headerClear = true)
+            for (configured in listOf(ura, uc)) {
+                assertEquals(
+                    ReEnteredScenarioDecision.StopForeign(gm),
+                    evaluateReEnteredCareerScenario(configured, gmAndTb, gmRead, { false }, inconclusiveBefore = 0),
+                    "$configured with ({GM, TB}, {GM}) must stop as foreign Grandmasters instead of retrying into unconfirmed play",
+                )
+                assertEquals(
+                    ReEnteredScenarioDecision.StopForeign(gm),
+                    evaluateReEnteredCareerScenario(configured, gmRead, gmAndTb, { true }, inconclusiveBefore = 0),
+                )
+                assertEquals(
+                    RaceDayScenarioDecision.StopForeign(gm),
+                    evaluateRaceDayCareerScenario(configured, gmAndTb, gmRead),
+                )
+                assertEquals(
+                    ReEnteredScenarioDecision.StopForeign(gc),
+                    evaluateReEnteredCareerScenario(configured, gcAndTb, gcClear, { false }, inconclusiveBefore = 0),
+                )
+                assertEquals(
+                    RaceDayScenarioDecision.StopForeign(gc),
+                    evaluateRaceDayCareerScenario(configured, gcAndTb, gcClear),
+                )
+            }
+            val gmAndUc = ScenarioScreenRead(setOf(gm, uc), grandConcertMarkersMatched = false, headerClear = true)
+            assertEquals(
+                ReEnteredScenarioDecision.StopForeign(gm),
+                evaluateReEnteredCareerScenario(tb, gmAndUc, gmRead, { false }, inconclusiveBefore = 0),
+            )
+            assertEquals(
+                RaceDayScenarioDecision.StopForeign(gm),
+                evaluateRaceDayCareerScenario(tb, gmAndUc, gmRead),
+            )
             val tbClear = ScenarioScreenRead(setOf(tb), grandConcertMarkersMatched = false, headerClear = true)
             assertEquals(
                 ReEnteredScenarioDecision.Play(confirmed = true),
