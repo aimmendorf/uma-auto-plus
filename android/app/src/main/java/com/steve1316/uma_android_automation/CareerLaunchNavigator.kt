@@ -1059,6 +1059,27 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 -> null
             }
 
+        /**
+         * Returns the failure reasonKey when [state] must be refused in resume-in-progress mode, or
+         * null when mid-career lobby recovery may handle it. Mid-career recovery may only re-enter
+         * the existing career (Home -> Continue Career -> in-career screen) and must never enter
+         * fresh career setup, TP restore, or Start Career inside the old run.
+         */
+        internal fun resumeInProgressRefusalReason(state: LaunchScreenState): String? =
+            when (state) {
+                LaunchScreenState.SCENARIO_SELECT,
+                LaunchScreenState.TRAINEE_SELECT_SCREEN,
+                LaunchScreenState.LEGACY_SELECT_SCREEN,
+                LaunchScreenState.SUPPORT_DECK_SCREEN,
+                LaunchScreenState.PRE_RUN_CONFIRMATION,
+                LaunchScreenState.QUICK_MODE_PROMPT,
+                LaunchScreenState.TP_RESTORE_DIALOG,
+                LaunchScreenState.RECOVER_TP_QUANTITY,
+                LaunchScreenState.VETERAN_UMAMUSUME_MAX,
+                -> STUCK_ON_SCREEN
+                else -> null
+            }
+
         /** Resets the session-scoped TP restore counter and derives the session's cap from the
          * configured queue length. Called when a new bot session starts. */
         internal fun resetTpRestoresForSession(totalRuns: Int = 1) {
@@ -1651,7 +1672,9 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         // Legacy Select (which happens here, before the new career attaches) to the career that
         // attaches later - and, by minting fresh, can never carry the previous run's id. Any un-adopted
         // pending from a launch that never attached is discarded. The career adopts it in Game.start.
-        LaunchTransactionGate.beginLaunch(System.currentTimeMillis())
+        if (!resumeInProgressCareer) {
+            LaunchTransactionGate.beginLaunch(System.currentTimeMillis())
+        }
         // Explicit saved-support-formation contract for THIS launch. 0 = off (null, legacy); a
         // non-zero value is carried through even if out of range, so the deck screen fails closed on
         // it rather than silently clamping. Verification latches reset so a prior run cannot vouch.
@@ -2903,6 +2926,17 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                         reasonKey = refusalKey,
                     )
                 }
+            }
+        }
+        if (resumeInProgressCareerMode) {
+            resumeInProgressRefusalReason(state)?.let { refusalKey ->
+                return TransitionResult.Failed(
+                    reason = "Mid-career lobby recovery refused fresh-career screen ${state.name}.",
+                    transition = "${state.name} -> ACTIVE_TRAINING_MENU (refused in resume-in-progress mode)",
+                    isRecoverable = true,
+                    recommendedAction = "Return to the in-progress career and restart the bot.",
+                    reasonKey = refusalKey,
+                )
             }
         }
         return when (state) {

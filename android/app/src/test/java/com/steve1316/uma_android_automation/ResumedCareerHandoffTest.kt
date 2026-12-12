@@ -236,5 +236,47 @@ class ResumedCareerHandoffTest {
             val recovery = campaign.indexOf("recoverFromUnknownScreen(consecutiveUnknownScreenCount)")
             assertTrue(loop in 0 until recovery, "the handed-over event is picked, not tapped")
         }
+
+        @Test
+        fun `mid-career lobby recovery refuses fresh-career launch screens and never accepts a new launch`() {
+            val refusedStates =
+                setOf(
+                    CareerLaunchNavigator.LaunchScreenState.SCENARIO_SELECT,
+                    CareerLaunchNavigator.LaunchScreenState.TRAINEE_SELECT_SCREEN,
+                    CareerLaunchNavigator.LaunchScreenState.LEGACY_SELECT_SCREEN,
+                    CareerLaunchNavigator.LaunchScreenState.SUPPORT_DECK_SCREEN,
+                    CareerLaunchNavigator.LaunchScreenState.PRE_RUN_CONFIRMATION,
+                    CareerLaunchNavigator.LaunchScreenState.QUICK_MODE_PROMPT,
+                    CareerLaunchNavigator.LaunchScreenState.TP_RESTORE_DIALOG,
+                    CareerLaunchNavigator.LaunchScreenState.RECOVER_TP_QUANTITY,
+                    CareerLaunchNavigator.LaunchScreenState.VETERAN_UMAMUSUME_MAX,
+                )
+            for (state in CareerLaunchNavigator.LaunchScreenState.entries) {
+                val reason = CareerLaunchNavigator.resumeInProgressRefusalReason(state)
+                if (state in refusedStates) {
+                    assertEquals("STUCK_ON_SCREEN", reason, "$state must be refused in resume-in-progress mode")
+                } else {
+                    assertEquals(null, reason, "$state must stay allowed in resume-in-progress mode")
+                }
+            }
+            val handleState =
+                navigator.substring(
+                    navigator.indexOf("private fun handleState("),
+                    navigator.indexOf("return when (state)", navigator.indexOf("private fun handleState(")),
+                )
+            assertTrue(
+                handleState.contains("if (resumeInProgressCareerMode)") && handleState.contains("resumeInProgressRefusalReason(state)"),
+                "handleState must refuse fresh-career setup screens before dispatching when resumeInProgressCareerMode is true",
+            )
+            assertTrue(
+                navigator.contains("if (!resumeInProgressCareer) {\n            LaunchTransactionGate.beginLaunch("),
+                "mid-career lobby recovery must not mint a fresh LaunchTransactionGate launch",
+            )
+            val lobby = campaign.substring(campaign.indexOf("val result = navigator.navigate(reuseLastLaunchSetup = true, resumeInProgressCareer = true)"))
+            assertTrue(
+                lobby.contains("if (result.success && !result.careerLaunched) {"),
+                "mid-career lobby recovery must refuse a result that launched a new career",
+            )
+        }
     }
 }
