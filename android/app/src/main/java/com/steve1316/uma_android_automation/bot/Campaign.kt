@@ -119,6 +119,7 @@ import com.steve1316.uma_android_automation.utils.SkipFixOutcome
 import com.steve1316.uma_android_automation.utils.SparkPixelSampler
 import com.steve1316.uma_android_automation.utils.grandConcertCareerScreenMarkersPresent
 import com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent
+import com.steve1316.uma_android_automation.utils.scenarioTopBandGoalCardWhite
 import com.steve1316.uma_android_automation.utils.PagedHelpGeometry
 import com.steve1316.uma_android_automation.utils.miscNextBackSwapStreak
 import com.steve1316.uma_android_automation.utils.pagedHelpDialogPresent
@@ -532,6 +533,12 @@ internal fun careerScenarioUnproven(configured: String, first: Set<String>, seco
 /** Unproven passes in a row whose career screen did not hold for the recheck before the check fails closed. */
 internal const val MAX_INCONCLUSIVE_SCENARIO_CHECKS = 3
 
+/** Retries waiting for a heads-up notification or Connecting banner to clear the top Goal card before look 1. */
+internal const val SCENARIO_HEADER_CLEAR_MAX_TRIES = 6
+
+/** Delay between top-band clear checks, sized to outlast the "Automation is now running" notification. */
+internal const val SCENARIO_HEADER_CLEAR_WAIT_SECONDS = 1.5
+
 internal enum class ScenarioCheckStep { PLAY, RETRY, STOP }
 
 /**
@@ -544,6 +551,145 @@ internal fun scenarioCheckStep(unproven: Boolean, screenHeld: Boolean, inconclus
         screenHeld || inconclusiveBefore + 1 >= MAX_INCONCLUSIVE_SCENARIO_CHECKS -> ScenarioCheckStep.STOP
         else -> ScenarioCheckStep.RETRY
     }
+
+/** One capture's detected scenarios plus whether Grand Concert's own markers or an unobstructed Goal card were seen. */
+internal data class ScenarioScreenRead(
+    val scenarios: Set<String>,
+    val grandConcertMarkersMatched: Boolean = false,
+    val headerClear: Boolean = true,
+)
+
+/**
+ * Captures until [isHeaderClear] passes or [maxTries] captures have been taken, waiting via [waitSettle]
+ * between tries. Returns the first clear capture, or the last capture taken if the top band stayed covered.
+ */
+internal inline fun <T> awaitScenarioHeaderClear(
+    maxTries: Int = SCENARIO_HEADER_CLEAR_MAX_TRIES,
+    capture: () -> T,
+    isHeaderClear: (T) -> Boolean,
+    waitSettle: () -> Unit,
+): T {
+    var last = capture()
+    var attempt = 1
+    while (!isHeaderClear(last) && attempt < maxTries) {
+        waitSettle()
+        last = capture()
+        attempt++
+    }
+    return last
+}
+
+/**
+ * Whether a single capture proves [configured]. For Grand Concert, the shared narrow Races button
+ * alone is ambiguous with a locked-Tree Grandmasters career when the top band is covered, so
+ * Grand Concert requires either its own top-band markers or a clear Goal-card top band.
+ */
+internal fun provesScenario(configured: String, read: ScenarioScreenRead): Boolean =
+    when (configured) {
+        GrandConcertScenario.KEY ->
+            GrandConcertScenario.KEY in read.scenarios && (read.grandConcertMarkersMatched || read.headerClear)
+        else -> configured in read.scenarios
+    }
+
+/** Whether [checkReEnteredCareerScenario] must take a second capture after [first]. */
+internal fun needsSecondMainScenarioLook(configured: String, first: ScenarioScreenRead): Boolean =
+    when {
+        // Grand Concert shares the narrow Races button with locked-Tree Grandmasters, so never skip
+        // the second look under Grand Concert settings.
+        configured == GrandConcertScenario.KEY -> true
+        provesScenario(configured, first) -> false
+        first.scenarios.isEmpty() && configured !in STEADY_SCENARIO_BUTTONS -> false
+        else -> true
+    }
+
+/** Whether [checkRaceDayCareerScenario] must take a second capture after [first]. */
+internal fun needsSecondRaceDayScenarioLook(configured: String, first: ScenarioScreenRead): Boolean =
+    when {
+        configured == GrandConcertScenario.KEY -> true
+        provesScenario(configured, first) -> false
+        first.scenarios.isEmpty() -> false
+        else -> true
+    }
+
+internal sealed class ReEnteredScenarioDecision {
+    data class Play(val confirmed: Boolean) : ReEnteredScenarioDecision()
+
+    data object Retry : ReEnteredScenarioDecision()
+
+    data object StopUnproven : ReEnteredScenarioDecision()
+
+    data class StopForeign(val foreign: String) : ReEnteredScenarioDecision()
+}
+
+/**
+ * Pure two-look decision for a career screen whose scenario this run did not pick.
+ * - Under Grand Concert settings, Grandmasters seen on either look stops as a foreign mismatch.
+ * - Another scenario seen on both looks without proving [configured] stops as a foreign mismatch.
+ * - Scenarios in [STEADY_SCENARIO_BUTTONS] never play on unless [configured] was proven on at
+ *   least one look (including when the top band stayed covered on every capture or a non-matching
+ *   first look was followed by an empty second look).
+ */
+internal fun evaluateReEnteredCareerScenario(
+    configured: String,
+    first: ScenarioScreenRead,
+    second: ScenarioScreenRead,
+    screenHeldAfterMiss: () -> Boolean,
+    inconclusiveBefore: Int,
+): ReEnteredScenarioDecision {
+    if (configured == GrandConcertScenario.KEY &&
+        (GrandmastersScenario.KEY in first.scenarios || GrandmastersScenario.KEY in second.scenarios)
+    ) {
+        return ReEnteredScenarioDecision.StopForeign(GrandmastersScenario.KEY)
+    }
+    val proven = provesScenario(configured, first) || provesScenario(configured, second)
+    val foreign =
+        if (proven) {
+            null
+        } else {
+            (first.scenarios intersect second.scenarios).singleOrNull()?.takeIf { it != configured }
+        }
+    if (foreign != null) return ReEnteredScenarioDecision.StopForeign(foreign)
+    val unproven = configured in STEADY_SCENARIO_BUTTONS && !proven
+    if (unproven) {
+        return when (scenarioCheckStep(unproven = true, screenHeld = screenHeldAfterMiss(), inconclusiveBefore = inconclusiveBefore)) {
+            ScenarioCheckStep.RETRY -> ReEnteredScenarioDecision.Retry
+            ScenarioCheckStep.STOP -> ReEnteredScenarioDecision.StopUnproven
+            ScenarioCheckStep.PLAY -> ReEnteredScenarioDecision.Play(confirmed = false)
+        }
+    }
+    return ReEnteredScenarioDecision.Play(confirmed = proven)
+}
+
+internal sealed class RaceDayScenarioDecision {
+    data object Confirm : RaceDayScenarioDecision()
+
+    data class StopForeign(val foreign: String) : RaceDayScenarioDecision()
+
+    data object LeaveUnconfirmed : RaceDayScenarioDecision()
+}
+
+/**
+ * Pure two-look decision for a race-day career screen whose scenario this run did not pick.
+ * Acts only on a proof (confirming [configured] or stopping on a foreign scenario) and leaves an
+ * unconfirmed or covered read open for later passes.
+ */
+internal fun evaluateRaceDayCareerScenario(
+    configured: String,
+    first: ScenarioScreenRead,
+    second: ScenarioScreenRead,
+): RaceDayScenarioDecision {
+    if (configured == GrandConcertScenario.KEY &&
+        (GrandmastersScenario.KEY in first.scenarios || GrandmastersScenario.KEY in second.scenarios)
+    ) {
+        return RaceDayScenarioDecision.StopForeign(GrandmastersScenario.KEY)
+    }
+    if (provesScenario(configured, first) || provesScenario(configured, second)) {
+        return RaceDayScenarioDecision.Confirm
+    }
+    val foreign = (first.scenarios intersect second.scenarios).singleOrNull()?.takeIf { it != configured }
+    if (foreign != null) return RaceDayScenarioDecision.StopForeign(foreign)
+    return RaceDayScenarioDecision.LeaveUnconfirmed
+}
 
 // The stock Races button on every other scenario's career screen scores about 0.70 against the Grand Concert one,
 // while a raised template confidence above 0.80 can miss a genuine Grand Concert Races button and trigger a false
@@ -854,8 +1000,20 @@ abstract class Campaign(game: Game) : Task(game) {
             "Unity Cup" to ButtonUnityCupRaceFinal,
         )
 
-    private fun scenariosOnScreen(): Set<String> {
-        val bitmap = game.imageUtils.getSourceBitmap()
+    private fun captureClearScenarioBitmap(): android.graphics.Bitmap =
+        awaitScenarioHeaderClear(
+            capture = { game.imageUtils.getSourceBitmap() },
+            isHeaderClear = { bitmap ->
+                scenarioTopBandGoalCardWhite(
+                    SparkPixelSampler { x, y -> bitmap.getPixel(x, y) },
+                    bitmap.width,
+                    bitmap.height,
+                )
+            },
+            waitSettle = { game.wait(SCENARIO_HEADER_CLEAR_WAIT_SECONDS, skipWaitingForLoading = true) },
+        )
+
+    private fun readScenarioScreen(bitmap: android.graphics.Bitmap): ScenarioScreenRead {
         val confidence = scenarioButtonConfidence(game.imageUtils.confidence)
         val matched = scenarioButtons.filterValues { it.check(game.imageUtils, sourceBitmap = bitmap, confidence = confidence) }.keys.toMutableSet()
         for ((scenario, button) in extraScenarioButtons) {
@@ -869,36 +1027,51 @@ abstract class Campaign(game: Game) : Task(game) {
         // from the shared narrow 4-button Races slot, and only allow the Grandmasters turn-1/2
         // header fallback when no other scenario's exclusive marker matched on the same frame.
         val sampler = SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }
+        val headerClear = scenarioTopBandGoalCardWhite(sampler, bitmap.width, bitmap.height)
         val grandConcertMarkers = grandConcertCareerScreenMarkersPresent(sampler, bitmap.width, bitmap.height)
         val grandmastersHeader =
             GrandmastersScenario.KEY !in matched &&
                 !grandConcertMarkers &&
                 (matched - GrandConcertScenario.KEY).isEmpty() &&
                 grandmastersCareerScreenMarkersPresent(sampler, bitmap.width, bitmap.height)
-        return resolveDetectedCareerScenarios(
-            buttonMatches = matched,
+        val scenarios =
+            resolveDetectedCareerScenarios(
+                buttonMatches = matched,
+                grandConcertMarkersMatched = grandConcertMarkers,
+                grandmastersHeaderMatched = grandmastersHeader,
+            )
+        return ScenarioScreenRead(
+            scenarios = scenarios,
             grandConcertMarkersMatched = grandConcertMarkers,
-            grandmastersHeaderMatched = grandmastersHeader,
+            headerClear = headerClear,
         )
     }
+
+    private fun scenariosOnScreen(): ScenarioScreenRead = readScenarioScreen(game.imageUtils.getSourceBitmap())
 
     /**
      * A career whose scenario this run did not pick can belong to another scenario, and the campaign is fixed when Game is built: stop before its first turn.
      * False means the check was inconclusive and this pass must play no turn.
      */
     private fun checkReEnteredCareerScenario(): Boolean {
-        val first = scenariosOnScreen()
+        val first = readScenarioScreen(captureClearScenarioBitmap())
         val second =
-            if (game.scenario in first || (first.isEmpty() && game.scenario !in STEADY_SCENARIO_BUTTONS)) {
-                emptySet()
+            if (!needsSecondMainScenarioLook(game.scenario, first)) {
+                ScenarioScreenRead(emptySet())
             } else {
                 game.wait(1.0, skipWaitingForLoading = true)
                 scenariosOnScreen()
             }
         // A dialog rising between the looks hides the button too, so the miss counts only while the career screen still shows.
-        val unproven = careerScenarioUnproven(game.scenario, first, second)
-        val step = scenarioCheckStep(unproven, unproven && checkMainScreen(), inconclusiveScenarioChecks)
-        if (step == ScenarioCheckStep.RETRY) {
+        val decision =
+            evaluateReEnteredCareerScenario(
+                configured = game.scenario,
+                first = first,
+                second = second,
+                screenHeldAfterMiss = { checkMainScreen() },
+                inconclusiveBefore = inconclusiveScenarioChecks,
+            )
+        if (decision == ReEnteredScenarioDecision.Retry) {
             inconclusiveScenarioChecks++
             MessageLog.i(
                 TAG,
@@ -908,23 +1081,26 @@ abstract class Campaign(game: Game) : Task(game) {
             return false
         }
         inconclusiveScenarioChecks = 0
-        if (step == ScenarioCheckStep.STOP) {
-            val reason =
-                "Stopped: this career's screen did not show the ${game.scenario} ${STEADY_SCENARIO_BUTTONS.getValue(game.scenario)} on two looks, " +
-                    "so it may be another scenario's career. The career is kept in the game."
-            MessageLog.e(TAG, "[CONFIG_DRIFT] $reason")
-            StartModule.queueStopKey = "CAREER_SCENARIO_UNPROVEN"
-            StartModule.queueStopReason = reason
-            StartModule.queueStopRequested = true
-            throw InterruptedException(reason)
+        when (decision) {
+            ReEnteredScenarioDecision.StopUnproven -> {
+                val reason =
+                    "Stopped: this career's screen did not show the ${game.scenario} ${STEADY_SCENARIO_BUTTONS.getValue(game.scenario)} on two looks, " +
+                        "so it may be another scenario's career. The career is kept in the game."
+                MessageLog.e(TAG, "[CONFIG_DRIFT] $reason")
+                StartModule.queueStopKey = "CAREER_SCENARIO_UNPROVEN"
+                StartModule.queueStopReason = reason
+                StartModule.queueStopRequested = true
+                throw InterruptedException(reason)
+            }
+            is ReEnteredScenarioDecision.StopForeign -> stopOnForeignCareerScenario(decision.foreign)
+            is ReEnteredScenarioDecision.Play -> {
+                if (decision.confirmed) bCareerScenarioConfirmed = true
+                val seen = first.scenarios.ifEmpty { second.scenarios }.ifEmpty { setOf("no scenario button") }.joinToString()
+                MessageLog.i(TAG, "[CONFIG_DRIFT] Career screen of a career whose scenario this run did not pick shows $seen; playing it as ${game.scenario}.")
+                return true
+            }
+            ReEnteredScenarioDecision.Retry -> return false
         }
-        val foreign = foreignCareerScenario(game.scenario, first, second)
-        if (foreign == null) {
-            if (game.scenario in first || game.scenario in second) bCareerScenarioConfirmed = true
-            MessageLog.i(TAG, "[CONFIG_DRIFT] Career screen of a career whose scenario this run did not pick shows ${first.ifEmpty { setOf("no scenario button") }.joinToString()}; playing it as ${game.scenario}.")
-            return true
-        }
-        stopOnForeignCareerScenario(foreign)
     }
 
     /**
@@ -934,21 +1110,23 @@ abstract class Campaign(game: Game) : Task(game) {
      */
     private fun checkRaceDayCareerScenario() {
         if (bCareerScenarioConfirmed || game.careerScenarioPicked) return
-        val first = scenariosOnScreen()
+        val first = readScenarioScreen(captureClearScenarioBitmap())
         val second =
-            if (game.scenario in first || first.isEmpty()) {
-                emptySet()
+            if (!needsSecondRaceDayScenarioLook(game.scenario, first)) {
+                ScenarioScreenRead(emptySet())
             } else {
                 game.wait(1.0, skipWaitingForLoading = true)
                 scenariosOnScreen()
             }
-        if (game.scenario in first || game.scenario in second) {
-            bCareerScenarioChecked = true
-            bCareerScenarioConfirmed = true
-            MessageLog.i(TAG, "[CONFIG_DRIFT] Race-day screen of a career whose scenario this run did not pick shows the ${game.scenario} button; playing it.")
-            return
+        when (val decision = evaluateRaceDayCareerScenario(game.scenario, first, second)) {
+            RaceDayScenarioDecision.Confirm -> {
+                bCareerScenarioChecked = true
+                bCareerScenarioConfirmed = true
+                MessageLog.i(TAG, "[CONFIG_DRIFT] Race-day screen of a career whose scenario this run did not pick shows the ${game.scenario} button; playing it.")
+            }
+            is RaceDayScenarioDecision.StopForeign -> stopOnForeignCareerScenario(decision.foreign)
+            RaceDayScenarioDecision.LeaveUnconfirmed -> Unit
         }
-        foreignCareerScenario(game.scenario, first, second)?.let { stopOnForeignCareerScenario(it) }
     }
 
     private fun stopOnForeignCareerScenario(foreign: String): Nothing {
