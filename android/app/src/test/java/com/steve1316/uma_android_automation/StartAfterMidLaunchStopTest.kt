@@ -389,7 +389,7 @@ class StartAfterMidLaunchStopTest {
                     }
                 }
             }
-            // Garbled pre-Home career-end "Restore TP?" also classifies as SPARKS_REROLL.
+            // Garbled pre-Home career-end or direct-resume "Restore TP?" also classifies as SPARKS_REROLL.
             assertEquals(
                 TpRestorePromptKind.SPARKS_REROLL,
                 classifyTpRestorePrompt("Restore TP?", launchFlowEntered = false, finalizeToHomeMode = true, previousCareerCompleteMode = false, resumeInProgressCareerMode = false),
@@ -398,7 +398,48 @@ class StartAfterMidLaunchStopTest {
                 TpRestorePromptKind.SPARKS_REROLL,
                 classifyTpRestorePrompt("Restore TP?", launchFlowEntered = false, finalizeToHomeMode = false, previousCareerCompleteMode = true, resumeInProgressCareerMode = false),
             )
-            // Launch-flow Restore TP prompts remain LAUNCH (unchanged TP_EMPTY refusal).
+            assertEquals(
+                TpRestorePromptKind.SPARKS_REROLL,
+                classifyTpRestorePrompt("Restore TP?", launchFlowEntered = false, finalizeToHomeMode = false, previousCareerCompleteMode = false, resumeInProgressCareerMode = false, careerInFlightMode = true),
+            )
+            assertFalse(
+                isLaunchTpRestorePrompt("Restore TP?", launchFlowEntered = false, finalizeToHomeMode = false, previousCareerCompleteMode = false, resumeInProgressCareerMode = false, careerInFlightMode = true),
+            )
+            // Launch-flow Restore TP prompts remain LAUNCH (unchanged TP_EMPTY refusal), and explicit
+            // launch wording never misclassifies as SPARKS_REROLL in any mode combination.
+            val realLaunchPrompt = "You need 6 more TP to start a Career playthrough. Restore TP?"
+            for (launchFlow in listOf(false, true)) {
+                for (finalize in listOf(false, true)) {
+                    for (prevComplete in listOf(false, true)) {
+                        for (resume in listOf(false, true)) {
+                            for (inFlight in listOf(false, true)) {
+                                assertEquals(
+                                    TpRestorePromptKind.LAUNCH,
+                                    classifyTpRestorePrompt(realLaunchPrompt, launchFlow, finalize, prevComplete, resume, inFlight),
+                                    "launch prompt must classify as LAUNCH, never SPARKS_REROLL (launch=$launchFlow, finalize=$finalize, prev=$prevComplete, resume=$resume, inFlight=$inFlight)",
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            // Receiving TP_RESTORE_DIALOG clears careerStartTapped so a following stuck bail does not claim a career in flight.
+            val afterTpDialog =
+                applyLaunchStateLatch(
+                    detectedState = CareerLaunchNavigator.LaunchScreenState.TP_RESTORE_DIALOG,
+                    rosterSelectionPending = false,
+                    finalizeToHomeMode = false,
+                    launchFlowEntered = false,
+                    current = LaunchLatchUpdate(careerLaunchInitiated = true, newCareerLaunched = true, careerLaunchScreenSeen = true, careerStartTapped = true),
+                )
+            assertFalse(afterTpDialog.careerStartTapped, "TP_RESTORE_DIALOG must clear careerStartTapped")
+            assertFalse(
+                navigationLeftCareer(
+                    careerExpected = false,
+                    nav = NavigationResult(success = false, lastDetectedState = "TP_RESTORE_DIALOG", reasonKey = "STUCK_ON_SCREEN", careerLaunched = afterTpDialog.careerStartTapped),
+                ),
+                "a stuck bail after TP_RESTORE_DIALOG with no expected career must not claim a career in flight",
+            )
             assertEquals(
                 TpRestorePromptKind.LAUNCH,
                 classifyTpRestorePrompt("You need 30 more TP to start a Career. Restore TP?", launchFlowEntered = true, finalizeToHomeMode = false, previousCareerCompleteMode = false, resumeInProgressCareerMode = false),
@@ -451,8 +492,9 @@ class StartAfterMidLaunchStopTest {
                     .substringAfter("if (ButtonNo.check(iu, sourceBitmap = bitmap)) {")
                     .substringBefore("if (ButtonResume.check(iu, sourceBitmap = bitmap)) {")
             assertTrue(
-                tpDetect.contains("classifyTpRestorePrompt(") && tpDetect.contains("return LaunchScreenState.SPARKS_REROLL_TP_PROMPT"),
-                "detectScreenState must route sparks-reroll Restore TP prompts to SPARKS_REROLL_TP_PROMPT instead of leaving them unhandled",
+                tpDetect.contains("classifyTpRestorePrompt(body, launchFlowEntered, finalizeToHomeMode, previousCareerCompleteMode, resumeInProgressCareerMode, careerInFlightMode)") &&
+                    tpDetect.contains("return LaunchScreenState.SPARKS_REROLL_TP_PROMPT"),
+                "detectScreenState must pass careerInFlightMode into classifyTpRestorePrompt and route sparks-reroll Restore TP prompts to SPARKS_REROLL_TP_PROMPT",
             )
             val inlineFallback =
                 navigator

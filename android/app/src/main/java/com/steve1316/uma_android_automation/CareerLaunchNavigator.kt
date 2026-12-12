@@ -424,9 +424,10 @@ internal fun stepLegacySelectAfterAutoSelect(
 /**
  * True when a `ButtonNo` dialog's body OCR belongs to the career-launch "Restore TP?" prompt
  * rather than the career-end sparks-reroll prompt ("You need N more TP to reroll Sparks. Restore TP?").
- * Excluding the reroll prompt (and any pre-Home career-end or resumed-career TP prompt lacking
- * explicit career-start wording) prevents a restart on an unfinalized career's sparks-reroll
- * dialog from returning `TP_EMPTY` and reporting the career slot as empty.
+ * Explicit career-start wording ("Career", "Start", "Playthrough") always classifies as a launch
+ * prompt so it clears `careerStartTapped` and applies the player's launch TP setting, whereas an
+ * ambiguous pre-Home "Restore TP?" during career finalization or direct resume stays out of the
+ * launch path so it never raises `TP_EMPTY` or restores TP on an open career's sparks prompt.
  */
 internal fun isLaunchTpRestorePrompt(
     ocrBody: String,
@@ -434,13 +435,14 @@ internal fun isLaunchTpRestorePrompt(
     finalizeToHomeMode: Boolean,
     previousCareerCompleteMode: Boolean,
     resumeInProgressCareerMode: Boolean,
+    careerInFlightMode: Boolean = false,
 ): Boolean {
     val upper = ocrBody.uppercase()
     if (!Regex("\\bTP\\b").containsMatchIn(upper)) return false
     if (Regex("\\b(REROLL|SPARKS?)\\b").containsMatchIn(upper)) return false
-    if ((finalizeToHomeMode || previousCareerCompleteMode) && !launchFlowEntered) return false
-    if (resumeInProgressCareerMode && !launchFlowEntered) {
-        return Regex("\\b(CAREER|START|PLAYTHROUGH)\\b").containsMatchIn(upper)
+    if (Regex("\\b(CAREER|START|PLAYTHROUGH)\\b").containsMatchIn(upper)) return true
+    if ((finalizeToHomeMode || previousCareerCompleteMode || resumeInProgressCareerMode || careerInFlightMode) && !launchFlowEntered) {
+        return false
     }
     return true
 }
@@ -462,17 +464,19 @@ internal fun classifyTpRestorePrompt(
     finalizeToHomeMode: Boolean,
     previousCareerCompleteMode: Boolean,
     resumeInProgressCareerMode: Boolean,
+    careerInFlightMode: Boolean = false,
 ): TpRestorePromptKind {
     val upper = ocrBody.uppercase()
     if (!Regex("\\bTP\\b").containsMatchIn(upper)) return TpRestorePromptKind.NONE
     if (Regex("\\b(REROLL|SPARKS?)\\b").containsMatchIn(upper)) return TpRestorePromptKind.SPARKS_REROLL
-    if (isLaunchTpRestorePrompt(ocrBody, launchFlowEntered, finalizeToHomeMode, previousCareerCompleteMode, resumeInProgressCareerMode)) {
-        return TpRestorePromptKind.LAUNCH
-    }
-    if ((finalizeToHomeMode || previousCareerCompleteMode) && !launchFlowEntered) {
+    if (Regex("\\b(CAREER|START|PLAYTHROUGH)\\b").containsMatchIn(upper)) return TpRestorePromptKind.LAUNCH
+    if ((finalizeToHomeMode || previousCareerCompleteMode || careerInFlightMode) && !launchFlowEntered) {
         return TpRestorePromptKind.SPARKS_REROLL
     }
-    return TpRestorePromptKind.NONE
+    if (resumeInProgressCareerMode && !launchFlowEntered) {
+        return TpRestorePromptKind.NONE
+    }
+    return TpRestorePromptKind.LAUNCH
 }
 
 /**
@@ -2727,7 +2731,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                         scale = 2.0,
                         debugName = "nav_tp_dialog_ocr",
                     )
-                when (classifyTpRestorePrompt(body, launchFlowEntered, finalizeToHomeMode, previousCareerCompleteMode, resumeInProgressCareerMode)) {
+                when (classifyTpRestorePrompt(body, launchFlowEntered, finalizeToHomeMode, previousCareerCompleteMode, resumeInProgressCareerMode, careerInFlightMode)) {
                     TpRestorePromptKind.LAUNCH -> {
                         MessageLog.i(TAG, "[NAV] Restore-TP confirmation detected: \"${body.replace("\n", " ").take(70)}\"")
                         return LaunchScreenState.TP_RESTORE_DIALOG
