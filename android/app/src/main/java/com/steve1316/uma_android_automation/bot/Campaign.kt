@@ -611,6 +611,43 @@ internal fun provesScenario(configured: String, read: ScenarioScreenRead): Boole
         else -> read.scenarios == setOf(configured)
     }
 
+/**
+ * Coordinates inconclusive re-entered scenario retries with [Campaign.process] so a deferred
+ * [ReEnteredScenarioDecision.Retry] or [ReEnteredScenarioDecision.RetryHeaderCovered] returns
+ * immediately before any event, race, or misc turn action can run on that tick.
+ */
+internal class ReEnteredScenarioTickGate {
+    var inconclusiveChecks: Int = 0
+        private set
+    var deferredThisTick: Boolean = false
+        private set
+
+    fun beginTick() {
+        deferredThisTick = false
+    }
+
+    fun consumeDeferredTick(): Boolean {
+        if (!deferredThisTick) return false
+        deferredThisTick = false
+        return true
+    }
+
+    fun applyDecision(
+        decision: ReEnteredScenarioDecision,
+        onRetry: (headerCovered: Boolean, attempt: Int) -> Unit,
+        onTerminal: (ReEnteredScenarioDecision) -> Boolean,
+    ): Boolean {
+        if (decision == ReEnteredScenarioDecision.Retry || decision == ReEnteredScenarioDecision.RetryHeaderCovered) {
+            inconclusiveChecks++
+            deferredThisTick = true
+            onRetry(decision == ReEnteredScenarioDecision.RetryHeaderCovered, inconclusiveChecks)
+            return false
+        }
+        inconclusiveChecks = 0
+        return onTerminal(decision)
+    }
+}
+
 /** Whether [checkReEnteredCareerScenario] must take a second capture after [first]. */
 internal fun needsSecondMainScenarioLook(configured: String, first: ScenarioScreenRead): Boolean =
     when {
@@ -1191,49 +1228,50 @@ abstract class Campaign(game: Game) : Task(game) {
                 first = first,
                 second = second,
                 screenHeldAfterMiss = { checkMainScreen() },
-                inconclusiveBefore = inconclusiveScenarioChecks,
+                inconclusiveBefore = reEnteredScenarioGate.inconclusiveChecks,
             )
         val seenOther = (first.scenarios + second.scenarios) - game.scenario
-        if (decision == ReEnteredScenarioDecision.Retry || decision == ReEnteredScenarioDecision.RetryHeaderCovered) {
-            inconclusiveScenarioChecks++
-            scenarioCheckDeferredThisTick = true
-            MessageLog.i(
-                TAG,
-                reEnteredScenarioRetryLogMessage(
-                    headerCovered = decision == ReEnteredScenarioDecision.RetryHeaderCovered,
-                    attempt = inconclusiveScenarioChecks,
-                    seenOther = seenOther,
-                ),
-            )
-            return false
-        }
-        inconclusiveScenarioChecks = 0
-        when (decision) {
-            ReEnteredScenarioDecision.StopUnproven -> {
-                val reason = reEnteredScenarioUnprovenStopMessage(game.scenario, seenOther)
-                MessageLog.e(TAG, "[CONFIG_DRIFT] $reason")
-                StartModule.queueStopKey = "CAREER_SCENARIO_UNPROVEN"
-                StartModule.queueStopReason = reason
-                StartModule.queueStopRequested = true
-                throw InterruptedException(reason)
-            }
-            ReEnteredScenarioDecision.StopHeaderCovered -> {
-                val reason = reEnteredScenarioHeaderCoveredStopMessage()
-                MessageLog.e(TAG, "[CONFIG_DRIFT] $reason")
-                StartModule.queueStopKey = "CAREER_SCENARIO_HEADER_COVERED"
-                StartModule.queueStopReason = reason
-                StartModule.queueStopRequested = true
-                throw InterruptedException(reason)
-            }
-            is ReEnteredScenarioDecision.StopForeign -> stopOnForeignCareerScenario(decision.foreign)
-            is ReEnteredScenarioDecision.Play -> {
-                if (decision.confirmed) bCareerScenarioConfirmed = true
-                val seen = first.scenarios.ifEmpty { second.scenarios }.ifEmpty { setOf("no scenario button") }.joinToString()
-                MessageLog.i(TAG, "[CONFIG_DRIFT] Career screen of a career whose scenario this run did not pick shows $seen; playing it as ${game.scenario}.")
-                return true
-            }
-            ReEnteredScenarioDecision.Retry, ReEnteredScenarioDecision.RetryHeaderCovered -> return false
-        }
+        return reEnteredScenarioGate.applyDecision(
+            decision = decision,
+            onRetry = { headerCovered, attempt ->
+                MessageLog.i(
+                    TAG,
+                    reEnteredScenarioRetryLogMessage(
+                        headerCovered = headerCovered,
+                        attempt = attempt,
+                        seenOther = seenOther,
+                    ),
+                )
+            },
+            onTerminal = {
+                when (decision) {
+                    ReEnteredScenarioDecision.StopUnproven -> {
+                        val reason = reEnteredScenarioUnprovenStopMessage(game.scenario, seenOther)
+                        MessageLog.e(TAG, "[CONFIG_DRIFT] $reason")
+                        StartModule.queueStopKey = "CAREER_SCENARIO_UNPROVEN"
+                        StartModule.queueStopReason = reason
+                        StartModule.queueStopRequested = true
+                        throw InterruptedException(reason)
+                    }
+                    ReEnteredScenarioDecision.StopHeaderCovered -> {
+                        val reason = reEnteredScenarioHeaderCoveredStopMessage()
+                        MessageLog.e(TAG, "[CONFIG_DRIFT] $reason")
+                        StartModule.queueStopKey = "CAREER_SCENARIO_HEADER_COVERED"
+                        StartModule.queueStopReason = reason
+                        StartModule.queueStopRequested = true
+                        throw InterruptedException(reason)
+                    }
+                    is ReEnteredScenarioDecision.StopForeign -> stopOnForeignCareerScenario(decision.foreign)
+                    is ReEnteredScenarioDecision.Play -> {
+                        if (decision.confirmed) bCareerScenarioConfirmed = true
+                        val seen = first.scenarios.ifEmpty { second.scenarios }.ifEmpty { setOf("no scenario button") }.joinToString()
+                        MessageLog.i(TAG, "[CONFIG_DRIFT] Career screen of a career whose scenario this run did not pick shows $seen; playing it as ${game.scenario}.")
+                        true
+                    }
+                    ReEnteredScenarioDecision.Retry, ReEnteredScenarioDecision.RetryHeaderCovered -> false
+                }
+            },
+        )
     }
 
     /**
@@ -1526,8 +1564,7 @@ abstract class Campaign(game: Game) : Task(game) {
 
     /** True only after this run's own scenario button matched on screen; keeps race-day checks active until confirmed. */
     private var bCareerScenarioConfirmed: Boolean = false
-    private var inconclusiveScenarioChecks: Int = 0
-    private var scenarioCheckDeferredThisTick: Boolean = false
+    private val reEnteredScenarioGate = ReEnteredScenarioTickGate()
 
     /** Jaro-Winkler floor for the rotation trainee verify; slightly lenient versus the navigator's 0.86 select threshold because a STOP halts the
      * whole unattended queue. */
@@ -5377,7 +5414,7 @@ abstract class Campaign(game: Game) : Task(game) {
             consecutiveDialogTicks = 0
             dialogStopAt = dialogTicksBeforeStop
 
-            scenarioCheckDeferredThisTick = false
+            reEnteredScenarioGate.beginTick()
             if (handleMainScreen()) {
                 consecutiveUnknownScreenCount = 0
                 resetRaceScreenAbortGuards()
@@ -5386,7 +5423,7 @@ abstract class Campaign(game: Game) : Task(game) {
                 onTurnBoundary()
                 return null
             }
-            if (scenarioCheckDeferredThisTick) {
+            if (reEnteredScenarioGate.consumeDeferredTick()) {
                 return null
             }
 
