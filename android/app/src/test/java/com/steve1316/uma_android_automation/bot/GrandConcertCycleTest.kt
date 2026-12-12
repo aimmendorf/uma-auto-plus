@@ -215,6 +215,54 @@ class GrandConcertCycleTest {
         assertTrue(refresh > loopStart, "spendVisit must refresh context after cycle.noteSongBought()")
     }
 
+    @Test
+    fun `lesson shop reads the date before opening on a resumed turn and never logs turn 1 or opens twice on the same turn`() {
+        assertFalse(
+            GrandConcert.shouldOpenLessonShopForDate(
+                dayObserved = false,
+                visitDay = 1,
+                lastNoBuyVisitDay = -1,
+                visitsThisRun = 0,
+            ),
+            "must never open the shop before the date is observed after a resume",
+        )
+        assertTrue(
+            GrandConcert.shouldOpenLessonShopForDate(
+                dayObserved = true,
+                visitDay = 16,
+                lastNoBuyVisitDay = -1,
+                visitsThisRun = 0,
+            ),
+            "once turn 16 is read, the first visit on turn 16 opens normally",
+        )
+        assertFalse(
+            GrandConcert.shouldOpenLessonShopForDate(
+                dayObserved = true,
+                visitDay = 16,
+                lastNoBuyVisitDay = 16,
+                visitsThisRun = 1,
+            ),
+            "a second tick on turn 16 after a no-buy visit must not reopen the shop",
+        )
+        assertFalse(
+            GrandConcert.shouldOpenLessonShopForDate(
+                dayObserved = true,
+                visitDay = 17,
+                lastNoBuyVisitDay = 16,
+                visitsThisRun = 120,
+                maxVisits = 120,
+            ),
+            "per-run visit cap stays enforced",
+        )
+
+        val campaign = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/GrandConcert.kt")
+        val hook = method(campaign, "override fun onBeforeMainScreenUpdate()")
+        val readDateIdx = hook.indexOf("if (!date.dayObserved) {\n            updateDate(isOnMainScreen = true)\n        }")
+        val gateIdx = hook.indexOf("if (!shouldOpenLessonShopForDate(date.dayObserved, visitDay, lastNoBuyVisitDay, lessonVisitsThisRun, MAX_LESSON_VISITS_PER_RUN)) return")
+        val openIdx = hook.indexOf("lessonVisitsThisRun++")
+        assertTrue(readDateIdx in 0 until gateIdx && gateIdx < openIdx, "onBeforeMainScreenUpdate must read the date and pass shouldOpenLessonShopForDate before incrementing visits or opening the shop")
+    }
+
     /** One declaration: up to the blank line that follows it. */
     private fun declaration(source: String, signature: String): String {
         val start = source.indexOf(signature)
