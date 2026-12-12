@@ -1130,6 +1130,54 @@ class ResumedCareerScenarioTest {
         }
 
         @Test
+        fun `tall-phone Grandmasters top-band probe recovers from wrong nonzero stored inset without false positives`() {
+            val turn1Top = loadPng("fixtures/grandmasters/main_turn1_top.png")
+            val shiftedTall =
+                com.steve1316.uma_android_automation.utils.SparkPixelSampler { x, y ->
+                    val shifted = y - 94
+                    if (shifted in 0 until turn1Top.height) turn1Top.getRGB(x.coerceIn(0, turn1Top.width - 1), shifted) else 0xFF000000.toInt()
+                }
+            val unshiftedTall = fullScreenTopBandSampler(turn1Top)
+            val gcTurn1 = loadPng("fixtures/grandconcert/career_main_turn1.png")
+            val shiftedGcTall =
+                com.steve1316.uma_android_automation.utils.SparkPixelSampler { x, y ->
+                    val shifted = y - 94
+                    if (shifted in 0 until gcTurn1.height) gcTurn1.getRGB(x.coerceIn(0, gcTurn1.width - 1), shifted) else 0xFF000000.toInt()
+                }
+            val tbNeg = loadPng("fixtures/resumedscenario/trackblazer_predebut_negative.png")
+            val shiftedTbTall =
+                com.steve1316.uma_android_automation.utils.SparkPixelSampler { x, y ->
+                    val shifted = y - 94
+                    if (shifted in 0 until tbNeg.height) tbNeg.getRGB(x.coerceIn(0, tbNeg.width - 1), shifted) else 0xFF000000.toInt()
+                }
+            val savedInset = com.steve1316.uma_android_automation.utils.screenTopInset
+            try {
+                for (wrongInset in listOf(40, 150)) {
+                    com.steve1316.uma_android_automation.utils.screenTopInset = wrongInset
+                    assertTrue(
+                        com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(shiftedTall, 1080, 2316),
+                        "shifted tall GM capture must recover when stored inset is wrong ($wrongInset)",
+                    )
+                    assertFalse(
+                        com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(shiftedGcTall, 1080, 2316),
+                        "shifted tall GC capture must stay negative when stored inset is $wrongInset",
+                    )
+                    assertFalse(
+                        com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(shiftedTbTall, 1080, 2316),
+                        "shifted tall Trackblazer capture must stay negative when stored inset is $wrongInset",
+                    )
+                }
+                com.steve1316.uma_android_automation.utils.screenTopInset = 94
+                assertTrue(
+                    com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(unshiftedTall, 1080, 2316),
+                    "inset-0 tall GM capture must recover when stored inset is wrong (94)",
+                )
+            } finally {
+                com.steve1316.uma_android_automation.utils.screenTopInset = savedInset
+            }
+        }
+
+        @Test
         fun `URA Finale, Unity Cup, Trackblazer, and Grand Concert turn-1 and portrait fixtures never match Grandmasters markers`() {
             val namedNegatives =
                 listOf(
