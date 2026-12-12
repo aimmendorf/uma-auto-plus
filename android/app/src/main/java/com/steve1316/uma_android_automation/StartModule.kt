@@ -1011,11 +1011,19 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             setQueueStateValue(context, CAREER_END_KEY_SETTING, "")
         }
 
+        internal fun clearStalePersistedLaunchDeck(context: Context) {
+            com.steve1316.uma_android_automation.bot.clearStaleLaunchDeckOnNewCareer(
+                rawPersisted = queueStateValue(context, com.steve1316.uma_android_automation.bot.LAUNCH_DECK_OBSERVATION_SETTING),
+                clearPersisted = { setQueueStateValue(context, com.steve1316.uma_android_automation.bot.LAUNCH_DECK_OBSERVATION_SETTING, "") },
+            )
+        }
+
         /**
          * Clears all persisted per-career in-flight state (career-end dedup key, finale progress
-         * snapshot, stall-restart budget, active race attempt, and Grandmasters special-race
-         * marker) as soon as a newly launched career replaces the slot, even if navigation later
-         * fails or is stopped before the run attaches.
+         * snapshot, stall-restart budget, active race attempt, Grandmasters special-race marker,
+         * and any stale launch-deck record from an earlier unfinished career) as soon as a newly
+         * launched career replaces the slot, even if navigation later fails or is stopped before
+         * the run attaches.
          */
         internal fun clearPriorCareerInFlightState(context: Context) {
             runCatching { clearPersistedCareerEndKey(context) }
@@ -1023,6 +1031,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             runCatching { Racing.resetStallRestartBudget(context) }
             runCatching { Racing.resetActiveRaceAttempt(context) }
             runCatching { Grandmasters.clearPendingSpecialRace(context) }
+            runCatching { clearStalePersistedLaunchDeck(context) }
         }
 
         /** Clears the credited flag on `careerEndKey` when `haltCareerNotFinished` / `markFinishLost` revokes credit, only if it matches [expectedKey] and [expectedCreditedRun]. */

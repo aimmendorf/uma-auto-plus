@@ -147,6 +147,45 @@ internal fun restoreLaunchDeckForResumedCareer(
     }.getOrNull()
 }
 
+/**
+ * True when a persisted [LAUNCH_DECK_OBSERVATION_SETTING] row belongs to an earlier career rather
+ * than the launch transaction [currentLaunchTxId] that just replaced the game's career slot.
+ * Preserves the deck row just published for [currentLaunchTxId] so a mid-career Stop/Start of that
+ * new career still restores it, while clearing any leftover row from an unfinished earlier career.
+ */
+internal fun shouldClearPersistedLaunchDeckOnNewCareer(
+    rawPersisted: String?,
+    currentLaunchTxId: String?,
+    latestPublished: LaunchDeckObservation? = LaunchDeckObservation.latest,
+): Boolean {
+    if (rawPersisted.isNullOrBlank()) return false
+    if (currentLaunchTxId.isNullOrBlank()) return true
+    if (latestPublished == null || latestPublished.launchTransactionId != currentLaunchTxId) return true
+    val savedTxId = runCatching { JSONObject(rawPersisted).optString("launchTransactionId", "") }.getOrDefault("")
+    return savedTxId != currentLaunchTxId
+}
+
+/**
+ * Synchronizes in-memory and persisted launch-deck state when a new career enters the slot:
+ * drops any stale in-memory [LaunchDeckObservation.latest] not matching [currentLaunchTxId],
+ * and invokes [clearPersisted] whenever [rawPersisted] belongs to an earlier launch.
+ */
+internal fun clearStaleLaunchDeckOnNewCareer(
+    rawPersisted: String?,
+    currentLaunchTxId: String? = LaunchTransactionGate.pending?.id ?: LaunchTransactionGate.active?.id,
+    clearPersisted: () -> Unit,
+): Boolean {
+    val latest = LaunchDeckObservation.latest
+    if (latest != null && (currentLaunchTxId.isNullOrBlank() || latest.launchTransactionId != currentLaunchTxId)) {
+        LaunchDeckObservation.latest = null
+    }
+    if (shouldClearPersistedLaunchDeckOnNewCareer(rawPersisted, currentLaunchTxId, LaunchDeckObservation.latest)) {
+        clearPersisted()
+        return true
+    }
+    return false
+}
+
 private val BORROW_BRACKET = Regex("[\\[(]([^\\])]*)[\\])]")
 
 /**

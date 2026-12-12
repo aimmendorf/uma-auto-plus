@@ -8115,8 +8115,17 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
      * player then starts by hand (which adopts the still pending launch id) records "not observed" rather than this deck.
      */
     private fun publishLaunchDeckObservation(observation: LaunchDeckObservation?) {
-        if (observation == null) return
         LaunchDeckObservation.latest = observation
+        if (observation == null) {
+            runCatching {
+                StartModule.setQueueStateValue(
+                    context,
+                    com.steve1316.uma_android_automation.bot.LAUNCH_DECK_OBSERVATION_SETTING,
+                    "",
+                )
+            }
+            return
+        }
         val scenarioToken = SettingsHelper.getStringSetting("general", "scenario").trim()
         val traineeToken = borrowLaunchTraineeTarget.trim()
         if (traineeToken.isNotEmpty() && scenarioToken.isNotEmpty()) {
@@ -8130,6 +8139,14 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                         scenario = scenarioToken,
                         atMs = System.currentTimeMillis(),
                     ),
+                )
+            }
+        } else {
+            runCatching {
+                StartModule.setQueueStateValue(
+                    context,
+                    com.steve1316.uma_android_automation.bot.LAUNCH_DECK_OBSERVATION_SETTING,
+                    "",
                 )
             }
         }
