@@ -10,7 +10,6 @@ import com.steve1316.uma_android_automation.utils.TraineeNameMatcher
 import net.ricecode.similarity.JaroWinklerStrategy
 import net.ricecode.similarity.StringSimilarityServiceImpl
 import org.json.JSONObject
-import kotlin.math.roundToInt
 
 /**
  * Recognizes training events by performing OCR on event titles and matching them against known character and support card event data using string similarity algorithms.
@@ -278,6 +277,12 @@ class TrainingEventRecognizer(private val game: Game, private val imageUtils: Cu
             }
             return false
         }
+
+        internal fun shouldRetryEventRecognition(
+            confidence: Double,
+            minimumConfidence: Double,
+            enableAutomaticRetry: Boolean,
+        ): Boolean = enableAutomaticRetry && confidence < minimumConfidence
 
         internal fun eventMatchCacheKey(ocrResult: String, activeTraineeName: String): String =
             "${activeTraineeName.trim().lowercase()}\u0000$ocrResult"
@@ -893,9 +898,7 @@ class TrainingEventRecognizer(private val game: Game, private val imageUtils: Cu
                     MessageLog.i(TAG, "\n[TRAINING_EVENT_RECOGNIZER] Threshold incremented by $increment")
                 }
 
-                // Round the confidence score to two decimal places for comparison.
-                val roundedConfidence = (matchingResult.confidence * 100.0).roundToInt() / 100.0
-                if (roundedConfidence < minimumConfidence && enableAutomaticRetry) {
+                if (shouldRetryEventRecognition(matchingResult.confidence, minimumConfidence, enableAutomaticRetry)) {
                     // Increment the threshold and retry detection if confidence is below the minimum.
                     increment += 5.0
                 } else {
