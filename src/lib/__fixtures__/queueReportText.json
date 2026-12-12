@@ -327,7 +327,7 @@
             },
             "text": {
                 "title": "Run stopped",
-                "reason": "The bot stopped the run: the career's screen did not show the button its scenario always shows, so it may be a career from another scenario, or from a scenario the bot does not support yet. The career is kept.",
+                "reason": "The bot stopped the run: the career's screen did not show the markers its scenario expects, so it may be a career from another scenario, or from a scenario the bot does not support yet. The career is kept.",
                 "nextAction": "Check the career's scenario in the game: select a preset for it on Home, or finish the career in the game, then press Start in UMA Auto+."
             }
         },
@@ -782,7 +782,7 @@
             },
             "text": {
                 "title": "Queue stopped",
-                "reason": "The bot stopped the queue with 1 of 3 runs done: the career's screen did not show the button its scenario always shows, so it may be a career from another scenario, or from a scenario the bot does not support yet. The career is kept.",
+                "reason": "The bot stopped the queue with 1 of 3 runs done: the career's screen did not show the markers its scenario expects, so it may be a career from another scenario, or from a scenario the bot does not support yet. The career is kept.",
                 "nextAction": "Check the career's scenario in the game: select a preset for it on Home, discarding any saved queue there, or finish the career in the game, then press Start in UMA Auto+."
             }
         },

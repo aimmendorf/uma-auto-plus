@@ -120,6 +120,33 @@ class ResumedCareerScenarioTest {
         fun `only Grand Concert and Grandmasters count as showing a button on every turn`() {
             // Unity Cup's race button is a race-turn button, URA Finale has none, and no Trackblazer career-screen fixture proves its Shop button.
             assertEquals(setOf(gc, gm), STEADY_SCENARIO_BUTTONS.keys)
+            assertTrue(STEADY_SCENARIO_BUTTONS.getValue(gm).contains("top header"))
+            assertTrue(STEADY_SCENARIO_BUTTONS.getValue(gc).contains("top markers"))
+            val queueUnproven =
+                queueReportText(
+                    org.json.JSONObject()
+                        .put("kind", "STOPPED_BY_BOT")
+                        .put("queueEnabled", true)
+                        .put("totalRuns", 3)
+                        .put("completedRuns", 1)
+                        .put("reasonKey", "CAREER_SCENARIO_UNPROVEN"),
+                )
+            val singleUnproven =
+                queueReportText(
+                    org.json.JSONObject()
+                        .put("kind", "SINGLE_RUN_ENDED")
+                        .put("totalRuns", 1)
+                        .put("reasonKey", "CAREER_SCENARIO_UNPROVEN"),
+                )
+            assertFalse(queueUnproven.reason.contains("always shows"))
+            assertFalse(singleUnproven.reason.contains("always shows"))
+            assertTrue(queueUnproven.reason.contains("markers its scenario expects"))
+            assertTrue(singleUnproven.reason.contains("markers its scenario expects"))
+            val raceDayLog =
+                source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt")
+                    .let { it.substring(it.indexOf("private fun checkRaceDayCareerScenario()"), it.indexOf("private fun stopOnForeignCareerScenario(")) }
+            assertFalse(raceDayLog.contains("shows the \${game.scenario} button"))
+            assertTrue(raceDayLog.contains("matched \${game.scenario}"))
         }
     }
 

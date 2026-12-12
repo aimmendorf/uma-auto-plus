@@ -120,7 +120,7 @@ class QueueStopResumeTest {
             val scenario = queueReportText(JSONObject(kept.toString()).put("reasonKey", "CAREER_SCENARIO_MISMATCH"))
             assertFalse(scenario.nextAction!!.contains("continue the queue"))
             val unproven = queueReportText(JSONObject(kept.toString()).put("reasonKey", "CAREER_SCENARIO_UNPROVEN"))
-            assertTrue(unproven.reason.contains("did not show the button its scenario always shows"))
+            assertTrue(unproven.reason.contains("did not show the markers its scenario expects"))
             assertFalse(unproven.nextAction!!.contains("continue the queue"))
             assertTrue(unproven.nextAction!!.contains("select a preset for it on Home, discarding any saved queue there,"), "the kept resume record is a saved queue on Home")
         }

@@ -482,8 +482,8 @@ internal fun foreignCareerScenario(configured: String, first: Set<String>, secon
  */
 internal val STEADY_SCENARIO_BUTTONS: Map<String, String> =
     mapOf(
-        GrandConcertScenario.KEY to "Races button",
-        GrandmastersScenario.KEY to "Tree button",
+        GrandConcertScenario.KEY to "Races button or top markers",
+        GrandmastersScenario.KEY to "Tree button or top header",
     )
 
 /**
@@ -1122,7 +1122,7 @@ abstract class Campaign(game: Game) : Task(game) {
             RaceDayScenarioDecision.Confirm -> {
                 bCareerScenarioChecked = true
                 bCareerScenarioConfirmed = true
-                MessageLog.i(TAG, "[CONFIG_DRIFT] Race-day screen of a career whose scenario this run did not pick shows the ${game.scenario} button; playing it.")
+                MessageLog.i(TAG, "[CONFIG_DRIFT] Race-day screen of a career whose scenario this run did not pick matched ${game.scenario}; playing it.")
             }
             is RaceDayScenarioDecision.StopForeign -> stopOnForeignCareerScenario(decision.foreign)
             RaceDayScenarioDecision.LeaveUnconfirmed -> Unit

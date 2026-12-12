@@ -422,7 +422,7 @@ internal val REPORT_REASON_KEYS =
             ),
         "CAREER_SCENARIO_UNPROVEN" to
             KeyText(
-                "the career's screen did not show the button its scenario always shows, so it may be a career from another scenario, or from " +
+                "the career's screen did not show the markers its scenario expects, so it may be a career from another scenario, or from " +
                     "a scenario the bot does not support yet. The career is kept.",
                 "Check the career's scenario in the game: select a preset for it on Home, discarding any saved queue there, or finish the career in the game",
             ),
@@ -513,7 +513,7 @@ private val SINGLE_RUN_REASON_OVERRIDES: Map<String, KeyText> =
             ),
         "CAREER_SCENARIO_UNPROVEN" to
             KeyText(
-                "the career's screen did not show the button its scenario always shows, so it may be a career from another scenario, or from " +
+                "the career's screen did not show the markers its scenario expects, so it may be a career from another scenario, or from " +
                     "a scenario the bot does not support yet. The career is kept.",
                 "Check the career's scenario in the game: select a preset for it on Home, or finish the career in the game",
             ),
