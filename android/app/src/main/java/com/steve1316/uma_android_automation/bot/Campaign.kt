@@ -1144,6 +1144,7 @@ abstract class Campaign(game: Game) : Task(game) {
 
     /** A frozen game that still shows the Main screen never moves the turn, so the Main screen frames of one turn are watched for a freeze. */
     private val sameTurn = SameTurnWatch()
+    private val blankTransitionWatch = BlankTransitionWatch()
 
     private var bMiscBackPressedThisTick: Boolean = false
 
@@ -6148,6 +6149,7 @@ abstract class Campaign(game: Game) : Task(game) {
             return
         }
         if (count == 1) {
+            blankTransitionWatch.reset()
             // First unrecognized tick: clear a notification shade that may be covering the top-region anchors.
             dismissNotificationShade("unknown screen")
         }
@@ -6233,10 +6235,17 @@ abstract class Campaign(game: Game) : Task(game) {
             }
         }
 
+        // A blank white/black or uniform striped loading wipe that holds unchanged across ticks is a stalled transition,
+        // not a dead gesture dispatcher: reopen early instead of wasting two Accessibility Service rebinds.
+        val blankTransitionStuck =
+            careerScreenObservedThisTask &&
+                !OwnUiForeground.resumed &&
+                blankTransitionWatch.record(game.frozenFrameGridOf(game.imageUtils.getSourceBitmap()), System.currentTimeMillis())
+
         // MuMu can leave the Accessibility Service "enabled" while gesture dispatch silently dies, so the string check passes and blind taps no-op,
         // wedging even a recognizable screen to the stop cap. Past a normal transition, force a hard off->on rebind. Falls through to the stop if it
         // cannot help (e.g. WRITE_SECURE_SETTINGS missing).
-        if (count in gestureRebindThresholds) {
+        if (!blankTransitionStuck && count in gestureRebindThresholds) {
             if (count == gestureRebindThresholds.min()) unknownScreenRebinds.start()
             if (StartModule.secureSettingsGrant) {
                 MessageLog.w(
@@ -6253,15 +6262,21 @@ abstract class Campaign(game: Game) : Task(game) {
         // progress (careerScreenObservedThisTask) so a bot parked at the lobby never relaunches, bounded by [maxGameRestartAttempts].
         // Each attempt resets the unknown-screen budget so a cold boot has time to land; the career resumes via Continue Career.
         // The reopen acts before anything is logged.
-        if (shouldRelaunchGame(count, gameRestartThreshold, gameRestartAttemptsThisEpisode, maxGameRestartAttempts, careerScreenObservedThisTask)) {
+        if (shouldRelaunchGame(count, gameRestartThreshold, gameRestartAttemptsThisEpisode, maxGameRestartAttempts, careerScreenObservedThisTask, earlyBlankTransition = blankTransitionStuck)) {
             unknownScreenRebinds.closeLast()
+            blankTransitionWatch.reset()
             gameRestartAttemptsThisEpisode++
             val reopen = game.reopenGame(gameRestartAttemptsThisEpisode)
             if (reopen != GameReopen.NOT_DISPATCHED) {
+                val detail =
+                    if (blankTransitionStuck) {
+                        "Stuck on an unchanged blank or striped transition screen for $count cycles; skipping gesture rebinds and reopening the game"
+                    } else {
+                        "Stuck for $count cycles and gesture rebinds did not help - reopening the game"
+                    }
                 MessageLog.w(
                     TAG,
-                    "[RECOVERY] Stuck for $count cycles and gesture rebinds did not help - reopening the game " +
-                        "(attempt $gameRestartAttemptsThisEpisode/$maxGameRestartAttempts): ${reopenOutcomeWords(reopen)}.",
+                    "[RECOVERY] $detail (attempt $gameRestartAttemptsThisEpisode/$maxGameRestartAttempts): ${reopenOutcomeWords(reopen)}.",
                 )
                 // Fresh window for the reopened game: the lobby re-entry branch resumes the career. If the game did not come back,
                 // the counter climbs to the threshold again and the next attempt fires.
