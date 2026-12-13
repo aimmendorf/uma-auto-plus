@@ -345,7 +345,7 @@ class GrandConcertCycleTest {
         val continueBlock = campaignSrc.substringAfter("\"continue_career\" -> {").substringBefore("else -> {")
         assertTrue(continueBlock.contains("bHasCheckedDateThisTurn = false") && continueBlock.contains("date.lastUpdateSucceeded = false"))
         val mainScreen = campaignSrc.substringAfter("open fun handleMainScreen(): Boolean {").substringBefore("val newTurn =")
-        assertTrue(mainScreen.contains("preHookObservedDateChange(") && mainScreen.contains("val dateChanged = updateDate() || preHookChanged"))
+        assertTrue(mainScreen.contains("preHookObservedDateChange(") && mainScreen.contains("val effectiveDateChanged = dateChanged || preHookChanged"))
     }
 
     @Test
