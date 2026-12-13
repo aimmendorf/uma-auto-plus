@@ -171,28 +171,37 @@ private fun isGmGoalCardWhite(r: Int, g: Int, b: Int): Boolean =
     r >= 235 && g >= 235 && b >= 235
 
 private fun isGcLavenderGoalBadge(r: Int, g: Int, b: Int): Boolean =
-    b >= 215 && b - r >= 45 && b - g >= 60 && r >= g - 10 && r - g <= 35
+    b >= 215 && r in 130..210 && g in 115..195 && b - r >= 45 && b - g >= 60 && r >= g - 10 && r - g <= 35
 
 private fun isUnityCupCyanGoalBadge(r: Int, g: Int, b: Int): Boolean =
     b >= 200 && g >= 115 && r <= 95 && b > g && g - r >= 55 && b - r >= 120
 
 private fun isCoralOrOrangeGoalBadge(r: Int, g: Int, b: Int): Boolean =
-    r >= 200 && r >= g && g >= b - 15 && r - g >= 100 && r - b >= 100
+    r >= 200 && g in 55..155 && b in 45..130 && r >= g && g >= b - 15 && r - g >= 100 && r - b >= 100
 
 private fun isTrackblazerYellowGoalBadge(r: Int, g: Int, b: Int): Boolean =
-    r >= 200 && g >= 150 && b <= 75 && r >= g && r - b >= 150 && g - b >= 110
+    r >= 200 && g in 150..225 && b <= 75 && r - g in 15..75 && r - b >= 150 && g - b >= 110
+
+private fun isStockSkinGreenGoalBadge(r: Int, g: Int, b: Int): Boolean =
+    g >= 170 && r in 45..160 && b in 45..155 && g - r >= 45 && g - b >= 45
+
+private fun isStockSkinPinkGoalBadge(r: Int, g: Int, b: Int): Boolean =
+    r >= 220 && g in 75..160 && b in 145..225 && r - g >= 75 && b - g >= 35
 
 /**
- * Matches only the five real scenario Goal-badge palettes at (295, 165): Grand Concert lavender,
- * Unity Cup cyan, Grandmasters coral, URA Finale orange, and Trackblazer golden yellow. Muted
- * chromatic cards (such as a warm salmon event card), dark/light heads-up cards, and white modals
- * all fail so a covered Goal badge never reads header-clear.
+ * Matches only real uncovered Goal-badge palettes at (295, 165): Grand Concert lavender, Unity Cup
+ * cyan, Grandmasters coral, URA Finale orange, Trackblazer golden yellow, and stock-skin URA
+ * trainee green/pink badges. Saturated primary covers (pure blue/red/yellow), muted chromatic cards
+ * (such as a warm salmon event card), dark/light heads-up cards, and white modals all fail so a
+ * covered Goal badge never reads header-clear.
  */
 private fun isGoalBadgeUncovered(r: Int, g: Int, b: Int): Boolean =
     isGcLavenderGoalBadge(r, g, b) ||
         isUnityCupCyanGoalBadge(r, g, b) ||
         isCoralOrOrangeGoalBadge(r, g, b) ||
-        isTrackblazerYellowGoalBadge(r, g, b)
+        isTrackblazerYellowGoalBadge(r, g, b) ||
+        isStockSkinGreenGoalBadge(r, g, b) ||
+        isStockSkinPinkGoalBadge(r, g, b)
 
 /** Blank left calendar-card corner, Goal-badge anchor, upper-right clearance margin (above Trackblazer's Result Pts gauge), and Grandmasters header lower-right Goal margin (below upper status toasts). */
 internal const val GM_CALENDAR_CARD_WHITE_X = 42
