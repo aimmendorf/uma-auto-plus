@@ -6246,16 +6246,18 @@ abstract class Campaign(game: Game) : Task(game) {
         // MuMu can leave the Accessibility Service "enabled" while gesture dispatch silently dies, so the string check passes and blind taps no-op,
         // wedging even a recognizable screen to the stop cap. Past a normal transition, force a hard off->on rebind. Falls through to the stop if it
         // cannot help (e.g. WRITE_SECURE_SETTINGS missing).
-        if (!blankTransitionStuck && count in gestureRebindThresholds) {
-            if (count == gestureRebindThresholds.min()) unknownScreenRebinds.start()
-            if (StartModule.secureSettingsGrant) {
-                MessageLog.w(
-                    TAG,
-                    "[WARN] recoverFromUnknownScreen:: Stuck for $count cycles - forcing an Accessibility Service rebind in case gesture dispatch died silently.",
-                )
-                unknownScreenRebinds.record(game.forceRebindAccessibilityService())
-            } else if (count == gestureRebindThresholds.min()) {
-                stopIfTapsStopped("an unrecognized screen")
+        if (count in gestureRebindThresholds) {
+            if (!blankTransitionStuck) {
+                if (count == gestureRebindThresholds.min()) unknownScreenRebinds.start()
+                if (StartModule.secureSettingsGrant) {
+                    MessageLog.w(
+                        TAG,
+                        "[WARN] recoverFromUnknownScreen:: Stuck for $count cycles - forcing an Accessibility Service rebind in case gesture dispatch died silently.",
+                    )
+                    unknownScreenRebinds.record(game.forceRebindAccessibilityService())
+                } else if (count == gestureRebindThresholds.min()) {
+                    stopIfTapsStopped("an unrecognized screen")
+                }
             }
         }
 

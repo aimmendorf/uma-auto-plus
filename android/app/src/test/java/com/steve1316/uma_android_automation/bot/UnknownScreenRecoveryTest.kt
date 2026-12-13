@@ -149,7 +149,7 @@ class UnknownScreenRecoveryTest {
                     .replace("\r\n", "\n")
                     .substringAfter("private fun recoverFromUnknownScreen(count: Int) {")
             val detectIdx = recover.indexOf("val blankTransitionStuck =")
-            val rebindIdx = recover.indexOf("if (!blankTransitionStuck && count in gestureRebindThresholds)")
+            val rebindIdx = recover.indexOf("if (count in gestureRebindThresholds) {\n            if (!blankTransitionStuck) {")
             val relaunchIdx = recover.indexOf("earlyBlankTransition = blankTransitionStuck")
             assertTrue(detectIdx in 0 until rebindIdx && rebindIdx < relaunchIdx)
         }
