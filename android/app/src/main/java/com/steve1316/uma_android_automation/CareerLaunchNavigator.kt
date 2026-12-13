@@ -202,6 +202,18 @@ internal fun parseDeckTypeCounts(raws: List<String>, activeLegend: BooleanArray?
     return counts
 }
 
+/** Formats why [counts] is absent from the launch deck record, carrying the specific read failure reason when attempted. */
+internal fun resolveDeckTypeCountsReason(
+    counts: IntArray?,
+    attempted: Boolean,
+    failureReason: String?,
+): String? =
+    when {
+        counts != null -> null
+        attempted -> "read failed: ${failureReason ?: "no count badge read on the Support Formation screen"}"
+        else -> "not read: this launch did not pass the Support Formation Start Career tap"
+    }
+
 /**
  * Whether a Borrow Card row's OCR text contains the user's preferred card/character name.
  * Both sides are lowercased and stripped to alphanumerics, so OCR line breaks, brackets, and
@@ -1735,9 +1747,10 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
     private var supportDeckPostBorrowVerified: Boolean = false
 
     // The type count badges read on the Support Formation screen at its Start Career tap (the only screen that shows them);
-    // null when the check is off or the badges did not read. Reset per navigate().
+    // null when the badges could not be read. Reset per navigate() and per borrow replacement.
     private var deckTypeCountsAtStart: IntArray? = null
     private var deckTypeCountsAttempted: Boolean = false
+    private var deckTypeCountsFailureReason: String? = null
     private var supportDeckAutoFillSuppressedLogged: Boolean = false
 
     // Build-aware launch state (reset per navigate()). lastBuildAwareLaunchResult holds the transaction
@@ -1989,6 +2002,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         supportDeckAutoFillSuppressedLogged = false
         deckTypeCountsAtStart = null
         deckTypeCountsAttempted = false
+        deckTypeCountsFailureReason = null
         lastBuildAwareLaunchResult = null
         buildAwareLaunchBlocked = false
         // Finalization-guard context for THIS navigation: the verdict present when the
@@ -7197,6 +7211,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         // belonged to the replaced borrow; clear both so the next pass re-verifies the deck slot.
         deckTypeCountsAttempted = false
         deckTypeCountsAtStart = null
+        deckTypeCountsFailureReason = null
         supportDeckPostBorrowVerified = false
         val refused = lastBorrowPickEntry?.let { borrowEntryCharacter(it) }
         refused?.let { borrowExcludedCharacters.add(it) }
@@ -8096,14 +8111,17 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
      * both Power and Friend are active, falls back to exact digit-half OCR on the "xN" row and
      * accepts the result only if the full OCR row agrees with every resolved pixel stat and legend.
      */
-    private fun readDeckTypeCounts(bitmap: Bitmap): IntArray? {
-        val pixelRead =
-            SupportDeckTypeProbe.readDeck(
+    private fun readDeckTypeCounts(bitmap: Bitmap): IntArray? = readDeckTypeCountsWithReason(bitmap).first
+
+    private fun readDeckTypeCountsWithReason(bitmap: Bitmap): Pair<IntArray?, String?> {
+        val pixelAttempt =
+            SupportDeckTypeProbe.readDeckWithReason(
                 SparkPixelSampler { x, y -> bitmap.getPixel(x, y) },
                 bitmap.width,
                 bitmap.height,
-            ) ?: return null
-        if (pixelRead.exactCounts != null) return pixelRead.exactCounts
+            )
+        val pixelRead = pixelAttempt.read ?: return null to pixelAttempt.failureReason
+        if (pixelRead.exactCounts != null) return pixelRead.exactCounts to null
 
         val raws = ArrayList<String>(deckCountColFractions.size)
         val boxW = (bitmap.width * deckCountBoxW).toInt()
@@ -8135,38 +8153,53 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             raws.add(raw)
         }
         val ocrCounts = parseDeckTypeCounts(raws, activeLegend = pixelRead.activeLegend)
-        return SupportDeckTypeProbe.resolveDeckTypeCounts(pixelRead, ocrCounts)
-    }
-
-    /** One read per launch, at the Start Career tap of the Support Formation screen, where the badges are; [capture] runs only when the check is on. */
-    private fun readDeckTypeCountsOnce(capture: () -> Bitmap) {
-        if (deckTypeCountsAttempted || !SettingsHelper.getBooleanSetting("training", "enableDeckConcentrationCheck", false)) return
-        deckTypeCountsAttempted = true
-        deckTypeCountsAtStart = checkDeckConcentration(capture())
+        val resolved = SupportDeckTypeProbe.resolveDeckTypeCounts(pixelRead, ocrCounts)
+        if (resolved != null) return resolved to null
+        val rawSummary = raws.joinToString(",") { it.trim().replace("\n", " ").ifEmpty { "-" } }
+        return null to "Power and Friend both active; OCR count fallback failed (raw=[$rawSummary])"
     }
 
     /**
-     * Reads the support-deck composition off the deck screen and warns when it looks too spread for
-     * the build. A spread deck (few same-type cards on the build facility) cannot generate the
-     * friendship/rainbow trainings a stacked deck does, so its careers under-perform — this flags
-     * that at turn 0 instead of after a wasted hour. Advisory only: every failure path is swallowed
-     * so the career launch is never blocked by a bad read.
+     * One read per launch, at the Start Career tap of the Support Formation screen, where the badges
+     * are. Always captures deck types for the launch deck record on career scenarios; logs the
+     * advisory concentration warning only when `enableDeckConcentrationCheck` is on.
+     */
+    private fun readDeckTypeCountsOnce(capture: () -> Bitmap) {
+        if (deckTypeCountsAttempted) return
+        val scenario = SettingsHelper.getStringSetting("general", "scenario")
+        if (scenario == "Daily Races" || scenario == "Team Trials") return
+        deckTypeCountsAttempted = true
+        val (counts, failureReason) =
+            try {
+                readDeckTypeCountsWithReason(capture())
+            } catch (e: InterruptedException) {
+                throw e
+            } catch (e: Exception) {
+                null to "exception: ${e.message ?: e.javaClass.simpleName}"
+            }
+        deckTypeCountsAtStart = counts
+        deckTypeCountsFailureReason = failureReason
+        if (counts == null) {
+            MessageLog.w(TAG, "[DECK] Support deck type counts could not be read (${failureReason ?: "no count badge read"}); the run continues normally.")
+            return
+        }
+        if (SettingsHelper.getBooleanSetting("training", "enableDeckConcentrationCheck", false)) {
+            checkDeckConcentration(counts, scenario)
+        }
+    }
+
+    /**
+     * Logs an advisory warning when the read support-deck composition looks too spread for the
+     * build. A spread deck (few same-type cards on the build facility) cannot generate the
+     * friendship/rainbow trainings a stacked deck does, so its careers under-perform. Advisory
+     * only: every failure path is swallowed so the career launch is never blocked.
      *
      * Scenario-aware: Trackblazer decks are intentionally spread and run on Race Bonus, not rainbow
      * concentration, so the count is informational there (the Race-Bonus gate is a separate check).
      * Unity Cup gets extra non-rainbow growth from team mechanics, so its floor is one lower.
      */
-    private fun checkDeckConcentration(bitmap: Bitmap): IntArray? {
+    private fun checkDeckConcentration(counts: IntArray, scenario: String) {
         try {
-            if (!SettingsHelper.getBooleanSetting("training", "enableDeckConcentrationCheck", false)) return null
-            val scenario = SettingsHelper.getStringSetting("general", "scenario")
-            if (scenario == "Daily Races" || scenario == "Team Trials") return null // No support deck in misc modes.
-
-            val counts = readDeckTypeCounts(bitmap)
-            if (counts == null) {
-                MessageLog.w(TAG, "[DECK] Support deck type counts could not be read (no count badge read); skipping the concentration check. The run continues normally.")
-                return null
-            }
             val breakdown = deckStatLabels.indices.joinToString(", ") { "${deckStatLabels[it]}=${counts[it]}" }
 
             if (scenario == "Trackblazer") {
@@ -8174,7 +8207,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                     TAG,
                     "[DECK] Support deck: $breakdown. Trackblazer is Race-Bonus-driven, not rainbow-concentration-driven, so the count is informational here (the Race Bonus check is separate).",
                 )
-                return counts
+                return
             }
 
             // Resolve the build's core stat from the preset (spark focus first, then top priority).
@@ -8184,7 +8217,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             val coreIndex = core?.let { c -> deckStatLabels.indexOfFirst { it.equals(c, ignoreCase = true) } } ?: -1
             if (coreIndex < 0) {
                 MessageLog.i(TAG, "[DECK] Support deck: $breakdown. Build core stat unresolved (no focusOnSparkStatTarget/statPrioritization); skipping the concentration warning.")
-                return counts
+                return
             }
 
             val baseFloor = SettingsHelper.getIntSetting("training", "deckConcentrationCardFloor", 4)
@@ -8196,24 +8229,23 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 MessageLog.w(
                     TAG,
                     "[DECK] Likely rainbow-starved deck for a $coreLabel build: only $coreCount $coreLabel support card(s), want >= $floor for $scenario. Full deck: $breakdown. " +
-                        "A spread deck makes few $coreLabel rainbows, which the training scorer needs for big stat turns. Consider 4-5 $coreLabel cards. (Advisory only — the run continues.)",
+                        "A spread deck makes few $coreLabel rainbows, which the training scorer needs for big stat turns. Consider 4-5 $coreLabel cards. (Advisory only: the run continues.)",
                 )
             } else {
                 MessageLog.i(TAG, "[DECK] Deck concentration OK for a $coreLabel build: $coreCount $coreLabel card(s) (floor $floor for $scenario). Full deck: $breakdown.")
             }
-            return counts
         } catch (e: InterruptedException) {
             throw e
         } catch (e: Exception) {
             MessageLog.w(TAG, "[DECK] Concentration check skipped (read failed: ${e.message}). The run continues normally.")
-            return null
         }
     }
 
     /**
      * What this launch read of its deck, for the career that adopts this launch id ([LaunchDeckObservation.forCareer]).
      * Nothing new is read: the deck slot is the required deck the formation gate verified before and after the borrow,
-     * [typeCounts] is the concentration check's read when that check is on, and the borrow is the last row tap sent.
+     * [typeCounts] is the Support Formation pixel/OCR type count read taken before tapping Start Career, and the borrow
+     * is the last row tap sent.
      */
     private fun buildLaunchDeckObservation(typeCounts: IntArray?): LaunchDeckObservation? {
         val launchTxId = LaunchTransactionGate.pending?.id ?: return null
@@ -8291,12 +8323,11 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
 
     /** Why [deckTypeCountsAtStart] is null, for the deck record. */
     private fun deckTypeCountsReason(): String? =
-        when {
-            deckTypeCountsAtStart != null -> null
-            !SettingsHelper.getBooleanSetting("training", "enableDeckConcentrationCheck", false) -> "not read: Deck Concentration Check is off"
-            deckTypeCountsAttempted -> "read failed: no count badge read on the Support Formation screen"
-            else -> "not read: this launch did not pass the Support Formation Start Career tap"
-        }
+        resolveDeckTypeCountsReason(
+            counts = deckTypeCountsAtStart,
+            attempted = deckTypeCountsAttempted,
+            failureReason = deckTypeCountsFailureReason,
+        )
 
     /**
      * Read-only diagnostic for calibrating the deck-composition count read against a live device.
