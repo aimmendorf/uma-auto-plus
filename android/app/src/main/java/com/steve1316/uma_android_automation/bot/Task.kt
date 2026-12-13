@@ -79,6 +79,19 @@ sealed interface TaskResult {
 }
 
 /**
+ * Waits briefly during run teardown (for example to let the Discord queue drain) without checking
+ * stop/skip latches or re-raising [InterruptedException] after the run's result is already settled.
+ */
+internal fun waitForTeardownFlush(delayMs: Long = 1000L, sleep: (Long) -> Unit = Thread::sleep) {
+    if (delayMs <= 0L) return
+    try {
+        sleep(delayMs)
+    } catch (_: InterruptedException) {
+        // Teardown flush is best-effort once the task result has been settled.
+    }
+}
+
+/**
  * Base class for all automation tasks.
  *
  * @property game The [Game] instance used for bot interaction.
@@ -195,8 +208,9 @@ abstract class Task(game: Game) : DialogHandler(game) {
 
         if (DiscordUtils.enableDiscordNotifications) {
             DiscordUtils.queue.add("```diff\n$diffChar ${MessageLog.getSystemTimeString()} $discordMessage.\n```")
-            // Wait to ensure the Discord message queue is processed.
-            game.wait(1.0, skipWaitingForLoading = true)
+            // Teardown runs after the stop/skip result is settled; wait without checking stop flags so
+            // an already-set queueStopRequested does not re-throw InterruptedException into runSingleGame().
+            waitForTeardownFlush(1000L)
         }
     }
 

@@ -1452,7 +1452,7 @@ class Game(
 
         // Wait to make sure Discord webhook message queue gets fully processed before terminating Bot Thread.
         if (DiscordUtils.enableDiscordNotifications) {
-            wait(1.0, skipWaitingForLoading = true)
+            waitForTeardownFlush(1000L)
         }
 
         return taskResult
