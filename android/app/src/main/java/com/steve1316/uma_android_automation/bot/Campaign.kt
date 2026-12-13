@@ -116,6 +116,7 @@ import com.steve1316.uma_android_automation.utils.onScreen
 import com.steve1316.uma_android_automation.utils.SkipFixOutcome
 import com.steve1316.uma_android_automation.utils.SparkPixelSampler
 import com.steve1316.uma_android_automation.utils.grandConcertCareerScreenMarkersPresent
+import com.steve1316.uma_android_automation.utils.grandConcertTopHeaderPresent
 import com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent
 import com.steve1316.uma_android_automation.utils.grandmastersTreeButtonPresent
 import com.steve1316.uma_android_automation.utils.scenarioTopBandGoalCardWhite
@@ -551,11 +552,50 @@ internal fun scenarioCheckStep(unproven: Boolean, screenHeld: Boolean, inconclus
         else -> ScenarioCheckStep.RETRY
     }
 
-/** One capture's detected scenarios plus whether Grand Concert's own markers or an unobstructed Goal card were seen. */
+/**
+ * Combines raw scenario-button template hits with the pixel probes for the Grandmasters Tree slot,
+ * top-band Goal-card clearance, Grand Concert Performance Points/Hype markers, and Grandmasters
+ * top-band chrome into one [ScenarioScreenRead].
+ */
+internal fun readScenarioScreenFromProbes(
+    matchedButtons: Set<String>,
+    sampler: SparkPixelSampler,
+    width: Int,
+    height: Int,
+): ScenarioScreenRead {
+    val matched = matchedButtons.toMutableSet()
+    if (GrandmastersScenario.KEY !in matched && grandmastersTreeButtonPresent(sampler, width, height)) {
+        matched.add(GrandmastersScenario.KEY)
+    }
+    val headerClear = scenarioTopBandGoalCardWhite(sampler, width, height)
+    val grandConcertMarkers = grandConcertCareerScreenMarkersPresent(sampler, width, height)
+    val grandConcertHeader = grandConcertTopHeaderPresent(sampler, width, height)
+    val grandmastersHeader =
+        GrandmastersScenario.KEY !in matched &&
+            !grandConcertMarkers &&
+            !grandConcertHeader &&
+            (matched - GrandConcertScenario.KEY).isEmpty() &&
+            grandmastersCareerScreenMarkersPresent(sampler, width, height)
+    val scenarios =
+        resolveDetectedCareerScenarios(
+            buttonMatches = matched,
+            grandConcertMarkersMatched = grandConcertMarkers,
+            grandmastersHeaderMatched = grandmastersHeader,
+        )
+    return ScenarioScreenRead(
+        scenarios = scenarios,
+        grandConcertMarkersMatched = grandConcertMarkers,
+        headerClear = headerClear,
+        grandConcertHeaderMatched = grandConcertHeader,
+    )
+}
+
+/** One capture's detected scenarios plus whether Grand Concert's own markers, clear header, or lavender top chrome were seen. */
 internal data class ScenarioScreenRead(
     val scenarios: Set<String>,
     val grandConcertMarkersMatched: Boolean = false,
     val headerClear: Boolean = true,
+    val grandConcertHeaderMatched: Boolean = headerClear,
 )
 
 /**
@@ -607,7 +647,8 @@ internal fun scenarioHeaderWaitLogMessage(
 internal fun provesScenario(configured: String, read: ScenarioScreenRead): Boolean =
     when (configured) {
         GrandConcertScenario.KEY ->
-            read.scenarios == setOf(GrandConcertScenario.KEY) && (read.grandConcertMarkersMatched || read.headerClear)
+            read.scenarios == setOf(GrandConcertScenario.KEY) &&
+                (read.grandConcertMarkersMatched || (read.headerClear && read.grandConcertHeaderMatched))
         else -> read.scenarios == setOf(configured)
     }
 
@@ -719,9 +760,11 @@ internal fun reEnteredScenarioRetryLogMessage(
 internal fun reEnteredScenarioUnprovenStopMessage(
     configured: String,
     seenOther: Set<String> = emptySet(),
+    seenOnBothLooks: Boolean = false,
 ): String =
     if (seenOther.isNotEmpty()) {
-        "Stopped: this career's screen showed ${seenOther.sorted().joinToString()} on one look and never confirmed $configured on two looks, " +
+        val lookPhrase = if (seenOnBothLooks) "across two looks" else "on one look"
+        "Stopped: this career's screen showed ${seenOther.sorted().joinToString()} $lookPhrase and never confirmed $configured on two looks, " +
             "so it may be another scenario's career. The career is kept in the game."
     } else {
         "Stopped: this career's screen did not show the $configured ${STEADY_SCENARIO_BUTTONS.getValue(configured)} on two looks, " +
@@ -800,7 +843,8 @@ internal fun evaluateReEnteredCareerScenario(
     ) {
         return ReEnteredScenarioDecision.StopForeign(GrandmastersScenario.KEY)
     }
-    val proven = provesScenario(configured, first) || provesScenario(configured, second)
+    val hasConflictingLook = configured == GrandConcertScenario.KEY && ((first.scenarios + second.scenarios) - configured).isNotEmpty()
+    val proven = !hasConflictingLook && (provesScenario(configured, first) || provesScenario(configured, second))
     val foreign =
         if (proven) {
             null
@@ -853,7 +897,8 @@ internal fun evaluateRaceDayCareerScenario(
     ) {
         return RaceDayScenarioDecision.StopForeign(GrandmastersScenario.KEY)
     }
-    if (provesScenario(configured, first) || provesScenario(configured, second)) {
+    val hasConflictingLook = configured == GrandConcertScenario.KEY && ((first.scenarios + second.scenarios) - configured).isNotEmpty()
+    if (!hasConflictingLook && (provesScenario(configured, first) || provesScenario(configured, second))) {
         return RaceDayScenarioDecision.Confirm
     }
     val foreign =
@@ -1197,32 +1242,11 @@ abstract class Campaign(game: Game) : Task(game) {
                 matched.add(scenario)
             }
         }
-        // An animated chibi on the Grand Concert main screen can cover the bottom-right Races
-        // button; evaluate the top-band Grand Concert markers (Performance Points column + Hype
-        // Level title band) unconditionally so Grand Concert's own chrome is always distinguished
-        // from the shared narrow 4-button Races slot, and only allow the Grandmasters turn-1/2
-        // header fallback when no other scenario's exclusive marker matched on the same frame.
-        val sampler = SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }
-        if (GrandmastersScenario.KEY !in matched && grandmastersTreeButtonPresent(sampler, bitmap.width, bitmap.height)) {
-            matched.add(GrandmastersScenario.KEY)
-        }
-        val headerClear = scenarioTopBandGoalCardWhite(sampler, bitmap.width, bitmap.height)
-        val grandConcertMarkers = grandConcertCareerScreenMarkersPresent(sampler, bitmap.width, bitmap.height)
-        val grandmastersHeader =
-            GrandmastersScenario.KEY !in matched &&
-                !grandConcertMarkers &&
-                (matched - GrandConcertScenario.KEY).isEmpty() &&
-                grandmastersCareerScreenMarkersPresent(sampler, bitmap.width, bitmap.height)
-        val scenarios =
-            resolveDetectedCareerScenarios(
-                buttonMatches = matched,
-                grandConcertMarkersMatched = grandConcertMarkers,
-                grandmastersHeaderMatched = grandmastersHeader,
-            )
-        return ScenarioScreenRead(
-            scenarios = scenarios,
-            grandConcertMarkersMatched = grandConcertMarkers,
-            headerClear = headerClear,
+        return readScenarioScreenFromProbes(
+            matchedButtons = matched,
+            sampler = SparkPixelSampler { x, y -> bitmap.getPixel(x, y) },
+            width = bitmap.width,
+            height = bitmap.height,
         )
     }
 
@@ -1251,6 +1275,7 @@ abstract class Campaign(game: Game) : Task(game) {
                 inconclusiveBefore = reEnteredScenarioGate.inconclusiveChecks,
             )
         val seenOther = (first.scenarios + second.scenarios) - game.scenario
+        val seenOtherOnBothLooks = (first.scenarios - game.scenario).isNotEmpty() && (second.scenarios - game.scenario).isNotEmpty()
         return reEnteredScenarioGate.applyDecision(
             decision = decision,
             onRetry = { headerCovered, attempt ->
@@ -1266,7 +1291,7 @@ abstract class Campaign(game: Game) : Task(game) {
             onTerminal = {
                 when (decision) {
                     ReEnteredScenarioDecision.StopUnproven -> {
-                        val reason = reEnteredScenarioUnprovenStopMessage(game.scenario, seenOther)
+                        val reason = reEnteredScenarioUnprovenStopMessage(game.scenario, seenOther, seenOtherOnBothLooks)
                         MessageLog.e(TAG, "[CONFIG_DRIFT] $reason")
                         StartModule.queueStopKey = "CAREER_SCENARIO_UNPROVEN"
                         StartModule.queueStopReason = reason
