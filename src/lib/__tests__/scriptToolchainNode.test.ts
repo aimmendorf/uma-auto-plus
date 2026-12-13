@@ -57,7 +57,12 @@ describe("script toolchain node contract", () => {
         expect(majorOf(String(pkg.resolutions?.tar ?? ""))).toBeGreaterThanOrEqual(8)
         expect(majorOf(String(pkg.engines?.node ?? ""))).toBeGreaterThanOrEqual(MIN_NODE_MAJOR)
 
-        for (const wf of [".github/workflows/build-apk.yml", ".github/workflows/ci.yml", ".github/workflows/repo-hygiene.yml"]) {
+        for (const wf of [
+            ".github/workflows/build-apk.yml",
+            ".github/workflows/ci.yml",
+            ".github/workflows/repo-hygiene.yml",
+            ".github/workflows/virustotal.yml",
+        ]) {
             const content = readFileSync(join(REPO_ROOT, wf), "utf8")
             const pins = [...content.matchAll(/node-version:\s*'([^']+)'/g)].map((m) => m[1])
             expect(pins.length).toBeGreaterThan(0)

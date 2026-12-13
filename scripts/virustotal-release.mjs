@@ -3,14 +3,16 @@
  * Release APK digest verification and VirusTotal v3 scanning helper.
  *
  * Contract:
- * - Verifies downloaded *.apk files against the GitHub Release API `digest` field before uploading.
- * - Uploads every APK through VirusTotal's single-use upload_url (for files over 32 MB).
+ * - Verifies the expected 3 ABI release APKs against the GitHub Release API `digest` field before uploading.
+ * - Pre-checks `GET /api/v3/files/{sha256}` so already-analyzed releases mark ready without re-uploading.
+ * - Uploads unindexed APKs through VirusTotal's single-use upload_url (for files over 32 MB).
  * - Enforces at least 16 s between any two VirusTotal requests across all files, respects HTTP 429
- *   Retry-After with bounded backoff, and stops at a 15-minute total deadline.
+ *   Retry-After, caps per-request curl timeout inside the 15-minute deadline, and emits each ready
+ *   `VT_LINK` line immediately.
  * - Marks a file `ready` only after its analysis status is `completed` and `GET /api/v3/files/{sha256}`
- *   returns HTTP 200.
+ *   returns HTTP 200 (or an existing completed file report is already present on pre-check).
  * - Never prints VT_API_KEY or any upload_url; passes both to curl via stdin (`-K -`) without verbose
- *   output or raw curl stderr echo.
+ *   output or raw curl stderr echo, and restricts outbound requests to virustotal.com HTTPS hosts.
  */
 
 import { spawn } from "node:child_process"
@@ -26,9 +28,11 @@ export const MIN_REQUEST_INTERVAL_MS = 16_000
 export const MAX_BACKOFF_MS = 300_000
 export const TOTAL_TIMEOUT_MS = 15 * 60 * 1000
 export const MAX_TRANSIENT_ERRORS_PER_FILE = 5
+export const DEADLINE_SAFETY_MARGIN_MS = 10_000
+export const EXPECTED_RELEASE_APK_ABIS = ["arm64-v8a", "armeabi-v7a", "x86_64"]
 
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/i
-const TAG_RE = /^v[0-9A-Za-z._-]+$/
+const TAG_RE = /^v[0-9A-Za-z._+-]+$/
 
 export function validateReleaseTag(tag) {
     if (typeof tag !== "string") {
@@ -39,6 +43,27 @@ export function validateReleaseTag(tag) {
         throw new Error(`Invalid release tag: ${trimmed}`)
     }
     return trimmed
+}
+
+export function expectedReleaseApkNames(tag) {
+    const validTag = validateReleaseTag(tag)
+    return EXPECTED_RELEASE_APK_ABIS.map((abi) => `UMA-Auto-Plus-${validTag}-${abi}-release.apk`).sort((a, b) =>
+        a.localeCompare(b),
+    )
+}
+
+export function isAllowedVirusTotalUrl(url) {
+    if (typeof url !== "string" || !url || /[\r\n\s]/.test(url)) return false
+    let parsed
+    try {
+        parsed = new URL(url)
+    } catch {
+        return false
+    }
+    if (parsed.protocol !== "https:") return false
+    if (parsed.username || parsed.password) return false
+    const host = parsed.hostname.toLowerCase()
+    return host === "virustotal.com" || host.endsWith(".virustotal.com")
 }
 
 export function normalizeSha256Digest(digest) {
@@ -87,7 +112,7 @@ export function formatSummaryMarkdown(tag, results) {
     return lines.join("\n")
 }
 
-export function parseRetryAfterMs(headerValue, nowMs = Date.now(), attempt = 1) {
+export function parseRetryAfterMs(headerValue, nowMs = Date.now(), attempt = 1, maxRetryAfterMs = TOTAL_TIMEOUT_MS) {
     const boundedFallback = Math.min(
         MAX_BACKOFF_MS,
         MIN_REQUEST_INTERVAL_MS * Math.pow(2, Math.max(1, attempt)),
@@ -99,12 +124,12 @@ export function parseRetryAfterMs(headerValue, nowMs = Date.now(), attempt = 1) 
     if (/^\d+$/.test(trimmed)) {
         const seconds = Number.parseInt(trimmed, 10)
         const ms = seconds * 1000
-        return Math.min(MAX_BACKOFF_MS, Math.max(MIN_REQUEST_INTERVAL_MS, ms))
+        return Math.min(maxRetryAfterMs, Math.max(MIN_REQUEST_INTERVAL_MS, ms))
     }
     const parsedDateMs = Date.parse(trimmed)
     if (Number.isFinite(parsedDateMs)) {
         const deltaMs = parsedDateMs - nowMs
-        return Math.min(MAX_BACKOFF_MS, Math.max(MIN_REQUEST_INTERVAL_MS, deltaMs))
+        return Math.min(maxRetryAfterMs, Math.max(MIN_REQUEST_INTERVAL_MS, deltaMs))
     }
     return boundedFallback
 }
@@ -119,14 +144,32 @@ export function computeFileSha256(filePath) {
     })
 }
 
-export async function verifyDownloadedApkDigests({ releaseData, apksDir, hashFile = computeFileSha256 }) {
+export async function verifyDownloadedApkDigests({
+    releaseData,
+    apksDir,
+    tag = null,
+    hashFile = computeFileSha256,
+}) {
     const assets = Array.isArray(releaseData?.assets) ? releaseData.assets : []
-    const expectedApks = assets
+    const releaseApks = assets
         .filter((a) => typeof a?.name === "string" && a.name.toLowerCase().endsWith(".apk"))
         .sort((a, b) => a.name.localeCompare(b.name))
 
-    if (expectedApks.length === 0) {
+    if (releaseApks.length === 0) {
         throw new Error("Release has no *.apk assets to verify.")
+    }
+
+    const releaseNames = releaseApks.map((a) => a.name)
+    if (tag !== null) {
+        const expectedForTag = expectedReleaseApkNames(tag)
+        if (
+            releaseNames.length !== expectedForTag.length ||
+            releaseNames.some((name, idx) => name !== expectedForTag[idx])
+        ) {
+            throw new Error(
+                `Release APK set [${releaseNames.join(", ")}] does not match expected ABI APKs [${expectedForTag.join(", ")}].`,
+            )
+        }
     }
 
     const downloadedFiles = fs
@@ -135,18 +178,17 @@ export async function verifyDownloadedApkDigests({ releaseData, apksDir, hashFil
         .map((d) => d.name)
         .sort((a, b) => a.localeCompare(b))
 
-    const expectedNames = expectedApks.map((a) => a.name)
     if (
-        downloadedFiles.length !== expectedNames.length ||
-        downloadedFiles.some((name, idx) => name !== expectedNames[idx])
+        downloadedFiles.length !== releaseNames.length ||
+        downloadedFiles.some((name, idx) => name !== releaseNames[idx])
     ) {
         throw new Error(
-            `Downloaded APK set [${downloadedFiles.join(", ")}] does not match release APK assets [${expectedNames.join(", ")}].`,
+            `Downloaded APK set [${downloadedFiles.join(", ")}] does not match release APK assets [${releaseNames.join(", ")}].`,
         )
     }
 
     const verified = []
-    for (const asset of expectedApks) {
+    for (const asset of releaseApks) {
         const expectedDigest = normalizeSha256Digest(asset.digest)
         if (!expectedDigest) {
             throw new Error(`Release asset ${asset.name} is missing a valid sha256 digest in GitHub API metadata.`)
@@ -172,8 +214,8 @@ function escapeCurlConfigValue(value) {
 }
 
 export function buildCurlConfig({ url, apiKey, formFilePath = null }) {
-    if (typeof url !== "string" || !url.startsWith("https://") || /[\r\n\s]/.test(url)) {
-        throw new Error("Refusing to call non-HTTPS or malformed URL.")
+    if (!isAllowedVirusTotalUrl(url)) {
+        throw new Error("Refusing to call non-VirusTotal, non-HTTPS, or malformed URL.")
     }
     if (typeof apiKey !== "string" || !apiKey.trim() || /[\r\n]/.test(apiKey)) {
         throw new Error("Invalid VirusTotal API key format.")
@@ -208,17 +250,29 @@ export function parseResponseHeaders(rawHeaders) {
 }
 
 export async function curlRequest({ url, apiKey, formFilePath = null, maxTimeSec = 300 }) {
+    const config = buildCurlConfig({ url, apiKey, formFilePath })
+    const boundedMaxTime = Math.max(1, Math.min(300, Math.floor(Number(maxTimeSec) || 300)))
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vt-curl-"))
     const headersPath = path.join(tmpDir, "headers.txt")
     const bodyPath = path.join(tmpDir, "body.json")
-    const config = buildCurlConfig({ url, apiKey, formFilePath })
     try {
         const result = await new Promise((resolve, reject) => {
+            let settled = false
+            const finishResolve = (value) => {
+                if (settled) return
+                settled = true
+                resolve(value)
+            }
+            const finishReject = (err) => {
+                if (settled) return
+                settled = true
+                reject(err)
+            }
             // Never pass -v/--verbose or -S/--show-error, and pass URL + x-apikey only over stdin (-K -).
             const args = [
                 "--silent",
                 "--max-time",
-                String(maxTimeSec),
+                String(boundedMaxTime),
                 "--dump-header",
                 headersPath,
                 "--output",
@@ -235,28 +289,33 @@ export async function curlRequest({ url, apiKey, formFilePath = null, maxTimeSec
             })
             // Discard raw curl stderr so an upload URL can never be echoed on transport errors.
             child.stderr.resume()
-            child.on("error", () => reject(new Error("Failed to invoke curl.")))
+            child.stdin.on("error", () => {})
+            child.on("error", () => finishReject(new Error("Failed to invoke curl.")))
             child.on("close", (code) => {
                 if (code !== 0) {
-                    reject(new Error(`curl exited with status ${code}`))
+                    finishReject(new Error(`curl exited with status ${code}`))
                     return
                 }
-                const status = Number.parseInt(stdout.trim(), 10)
-                const rawHeaders = fs.existsSync(headersPath) ? fs.readFileSync(headersPath, "utf8") : ""
-                const bodyText = fs.existsSync(bodyPath) ? fs.readFileSync(bodyPath, "utf8") : ""
-                let json = null
-                if (bodyText.trim()) {
-                    try {
-                        json = JSON.parse(bodyText)
-                    } catch {
-                        json = null
+                try {
+                    const status = Number.parseInt(stdout.trim(), 10)
+                    const rawHeaders = fs.existsSync(headersPath) ? fs.readFileSync(headersPath, "utf8") : ""
+                    const bodyText = fs.existsSync(bodyPath) ? fs.readFileSync(bodyPath, "utf8") : ""
+                    let json = null
+                    if (bodyText.trim()) {
+                        try {
+                            json = JSON.parse(bodyText)
+                        } catch {
+                            json = null
+                        }
                     }
+                    finishResolve({
+                        status: Number.isFinite(status) ? status : 0,
+                        headers: parseResponseHeaders(rawHeaders),
+                        json,
+                    })
+                } catch {
+                    finishReject(new Error("Failed to read curl response files."))
                 }
-                resolve({
-                    status: Number.isFinite(status) ? status : 0,
-                    headers: parseResponseHeaders(rawHeaders),
-                    json,
-                })
             })
             child.stdin.end(config)
         })
@@ -264,6 +323,15 @@ export async function curlRequest({ url, apiKey, formFilePath = null, maxTimeSec
     } finally {
         fs.rmSync(tmpDir, { recursive: true, force: true })
     }
+}
+
+function hasCompletedFileReport(json) {
+    const stats = json?.data?.attributes?.last_analysis_stats
+    return Boolean(stats && typeof stats === "object" && Object.keys(stats).length > 0)
+}
+
+function isNonRetryableClientError(status) {
+    return status >= 400 && status < 500 && status !== 408 && status !== 429
 }
 
 export async function scanReleaseApks({
@@ -275,6 +343,7 @@ export async function scanReleaseApks({
     minIntervalMs = MIN_REQUEST_INTERVAL_MS,
     totalTimeoutMs = TOTAL_TIMEOUT_MS,
     log = (line) => console.log(line),
+    onFileReady = null,
 }) {
     if (!Array.isArray(files) || files.length === 0) {
         throw new Error("No verified APK files supplied to scan.")
@@ -293,10 +362,12 @@ export async function scanReleaseApks({
         name: file.name,
         path: file.path,
         sha256: normalizeSha256Digest(file.sha256),
+        preChecked: false,
         uploadUrl: null,
         analysisId: null,
         analysisCompleted: false,
         fileReportReady: false,
+        readyEmitted: false,
         transientErrors: 0,
         aborted: false,
     }))
@@ -306,18 +377,42 @@ export async function scanReleaseApks({
         }
     }
 
+    function buildResults() {
+        return states.map((st) => ({
+            name: st.name,
+            sha256: st.sha256,
+            url: buildVirusTotalGuiUrl(st.sha256),
+            ready: st.analysisCompleted && st.fileReportReady,
+        }))
+    }
+
+    function markReady(st) {
+        st.analysisCompleted = true
+        st.fileReportReady = true
+        st.transientErrors = 0
+        if (!st.readyEmitted) {
+            st.readyEmitted = true
+            onFileReady?.({
+                name: st.name,
+                sha256: st.sha256,
+                url: buildVirusTotalGuiUrl(st.sha256),
+                ready: true,
+            })
+        }
+    }
+
     async function waitForNextSlot() {
         const currentMs = now()
         const intervalDueMs = lastRequestAtMs === null ? currentMs : lastRequestAtMs + minIntervalMs
         const nextAllowedMs = Math.max(currentMs, intervalDueMs, rateLimitUntilMs)
-        if (nextAllowedMs >= deadlineMs) {
+        if (nextAllowedMs + DEADLINE_SAFETY_MARGIN_MS >= deadlineMs) {
             return false
         }
         const waitMs = nextAllowedMs - currentMs
         if (waitMs > 0) {
             await sleep(waitMs)
         }
-        return now() < deadlineMs
+        return now() + DEADLINE_SAFETY_MARGIN_MS < deadlineMs
     }
 
     async function callVt({ url, formFilePath = null, label }) {
@@ -325,16 +420,31 @@ export async function scanReleaseApks({
         if (!okToRun) {
             return { timedOut: true }
         }
+        const remainingBeforeMs = deadlineMs - now()
+        if (remainingBeforeMs <= DEADLINE_SAFETY_MARGIN_MS) {
+            return { timedOut: true }
+        }
+        const maxTimeSec = Math.max(
+            1,
+            Math.min(300, Math.floor((remainingBeforeMs - DEADLINE_SAFETY_MARGIN_MS) / 1000)),
+        )
         try {
-            const response = await httpRequest({ url, apiKey, formFilePath })
+            const response = await httpRequest({ url, apiKey, formFilePath, maxTimeSec })
             lastRequestAtMs = now()
             if (response.status === 401 || response.status === 403) {
-                throw new Error(`VirusTotal rejected authentication (HTTP ${response.status}) during ${label}.`)
+                const authErr = new Error(
+                    `VirusTotal rejected authentication (HTTP ${response.status}) during ${label}.`,
+                )
+                authErr.partialResults = buildResults()
+                throw authErr
+            }
+            if (lastRequestAtMs >= deadlineMs) {
+                return { timedOut: true }
             }
             if (response.status === 429) {
                 rateLimitAttempt += 1
                 const retryHeader = response.headers?.get?.("retry-after") ?? ""
-                const backoffMs = parseRetryAfterMs(retryHeader, lastRequestAtMs, rateLimitAttempt)
+                const backoffMs = parseRetryAfterMs(retryHeader, lastRequestAtMs, rateLimitAttempt, totalTimeoutMs)
                 rateLimitUntilMs = Math.max(rateLimitUntilMs, lastRequestAtMs + backoffMs)
                 log(`VirusTotal rate limit (HTTP 429) during ${label}; backing off ${Math.ceil(backoffMs / 1000)}s.`)
                 return { rateLimited: true, response }
@@ -346,6 +456,9 @@ export async function scanReleaseApks({
             if (err instanceof Error && err.message.startsWith("VirusTotal rejected authentication")) {
                 throw err
             }
+            if (lastRequestAtMs >= deadlineMs) {
+                return { timedOut: true }
+            }
             log(`VirusTotal transport error during ${label}: ${err instanceof Error ? err.message : "request failed"}`)
             return { transportError: true }
         }
@@ -356,15 +469,55 @@ export async function scanReleaseApks({
         if (status !== undefined) {
             log(`VirusTotal HTTP ${status} during ${label} for ${st.name} (attempt ${st.transientErrors}/${MAX_TRANSIENT_ERRORS_PER_FILE}).`)
         }
-        if (st.transientErrors >= MAX_TRANSIENT_ERRORS_PER_FILE) {
+        if (
+            (status !== undefined && isNonRetryableClientError(status)) ||
+            st.transientErrors >= MAX_TRANSIENT_ERRORS_PER_FILE
+        ) {
             st.aborted = true
-            log(`Giving up on ${st.name} after ${st.transientErrors} failed requests.`)
+            log(`Giving up on ${st.name} after ${st.transientErrors} failed request(s).`)
         }
     }
 
-    // Phase 1: upload all APKs first so VirusTotal analyzes them concurrently while we pace requests.
+    // Phase 0: pre-check whether VirusTotal already holds a completed file report for this SHA-256.
     while (now() < deadlineMs) {
-        const pendingUploads = states.filter((st) => !st.analysisId && !st.aborted)
+        const pendingPreChecks = states.filter((st) => !st.preChecked && !st.aborted)
+        if (pendingPreChecks.length === 0) break
+        let timedOut = false
+        for (const st of pendingPreChecks) {
+            const res = await callVt({
+                url: `${VT_API_BASE}/files/${st.sha256}`,
+                label: `pre-check (${st.name})`,
+            })
+            if (res.timedOut) {
+                timedOut = true
+                break
+            }
+            if (res.rateLimited) continue
+            if (res.transportError) {
+                recordTransientError(st, "pre-check")
+                continue
+            }
+            const { status, json } = res.response
+            if (status === 200) {
+                st.preChecked = true
+                if (hasCompletedFileReport(json)) {
+                    markReady(st)
+                    log(`Existing VirusTotal report already ready for ${st.name}; skipping upload.`)
+                }
+            } else if (status === 404) {
+                st.preChecked = true
+            } else {
+                recordTransientError(st, "pre-check", status)
+            }
+        }
+        if (timedOut) break
+    }
+
+    // Phase 1: upload all remaining APKs first so VirusTotal analyzes them concurrently while we pace requests.
+    while (now() < deadlineMs) {
+        const pendingUploads = states.filter(
+            (st) => !(st.analysisCompleted && st.fileReportReady) && !st.analysisId && !st.aborted,
+        )
         if (pendingUploads.length === 0) break
         let timedOut = false
         for (const st of pendingUploads) {
@@ -384,9 +537,8 @@ export async function scanReleaseApks({
                 }
                 const { status, json } = res.response
                 const candidateUrl = typeof json?.data === "string" ? json.data.trim() : ""
-                if (status === 200 && candidateUrl.startsWith("https://")) {
+                if (status === 200 && isAllowedVirusTotalUrl(candidateUrl)) {
                     st.uploadUrl = candidateUrl
-                    st.transientErrors = 0
                 } else {
                     recordTransientError(st, "upload_url", status)
                     continue
@@ -477,8 +629,7 @@ export async function scanReleaseApks({
                 }
                 const { status } = res.response
                 if (status === 200) {
-                    st.fileReportReady = true
-                    st.transientErrors = 0
+                    markReady(st)
                 } else if (status === 404) {
                     // File index can lag briefly behind analysis completion; retry on next pass.
                     st.transientErrors = 0
@@ -490,13 +641,7 @@ export async function scanReleaseApks({
         if (timedOut) break
     }
 
-    const results = states.map((st) => ({
-        name: st.name,
-        sha256: st.sha256,
-        url: buildVirusTotalGuiUrl(st.sha256),
-        ready: st.analysisCompleted && st.fileReportReady,
-    }))
-
+    const results = buildResults()
     return {
         allReady: results.every((r) => r.ready),
         results,
@@ -520,6 +665,20 @@ function parseCliArgs(argv) {
     return flags
 }
 
+function emitSummaryAndRemainingLinks(tag, results, printedNames) {
+    const summary = formatSummaryMarkdown(tag, results)
+    const summaryPath = process.env.GITHUB_STEP_SUMMARY
+    if (summaryPath) {
+        fs.appendFileSync(summaryPath, summary, "utf8")
+    }
+    for (const item of results) {
+        if (!printedNames.has(item.name)) {
+            printedNames.add(item.name)
+            console.log(formatVtLinkLine(item.name, item.sha256, item.ready))
+        }
+    }
+}
+
 async function runCli(argv) {
     const [command, ...rest] = argv
     const flags = parseCliArgs(rest)
@@ -528,11 +687,14 @@ async function runCli(argv) {
         const releaseJsonPath = flags["release-json"]
         const apksDir = flags["apks-dir"]
         const manifestOut = flags["manifest-out"]
+        const tag = flags.tag ? validateReleaseTag(flags.tag) : null
         if (!releaseJsonPath || !apksDir || !manifestOut) {
-            throw new Error("Usage: verify-digests --release-json <path> --apks-dir <dir> --manifest-out <path>")
+            throw new Error(
+                "Usage: verify-digests [--tag <vX.Y.Z>] --release-json <path> --apks-dir <dir> --manifest-out <path>",
+            )
         }
         const releaseData = JSON.parse(fs.readFileSync(releaseJsonPath, "utf8"))
-        const verified = await verifyDownloadedApkDigests({ releaseData, apksDir })
+        const verified = await verifyDownloadedApkDigests({ releaseData, apksDir, tag })
         fs.writeFileSync(manifestOut, `${JSON.stringify({ files: verified }, null, 2)}\n`, { mode: 0o600 })
         for (const item of verified) {
             console.log(`Verified SHA-256 for ${item.name}: ${item.sha256}`)
@@ -548,25 +710,32 @@ async function runCli(argv) {
         }
         const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"))
         const apiKey = process.env.VT_API_KEY || ""
-        const outcome = await scanReleaseApks({
-            files: manifest.files,
-            apiKey,
-        })
+        const printedNames = new Set()
+        try {
+            const outcome = await scanReleaseApks({
+                files: manifest.files,
+                apiKey,
+                onFileReady: (item) => {
+                    if (!printedNames.has(item.name)) {
+                        printedNames.add(item.name)
+                        console.log(formatVtLinkLine(item.name, item.sha256, true))
+                    }
+                },
+            })
 
-        const summary = formatSummaryMarkdown(tag, outcome.results)
-        const summaryPath = process.env.GITHUB_STEP_SUMMARY
-        if (summaryPath) {
-            fs.appendFileSync(summaryPath, summary, "utf8")
+            emitSummaryAndRemainingLinks(tag, outcome.results, printedNames)
+            if (!outcome.allReady) {
+                const incompleteNames = outcome.results.filter((r) => !r.ready).map((r) => r.name)
+                console.error(`VirusTotal scan incomplete before timeout: ${incompleteNames.join(", ")}`)
+                process.exitCode = 1
+            }
+            return
+        } catch (err) {
+            if (Array.isArray(err?.partialResults)) {
+                emitSummaryAndRemainingLinks(tag, err.partialResults, printedNames)
+            }
+            throw err
         }
-        for (const item of outcome.results) {
-            console.log(formatVtLinkLine(item.name, item.sha256, item.ready))
-        }
-        if (!outcome.allReady) {
-            const incompleteNames = outcome.results.filter((r) => !r.ready).map((r) => r.name)
-            console.error(`VirusTotal scan incomplete before timeout: ${incompleteNames.join(", ")}`)
-            process.exitCode = 1
-        }
-        return
     }
 
     throw new Error(`Unknown command: ${command || "(none)"}`)
