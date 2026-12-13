@@ -36,7 +36,7 @@ import com.steve1316.uma_android_automation.utils.grandmastersInsightTreeLearnab
 import com.steve1316.uma_android_automation.utils.grandmastersInsightTreePresent
 import com.steve1316.uma_android_automation.utils.grandmastersSpecialRaceMainPresent
 import com.steve1316.uma_android_automation.utils.grandmastersWisdomAcquiredDialogPresent
-import com.steve1316.uma_android_automation.utils.grandmastersWisdomReadyOnMain
+import com.steve1316.uma_android_automation.utils.grandmastersWisdomReadyLayoutOnMain
 import com.steve1316.uma_android_automation.utils.grandmastersWisdomReadyOnRaceDay
 import com.steve1316.uma_android_automation.utils.predictWisdomColor
 import com.steve1316.uma_android_automation.utils.projectSlotsAfterTraining
@@ -302,7 +302,8 @@ class Grandmasters(game: Game) : Campaign(game) {
         carriedFragmentSlots = slots
         carriedFragmentSlotsObserved = true
         turnTrainingFragments = null
-        if (!grandmastersWisdomReadyOnMain(sampler, bitmap.width, bitmap.height)) {
+        val treeLayout = grandmastersWisdomReadyLayoutOnMain(sampler, bitmap.width, bitmap.height)
+        if (treeLayout == null) {
             lastAcquiredWisdomColor = null
             return
         }
@@ -312,7 +313,7 @@ class Grandmasters(game: Game) : Campaign(game) {
         var readyColor = resolveReadyWisdomColor(slots, lastAcquiredWisdomColor)
         var treeOpenedForPeek = false
         if (readyColor == null) {
-            tapMapped(GrandmastersGeometry.TREE_BUTTON_NORMAL_X, GrandmastersGeometry.TREE_BUTTON_NORMAL_Y, ScreenBand.BOTTOM, bitmap.width, bitmap.height)
+            tapMapped(treeLayout.buttonX, treeLayout.buttonY, ScreenBand.BOTTOM, bitmap.width, bitmap.height)
             game.wait(1.2, skipWaitingForLoading = true)
             val treeBmp = game.imageUtils.getSourceBitmap()
             val treeSampler = SparkPixelSampler { x, y -> treeBmp.getPixel(x, y) }
@@ -337,7 +338,7 @@ class Grandmasters(game: Game) : Campaign(game) {
         MessageLog.i(TAG, verdict.logLine)
         if (verdict.decision == GrandmastersAbsorbDecision.ABSORB) {
             if (!treeOpenedForPeek) {
-                tapMapped(GrandmastersGeometry.TREE_BUTTON_NORMAL_X, GrandmastersGeometry.TREE_BUTTON_NORMAL_Y, ScreenBand.BOTTOM, bitmap.width, bitmap.height)
+                tapMapped(treeLayout.buttonX, treeLayout.buttonY, ScreenBand.BOTTOM, bitmap.width, bitmap.height)
                 game.wait(1.2, skipWaitingForLoading = true)
             }
             if (absorbFromOpenInsightTree()) {

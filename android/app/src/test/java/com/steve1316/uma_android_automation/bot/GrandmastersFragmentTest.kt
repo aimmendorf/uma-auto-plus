@@ -5,11 +5,14 @@ import com.steve1316.uma_android_automation.types.StatName
 import com.steve1316.uma_android_automation.utils.FixturePng
 import com.steve1316.uma_android_automation.utils.FragmentStat
 import com.steve1316.uma_android_automation.utils.GoddessColor
+import com.steve1316.uma_android_automation.utils.GrandmastersGeometry
+import com.steve1316.uma_android_automation.utils.GrandmastersMainTreeLayout
 import com.steve1316.uma_android_automation.utils.SparkPixelSampler
 import com.steve1316.uma_android_automation.utils.grandmastersAbsorbConfirmPresent
 import com.steve1316.uma_android_automation.utils.grandmastersInsightTreeLearnable
 import com.steve1316.uma_android_automation.utils.grandmastersInsightTreePresent
 import com.steve1316.uma_android_automation.utils.grandmastersWisdomAcquiredDialogPresent
+import com.steve1316.uma_android_automation.utils.grandmastersWisdomReadyLayoutOnMain
 import com.steve1316.uma_android_automation.utils.grandmastersWisdomReadyOnMain
 import com.steve1316.uma_android_automation.utils.grandmastersWisdomReadyOnRaceDay
 import com.steve1316.uma_android_automation.utils.predictWisdomColor
@@ -234,6 +237,81 @@ class GrandmastersFragmentTest {
             val notReady = loadFixture("grandmasters", "main_turn_predebut")
             assertFalse(grandmastersWisdomReadyOnMain(sampler(notReady), notReady.width, notReady.height))
             assertFalse(grandmastersWisdomReadyOnRaceDay(sampler(notReady), notReady.width, notReady.height))
+        }
+
+        @Test
+        fun `detects Wisdom Ready pink pill on summer camp main frames and routes tap to camp Tree`() {
+            fun bottomCropSampler(img: FixturePng): SparkPixelSampler =
+                SparkPixelSampler { x, y ->
+                    val cy = y - 1560
+                    if (cy in 0 until img.height && x in 0 until img.width) img.getRGB(x, cy) else 0xFF000000.toInt()
+                }
+
+            fun scaled720BottomCrop(img: FixturePng): SparkPixelSampler =
+                SparkPixelSampler { x, y ->
+                    val sx = (x * 1080L / 720L).toInt().coerceIn(0, 1079)
+                    val sy = (y * 1920L / 1280L).toInt().coerceIn(0, 1919)
+                    val cy = sy - 1560
+                    if (cy in 0 until img.height && sx in 0 until img.width) img.getRGB(sx, cy) else 0xFF000000.toInt()
+                }
+
+            val campReady1 = loadFixture("grandmasters", "main_camp_wisdom_ready_1_bottom")
+            val campReady2 = loadFixture("grandmasters", "main_camp_wisdom_ready_2_bottom")
+            val campNotReady = loadFixture("grandmasters", "main_camp_not_ready_bottom")
+            val normalReady = loadFixture("grandmasters", "main_wisdom_ready_8slots")
+            val raceReady = loadFixture("grandmasters", "main_raceday_wisdom_ready")
+
+            assertTrue(grandmastersWisdomReadyOnMain(bottomCropSampler(campReady1), 1080, 1920))
+            assertTrue(grandmastersWisdomReadyOnMain(bottomCropSampler(campReady2), 1080, 1920))
+            assertFalse(grandmastersWisdomReadyOnMain(bottomCropSampler(campNotReady), 1080, 1920))
+            assertFalse(grandmastersWisdomReadyOnRaceDay(bottomCropSampler(campReady1), 1080, 1920))
+
+            assertEquals(GrandmastersMainTreeLayout.CAMP, grandmastersWisdomReadyLayoutOnMain(bottomCropSampler(campReady1), 1080, 1920))
+            assertEquals(GrandmastersMainTreeLayout.CAMP, grandmastersWisdomReadyLayoutOnMain(bottomCropSampler(campReady2), 1080, 1920))
+            assertEquals(GrandmastersMainTreeLayout.CAMP, grandmastersWisdomReadyLayoutOnMain(scaled720BottomCrop(campReady1), 720, 1280))
+            assertEquals(GrandmastersMainTreeLayout.NORMAL, grandmastersWisdomReadyLayoutOnMain(sampler(normalReady), normalReady.width, normalReady.height))
+            assertNull(grandmastersWisdomReadyLayoutOnMain(bottomCropSampler(campNotReady), 1080, 1920))
+            assertNull(grandmastersWisdomReadyLayoutOnMain(sampler(raceReady), raceReady.width, raceReady.height))
+
+            assertEquals(GrandmastersGeometry.TREE_BUTTON_CAMP_X, GrandmastersMainTreeLayout.CAMP.buttonX)
+            assertEquals(GrandmastersGeometry.TREE_BUTTON_CAMP_Y, GrandmastersMainTreeLayout.CAMP.buttonY)
+            assertEquals(GrandmastersGeometry.TREE_BUTTON_NORMAL_X, GrandmastersMainTreeLayout.NORMAL.buttonX)
+            assertEquals(GrandmastersGeometry.TREE_BUTTON_NORMAL_Y, GrandmastersMainTreeLayout.NORMAL.buttonY)
+
+            // Camp turns follow the normal absorb policy: Blue/Yellow absorb when training, Red absorbs outside hold window.
+            val campBlue =
+                GrandmastersAbsorbPolicy.decide(
+                    GrandmastersAbsorbInput(
+                        readyColor = GoddessColor.BLUE,
+                        slotsFilled = 8,
+                        day = 63,
+                        energyPercent = 65,
+                    ),
+                )
+            assertEquals(GrandmastersAbsorbDecision.ABSORB, campBlue.decision)
+            val campRed =
+                GrandmastersAbsorbPolicy.decide(
+                    GrandmastersAbsorbInput(
+                        readyColor = GoddessColor.RED,
+                        slotsFilled = 8,
+                        day = 63,
+                        energyPercent = 37,
+                    ),
+                )
+            assertEquals(GrandmastersAbsorbDecision.ABSORB, campRed.decision)
+            assertEquals("red_absorb_outside_hold_window", campRed.rule)
+
+            // Grandmasters.onMainScreenEntry must route both peek and absorb taps through treeLayout instead of TREE_BUTTON_NORMAL.
+            var dir: java.io.File? = java.io.File(System.getProperty("user.dir") ?: ".").absoluteFile
+            var gmFile: java.io.File? = null
+            repeat(8) {
+                val c = java.io.File(dir, "android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/Grandmasters.kt")
+                if (c.isFile && gmFile == null) gmFile = c
+                dir = dir?.parentFile
+            }
+            val gmSrc = requireNotNull(gmFile).readText()
+            assertTrue(gmSrc.contains("grandmastersWisdomReadyLayoutOnMain(sampler, bitmap.width, bitmap.height)"))
+            assertTrue(gmSrc.contains("tapMapped(treeLayout.buttonX, treeLayout.buttonY, ScreenBand.BOTTOM, bitmap.width, bitmap.height)"))
         }
 
         @Test

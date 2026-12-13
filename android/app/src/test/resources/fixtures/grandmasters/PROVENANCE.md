@@ -28,6 +28,8 @@ Captured on Global at 1080x1920 during a full Grandmasters career, with trainer-
 - `training_wit_x2.png`: Training screen with unselected Wit x2 fragment badge (and non-x2 Guts negative control).
 - `training_summer_x2.png`: Summer Camp Lvl 5 training screen with selected Speed x2 and unselected Wit x2 badges.
 - `main_wisdom_ready_8slots.png`: Normal main screen with all 8 fragment slots filled and pink Wisdom Ready pill above Tree.
+- `main_camp_wisdom_ready_1_bottom.png`, `main_camp_wisdom_ready_2_bottom.png`: Bottom action-row crops (1080x360, y=1560..1920) of two Senior Summer Camp main screens with the pink Wisdom Ready pill centered over the 3-button camp Tree slot.
+- `main_camp_not_ready_bottom.png`: Bottom action-row crop (1080x360, y=1560..1920) of a Classic Summer Camp main screen without the Wisdom Ready pill (negative control).
 - `main_raceday_wisdom_ready.png`: Goal race-day main screen with pink Wisdom Ready pill above the right-side Tree button.
 - `main_x2_badges.png`: Normal main screen showing x2 badges on Rest, Recreation, and Races.
 - `wisdom_acquired_blue.png`: Turn-start Wisdom Acquired! popup for Godolphin Barb (Blue).

@@ -35,9 +35,11 @@ object GrandmastersGeometry {
     const val SPECIAL_RACE_BUTTON_X = 710
     const val SPECIAL_RACE_BUTTON_Y = 1620
 
-    /** Main screen Tree button center (normal turns vs race-day layout). */
+    /** Main screen Tree button center (normal 4-button row, summer camp 3-button row, vs race-day layout). */
     const val TREE_BUTTON_NORMAL_X = 663
     const val TREE_BUTTON_NORMAL_Y = 1720
+    const val TREE_BUTTON_CAMP_X = 540
+    const val TREE_BUTTON_CAMP_Y = 1715
     const val TREE_BUTTON_RACEDAY_X = 894
     const val TREE_BUTTON_RACEDAY_Y = 1660
 
@@ -847,19 +849,38 @@ private fun countWisdomPinkPill(sampler: SparkPixelSampler, x0: Int, y0: Int, x1
     return count
 }
 
-/** True when the magenta "Wisdom Ready" pill is lit above the Tree button on the normal main screen. */
-fun grandmastersWisdomReadyOnMain(sampler: SparkPixelSampler, width: Int, height: Int): Boolean {
-    if (width < 720 || height < 1280) return false
-    val hits =
-        countWisdomPinkPill(
-            sampler,
-            gmScaleX(545, width),
-            gmScaleY(1590, ScreenBand.BOTTOM, width, height),
-            gmScaleX(785, width),
-            gmScaleY(1640, ScreenBand.BOTTOM, width, height),
-        )
-    return hits >= gmScaledCount(1000, width)
+/** Main-screen Tree button layout where the "Wisdom Ready" pill is currently lit. */
+enum class GrandmastersMainTreeLayout(
+    val buttonX: Int,
+    val buttonY: Int,
+) {
+    NORMAL(GrandmastersGeometry.TREE_BUTTON_NORMAL_X, GrandmastersGeometry.TREE_BUTTON_NORMAL_Y),
+    CAMP(GrandmastersGeometry.TREE_BUTTON_CAMP_X, GrandmastersGeometry.TREE_BUTTON_CAMP_Y),
 }
+
+/**
+ * Returns which main-screen Tree layout ([GrandmastersMainTreeLayout.NORMAL] 4-button row or
+ * [GrandmastersMainTreeLayout.CAMP] 3-button summer camp row) currently displays the lit magenta
+ * "Wisdom Ready" pill, or null when neither pill box reaches threshold.
+ */
+fun grandmastersWisdomReadyLayoutOnMain(
+    sampler: SparkPixelSampler,
+    width: Int,
+    height: Int,
+): GrandmastersMainTreeLayout? {
+    if (width < 720 || height < 1280) return null
+    val y0 = gmScaleY(1590, ScreenBand.BOTTOM, width, height)
+    val y1 = gmScaleY(1640, ScreenBand.BOTTOM, width, height)
+    val normalHits = countWisdomPinkPill(sampler, gmScaleX(545, width), y0, gmScaleX(785, width), y1)
+    val campHits = countWisdomPinkPill(sampler, gmScaleX(420, width), y0, gmScaleX(660, width), y1)
+    val threshold = gmScaledCount(1000, width)
+    if (maxOf(normalHits, campHits) < threshold) return null
+    return if (campHits > normalHits) GrandmastersMainTreeLayout.CAMP else GrandmastersMainTreeLayout.NORMAL
+}
+
+/** True when the magenta "Wisdom Ready" pill is lit above the Tree button on the normal or summer camp main screen. */
+fun grandmastersWisdomReadyOnMain(sampler: SparkPixelSampler, width: Int, height: Int): Boolean =
+    grandmastersWisdomReadyLayoutOnMain(sampler, width, height) != null
 
 /** True when the magenta "Wisdom Ready" pill is lit above the right-side Tree button on a race-day main screen. */
 fun grandmastersWisdomReadyOnRaceDay(sampler: SparkPixelSampler, width: Int, height: Int): Boolean {
