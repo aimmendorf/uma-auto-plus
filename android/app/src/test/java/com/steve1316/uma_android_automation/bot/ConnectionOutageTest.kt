@@ -154,6 +154,16 @@ class ConnectionOutageTest {
         fun `the give-up exception unwinds every existing stop path`() {
             assertTrue(InterruptedException::class.java.isAssignableFrom(ConnectionLostException::class.java))
         }
+
+        @Test
+        fun `teardown Discord flush completes without re-throwing InterruptedException when stop flags are set`() {
+            var sleptMs = 0L
+            waitForTeardownFlush(1000L) { sleptMs = it }
+            assertEquals(1000L, sleptMs)
+
+            // Even if the thread is interrupted during teardown flush, waitForTeardownFlush swallows it cleanly.
+            waitForTeardownFlush(1000L) { throw InterruptedException("stop during teardown") }
+        }
     }
 
     @Nested
@@ -282,6 +292,19 @@ class ConnectionOutageTest {
                 dupEarly.contains("if (stopRequested) DuplicateExitKind.STOPPED_BEFORE_RELAUNCH else DuplicateExitKind.SKIPPED_BEFORE_RELAUNCH"),
                 "resolveDuplicateCareerEnd early exit must give stopRequested precedence over skipRequested",
             )
+        }
+
+        @Test
+        fun `teardown Discord flush in Task and Game does not call wait which re-throws on stop`() {
+            val taskSrc = source("$base/bot/Task.kt")
+            val handleTaskEnd = block(taskSrc, "private fun handleTaskEnd(result: TaskResult) {", "\n    }")
+            assertTrue(handleTaskEnd.contains("waitForTeardownFlush("), "Task.handleTaskEnd must use waitForTeardownFlush for Discord teardown")
+            assertFalse(handleTaskEnd.contains("game.wait("), "Task.handleTaskEnd must not call game.wait() which re-throws InterruptedException on stop")
+
+            val gameSrc = source("$base/bot/Game.kt")
+            val gameEnd = gameSrc.substringAfter("val taskResult: TaskResult = task.start(")
+            assertTrue(gameEnd.contains("waitForTeardownFlush("), "Game.start teardown must use waitForTeardownFlush for Discord flush")
+            assertFalse(gameEnd.contains("wait(1.0"), "Game.start teardown must not call wait() which re-throws InterruptedException on stop")
         }
 
         @Test
