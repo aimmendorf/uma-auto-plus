@@ -85,15 +85,14 @@ class SupportDeckSelectorTest {
         }
 
         @Test
-        fun `rejects lookalike letters, repeated bars, split digits, and digit-lookalike suffixes`() {
-            val malformed =
+        fun `rejects lookalike letters, repeated bars, leading zeros, split digits, and digit-lookalike suffixes`() {
+            val malformedNumericOrGlyph =
                 listOf(
-                    "Deck list",
-                    "Deck Info",
+                    "Deck 0",
+                    "Deck 01",
+                    "Deck 11",
                     "Deck l0",
                     "Deck I1",
-                    "Deck L",
-                    "Deck i",
                     "Deck ||",
                     "Deck I|",
                     "Deck l|",
@@ -102,16 +101,30 @@ class SupportDeckSelectorTest {
                     "Deck l\n3",
                     "Deck I/",
                     "Deck 7l",
+                    "Deck 7 l",
+                    "Deck 7 I",
                     "Deck 1|",
+                    "Deck 1 |",
                     "Deck 1 0",
-                    "fan farmin",
                 )
-            for (raw in malformed) {
+            for (raw in malformedNumericOrGlyph) {
                 assertNull(SupportDeckSelector.parseDeckLabel(raw), "expected null with null dots for '$raw'")
-                assertNull(SupportDeckSelector.parseDeckLabel(raw, dotDeck = 1), "malformed '$raw' must not match Deck 1 lookalike even with dot 1")
+                assertNull(SupportDeckSelector.parseDeckLabel(raw, dotDeck = 1), "malformed '$raw' must not match Deck 1 even with dot 1")
                 assertNull(
                     SupportDeckSelector.resolveDeckIdentity(SupportDeckSelector.parseDeckLabel(raw, dotDeck = null), dotDeck = null, ocrText = raw),
                     "expected null reconciled identity with null dots for '$raw'",
+                )
+                assertNull(
+                    SupportDeckSelector.resolveDeckIdentity(SupportDeckSelector.parseDeckLabel(raw, dotDeck = 1), dotDeck = 1, ocrText = raw),
+                    "malformed '$raw' must fail closed even when page dot reads 1",
+                )
+            }
+            for (nonDeck in listOf("Deck list", "Deck Info", "Deck L", "Deck i", "fan farmin")) {
+                assertNull(SupportDeckSelector.parseDeckLabel(nonDeck), "expected null with null dots for '$nonDeck'")
+                assertNull(SupportDeckSelector.parseDeckLabel(nonDeck, dotDeck = 1), "non-deck '$nonDeck' must not parse as Deck 1")
+                assertNull(
+                    SupportDeckSelector.resolveDeckIdentity(SupportDeckSelector.parseDeckLabel(nonDeck, dotDeck = null), dotDeck = null, ocrText = nonDeck),
+                    "expected null reconciled identity with null dots for '$nonDeck'",
                 )
             }
         }
