@@ -914,6 +914,13 @@ internal fun evaluateRaceDayCareerScenario(
 // CAREER_SCENARIO_UNPROVEN stop. Keep a fixed bar between the ~0.70 cross-match score and real matches.
 private const val SCENARIO_BUTTON_CONFIDENCE = 0.8
 
+internal fun preHookObservedDateChange(
+    dayBefore: Int,
+    observedBefore: Boolean,
+    dayAfter: Int,
+    observedAfter: Boolean,
+): Boolean = observedAfter && (!observedBefore || dayAfter != dayBefore)
+
 /** The fixed match bar for the scenario buttons, independent of player template confidence overrides. */
 internal fun scenarioButtonConfidence(playerConfidence: Double): Double = SCENARIO_BUTTON_CONFIDENCE
 
@@ -1855,6 +1862,9 @@ abstract class Campaign(game: Game) : Task(game) {
      */
     protected var bHasCheckedDateThisTurn: Boolean = false
 
+    /** Set when [onBeforeMainScreenUpdate] advances or first observes the date so [handleMainScreen] keeps `dateChanged = true`. */
+    protected var pendingPreUpdateDateChange: Boolean = false
+
     private val racingPopupTurn = RacingPopupTurn()
 
     /** Computed once at the top of [handleMainScreen] and reused, avoiding three template-match scans per turn; reset on every fresh turn. */
@@ -2450,6 +2460,8 @@ abstract class Campaign(game: Game) : Task(game) {
                 lobbyReentryAttempts++
                 if (result.dialog.ok(game.imageUtils)) {
                     SessionTally.lobbyReentries.incrementAndGet()
+                    bHasCheckedDateThisTurn = false
+                    date.lastUpdateSucceeded = false
                     MessageLog.w(TAG, "[RECOVERY] Continue Career dialog mid-career: pressed Resume to re-enter this career (attempt $lobbyReentryAttempts/$maxLobbyReentryAttempts).")
                     game.waitForLoading()
                 } else {
@@ -4350,8 +4362,13 @@ abstract class Campaign(game: Game) : Task(game) {
             }
         }
 
+        val dayBeforeHook = date.day
+        val observedBeforeHook = date.dayObserved
         // Scenario-specific pre-update hook.
         onBeforeMainScreenUpdate()
+        if (preHookObservedDateChange(dayBeforeHook, observedBeforeHook, date.day, date.dayObserved)) {
+            pendingPreUpdateDateChange = true
+        }
 
         // The hook above may have left the main screen (e.g. a misfired Trackblazer shop entry): bail out rather than run updateDate() against the
         // wrong UI, where date-OCR offsets can fall outside the bitmap ("y must be >= 0").
@@ -4368,7 +4385,9 @@ abstract class Campaign(game: Game) : Task(game) {
         // Operations to be done every time the date changes.
         // Skip if we've already checked the date this turn and no game-advancing action was taken.
         if (!bHasCheckedDateThisTurn) {
-            val dateChanged = updateDate()
+            val preHookChanged = pendingPreUpdateDateChange
+            pendingPreUpdateDateChange = false
+            val dateChanged = updateDate() || preHookChanged
             if (watchSameTurn(sourceBitmap)) return true
             val newTurn = dateChanged || !trainee.bHasUpdatedStats
             racing.encounteredRacingPopup = racingPopupTurn.armedAfterDateRead(newTurn, racing.encounteredRacingPopup)
