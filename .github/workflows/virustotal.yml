@@ -1,0 +1,87 @@
+name: VirusTotal Release Scan
+
+on:
+  workflow_run:
+    workflows: ['Build APK']
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to scan (for example v1.10.1)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: Scan release APKs on VirusTotal
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       startsWith(github.event.workflow_run.head_branch, 'v'))
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+
+      - name: Download release APKs and verify SHA-256 digests
+        id: download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          WORKFLOW_RUN_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="$INPUT_TAG"
+          else
+            TAG="$WORKFLOW_RUN_HEAD_BRANCH"
+          fi
+          TAG="$(printf '%s' "$TAG" | tr -d '[:space:]')"
+          if ! [[ "$TAG" =~ ^v[0-9A-Za-z._-]+$ ]] || [[ "$TAG" == *".."* ]]; then
+            echo "::error::Invalid release tag format."
+            exit 1
+          fi
+
+          WORK_DIR="${RUNNER_TEMP}/vt-release"
+          rm -rf "$WORK_DIR"
+          mkdir -p -m 700 "$WORK_DIR/apks"
+
+          gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" > "$WORK_DIR/release.json"
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p '*.apk' -D "$WORK_DIR/apks"
+
+          node scripts/virustotal-release.mjs verify-digests \
+            --release-json "$WORK_DIR/release.json" \
+            --apks-dir "$WORK_DIR/apks" \
+            --manifest-out "$WORK_DIR/manifest.json"
+
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "manifest=$WORK_DIR/manifest.json" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APKs to VirusTotal and wait for reports
+        env:
+          VT_API_KEY: ${{ secrets.VT_API_KEY }}
+          RELEASE_TAG: ${{ steps.download.outputs.tag }}
+          MANIFEST_PATH: ${{ steps.download.outputs.manifest }}
+        run: |
+          set -euo pipefail
+          if [ -z "${VT_API_KEY:-}" ]; then
+            echo "::error::VT_API_KEY secret is not configured."
+            exit 1
+          fi
+          node scripts/virustotal-release.mjs scan \
+            --tag "$RELEASE_TAG" \
+            --manifest "$MANIFEST_PATH"
