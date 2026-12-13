@@ -4387,9 +4387,10 @@ abstract class Campaign(game: Game) : Task(game) {
         if (!bHasCheckedDateThisTurn) {
             val preHookChanged = pendingPreUpdateDateChange
             pendingPreUpdateDateChange = false
-            val dateChanged = updateDate() || preHookChanged
+            val dateChanged = updateDate()
             if (watchSameTurn(sourceBitmap)) return true
-            val newTurn = dateChanged || !trainee.bHasUpdatedStats
+            val effectiveDateChanged = dateChanged || preHookChanged
+            val newTurn = effectiveDateChanged || !trainee.bHasUpdatedStats
             racing.encounteredRacingPopup = racingPopupTurn.armedAfterDateRead(newTurn, racing.encounteredRacingPopup)
             if (newTurn) {
                 // Reset common daily flags.
@@ -4419,7 +4420,7 @@ abstract class Campaign(game: Game) : Task(game) {
                 careerStateLatch.markTracerWindowOpened()
 
                 // Debug build or Debug Mode: one labeled positive fixture per new turn for the offline replay corpus.
-                if ((com.steve1316.uma_android_automation.BuildConfig.DEBUG || game.debugMode) && dateChanged) {
+                if ((com.steve1316.uma_android_automation.BuildConfig.DEBUG || game.debugMode) && effectiveDateChanged) {
                     game.imageUtils.saveFixture(
                         "turn_t${date.day}",
                         sourceBitmap,
