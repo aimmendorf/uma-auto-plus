@@ -11,6 +11,7 @@ import com.steve1316.uma_android_automation.bot.ConcertSegment
 import com.steve1316.uma_android_automation.bot.Game
 import com.steve1316.uma_android_automation.bot.LessonCardKind
 import com.steve1316.uma_android_automation.bot.GrandConcertCycle
+import com.steve1316.uma_android_automation.bot.GrandConcertPreDebutTracker
 import com.steve1316.uma_android_automation.bot.GrandConcertFanFacts
 import com.steve1316.uma_android_automation.bot.GrandConcertFanPolicy
 import com.steve1316.uma_android_automation.bot.GrandConcertFanPressure
@@ -107,8 +108,11 @@ class GrandConcert(game: Game) : Campaign(game) {
      */
     private var lastNoBuyVisitDay = -1
 
+    /** Tracks pre-debut turns (1..12) when Grand Concert's HUD shows "Pre-Debut" without a remaining-turn counter. */
+    private val preDebutTracker = GrandConcertPreDebutTracker()
+
     /** Songs bought this concert cycle (a floor on the true count, so the deadline term can only overestimate urgency) and the visit's turn. */
-    private val cycle = GrandConcertCycle()
+    private val cycle = GrandConcertCycle(onStepMoved = { preDebutTracker.noteStepAdvanced() })
 
     /**
      * Songs bought across the career (milestone telemetry); a floor on the true total, like the cycle
@@ -725,7 +729,7 @@ class GrandConcert(game: Game) : Campaign(game) {
     override fun grandConcertPointContext(balances: Map<PerformancePointType, Int?>?): GrandConcertPointContext? {
         syncCycleToDate()
         val day = date.day
-        if (day <= 1) return null
+        if (!date.dayObserved) return null
         val concertsPassed = CONCERT_TURNS.count { it < day }
         val caps = PerformancePointType.entries.associateWith { 200 + 50 * concertsPassed }
         val balancesMap = balances ?: emptyMap()
@@ -991,13 +995,21 @@ class GrandConcert(game: Game) : Campaign(game) {
 
     /** The visit hook runs before this read: a step that moved the turn since the last read means the hook saw the previous turn's date. */
     override fun updateDate(isOnMainScreen: Boolean): Boolean {
-        val changed = super.updateDate(isOnMainScreen)
+        val prevDay = date.day
+        val prevObserved = date.dayObserved
+        val superChanged = super.updateDate(isOnMainScreen)
+        val changed = preDebutTracker.onDateRead(date, prevDay, prevObserved, superChanged)
+        if (preDebutTracker.active && changed) {
+            MessageLog.i(TAG, "[GRAND_CONCERT] [PRE_DEBUT] Pre-debut date read has no turn counter; tracking internal $date.")
+        }
         cycle.noteDateRead()
         lastNoBuyVisitDay = cycle.noBuyMarkAfterDateRead(lastNoBuyVisitDay, date.day)
         return changed
     }
 
     // The turn is marked from each step whose result says the turn moved, also outside executeAction (a race day, a mood recovery).
+
+    override fun checkInjury(sourceBitmap: Bitmap?): Boolean = cycle.trackStep(date.day, { it }) { super.checkInjury(sourceBitmap) }
 
     override fun handleRaceEvents(isScheduledRace: Boolean): Boolean = cycle.trackStep(date.day, { it }) { super.handleRaceEvents(isScheduledRace) }
 

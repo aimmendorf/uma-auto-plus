@@ -348,6 +348,88 @@ class GrandConcertCycleTest {
         assertTrue(mainScreen.contains("preHookObservedDateChange(") && mainScreen.contains("val dateChanged = updateDate() || preHookChanged"))
     }
 
+    @Test
+    fun `grand concert pre-debut tracker advances turns 1 to 12 across inferred reads and hands off cleanly to exact turn 13`() {
+        val tracker = GrandConcertPreDebutTracker()
+        val cycle = GrandConcertCycle(onStepMoved = { tracker.noteStepAdvanced() })
+        val date =
+            com.steve1316.uma_android_automation.types.GameDate(
+                com.steve1316.uma_android_automation.types.DateYear.JUNIOR,
+                com.steve1316.uma_android_automation.types.DateMonth.JANUARY,
+                com.steve1316.uma_android_automation.types.DatePhase.EARLY,
+            )
+
+        fun simulatePreDebutFallbackRead(): Boolean {
+            val prevDay = date.day
+            val prevObserved = date.dayObserved
+            val fallbackDay = com.steve1316.uma_android_automation.types.GameDate.parsePreDebutDate(-1).day
+            date.applyParsedDay(fallbackDay, exact = false)
+            val superChanged = date.day != prevDay
+            return tracker.onDateRead(date, prevDay, prevObserved, superChanged)
+        }
+
+        // Turn 1: initial read inside onBeforeMainScreenUpdate, then second read inside handleMainScreen without advancing.
+        assertTrue(simulatePreDebutFallbackRead(), "first pre-debut read must signal dateChanged")
+        assertEquals(1, date.day)
+        assertTrue(date.bIsPreDebut)
+        assertTrue(date.dayObserved)
+        assertFalse(date.lastUpdateDayExact)
+        assertTrue(tracker.active)
+
+        assertFalse(simulatePreDebutFallbackRead(), "same-turn re-read without a step must not advance")
+        assertEquals(1, date.day)
+        assertFalse(
+            GrandConcert.shouldOpenLessonShopForDate(
+                dayObserved = date.dayObserved,
+                dayExact = date.lastUpdateDayExact,
+                dateReadFresh = date.lastUpdateSucceeded,
+                visitDay = cycle.visitTurn(date.day),
+                lastNoBuyVisitDay = -1,
+                visitsThisRun = 0,
+            ),
+            "tracked pre-debut turns keep lastUpdateDayExact = false so Lessons stays closed",
+        )
+
+        // Nested turn-moving step on turn 1 advances only once, and a failed OCR read keeps the pending advance intact.
+        cycle.trackStep(date.day, { it }) {
+            cycle.trackStep(date.day, { it }) { true }
+            true
+        }
+        val beforeFailedDay = date.day
+        val beforeFailedObserved = date.dayObserved
+        date.applyParsedDay(null)
+        assertFalse(tracker.onDateRead(date, beforeFailedDay, beforeFailedObserved, superChanged = false))
+        assertEquals(1, date.day)
+
+        assertTrue(simulatePreDebutFallbackRead(), "next successful pre-debut read after failed OCR must advance to turn 2")
+        assertEquals(2, date.day)
+        assertTrue(date.bIsPreDebut)
+
+        // Advance through turns 3..12.
+        for (expectedTurn in 3..12) {
+            cycle.trackStep(date.day, { it }) { true }
+            assertTrue(simulatePreDebutFallbackRead(), "expected dateChanged on turn $expectedTurn")
+            assertEquals(expectedTurn, date.day)
+            assertEquals(expectedTurn < 12, date.bIsPreDebut)
+            assertFalse(date.lastUpdateDayExact)
+        }
+
+        // Exact Turn 13 (Junior Year Early Jul) deactivates the pre-debut tracker cleanly.
+        val prevDay12 = date.day
+        val prevObs12 = date.dayObserved
+        date.applyParsedDay(13, exact = true)
+        assertTrue(tracker.onDateRead(date, prevDay12, prevObs12, superChanged = true))
+        assertFalse(tracker.active)
+        assertEquals(13, date.day)
+        assertTrue(date.lastUpdateDayExact)
+        assertFalse(date.bIsPreDebut)
+
+        val gcSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/GrandConcert.kt")
+        assertTrue(method(gcSrc, "override fun updateDate(").contains("preDebutTracker.onDateRead(date, prevDay, prevObserved, superChanged)"))
+        assertTrue(gcSrc.contains("GrandConcertCycle(onStepMoved = { preDebutTracker.noteStepAdvanced() })"))
+        assertTrue(method(gcSrc, "override fun grandConcertPointContext(").contains("if (!date.dayObserved) return null"))
+    }
+
     /** One declaration: up to the blank line that follows it. */
     private fun declaration(source: String, signature: String): String {
         val start = source.indexOf(signature)
