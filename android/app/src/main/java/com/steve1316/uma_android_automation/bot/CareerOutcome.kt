@@ -19,7 +19,14 @@ internal data class CareerEndKey(
 
 /** Stop keys for a resumed career halted before playing a turn; the career stays running in the game's slot. */
 private val RESUME_HALT_STOP_KEYS =
-    setOf("CAREER_SCENARIO_UNPROVEN", "CAREER_SCENARIO_HEADER_COVERED", "CAREER_SCENARIO_MISMATCH", "SCENARIO_MISMATCH", "TRAINEE_MISMATCH")
+    setOf(
+        "CAREER_SCENARIO_UNPROVEN",
+        "CAREER_SCENARIO_HEADER_COVERED",
+        "CAREER_SCENARIO_MISMATCH",
+        "SCENARIO_MISMATCH",
+        "TRAINEE_MISMATCH",
+        "GRAND_CONCERT_SCREEN_UNSUPPORTED",
+    )
 
 /**
  * True when a task exit should write `[CAREER_END]` records and stash career-end facts. A halted

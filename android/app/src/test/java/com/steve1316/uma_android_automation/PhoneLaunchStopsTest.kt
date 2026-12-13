@@ -162,5 +162,28 @@ class PhoneLaunchStopsTest {
                 ),
             )
         }
+
+        @Test
+        @DisplayName("halting on an unsupported Grand Concert screen suppresses career-end recording")
+        fun unsupportedGrandConcertScreenSuppressesCareerEnd() {
+            assertFalse(
+                com.steve1316.uma_android_automation.bot.shouldRecordCareerEnd(
+                    com.steve1316.uma_android_automation.bot.TaskResultCode.TASK_RESULT_MANUALLY_STOPPED,
+                    "GRAND_CONCERT_SCREEN_UNSUPPORTED",
+                ),
+            )
+            assertFalse(
+                com.steve1316.uma_android_automation.bot.shouldRecordCareerEnd(
+                    com.steve1316.uma_android_automation.bot.TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE,
+                    "GRAND_CONCERT_SCREEN_UNSUPPORTED",
+                ),
+            )
+            assertTrue(
+                com.steve1316.uma_android_automation.bot.shouldRecordCareerEnd(
+                    com.steve1316.uma_android_automation.bot.TaskResultCode.TASK_RESULT_COMPLETE,
+                    "GRAND_CONCERT_SCREEN_UNSUPPORTED",
+                ),
+            )
+        }
     }
 }
