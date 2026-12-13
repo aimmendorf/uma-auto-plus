@@ -14,6 +14,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: virustotal-release-scan
+  cancel-in-progress: false
+
 jobs:
   scan:
     name: Scan release APKs on VirusTotal

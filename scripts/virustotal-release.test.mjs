@@ -475,6 +475,7 @@ test("virustotal.yml workflow matches release scan contract and security rules w
     const raw = fs.readFileSync(WORKFLOW_PATH, "utf8").replace(/\r\n/g, "\n")
 
     assert.match(raw, /^permissions:\n  contents: read$/m)
+    assert.match(raw, /^concurrency:\n  group: virustotal-release-scan\n  cancel-in-progress: false$/m)
     assert.match(raw, /workflow_run:\n\s+workflows:\s*\['Build APK'\]\n\s+types:\s*\[completed\]/m)
     assert.match(raw, /workflow_dispatch:\n\s+inputs:\n\s+tag:[\s\S]*?required:\s*true/m)
     assert.match(raw, /runs-on:\s*ubuntu-latest/)
