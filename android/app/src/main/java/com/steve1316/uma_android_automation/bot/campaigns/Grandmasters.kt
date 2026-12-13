@@ -20,6 +20,7 @@ import com.steve1316.uma_android_automation.components.ButtonRace
 import com.steve1316.uma_android_automation.components.ButtonTryAgain
 import com.steve1316.uma_android_automation.components.DialogInterface
 import com.steve1316.uma_android_automation.components.DialogUtils
+import com.steve1316.uma_android_automation.components.DialogWisdomAcquired
 import com.steve1316.uma_android_automation.components.IconOneFreePerDayTooltip
 import android.graphics.Bitmap
 import com.steve1316.uma_android_automation.types.StatName
@@ -243,9 +244,8 @@ class Grandmasters(game: Game) : Campaign(game) {
         return super.checkMandatoryRacePrepScreen()
     }
 
-    override fun handleDialogs(dialog: DialogInterface?, args: Map<String, Any>): DialogHandlerResult {
-        val resolved = dialog ?: DialogUtils.getDialog(game.imageUtils)
-        if (resolved?.name == "wisdom_acquired") {
+    override fun handleDialogs(dialog: DialogInterface?, args: Map<String, Any>): DialogHandlerResult =
+        resolveGrandmastersDialogResult(super.handleDialogs(dialog, args)) { resolved ->
             val dialogBitmap = game.imageUtils.getSourceBitmap()
             val dialogSampler = SparkPixelSampler { x, y -> dialogBitmap.getPixel(x, y) }
             readGrandmastersWisdomAcquiredColor(dialogSampler, dialogBitmap.width, dialogBitmap.height)?.let {
@@ -262,10 +262,7 @@ class Grandmasters(game: Game) : Campaign(game) {
                 )
             }
             game.wait(1.0, skipWaitingForLoading = true)
-            return DialogHandlerResult.Handled(resolved)
         }
-        return super.handleDialogs(resolved, args)
-    }
 
     override fun checkCampaignSpecificConditions(): Boolean {
         val bitmap = game.imageUtils.getSourceBitmap()
@@ -1069,3 +1066,19 @@ internal fun executeGrandmastersTryAgain(
         }
     }
 }
+
+/**
+ * Intercepts an unhandled [DialogWisdomAcquired] returned by [Campaign.handleDialogs] after a
+ * single [DialogUtils.getDialog] read so a dialog that finishes opening mid-call never escapes to
+ * unhandled-dialog recovery.
+ */
+internal fun resolveGrandmastersDialogResult(
+    superResult: DialogHandlerResult,
+    onWisdomAcquired: (DialogInterface) -> Unit,
+): DialogHandlerResult =
+    if (superResult is DialogHandlerResult.Unhandled && superResult.dialog.name == DialogWisdomAcquired.name) {
+        onWisdomAcquired(superResult.dialog)
+        DialogHandlerResult.Handled(superResult.dialog)
+    } else {
+        superResult
+    }
