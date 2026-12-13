@@ -1822,6 +1822,40 @@ class ResumedCareerScenarioTest {
                 evaluateReEnteredCareerScenario(gc, salmonLook, salmonLook, { true }, inconclusiveBefore = 0),
                 "salmon card over a locked-Tree Grandmasters Goal badge must never Play(true) under Grand Concert settings",
             )
+
+            // Saturated primary-colour covers over the Goal badge (pure blue, red, yellow, green, magenta)
+            // must also fail scenarioTopBandGoalCardWhite so a non-badge overlay never confirms Grand Concert.
+            for ((label, rgb) in listOf(
+                "pure blue" to 0xFF0000FF.toInt(),
+                "pure red" to 0xFFFF0000.toInt(),
+                "pure yellow" to 0xFFFFFF00.toInt(),
+                "pure green" to 0xFF00FF00.toInt(),
+                "pure magenta" to 0xFFFF00FF.toInt(),
+            )) {
+                val covered =
+                    com.steve1316.uma_android_automation.utils.SparkPixelSampler { x, y ->
+                        if (x in 220..360 && y in 110..175) rgb else fullScreenTopBandSampler(gmTurn1).argb(x, y)
+                    }
+                assertFalse(
+                    com.steve1316.uma_android_automation.utils.scenarioTopBandGoalCardWhite(covered, 1080, 1920),
+                    "$label cover over Goal badge must not pass scenarioTopBandGoalCardWhite",
+                )
+            }
+
+            // Stock-skin URA trainee Goal badges (green and pink) keep header-clear true on try 1.
+            for ((label, rgb) in listOf(
+                "stock-skin URA green" to 0xFF50C85F.toInt(),
+                "stock-skin URA pink" to 0xFFF573B4.toInt(),
+            )) {
+                val stockBadge =
+                    com.steve1316.uma_android_automation.utils.SparkPixelSampler { x, y ->
+                        if (x in 220..360 && y in 110..175) rgb else fullScreenTopBandSampler(gmTurn1).argb(x, y)
+                    }
+                assertTrue(
+                    com.steve1316.uma_android_automation.utils.scenarioTopBandGoalCardWhite(stockBadge, 1080, 1920),
+                    "$label Goal badge must pass scenarioTopBandGoalCardWhite without header-wait stalls",
+                )
+            }
             assertEquals(
                 RaceDayScenarioDecision.LeaveUnconfirmed,
                 evaluateRaceDayCareerScenario(gc, salmonLook, salmonLook),
