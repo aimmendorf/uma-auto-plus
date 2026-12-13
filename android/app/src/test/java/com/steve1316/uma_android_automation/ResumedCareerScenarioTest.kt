@@ -1532,7 +1532,7 @@ class ResumedCareerScenarioTest {
                 )
             }
 
-            // Foreign-then-empty under URA and ambiguous multi-scenario reads stay untouched.
+            // Foreign-then-empty under URA and repeated mutually-exclusive multi-scenario looks stay unconfirmed Play(false).
             val empty = ScenarioScreenRead(emptySet(), grandConcertMarkersMatched = false, headerClear = true)
             assertEquals(
                 ReEnteredScenarioDecision.Play(confirmed = false),
@@ -1543,10 +1543,12 @@ class ResumedCareerScenarioTest {
                 ReEnteredScenarioDecision.Play(confirmed = false),
                 evaluateReEnteredCareerScenario(ura, gcAndTb, gcAndTb, { true }, inconclusiveBefore = 0),
             )
-            // Under URA Finale, Unity Cup, or Trackblazer settings, a look that mixes Grandmasters or
-            // Grand Concert with a third non-configured scenario's button and agrees on the second look
+            // Under URA Finale, Unity Cup, or Trackblazer settings, a look that mixes a foreign scenario
+            // with another non-configured scenario's button and agrees on a singleton on the second look
             // must stop as foreign instead of retrying into Play(false), matching 1.10.0.
             val gmAndTb = ScenarioScreenRead(setOf(gm, tb), grandConcertMarkersMatched = false, headerClear = true)
+            val tbRead = ScenarioScreenRead(setOf(tb), grandConcertMarkersMatched = false, headerClear = true)
+            val tbAndUc = ScenarioScreenRead(setOf(tb, uc), grandConcertMarkersMatched = false, headerClear = true)
             for (configured in listOf(ura, uc)) {
                 assertEquals(
                     ReEnteredScenarioDecision.StopForeign(gm),
@@ -1570,10 +1572,31 @@ class ResumedCareerScenarioTest {
                     evaluateRaceDayCareerScenario(configured, gcAndTb, gcClear),
                 )
             }
+            // Non-narrow singleton intersections ({GM, TB} + {TB} and {TB, UC} + {TB} under URA) stop as Trackblazer.
+            for (mixed in listOf(gmAndTb, tbAndUc)) {
+                assertEquals(
+                    ReEnteredScenarioDecision.StopForeign(tb),
+                    evaluateReEnteredCareerScenario(ura, mixed, tbRead, { false }, inconclusiveBefore = 0),
+                )
+                assertEquals(
+                    RaceDayScenarioDecision.StopForeign(tb),
+                    evaluateRaceDayCareerScenario(ura, mixed, tbRead),
+                )
+            }
             val gmAndUc = ScenarioScreenRead(setOf(gm, uc), grandConcertMarkersMatched = false, headerClear = true)
             assertEquals(
                 ReEnteredScenarioDecision.StopForeign(gm),
                 evaluateReEnteredCareerScenario(tb, gmAndUc, gmRead, { false }, inconclusiveBefore = 0),
+            )
+            // Configured-seen guard: when Trackblazer itself matched on look 1 ({GM, TB} then {GM} under TB),
+            // do not immediately halt as foreign on a single noisy look.
+            assertEquals(
+                ReEnteredScenarioDecision.Play(confirmed = false),
+                evaluateReEnteredCareerScenario(tb, gmAndTb, gmRead, { true }, inconclusiveBefore = 0),
+            )
+            assertEquals(
+                RaceDayScenarioDecision.LeaveUnconfirmed,
+                evaluateRaceDayCareerScenario(tb, gmAndTb, gmRead),
             )
             assertEquals(
                 RaceDayScenarioDecision.StopForeign(gm),
