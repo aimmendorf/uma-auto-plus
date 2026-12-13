@@ -719,6 +719,20 @@ internal sealed class ReEnteredScenarioDecision {
 }
 
 /**
+ * Whether a [ReEnteredScenarioDecision.Play] result should latch `bCareerScenarioChecked = true`.
+ * Unconfirmed plays that still saw a foreign scenario hit stay unlatched so the next main-screen
+ * pass re-checks once the ambiguous frame clears.
+ */
+internal fun shouldLatchCareerScenarioChecked(
+    decision: ReEnteredScenarioDecision,
+    configured: String,
+    first: ScenarioScreenRead,
+    second: ScenarioScreenRead,
+): Boolean =
+    decision is ReEnteredScenarioDecision.Play &&
+        (decision.confirmed || ((first.scenarios + second.scenarios) - configured).isEmpty())
+
+/**
  * True when Grand Concert matched only via the shared narrow Races button and both captures had a
  * covered top band with no Grand Concert top-band markers, so Grand Concert could not be told apart
  * from a locked-Tree Grandmasters career.
@@ -1311,6 +1325,7 @@ abstract class Campaign(game: Game) : Task(game) {
                     is ReEnteredScenarioDecision.StopForeign -> stopOnForeignCareerScenario(decision.foreign)
                     is ReEnteredScenarioDecision.Play -> {
                         if (decision.confirmed) bCareerScenarioConfirmed = true
+                        bCareerScenarioChecked = shouldLatchCareerScenarioChecked(decision, game.scenario, first, second)
                         val seen = first.scenarios.ifEmpty { second.scenarios }.ifEmpty { setOf("no scenario button") }.joinToString()
                         MessageLog.i(TAG, "[CONFIG_DRIFT] Career screen of a career whose scenario this run did not pick shows $seen; playing it as ${game.scenario}.")
                         true

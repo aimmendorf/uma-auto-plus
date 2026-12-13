@@ -2289,6 +2289,47 @@ class ResumedCareerScenarioTest {
                 evaluateReEnteredCareerScenario(gc, gcTurn1Read, gcTurn1Read, { true }, inconclusiveBefore = 0),
             )
         }
+
+        @Test
+        fun `unconfirmed play after a foreign scenario hit stays unlatched so later turns recheck`() {
+            val mixed = ScenarioScreenRead(setOf(gm, tb))
+            val gmOnly = ScenarioScreenRead(setOf(gm))
+            val tbDecision = evaluateReEnteredCareerScenario(tb, mixed, gmOnly, { true }, inconclusiveBefore = 0)
+            assertEquals(ReEnteredScenarioDecision.Play(confirmed = false), tbDecision)
+            assertFalse(
+                com.steve1316.uma_android_automation.bot.shouldLatchCareerScenarioChecked(tbDecision, tb, mixed, gmOnly),
+                "unconfirmed play with a foreign hit must not latch bCareerScenarioChecked",
+            )
+
+            val twoForeign = ScenarioScreenRead(setOf(gc, tb))
+            val uraAmbiguous = evaluateReEnteredCareerScenario(ura, twoForeign, twoForeign, { true }, inconclusiveBefore = 0)
+            assertEquals(ReEnteredScenarioDecision.Play(confirmed = false), uraAmbiguous)
+            assertFalse(
+                com.steve1316.uma_android_automation.bot.shouldLatchCareerScenarioChecked(uraAmbiguous, ura, twoForeign, twoForeign),
+                "ambiguous two-foreign URA pass must recheck on the next turn",
+            )
+
+            val cleanUra = ScenarioScreenRead(emptySet())
+            val uraClean = evaluateReEnteredCareerScenario(ura, cleanUra, cleanUra, { true }, inconclusiveBefore = 0)
+            assertEquals(ReEnteredScenarioDecision.Play(confirmed = false), uraClean)
+            assertTrue(
+                com.steve1316.uma_android_automation.bot.shouldLatchCareerScenarioChecked(uraClean, ura, cleanUra, cleanUra),
+                "clean URA pass with no foreign hit latches checked",
+            )
+
+            val confirmedTb = ScenarioScreenRead(setOf(tb))
+            assertTrue(
+                com.steve1316.uma_android_automation.bot.shouldLatchCareerScenarioChecked(
+                    ReEnteredScenarioDecision.Play(confirmed = true),
+                    tb,
+                    confirmedTb,
+                    ScenarioScreenRead(emptySet()),
+                ),
+            )
+
+            val campaignSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt")
+            assertTrue(campaignSrc.contains("bCareerScenarioChecked = shouldLatchCareerScenarioChecked(decision, game.scenario, first, second)"))
+        }
     }
 
     private fun source(relative: String): String {
