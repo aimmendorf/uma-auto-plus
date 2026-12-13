@@ -6105,7 +6105,14 @@ abstract class Campaign(game: Game) : Task(game) {
                 MessageLog.w(TAG, "[RECOVERY] Detected the game's Home lobby mid-career (likely a daily-reset bounce). Re-entering the in-progress career in place (attempt $lobbyReentryAttempts/$maxLobbyReentryAttempts)...")
                 val result = navigator.navigate(reuseLastLaunchSetup = true, resumeInProgressCareer = true)
                 if (result.success) {
-                    MessageLog.i(TAG, "[RECOVERY] Re-entered the career via the navigator; resuming the in-career loop.")
+                    MessageLog.i(TAG, "[RECOVERY] Re-entered the career via the navigator; settling any restored dialogs before resuming the in-career loop.")
+                    game.wait(1.0)
+                    game.settleResumedCareerAndCheckUnsettled()?.let { unsettled ->
+                        StartModule.queueStopKey = "STUCK_ON_SCREEN"
+                        StartModule.queueStopReason = unsettled.message
+                        StartModule.queueStopRequested = true
+                        throw InterruptedException(unsettled.message)
+                    }
                     consecutiveUnknownScreenCount = 0
                     lobbyReentryAttempts = 0
                     return

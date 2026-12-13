@@ -320,7 +320,7 @@ class ResumeSettleTest {
             assertTrue(settle > start.indexOf("runDiagnostic()?.let { return it }"))
             assertTrue(settle < start.indexOf("val onTrainingSelection = !isMiscTask && isOnTrainingSelection()"))
             assertTrue(settle < start.indexOf("navigator.navigate("))
-            assertEquals(2, Regex(Regex.escape("settleResumedCareer(")).findAll(game + settleSource).count(), "its definition and one call")
+            assertEquals(3, Regex(Regex.escape("settleResumedCareer(")).findAll(game + settleSource).count(), "its definition, pre-navigation settle, and post-Resume settle")
         }
 
         @Test
@@ -386,6 +386,58 @@ class ResumeSettleTest {
                 body.contains("DialogUtils.check(imageUtils, sourceBitmap = bitmap, customConfidence = DialogUtils.HOME_DIALOG_BANNER_CONFIDENCE)"),
                 "isOnTrainingMenu must reject frames with a dialog banner over the training menu",
             )
+        }
+
+        @Test
+        fun `post-resume navigation and lobby recovery settle restored confirmations before the campaign runs`() {
+            val afterNav = game.substringAfter("MessageLog.i(TAG, \"[INFO] Auto-navigation complete. Bot is now on the training menu.\")")
+            val taskStartIdx = afterNav.indexOf("val taskResult: TaskResult = task.start(")
+            assertTrue(
+                afterNav.substring(0, taskStartIdx).contains("if (navResult.careerResumed)") &&
+                    afterNav.substring(0, taskStartIdx).contains("settleResumedCareerAndCheckUnsettled()"),
+                "Game.start must run settleResumedCareerAndCheckUnsettled() after navResult.careerResumed before task.start()",
+            )
+            val campaignSrc = source("bot/Campaign.kt")
+            assertTrue(campaignSrc.contains("game.settleResumedCareerAndCheckUnsettled()"))
+
+            val postResumeScreens =
+                mutableListOf<ResumeScreen?>(
+                    ResumeScreen(dialogTitle = "Race Details", raceList = true, cancel = true, back = true),
+                    ResumeScreen(raceList = true, back = true),
+                    null,
+                )
+            val postResumeActions = mutableListOf<ResumeSettleAction>()
+            val settledErr =
+                runPostResumeSettle(
+                    readScreen = { postResumeScreens.first() ?: ResumeScreen() },
+                    press = { step ->
+                        postResumeActions += step.action
+                        postResumeScreens.removeAt(0)
+                        true
+                    },
+                    settle = {},
+                    onTrainingMenu = { postResumeScreens.first() == null },
+                    onTrainingSelection = { false },
+                    backOutFromTrainingSelection = { false },
+                )
+            assertNull(settledErr)
+            assertEquals(listOf(ResumeSettleAction.CANCEL, ResumeSettleAction.BACK), postResumeActions)
+
+            val stuckPostResume =
+                runPostResumeSettle(
+                    readScreen = { ResumeScreen(dialogTitle = "Rest", cancel = true) },
+                    press = { false },
+                    settle = {},
+                    onTrainingMenu = { false },
+                    onTrainingSelection = { false },
+                    backOutFromTrainingSelection = { false },
+                )
+            assertEquals(TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED, stuckPostResume?.code)
+            assertEquals("STUCK_ON_SCREEN", stuckPostResume?.reasonKey)
+            assertEquals(true, stuckPostResume?.careerStarted)
+
+            // Close-only Umamusume Details card never aborts resume.
+            assertEquals(false, hasUnsettledResumeCommitDialog(ResumeScreen(dialogTitle = "Umamusume Details", grandConcertDialog = true, cancel = false)))
         }
 
         private fun source(relative: String): String = File(kotlinRoot(), relative).readText().replace("\r\n", "\n")

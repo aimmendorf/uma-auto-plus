@@ -815,6 +815,28 @@ class Game(
         return pressed
     }
 
+    /**
+     * Cancels or backs out of any restored turn-committing dialog or Training Selection screen
+     * after a Resume tap (either via [CareerLaunchNavigator] in [start] or mid-career lobby
+     * recovery in [Campaign]), returning a fatal [TaskResult.Error] if a turn-committing dialog
+     * could not be dismissed so [DialogHandler] can never confirm it blindly.
+     */
+    internal fun settleResumedCareerAndCheckUnsettled(): TaskResult.Error? =
+        runPostResumeSettle(
+            readScreen = ::readResumeScreen,
+            press = ::pressResumeSettle,
+            settle = { wait(1.0) },
+            onTrainingMenu = ::isOnTrainingMenu,
+            onTrainingSelection = ::isOnTrainingSelection,
+            backOutFromTrainingSelection = { backOutOfTrainingSelection(::isOnTrainingSelection, { ButtonBack.click(imageUtils) }, { wait(1.0) }, ::isOnTrainingMenu) },
+            onBackedOutOfTrainingSelection = {
+                MessageLog.i(TAG, "[INFO] Resumed career landed on the Training selection screen. Pressed Back to return to the training menu.")
+            },
+            onUnsettledError = { unsettledLabel ->
+                MessageLog.e(TAG, "[ERROR] Post-resume settle could not dismiss $unsettledLabel; stopping before the campaign can confirm it.")
+            },
+        )
+
     /** On the in-career main screen with no modal dialog covering it: a normal training turn (Training/Rest buttons) or a mandatory race day (ribbon). */
     private fun isOnTrainingMenu(): Boolean {
         val bitmap = imageUtils.getSourceBitmap()
@@ -1361,6 +1383,9 @@ class Game(
                 if (navResult.scenarioPicked && pickedScenarioMatchesRun(navResult.pickedScenario, scenario)) careerScenarioPicked = true
                 MessageLog.i(TAG, "[INFO] Auto-navigation complete. Bot is now on the training menu.")
                 wait(2.0)
+                if (navResult.careerResumed) {
+                    settleResumedCareerAndCheckUnsettled()?.let { return it }
+                }
             }
         } else if (isMiscTask) {
             MessageLog.i(TAG, "[INFO] Misc task mode (\"$scenario\"). Starting from Home Screen - bot's state machine will navigate from there.")

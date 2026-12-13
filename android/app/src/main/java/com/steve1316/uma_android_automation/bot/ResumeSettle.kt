@@ -29,6 +29,14 @@ internal data class ResumeSettleStep(val action: ResumeSettleAction, val screen:
 internal val TURN_COMMIT_DIALOG_TITLES: Set<String> =
     setOf("Rest", "Rest & Recreation", "Recreation", "Choose Recreation Partner", "Infirmary", "Race Details", "Confirm Use")
 
+/** Titles a Grand Concert lesson confirmation can read as via [DialogUtils.getTitle] ("Schedule" resolves to "Schedule Race"). */
+internal val GRAND_CONCERT_LESSON_DIALOG_TITLES: Set<String> =
+    setOf("Confirmation", "Schedule", "Schedule Race")
+
+/** Full-height green dialogs that fool the lesson-pill probe and must never be cancelled as a lesson confirmation. */
+private val GRAND_CONCERT_NON_LESSON_TITLES: Set<String> =
+    setOf("Options", "Umamusume Details", "Skill Evolution")
+
 internal fun resumeSettleStep(screen: ResumeScreen): ResumeSettleStep? =
     when {
         screen.dialogTitle in TURN_COMMIT_DIALOG_TITLES && screen.cancel -> ResumeSettleStep(ResumeSettleAction.CANCEL, "the ${screen.dialogTitle} confirmation")
@@ -36,8 +44,9 @@ internal fun resumeSettleStep(screen: ResumeScreen): ResumeSettleStep? =
             ResumeSettleStep(ResumeSettleAction.CANCEL, "the Purchase Alarm Clock confirmation")
         // Four dialogs share this title; only the skill Learn one carries Learn (a Grand Concert lesson confirmation resolves to it too).
         screen.dialogTitle == "Confirmation" && screen.learn && screen.cancel -> ResumeSettleStep(ResumeSettleAction.CANCEL, "a Learn confirmation")
-        // The game's Options dialog can show a green section header bar where the lesson pill sits.
-        screen.grandConcertDialog && screen.cancel && screen.dialogTitle != "Options" -> ResumeSettleStep(ResumeSettleAction.CANCEL, "a Grand Concert lesson confirmation")
+        // Tall dialogs such as Options and Skill Evolution can show coloured regions where the lesson pill sits.
+        screen.grandConcertDialog && screen.cancel && screen.dialogTitle !in GRAND_CONCERT_NON_LESSON_TITLES ->
+            ResumeSettleStep(ResumeSettleAction.CANCEL, "a Grand Concert lesson confirmation")
         screen.raceList && screen.back -> ResumeSettleStep(ResumeSettleAction.BACK, "the Race List")
         screen.grandConcertLessonList && screen.back -> ResumeSettleStep(ResumeSettleAction.BACK, "the Grand Concert lesson list")
         else -> null
@@ -57,6 +66,13 @@ internal fun isUnobstructedTrainingMenu(
     raceDayRibbonVisible: () -> Boolean,
 ): Boolean = !dialogVisible && (trainingVisible() || restVisible() || raceDayRibbonVisible())
 
+internal fun hasUnsettledResumeCommitDialog(screen: ResumeScreen): Boolean =
+    resumeSettleStep(screen)?.action == ResumeSettleAction.CANCEL ||
+        screen.dialogTitle in TURN_COMMIT_DIALOG_TITLES ||
+        (screen.dialogTitle == "Purchase Alarm Clock" && !screen.allowAlarmClockPurchase) ||
+        (screen.dialogTitle == "Confirmation" && screen.learn) ||
+        (screen.grandConcertDialog && screen.dialogTitle in GRAND_CONCERT_LESSON_DIALOG_TITLES)
+
 internal fun settleResumedCareer(readScreen: () -> ResumeScreen, press: (ResumeSettleStep) -> Boolean, settle: () -> Unit, onTrainingMenu: () -> Boolean): Int {
     var presses = 0
     while (presses < MAX_RESUME_SETTLE_ACTIONS) {
@@ -67,4 +83,40 @@ internal fun settleResumedCareer(readScreen: () -> ResumeScreen, press: (ResumeS
         if (onTrainingMenu()) break
     }
     return presses
+}
+
+/**
+ * Full post-Resume settle pass used after a Continue Career / Resume tap (in [Game.start] and
+ * mid-career lobby recovery): cancels any restored turn-committing confirmation or backs out of
+ * an in-career list, backs out of the Training selection screen if needed, and returns a fatal
+ * [TaskResult.Error] if a turn-committing dialog remains unsettled so the campaign never confirms it.
+ */
+internal fun runPostResumeSettle(
+    readScreen: () -> ResumeScreen,
+    press: (ResumeSettleStep) -> Boolean,
+    settle: () -> Unit,
+    onTrainingMenu: () -> Boolean,
+    onTrainingSelection: () -> Boolean,
+    backOutFromTrainingSelection: () -> Boolean,
+    onBackedOutOfTrainingSelection: () -> Unit = {},
+    onUnsettledError: (String) -> Unit = {},
+): TaskResult.Error? {
+    settleResumedCareer(readScreen, press, settle, onTrainingMenu)
+    if (onTrainingSelection() && backOutFromTrainingSelection()) {
+        onBackedOutOfTrainingSelection()
+    }
+    if (!onTrainingMenu()) {
+        val postSettleScreen = readScreen()
+        if (hasUnsettledResumeCommitDialog(postSettleScreen)) {
+            val unsettledLabel = resumeSettleStep(postSettleScreen)?.screen ?: "the ${postSettleScreen.dialogTitle ?: "open"} confirmation"
+            onUnsettledError(unsettledLabel)
+            return TaskResult.Error(
+                TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED,
+                "Could not dismiss $unsettledLabel on resume.",
+                reasonKey = "STUCK_ON_SCREEN",
+                careerStarted = true,
+            )
+        }
+    }
+    return null
 }
