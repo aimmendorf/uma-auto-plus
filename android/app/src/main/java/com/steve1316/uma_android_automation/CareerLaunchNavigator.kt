@@ -1583,7 +1583,9 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         // Legacy Select (which happens here, before the new career attaches) to the career that
         // attaches later - and, by minting fresh, can never carry the previous run's id. Any un-adopted
         // pending from a launch that never attached is discarded. The career adopts it in Game.start.
-        LaunchTransactionGate.beginLaunch(System.currentTimeMillis())
+        if (!resumeInProgressCareer && !finalizeToHome) {
+            LaunchTransactionGate.beginLaunch(System.currentTimeMillis())
+        }
         // Explicit saved-support-formation contract for THIS launch. 0 = off (null, legacy); a
         // non-zero value is carried through even if out of range, so the deck screen fails closed on
         // it rather than silently clamping. Verification latches reset so a prior run cannot vouch.

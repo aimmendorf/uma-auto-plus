@@ -1418,8 +1418,9 @@ class Game(
                 queueRun = queueRun,
                 nowMs = System.currentTimeMillis(),
             )
-            // Adopt the launch navigation's pending transaction id so the career's telemetry and lineage reads join; a resumed career mints a fresh id.
-            LaunchTransactionGate.adopt(System.currentTimeMillis())
+            // Adopt the launch navigation's pending transaction id only for a freshly launched career;
+            // a resumed or hand-started career discards any unrelated pending id and mints a fresh one.
+            LaunchTransactionGate.adopt(System.currentTimeMillis(), acceptPending = careerLaunched)
             // Capture the launch-critical config identity (the React Start barrier verified this settingsRevision) so mid-career drift is visible.
             val runConfig = RunConfigSnapshot.armFromSettings(System.currentTimeMillis())
             MessageLog.i(TAG, "[CONFIG_DRIFT] [KOTLIN] loaded_run_config ${RunConfigSnapshot.describe(runConfig)}")

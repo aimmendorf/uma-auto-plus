@@ -150,6 +150,26 @@ class LaunchTransactionGateTest {
             LaunchTransactionGate.invalidate()
             assertNull(LaunchTransactionGate.active)
         }
+
+        @Test
+        fun `finalize-only navigation never mints a pending launch and Game start only adopts pending when careerLaunched is true`() {
+            deterministicProcess()
+            val stalePending = LaunchTransactionGate.beginLaunch(nowMs = 1L)
+            val resumed = LaunchTransactionGate.adopt(nowMs = 2L, acceptPending = false)
+            assertNotEquals(stalePending.id, resumed.id, "resumed or hand-started career must not adopt an unrelated pending launch id")
+            assertNull(LaunchTransactionGate.pending, "discarded pending id must be cleared")
+
+            val navSrc = sourceFile("CareerLaunchNavigator.kt").readText().replace("\r\n", "\n")
+            assertTrue(
+                navSrc.contains("if (!resumeInProgressCareer && !finalizeToHome) {\n            LaunchTransactionGate.beginLaunch("),
+                "finalizeToHome navigation must not mint a pending launch transaction",
+            )
+            val gameSrc = sourceFile("bot/Game.kt").readText().replace("\r\n", "\n")
+            assertTrue(
+                gameSrc.contains("LaunchTransactionGate.adopt(System.currentTimeMillis(), acceptPending = careerLaunched)"),
+                "Game.start must only adopt a pending launch id when careerLaunched is true",
+            )
+        }
     }
 
     @Nested
