@@ -1345,6 +1345,34 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             )
         }
 
+        internal fun buildReadyWrongDeckFailure(
+            deckNumberAtEnd: Int,
+            requiredDeck: Int,
+            slotCommitted: Boolean,
+            rollbackSucceeded: Boolean,
+        ): TransitionResult.Failed {
+            val rollbackReason =
+                if (slotCommitted && !rollbackSucceeded) {
+                    " Committed borrow rollback did not clear the Friends slot; check or clear the Friends slot on Support Formation before restarting."
+                } else {
+                    ""
+                }
+            val rollbackAction =
+                if (slotCommitted && !rollbackSucceeded) {
+                    " Re-select Deck $requiredDeck, check or clear the Friends slot on Support Formation, and restart the queue."
+                } else {
+                    " Re-select Deck $requiredDeck on the Support Formation screen and restart the queue."
+                }
+            return TransitionResult.Failed(
+                reason =
+                    "Build-aware launch reached READY but the active deck is $deckNumberAtEnd, not required $requiredDeck; " +
+                        "Start Career refused so no TP is spent on the wrong deck.$rollbackReason",
+                transition = "SUPPORT_DECK_SCREEN -> PRE_RUN_CONFIRMATION",
+                recommendedAction = rollbackAction.trim(),
+                reasonKey = "REQUIRED_DECK",
+            )
+        }
+
         internal fun buildBlockedBuildAwareFailure(
             launch: BuildAwareLaunchResult,
             requiredDeck: Int?,
@@ -6849,14 +6877,16 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             // READY. Required-deck belt-and-suspenders on top of the module's deck-unchanged check: the
             // active deck must be exactly the required one before the tap (the 2026-08-13 wrong-deck rule).
             if (requiredDeck != null && launch.deckNumberAtEnd != null && launch.deckNumberAtEnd != requiredDeck) {
-                if (launch.slotCommitted) rollbackCommittedBorrow()
+                val rolledBack =
+                    if (launch.slotCommitted) {
+                        val rolled = rollbackCommittedBorrow()
+                        MessageLog.w(TAG, "[NAV] [LAUNCH] Build-aware READY active deck ${launch.deckNumberAtEnd} != required $requiredDeck; committed borrow rolled back (empty=$rolled).")
+                        rolled
+                    } else {
+                        true
+                    }
                 buildAwareLaunchBlocked = true
-                return TransitionResult.Failed(
-                    reason = "Build-aware launch reached READY but the active deck is ${launch.deckNumberAtEnd}, not required $requiredDeck; Start Career refused so no TP is spent on the wrong deck.",
-                    transition = "SUPPORT_DECK_SCREEN -> PRE_RUN_CONFIRMATION",
-                    recommendedAction = "Re-select Deck $requiredDeck on the Support Formation screen and restart the queue.",
-                    reasonKey = "REQUIRED_DECK",
-                )
+                return buildReadyWrongDeckFailure(launch.deckNumberAtEnd, requiredDeck, launch.slotCommitted, rolledBack)
             }
             // The module verified deck integrity + the committed borrow identity, satisfying the same
             // pre/post deck latches the legacy path uses at the final confirmation gate.

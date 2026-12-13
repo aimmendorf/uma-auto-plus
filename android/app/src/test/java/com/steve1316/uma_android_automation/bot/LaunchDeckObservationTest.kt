@@ -311,6 +311,20 @@ class LaunchDeckObservationTest {
                     nowMs = 20_000L,
                 ),
             )
+
+            // Missing or blank currentLaunchTxId fails closed by clearing any stale persisted deck and latest in-memory deck.
+            assertTrue(shouldClearPersistedLaunchDeckOnNewCareer(persistedRaw, currentLaunchTxId = null, latestPublished = null))
+            assertTrue(shouldClearPersistedLaunchDeckOnNewCareer(persistedRaw, currentLaunchTxId = "", latestPublished = saved3))
+            var persistedForNullTx = persistedRaw
+            assertTrue(
+                clearStaleLaunchDeckOnNewCareer(
+                    rawPersisted = persistedForNullTx,
+                    currentLaunchTxId = null,
+                    clearPersisted = { persistedForNullTx = "" },
+                ),
+            )
+            assertEquals("", persistedForNullTx)
+            assertNull(LaunchDeckObservation.latest)
         }
     }
 

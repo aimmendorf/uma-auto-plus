@@ -464,6 +464,25 @@ class SupportDeckSelectorTest {
             val unreadable = CareerLaunchNavigator.revokeCachedBuildAwareReadyIfDeckDrifted(readyLaunch, currentDeck = null, requiredDeck = null)
             assertTrue(unreadable != null && !BuildAwareLaunchGate.canStartCareer(unreadable.state))
             assertEquals("REQUIRED_DECK", CareerLaunchNavigator.buildBlockedBuildAwareFailure(unreadable!!, requiredDeck = null, rollbackSucceeded = true).reasonKey)
+
+            // READY-but-wrong-deck failure must surface a failed borrow rollback in both reason and recommendedAction.
+            val cleanWrongDeck = CareerLaunchNavigator.buildReadyWrongDeckFailure(deckNumberAtEnd = 3, requiredDeck = 1, slotCommitted = true, rollbackSucceeded = true)
+            assertEquals("REQUIRED_DECK", cleanWrongDeck.reasonKey)
+            assertFalse(cleanWrongDeck.reason.contains("rollback did not clear the Friends slot"))
+            assertFalse(cleanWrongDeck.recommendedAction.contains("check or clear the Friends slot"))
+
+            val failedWrongDeck = CareerLaunchNavigator.buildReadyWrongDeckFailure(deckNumberAtEnd = 3, requiredDeck = 1, slotCommitted = true, rollbackSucceeded = false)
+            assertEquals("REQUIRED_DECK", failedWrongDeck.reasonKey)
+            assertTrue(failedWrongDeck.reason.contains("rollback did not clear the Friends slot"), failedWrongDeck.reason)
+            assertTrue(failedWrongDeck.recommendedAction.contains("check or clear the Friends slot"), failedWrongDeck.recommendedAction)
+
+            // Call-site pins: both legacy and build-aware Start Career retry paths call the deck re-verify helpers, and READY-wrong-deck checks rolledBack.
+            val navSrc = sourceFile("CareerLaunchNavigator.kt").readText().replace("\r\n", "\n")
+            val legacyHandler = navSrc.substringAfter("private fun handleSupportDeckScreen(").substringBefore("private fun handleBuildAwareLaunch(")
+            assertTrue(legacyHandler.contains("shouldReverifyLegacyPostBorrowDeck(supportDeckPostBorrowVerified, startCareerClickAttempts)"))
+            val buildHandler = navSrc.substringAfter("private fun handleBuildAwareLaunch(").substringBefore("private fun runBorrowStep(")
+            assertTrue(buildHandler.contains("revokeCachedBuildAwareReadyIfDeckDrifted(existing, currentDeck, requiredDeck)"))
+            assertTrue(buildHandler.contains("buildReadyWrongDeckFailure(launch.deckNumberAtEnd, requiredDeck, launch.slotCommitted, rolledBack)"))
         }
     }
 

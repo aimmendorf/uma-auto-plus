@@ -2329,6 +2329,12 @@ class ResumedCareerScenarioTest {
 
             val campaignSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt")
             assertTrue(campaignSrc.contains("bCareerScenarioChecked = shouldLatchCareerScenarioChecked(decision, game.scenario, first, second)"))
+            val probeFn = campaignSrc.substringAfter("internal fun readScenarioScreenFromProbes(").substringBefore("internal fun needsSecondMainScenarioLook(")
+            val gmFallback = probeFn.substringAfter("val grandmastersHeader =").substringBefore("val scenarios =")
+            assertTrue(
+                gmFallback.contains("!grandConcertHeader &&") && gmFallback.contains("grandmastersCareerScreenMarkersPresent("),
+                "readScenarioScreenFromProbes must gate grandmastersCareerScreenMarkersPresent on !grandConcertHeader",
+            )
         }
     }
 

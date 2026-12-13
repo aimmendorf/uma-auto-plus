@@ -639,9 +639,20 @@ class GrandmastersFragmentTest {
                 )
             }
 
-            // Slot 5 outside the red window locks slot 1's colour (Yellow -> index 2).
+            // Slot 5 outside the red window locks slot 1's colour (Yellow -> index 2); inside the pre-48/pre-72 red window
+            // slot 5 overrides a non-red slot 1 (Blue -> Red, index 0) to prepare for WBC/SWBC.
             val fourYellowFirst = listOf(GoddessColor.YELLOW, GoddessColor.BLUE, GoddessColor.RED, GoddessColor.BLUE, null, null, null, null)
             assertEquals(2, com.steve1316.uma_android_automation.utils.selectProgenitorsFragmentEventOption(eventTitle, shippedRewards, typicalStatWeights, fourYellowFirst, day = 30))
+            val fourBlueFirst = listOf(GoddessColor.BLUE, GoddessColor.BLUE, GoddessColor.YELLOW, GoddessColor.BLUE, null, null, null, null)
+            assertEquals(0, com.steve1316.uma_android_automation.utils.selectProgenitorsFragmentEventOption(eventTitle, shippedRewards, typicalStatWeights, fourBlueFirst, day = 45))
+            assertEquals(0, com.steve1316.uma_android_automation.utils.selectProgenitorsFragmentEventOption(eventTitle, shippedRewards, typicalStatWeights, fourBlueFirst, day = 69))
+            assertEquals(1, com.steve1316.uma_android_automation.utils.selectProgenitorsFragmentEventOption(eventTitle, shippedRewards, typicalStatWeights, fourBlueFirst, day = 30))
+
+            // Wiring pin: TrainingEvent consults campaign.selectScenarioEventOptionOverride and Grandmasters routes it through selectProgenitorsFragmentEventOption.
+            val trainingEventSrc = repoFile("android/app/src/main/java/com/steve1316/uma_android_automation/bot/TrainingEvent.kt").readText().replace("\r\n", "\n")
+            assertTrue(trainingEventSrc.contains("campaign.selectScenarioEventOptionOverride(eventTitle, eventRewards, selectionWeight)"))
+            val gmSrc = repoFile("android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/Grandmasters.kt").readText().replace("\r\n", "\n")
+            assertTrue(gmSrc.contains("override fun selectScenarioEventOptionOverride(") && gmSrc.contains("selectProgenitorsFragmentEventOption(eventTitle, eventRewards, selectionWeights, carriedFragmentSlots, day)"))
 
             // Slots 6-8 when slot 1 == slot 5 (already locked) or when one colour already clinched majority -> null (stat weighting).
             val lockedRed = listOf(GoddessColor.RED, GoddessColor.BLUE, GoddessColor.YELLOW, GoddessColor.BLUE, GoddessColor.RED, null, null, null)
@@ -686,5 +697,15 @@ class GrandmastersFragmentTest {
         }
 
         private fun fourSlotsRedLeadOr(fallback: List<GoddessColor?>): List<GoddessColor?> = fallback
+    }
+
+    private fun repoFile(relative: String): java.io.File {
+        var dir: java.io.File? = java.io.File(System.getProperty("user.dir") ?: ".").absoluteFile
+        repeat(8) {
+            val candidate = java.io.File(dir, relative)
+            if (candidate.isFile) return candidate
+            dir = dir?.parentFile
+        }
+        error("missing $relative")
     }
 }
