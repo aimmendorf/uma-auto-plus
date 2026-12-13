@@ -1,10 +1,14 @@
 package com.steve1316.uma_android_automation.bot
 
+import com.steve1316.uma_android_automation.types.GameDate
+
 /**
  * Songs bought per concert cycle and the turn a Lessons visit is on. The visit hook runs before the turn's date read, so after a step
  * that moved the turn the date still shows the previous one; a performed concert ends its cycle whatever the date shows.
  */
-internal class GrandConcertCycle {
+internal class GrandConcertCycle(
+    private val onStepMoved: (() -> Unit)? = null,
+) {
     /** A floor on the cycle's new songs (blind to free or pre-attach songs). */
     var songsThisCycle = 0
         private set
@@ -16,9 +20,10 @@ internal class GrandConcertCycle {
     /** The turn a turn-moving step started on, until the next date read shows where the turn is. */
     private var advancedFromTurn: Int? = null
 
-    /** A step that started on an unread date is ignored. */
+    /** A step that started on an unread date is ignored for cycle estimation, while still notifying [onStepMoved]. */
     fun noteTurnAdvanced(fromTurn: Int) {
         if (fromTurn > 1) advancedFromTurn = maxOf(advancedFromTurn ?: 0, fromTurn)
+        onStepMoved?.invoke()
     }
 
     /**
@@ -81,5 +86,56 @@ internal class GrandConcertCycle {
 
         /** The concert turn's visit runs before its concert, so it counts as 0. */
         fun turnsUntilConcert(turn: Int): Int? = CONCERT_TURNS.firstOrNull { it >= turn }?.let { it - turn }
+    }
+}
+
+/**
+ * Tracks pre-debut turns in Grand Concert, where the HUD shows "Pre-Debut" with no remaining-turn counter so OCR falls back
+ * to inferred day 12 (`lastUpdateDayExact = false`). Advances an internal turn (1..12) once per turn-advancing action while
+ * keeping `lastUpdateDayExact = false` so the Lesson shop stays closed until an exact date is read (Debut race day or Turn 13).
+ */
+internal class GrandConcertPreDebutTracker {
+    var active: Boolean = false
+        private set
+
+    var internalTurn: Int = 1
+        private set
+
+    private var stepAdvancedSinceRead: Boolean = false
+
+    fun noteStepAdvanced() {
+        stepAdvancedSinceRead = true
+    }
+
+    /**
+     * Reconciles [date] after `super.updateDate` and returns whether the effective date changed for turn-start refreshes.
+     * Failed reads preserve both [active] and any pending step advance so the next successful read still advances once.
+     */
+    fun onDateRead(
+        date: GameDate,
+        prevDay: Int,
+        prevObserved: Boolean,
+        superChanged: Boolean,
+    ): Boolean {
+        if (!date.lastUpdateSucceeded) return false
+        if (date.lastUpdateDayExact || date.day != PRE_DEBUT_FALLBACK_DAY) {
+            active = false
+            stepAdvancedSinceRead = false
+            return superChanged
+        }
+        if (!active) {
+            active = true
+            internalTurn = 1
+            stepAdvancedSinceRead = false
+        } else if (stepAdvancedSinceRead) {
+            internalTurn = (internalTurn + 1).coerceAtMost(PRE_DEBUT_FALLBACK_DAY)
+            stepAdvancedSinceRead = false
+        }
+        date.applyParsedDay(internalTurn, exact = false)
+        return !prevObserved || date.day != prevDay
+    }
+
+    companion object {
+        private const val PRE_DEBUT_FALLBACK_DAY = 12
     }
 }
