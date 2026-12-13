@@ -2500,7 +2500,9 @@ abstract class Campaign(game: Game) : Task(game) {
             }
 
             else -> {
-                Log.w(TAG, "[WARN] handleDialogs:: Unknown dialog \"${result.dialog.name}\" detected so it will not be handled.")
+                if (!isScenarioHandledDialog(result.dialog.name)) {
+                    Log.w(TAG, "[WARN] handleDialogs:: Unknown dialog \"${result.dialog.name}\" detected so it will not be handled.")
+                }
                 return DialogHandlerResult.Unhandled(result.dialog)
             }
         }
@@ -2508,6 +2510,9 @@ abstract class Campaign(game: Game) : Task(game) {
         game.wait(0.5)
         return DialogHandlerResult.Handled(result.dialog)
     }
+
+    /** Subclasses override this to silence base unknown-dialog warnings for dialogs they handle in [handleDialogs]. */
+    protected open fun isScenarioHandledDialog(name: String): Boolean = false
 
     /**
      * Performs campaign-specific checks for special screens or conditions.

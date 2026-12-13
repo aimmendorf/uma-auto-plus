@@ -1802,6 +1802,16 @@ class GrandmastersTurnLoopTest {
             assertTrue(runSpecial.contains("resetRaceScreenAbortGuards()"), "completed special race must reset abort guards")
         }
 
+        @Test
+        fun `Campaign handleDialogs suppresses Unknown dialog warning when Grandmasters claims Wisdom Acquired`() {
+            val campaignSrc = findSourceFile("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt").readText().replace("\r\n", "\n")
+            val elseBlock = campaignSrc.substringAfter("else -> {\n                if (!isScenarioHandledDialog(result.dialog.name)) {").substringBefore("return DialogHandlerResult.Unhandled(result.dialog)")
+            assertTrue(elseBlock.contains("Unknown dialog"), "unknown-dialog warning must be gated behind !isScenarioHandledDialog(result.dialog.name)")
+            assertTrue(campaignSrc.contains("protected open fun isScenarioHandledDialog(name: String): Boolean = false"))
+            val gmSrc = findSourceFile("android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/Grandmasters.kt").readText().replace("\r\n", "\n")
+            assertTrue(gmSrc.contains("override fun isScenarioHandledDialog(name: String): Boolean = name == DialogWisdomAcquired.name"))
+        }
+
         private fun findSourceFile(relativePath: String): File {
             var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
             repeat(8) {

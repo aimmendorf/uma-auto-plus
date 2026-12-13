@@ -139,6 +139,38 @@ class DeckTypeCountsTest {
             "not read: this launch did not pass the Support Formation Start Career tap",
             resolveDeckTypeCountsReason(null, attempted = false, failureReason = null),
         )
+
+        // End-to-end record assembly: failureReason flows directly into LaunchDeckObservation.typeCountsReason and JSON typesReason.
+        val failedObs =
+            CareerLaunchNavigator.assembleLaunchDeckObservation(
+                launchTxId = "tx-gc-1",
+                requiredDeck = 2,
+                supportDeckPreBorrowVerified = true,
+                postBorrowVerified = true,
+                typeCounts = null,
+                typeCountsAttempted = true,
+                typeCountsFailureReason = chromeFail.failureReason,
+                launchBorrowTap = null,
+                borrowPickerOpenedThisLaunch = false,
+                curatedBorrows = emptyList(),
+            )
+        assertNull(failedObs.typeCounts)
+        assertEquals("read failed: ${chromeFail.failureReason}", failedObs.typeCountsReason)
+        val okObs =
+            CareerLaunchNavigator.assembleLaunchDeckObservation(
+                launchTxId = "tx-gc-2",
+                requiredDeck = 2,
+                supportDeckPreBorrowVerified = true,
+                postBorrowVerified = true,
+                typeCounts = ok.read!!.exactCounts,
+                typeCountsAttempted = true,
+                typeCountsFailureReason = null,
+                launchBorrowTap = null,
+                borrowPickerOpenedThisLaunch = false,
+                curatedBorrows = emptyList(),
+            )
+        assertEquals(listOf(3, 0, 0, 0, 2), okObs.typeCounts)
+        assertNull(okObs.typeCountsReason)
     }
 
     @Test

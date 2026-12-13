@@ -1345,6 +1345,44 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             )
         }
 
+        internal fun assembleLaunchDeckObservation(
+            launchTxId: String,
+            requiredDeck: Int?,
+            supportDeckPreBorrowVerified: Boolean,
+            postBorrowVerified: Boolean,
+            typeCounts: IntArray?,
+            typeCountsAttempted: Boolean,
+            typeCountsFailureReason: String?,
+            launchBorrowTap: Pair<String, String>?,
+            borrowPickerOpenedThisLaunch: Boolean,
+            curatedBorrows: List<String>,
+        ): LaunchDeckObservation {
+            val slot = requiredDeck?.takeIf { supportDeckPreBorrowVerified && postBorrowVerified }
+            val slotReason =
+                when {
+                    requiredDeck == null -> "not read: Required Support Deck is off"
+                    slot == null -> "Deck $requiredDeck was not verified on both sides of the borrow"
+                    else -> null
+                }
+            val typeCountsReason = resolveDeckTypeCountsReason(typeCounts, typeCountsAttempted, typeCountsFailureReason)
+            val borrow = launchBorrowTap?.let { (identity, action) -> launchBorrowFromTap(identity, action, curatedBorrows) }
+            val borrowReason =
+                when {
+                    borrow != null -> null
+                    !borrowPickerOpenedThisLaunch -> "not tapped: the Friends slot was already filled"
+                    else -> "not tapped: the picker opened but no row tap was recorded"
+                }
+            return LaunchDeckObservation(
+                launchTransactionId = launchTxId,
+                slot = slot,
+                slotReason = slotReason,
+                typeCounts = typeCounts?.toList(),
+                typeCountsReason = typeCountsReason,
+                borrow = borrow,
+                borrowReason = borrowReason,
+            )
+        }
+
         internal fun buildReadyWrongDeckFailure(
             deckNumberAtEnd: Int,
             requiredDeck: Int,
@@ -8281,30 +8319,18 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         val launchTxId = LaunchTransactionGate.pending?.id ?: return null
         val requiredDeck = requestedSupportDeckIndex
         val postBorrowVerified = supportDeckPostBorrowVerified || (requiredDeck != null && lastBuildAwareLaunchResult?.deckNumberAtEnd == requiredDeck)
-        val slot = requiredDeck?.takeIf { supportDeckPreBorrowVerified && postBorrowVerified }
-        val slotReason =
-            when {
-                requiredDeck == null -> "not read: Required Support Deck is off"
-                slot == null -> "Deck $requiredDeck was not verified on both sides of the borrow"
-                else -> null
-            }
-        val typeCountsReason = deckTypeCountsReason()
         val pinnedName = activePreferredBorrowName()
-        val borrow = launchBorrowTap?.let { (identity, action) -> launchBorrowFromTap(identity, action, listOfNotNull(pinnedName) + SmartBorrowList.priority) }
-        val borrowReason =
-            when {
-                borrow != null -> null
-                !borrowPickerOpenedThisLaunch -> "not tapped: the Friends slot was already filled"
-                else -> "not tapped: the picker opened but no row tap was recorded"
-            }
-        return LaunchDeckObservation(
-            launchTransactionId = launchTxId,
-            slot = slot,
-            slotReason = slotReason,
-            typeCounts = typeCounts?.toList(),
-            typeCountsReason = typeCountsReason,
-            borrow = borrow,
-            borrowReason = borrowReason,
+        return assembleLaunchDeckObservation(
+            launchTxId = launchTxId,
+            requiredDeck = requiredDeck,
+            supportDeckPreBorrowVerified = supportDeckPreBorrowVerified,
+            postBorrowVerified = postBorrowVerified,
+            typeCounts = typeCounts,
+            typeCountsAttempted = deckTypeCountsAttempted,
+            typeCountsFailureReason = deckTypeCountsFailureReason,
+            launchBorrowTap = launchBorrowTap,
+            borrowPickerOpenedThisLaunch = borrowPickerOpenedThisLaunch,
+            curatedBorrows = listOfNotNull(pinnedName) + SmartBorrowList.priority,
         )
     }
 
@@ -8350,14 +8376,6 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         }
         MessageLog.i(TAG, launchDeckLogLine(observation))
     }
-
-    /** Why [deckTypeCountsAtStart] is null, for the deck record. */
-    private fun deckTypeCountsReason(): String? =
-        resolveDeckTypeCountsReason(
-            counts = deckTypeCountsAtStart,
-            attempted = deckTypeCountsAttempted,
-            failureReason = deckTypeCountsFailureReason,
-        )
 
     /**
      * Read-only diagnostic for calibrating the deck-composition count read against a live device.

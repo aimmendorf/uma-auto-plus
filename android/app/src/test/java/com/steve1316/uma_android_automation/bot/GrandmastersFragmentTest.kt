@@ -301,17 +301,56 @@ class GrandmastersFragmentTest {
             assertEquals(GrandmastersAbsorbDecision.ABSORB, campRed.decision)
             assertEquals("red_absorb_outside_hold_window", campRed.rule)
 
-            // Grandmasters.onMainScreenEntry must route both peek and absorb taps through treeLayout instead of TREE_BUTTON_NORMAL.
-            var dir: java.io.File? = java.io.File(System.getProperty("user.dir") ?: ".").absoluteFile
-            var gmFile: java.io.File? = null
-            repeat(8) {
-                val c = java.io.File(dir, "android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/Grandmasters.kt")
-                if (c.isFile && gmFile == null) gmFile = c
-                dir = dir?.parentFile
-            }
-            val gmSrc = requireNotNull(gmFile).readText()
-            assertTrue(gmSrc.contains("grandmastersWisdomReadyLayoutOnMain(sampler, bitmap.width, bitmap.height)"))
-            assertTrue(gmSrc.contains("tapMapped(treeLayout.buttonX, treeLayout.buttonY, ScreenBand.BOTTOM, bitmap.width, bitmap.height)"))
+            // Shape-aware negative controls: scattered pink outfit pixels or a narrow vertical pink stripe with >1500
+            // hits in the camp box must return null without a solid >= 130 px horizontal pill band.
+            val scatteredPinkOutfit =
+                SparkPixelSampler { x, y ->
+                    val inCampBand = x in 420..660 && y in 1590..1640
+                    if (inCampBand && ((x / 2) % 3 != 0)) 0xFFE6308A.toInt() else 0xFFFFFFFF.toInt()
+                }
+            assertNull(
+                grandmastersWisdomReadyLayoutOnMain(scatteredPinkOutfit, 1080, 1920),
+                "scattered pink pixels without a solid horizontal pill run must not trigger Wisdom Ready",
+            )
+            val verticalPinkStripe =
+                SparkPixelSampler { x, y ->
+                    if (x in 460..540 && y in 1590..1640) 0xFFE6308A.toInt() else 0xFFFFFFFF.toInt()
+                }
+            assertNull(
+                grandmastersWisdomReadyLayoutOnMain(verticalPinkStripe, 1080, 1920),
+                "an 80 px vertical pink patch must not match the 130+ px Wisdom Ready pill",
+            )
+            // Overlap dominance margin: when both boxes satisfy shape+mass, CAMP wins only at >= 1.5x NORMAL hits.
+            assertEquals(
+                GrandmastersMainTreeLayout.NORMAL,
+                com.steve1316.uma_android_automation.utils.resolveWisdomReadyMainLayout(
+                    normalHits = 1200,
+                    normalSolidRows = 6,
+                    campHits = 1400,
+                    campSolidRows = 6,
+                    minHits = 1000,
+                ),
+            )
+            assertEquals(
+                GrandmastersMainTreeLayout.CAMP,
+                com.steve1316.uma_android_automation.utils.resolveWisdomReadyMainLayout(
+                    normalHits = 1000,
+                    normalSolidRows = 6,
+                    campHits = 1500,
+                    campSolidRows = 6,
+                    minHits = 1000,
+                ),
+            )
+
+            // Literal tap coordinates and both peek/absorb call sites in Grandmasters.onMainScreenEntry.
+            assertEquals(540 to 1715, com.steve1316.uma_android_automation.bot.campaigns.mainTreeTapPoint(GrandmastersMainTreeLayout.CAMP))
+            assertEquals(663 to 1720, com.steve1316.uma_android_automation.bot.campaigns.mainTreeTapPoint(GrandmastersMainTreeLayout.NORMAL))
+            val gmSrc = repoFile("android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/Grandmasters.kt").readText().replace("\r\n", "\n")
+            val onMainBody = gmSrc.substringAfter("override fun onMainScreenEntry() {").substringBefore("override fun handleRaceEvents(")
+            assertTrue(onMainBody.contains("grandmastersWisdomReadyLayoutOnMain(sampler, bitmap.width, bitmap.height)"))
+            assertTrue(onMainBody.contains("val (treeTapX, treeTapY) = mainTreeTapPoint(treeLayout)"))
+            assertEquals(2, Regex(Regex.escape("tapMapped(treeTapX, treeTapY, ScreenBand.BOTTOM, bitmap.width, bitmap.height)")).findAll(onMainBody).count())
+            assertFalse(onMainBody.contains("TREE_BUTTON_NORMAL_X"), "onMainScreenEntry must never hardcode TREE_BUTTON_NORMAL_X")
         }
 
         @Test

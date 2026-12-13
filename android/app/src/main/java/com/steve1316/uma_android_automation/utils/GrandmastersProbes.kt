@@ -844,19 +844,46 @@ fun readGrandmastersTrainingFragments(
     return out
 }
 
-private fun countWisdomPinkPill(sampler: SparkPixelSampler, x0: Int, y0: Int, x1: Int, y1: Int): Int {
-    var count = 0
+private data class WisdomPinkPillMeasurement(
+    val hits: Int,
+    val solidRows: Int,
+)
+
+private fun isWisdomPillPink(r: Int, g: Int, b: Int): Boolean = r >= 215 && g <= 85 && b >= 100
+
+private fun measureWisdomPinkPill(
+    sampler: SparkPixelSampler,
+    x0: Int,
+    y0: Int,
+    x1: Int,
+    y1: Int,
+    minRunPx: Int,
+): WisdomPinkPillMeasurement {
+    var hits = 0
+    var solidRows = 0
     for (y in y0..y1 step 2) {
+        var currentRun = 0
+        var maxRowRun = 0
         for (x in x0..x1 step 2) {
             val argb = sampler.argb(x, y)
             val r = (argb ushr 16) and 0xFF
             val g = (argb ushr 8) and 0xFF
             val b = argb and 0xFF
-            if (r >= 215 && g <= 85 && b >= 100) count++
+            if (isWisdomPillPink(r, g, b)) {
+                hits++
+                currentRun += 2
+                if (currentRun > maxRowRun) maxRowRun = currentRun
+            } else {
+                currentRun = 0
+            }
         }
+        if (maxRowRun >= minRunPx) solidRows++
     }
-    return count
+    return WisdomPinkPillMeasurement(hits = hits, solidRows = solidRows)
 }
+
+private fun countWisdomPinkPill(sampler: SparkPixelSampler, x0: Int, y0: Int, x1: Int, y1: Int): Int =
+    measureWisdomPinkPill(sampler, x0, y0, x1, y1, minRunPx = Int.MAX_VALUE).hits
 
 /** Main-screen Tree button layout where the "Wisdom Ready" pill is currently lit. */
 enum class GrandmastersMainTreeLayout(
@@ -868,9 +895,31 @@ enum class GrandmastersMainTreeLayout(
 }
 
 /**
+ * Resolves the main-screen Tree layout from measured normal and camp pill boxes.
+ * Each candidate requires both pixel mass and a solid horizontal magenta pill band, and CAMP
+ * overrides NORMAL only when NORMAL is invalid or CAMP leads by at least 1.5x.
+ */
+internal fun resolveWisdomReadyMainLayout(
+    normalHits: Int,
+    normalSolidRows: Int,
+    campHits: Int,
+    campSolidRows: Int,
+    minHits: Int,
+    minSolidRows: Int = 4,
+): GrandmastersMainTreeLayout? {
+    val normalValid = normalHits >= minHits && normalSolidRows >= minSolidRows
+    val campValid = campHits >= minHits && campSolidRows >= minSolidRows
+    return when {
+        campValid && (!normalValid || campHits * 2 >= normalHits * 3) -> GrandmastersMainTreeLayout.CAMP
+        normalValid -> GrandmastersMainTreeLayout.NORMAL
+        else -> null
+    }
+}
+
+/**
  * Returns which main-screen Tree layout ([GrandmastersMainTreeLayout.NORMAL] 4-button row or
  * [GrandmastersMainTreeLayout.CAMP] 3-button summer camp row) currently displays the lit magenta
- * "Wisdom Ready" pill, or null when neither pill box reaches threshold.
+ * "Wisdom Ready" pill, or null when neither pill box matches the horizontal pill shape and mass.
  */
 fun grandmastersWisdomReadyLayoutOnMain(
     sampler: SparkPixelSampler,
@@ -880,11 +929,16 @@ fun grandmastersWisdomReadyLayoutOnMain(
     if (width < 720 || height < 1280) return null
     val y0 = gmScaleY(1590, ScreenBand.BOTTOM, width, height)
     val y1 = gmScaleY(1640, ScreenBand.BOTTOM, width, height)
-    val normalHits = countWisdomPinkPill(sampler, gmScaleX(545, width), y0, gmScaleX(785, width), y1)
-    val campHits = countWisdomPinkPill(sampler, gmScaleX(420, width), y0, gmScaleX(660, width), y1)
-    val threshold = gmScaledCount(1000, width)
-    if (maxOf(normalHits, campHits) < threshold) return null
-    return if (campHits > normalHits) GrandmastersMainTreeLayout.CAMP else GrandmastersMainTreeLayout.NORMAL
+    val minRunPx = (130 * width) / 1080
+    val normal = measureWisdomPinkPill(sampler, gmScaleX(545, width), y0, gmScaleX(785, width), y1, minRunPx)
+    val camp = measureWisdomPinkPill(sampler, gmScaleX(420, width), y0, gmScaleX(660, width), y1, minRunPx)
+    return resolveWisdomReadyMainLayout(
+        normalHits = normal.hits,
+        normalSolidRows = normal.solidRows,
+        campHits = camp.hits,
+        campSolidRows = camp.solidRows,
+        minHits = gmScaledCount(1000, width),
+    )
 }
 
 /** True when the magenta "Wisdom Ready" pill is lit above the Tree button on the normal or summer camp main screen. */

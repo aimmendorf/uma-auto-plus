@@ -244,6 +244,8 @@ class Grandmasters(game: Game) : Campaign(game) {
         return super.checkMandatoryRacePrepScreen()
     }
 
+    override fun isScenarioHandledDialog(name: String): Boolean = name == DialogWisdomAcquired.name
+
     override fun handleDialogs(dialog: DialogInterface?, args: Map<String, Any>): DialogHandlerResult =
         resolveGrandmastersDialogResult(super.handleDialogs(dialog, args)) { resolved ->
             val dialogBitmap = game.imageUtils.getSourceBitmap()
@@ -307,10 +309,11 @@ class Grandmasters(game: Game) : Campaign(game) {
         val day = if (date.dayObserved) date.day else -1
         if (day > 0 && day == lastWisdomHeldDay) return
 
+        val (treeTapX, treeTapY) = mainTreeTapPoint(treeLayout)
         var readyColor = resolveReadyWisdomColor(slots, lastAcquiredWisdomColor)
         var treeOpenedForPeek = false
         if (readyColor == null) {
-            tapMapped(treeLayout.buttonX, treeLayout.buttonY, ScreenBand.BOTTOM, bitmap.width, bitmap.height)
+            tapMapped(treeTapX, treeTapY, ScreenBand.BOTTOM, bitmap.width, bitmap.height)
             game.wait(1.2, skipWaitingForLoading = true)
             val treeBmp = game.imageUtils.getSourceBitmap()
             val treeSampler = SparkPixelSampler { x, y -> treeBmp.getPixel(x, y) }
@@ -335,7 +338,7 @@ class Grandmasters(game: Game) : Campaign(game) {
         MessageLog.i(TAG, verdict.logLine)
         if (verdict.decision == GrandmastersAbsorbDecision.ABSORB) {
             if (!treeOpenedForPeek) {
-                tapMapped(treeLayout.buttonX, treeLayout.buttonY, ScreenBand.BOTTOM, bitmap.width, bitmap.height)
+                tapMapped(treeTapX, treeTapY, ScreenBand.BOTTOM, bitmap.width, bitmap.height)
                 game.wait(1.2, skipWaitingForLoading = true)
             }
             if (absorbFromOpenInsightTree()) {
@@ -1066,6 +1069,10 @@ internal fun executeGrandmastersTryAgain(
         }
     }
 }
+
+/** Returns the 1080x1920 Tree button tap coordinates for [layout] (camp 3-button row vs normal 4-button row). */
+internal fun mainTreeTapPoint(layout: com.steve1316.uma_android_automation.utils.GrandmastersMainTreeLayout): Pair<Int, Int> =
+    layout.buttonX to layout.buttonY
 
 /**
  * Intercepts an unhandled [DialogWisdomAcquired] returned by [Campaign.handleDialogs] after a
