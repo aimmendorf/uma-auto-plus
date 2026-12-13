@@ -50,8 +50,9 @@ jobs:
           else
             TAG="$WORKFLOW_RUN_HEAD_BRANCH"
           fi
-          TAG="$(printf '%s' "$TAG" | tr -d '[:space:]')"
-          if ! [[ "$TAG" =~ ^v[0-9A-Za-z._-]+$ ]] || [[ "$TAG" == *".."* ]]; then
+          TAG="${TAG#"${TAG%%[![:space:]]*}"}"
+          TAG="${TAG%"${TAG##*[![:space:]]}"}"
+          if ! [[ "$TAG" =~ ^v[0-9A-Za-z._+-]+$ ]] || [[ "$TAG" == *".."* ]]; then
             echo "::error::Invalid release tag format."
             exit 1
           fi
@@ -60,10 +61,12 @@ jobs:
           rm -rf "$WORK_DIR"
           mkdir -p -m 700 "$WORK_DIR/apks"
 
-          gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" > "$WORK_DIR/release.json"
+          ENCODED_TAG="$(node -e 'process.stdout.write(encodeURIComponent(process.argv[1]))' "$TAG")"
+          gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${ENCODED_TAG}" > "$WORK_DIR/release.json"
           gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p '*.apk' -D "$WORK_DIR/apks"
 
           node scripts/virustotal-release.mjs verify-digests \
+            --tag "$TAG" \
             --release-json "$WORK_DIR/release.json" \
             --apks-dir "$WORK_DIR/apks" \
             --manifest-out "$WORK_DIR/manifest.json"
