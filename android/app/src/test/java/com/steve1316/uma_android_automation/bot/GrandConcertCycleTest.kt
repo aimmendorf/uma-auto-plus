@@ -216,37 +216,116 @@ class GrandConcertCycleTest {
     }
 
     @Test
-    fun `lesson shop reads the date before opening on a resumed turn and never logs turn 1 or opens twice on the same turn`() {
+    fun `lesson shop requires a fresh exact date before opening, blocks same-turn no-buy repeats, and preserves dateChanged`() {
+        val date =
+            com.steve1316.uma_android_automation.types.GameDate(
+                com.steve1316.uma_android_automation.types.DateYear.JUNIOR,
+                com.steve1316.uma_android_automation.types.DateMonth.JANUARY,
+                com.steve1316.uma_android_automation.types.DatePhase.EARLY,
+            )
+        val cycle = GrandConcertCycle()
+
+        // Unobserved date on resume never opens Lessons.
         assertFalse(
             GrandConcert.shouldOpenLessonShopForDate(
-                dayObserved = false,
-                visitDay = 1,
+                dayObserved = date.dayObserved,
+                dayExact = date.lastUpdateDayExact,
+                dateReadFresh = date.lastUpdateSucceeded,
+                visitDay = cycle.visitTurn(date.day),
                 lastNoBuyVisitDay = -1,
                 visitsThisRun = 0,
             ),
-            "must never open the shop before the date is observed after a resume",
+        )
+
+        // Resumed Grand Concert pre-debut countdown (remainingTurns = -1) maps to inferred Turn 12 with
+        // dayObserved = true and lastUpdateDayExact = false: must NOT open and score Lessons as Turn 12.
+        val preDebutDay = com.steve1316.uma_android_automation.types.GameDate.parsePreDebutDate(-1).day
+        assertEquals(12, preDebutDay)
+        date.applyParsedDay(preDebutDay, exact = false)
+        assertTrue(date.dayObserved)
+        assertFalse(date.lastUpdateDayExact)
+        assertFalse(
+            GrandConcert.shouldOpenLessonShopForDate(
+                dayObserved = date.dayObserved,
+                dayExact = date.lastUpdateDayExact,
+                dateReadFresh = date.lastUpdateSucceeded,
+                visitDay = cycle.visitTurn(date.day),
+                lastNoBuyVisitDay = -1,
+                visitsThisRun = 0,
+            ),
+            "inferred GC pre-debut Turn 12 (lastUpdateDayExact=false) must not open Lessons",
+        )
+
+        // Exact resumed Turn 16 date read: pre-hook date change is preserved even when bHasUpdatedStats is already true
+        // (e.g. after handling an already-open Details dialog before handleMainScreen).
+        val resumedDate =
+            com.steve1316.uma_android_automation.types.GameDate(
+                com.steve1316.uma_android_automation.types.DateYear.JUNIOR,
+                com.steve1316.uma_android_automation.types.DateMonth.JANUARY,
+                com.steve1316.uma_android_automation.types.DatePhase.EARLY,
+            )
+        val dayBeforeHook = resumedDate.day
+        val observedBeforeHook = resumedDate.dayObserved
+        resumedDate.applyParsedDay(16, exact = true)
+        assertTrue(
+            preHookObservedDateChange(dayBeforeHook, observedBeforeHook, resumedDate.day, resumedDate.dayObserved),
+            "early updateDate inside onBeforeMainScreenUpdate must preserve dateChanged for handleMainScreen",
         )
         assertTrue(
             GrandConcert.shouldOpenLessonShopForDate(
-                dayObserved = true,
-                visitDay = 16,
+                dayObserved = resumedDate.dayObserved,
+                dayExact = resumedDate.lastUpdateDayExact,
+                dateReadFresh = resumedDate.lastUpdateSucceeded,
+                visitDay = cycle.visitTurn(resumedDate.day),
                 lastNoBuyVisitDay = -1,
                 visitsThisRun = 0,
             ),
-            "once turn 16 is read, the first visit on turn 16 opens normally",
+            "once exact turn 16 is read, the first visit on turn 16 opens normally",
         )
         assertFalse(
             GrandConcert.shouldOpenLessonShopForDate(
-                dayObserved = true,
-                visitDay = 16,
+                dayObserved = resumedDate.dayObserved,
+                dayExact = resumedDate.lastUpdateDayExact,
+                dateReadFresh = resumedDate.lastUpdateSucceeded,
+                visitDay = cycle.visitTurn(resumedDate.day),
                 lastNoBuyVisitDay = 16,
                 visitsThisRun = 1,
             ),
             "a second tick on turn 16 after a no-buy visit must not reopen the shop",
         )
+        // A real purchase resets lastNoBuyVisitDay = -1 so the restock can be inspected on the same turn.
+        assertTrue(
+            GrandConcert.shouldOpenLessonShopForDate(
+                dayObserved = resumedDate.dayObserved,
+                dayExact = resumedDate.lastUpdateDayExact,
+                dateReadFresh = resumedDate.lastUpdateSucceeded,
+                visitDay = cycle.visitTurn(resumedDate.day),
+                lastNoBuyVisitDay = -1,
+                visitsThisRun = 1,
+            ),
+        )
+
+        // Failed OCR read or in-process continue_career invalidates freshness (lastUpdateSucceeded = false):
+        // must force a fresh read and refuse to open on a stale date if that read fails.
+        resumedDate.applyParsedDay(null)
+        assertTrue(resumedDate.dayObserved)
+        assertFalse(resumedDate.lastUpdateSucceeded)
+        assertFalse(
+            GrandConcert.shouldOpenLessonShopForDate(
+                dayObserved = resumedDate.dayObserved,
+                dayExact = resumedDate.lastUpdateDayExact,
+                dateReadFresh = resumedDate.lastUpdateSucceeded,
+                visitDay = cycle.visitTurn(resumedDate.day),
+                lastNoBuyVisitDay = -1,
+                visitsThisRun = 1,
+            ),
+            "stale date after OCR failure or continue_career recovery must not open Lessons",
+        )
         assertFalse(
             GrandConcert.shouldOpenLessonShopForDate(
                 dayObserved = true,
+                dayExact = true,
+                dateReadFresh = true,
                 visitDay = 17,
                 lastNoBuyVisitDay = 16,
                 visitsThisRun = 120,
@@ -255,12 +334,18 @@ class GrandConcertCycleTest {
             "per-run visit cap stays enforced",
         )
 
-        val campaign = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/GrandConcert.kt")
-        val hook = method(campaign, "override fun onBeforeMainScreenUpdate()")
-        val readDateIdx = hook.indexOf("if (!date.dayObserved) {\n            updateDate(isOnMainScreen = true)\n        }")
-        val gateIdx = hook.indexOf("if (!shouldOpenLessonShopForDate(date.dayObserved, visitDay, lastNoBuyVisitDay, lessonVisitsThisRun, MAX_LESSON_VISITS_PER_RUN)) return")
+        val gcSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/GrandConcert.kt")
+        val hook = method(gcSrc, "override fun onBeforeMainScreenUpdate()")
+        val readDateIdx = hook.indexOf("if (!date.dayObserved || !date.lastUpdateSucceeded) {\n            updateDate(isOnMainScreen = true)\n        }")
+        val gateIdx = hook.indexOf("!shouldOpenLessonShopForDate(")
         val openIdx = hook.indexOf("lessonVisitsThisRun++")
-        assertTrue(readDateIdx in 0 until gateIdx && gateIdx < openIdx, "onBeforeMainScreenUpdate must read the date and pass shouldOpenLessonShopForDate before incrementing visits or opening the shop")
+        assertTrue(readDateIdx in 0 until gateIdx && gateIdx < openIdx, "onBeforeMainScreenUpdate must refresh stale/unobserved dates and pass shouldOpenLessonShopForDate before opening")
+
+        val campaignSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt")
+        val continueBlock = campaignSrc.substringAfter("\"continue_career\" -> {").substringBefore("else -> {")
+        assertTrue(continueBlock.contains("bHasCheckedDateThisTurn = false") && continueBlock.contains("date.lastUpdateSucceeded = false"))
+        val mainScreen = campaignSrc.substringAfter("open fun handleMainScreen(): Boolean {").substringBefore("val newTurn =")
+        assertTrue(mainScreen.contains("preHookObservedDateChange(") && mainScreen.contains("val dateChanged = updateDate() || preHookChanged"))
     }
 
     /** One declaration: up to the blank line that follows it. */
