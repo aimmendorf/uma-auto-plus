@@ -43,7 +43,13 @@ class ResumedCareerScenarioTest {
     @Nested
     @DisplayName("decision")
     inner class Decision {
-        private fun clearRead(scenarios: Set<String>) = ScenarioScreenRead(scenarios, grandConcertMarkersMatched = false, headerClear = true)
+        private fun clearRead(scenarios: Set<String>) =
+            ScenarioScreenRead(
+                scenarios,
+                grandConcertMarkersMatched = false,
+                headerClear = true,
+                grandConcertHeaderMatched = gc in scenarios,
+            )
 
         @Test
         fun `another scenario's button on both captures stops, for every configured scenario`() {
@@ -125,7 +131,13 @@ class ResumedCareerScenarioTest {
     @Nested
     @DisplayName("unproven career")
     inner class Unproven {
-        private fun clearRead(scenarios: Set<String>) = ScenarioScreenRead(scenarios, grandConcertMarkersMatched = false, headerClear = true)
+        private fun clearRead(scenarios: Set<String>) =
+            ScenarioScreenRead(
+                scenarios,
+                grandConcertMarkersMatched = false,
+                headerClear = true,
+                grandConcertHeaderMatched = gc in scenarios,
+            )
 
         @Test
         fun `a Grand Concert career screen without any scenario button on both captures is unproven`() {
@@ -938,10 +950,14 @@ class ResumedCareerScenarioTest {
                 ReEnteredScenarioDecision.StopUnproven,
                 evaluateReEnteredCareerScenario(gm, ScenarioScreenRead(emptySet()), ScenarioScreenRead(emptySet()), { true }, inconclusiveBefore = 0),
             )
+            val gcLavenderRead = ScenarioScreenRead(setOf(gc), headerClear = true, grandConcertHeaderMatched = true)
             assertEquals(
                 ReEnteredScenarioDecision.StopForeign(gc),
-                evaluateReEnteredCareerScenario(gm, ScenarioScreenRead(setOf(gc)), ScenarioScreenRead(setOf(gc)), { true }, inconclusiveBefore = 0),
+                evaluateReEnteredCareerScenario(gm, gcLavenderRead, gcLavenderRead, { true }, inconclusiveBefore = 0),
             )
+            // Default ScenarioScreenRead(setOf(gc)) must NOT assume lavender header chrome without an explicit signal.
+            assertFalse(ScenarioScreenRead(setOf(gc)).grandConcertHeaderMatched)
+            assertFalse(com.steve1316.uma_android_automation.bot.provesScenario(gc, ScenarioScreenRead(setOf(gc))))
 
             val positives =
                 listOf(
@@ -1596,7 +1612,7 @@ class ResumedCareerScenarioTest {
             val gmRead = readFromTurn1Top(fullScreenTopBandSampler(gmTurn1), 1080, 1920, buttonMatches = setOf(gc))
             val gmBannerCovered = readFromTurn1Top(fullScreenTopBandSampler(realBannerTop), 1080, 1920, buttonMatches = setOf(gc))
             val gcBannerCovered = readFromTurn1Top(fullScreenTopBandSampler(gcTurn1) { _, y -> y < 240 }, gcTurn1.width, gcTurn1.height, buttonMatches = setOf(gc))
-            val gcClear = ScenarioScreenRead(setOf(gc), grandConcertMarkersMatched = false, headerClear = true)
+            val gcClear = ScenarioScreenRead(setOf(gc), grandConcertMarkersMatched = false, headerClear = true, grandConcertHeaderMatched = true)
 
             assertEquals(setOf(gm), gmRead.scenarios)
             assertEquals(setOf(gc), gmBannerCovered.scenarios)
@@ -1824,7 +1840,8 @@ class ResumedCareerScenarioTest {
             )
 
             // Saturated primary-colour covers over the Goal badge (pure blue, red, yellow, green, magenta)
-            // must also fail scenarioTopBandGoalCardWhite so a non-badge overlay never confirms Grand Concert.
+            // must fail BOTH scenarioTopBandGoalCardWhite AND grandmastersCareerScreenMarkersPresent so a
+            // pure-red overlay never proves Grandmasters and a non-badge overlay never confirms Grand Concert.
             for ((label, rgb) in listOf(
                 "pure blue" to 0xFF0000FF.toInt(),
                 "pure red" to 0xFFFF0000.toInt(),
@@ -1840,7 +1857,25 @@ class ResumedCareerScenarioTest {
                     com.steve1316.uma_android_automation.utils.scenarioTopBandGoalCardWhite(covered, 1080, 1920),
                     "$label cover over Goal badge must not pass scenarioTopBandGoalCardWhite",
                 )
+                assertFalse(
+                    com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(covered, 1080, 1920),
+                    "$label cover over Goal badge must not pass grandmastersCareerScreenMarkersPresent",
+                )
+                val fullRead = readFromTurn1Top(covered, 1080, 1920, buttonMatches = setOf(gc))
+                assertEquals(setOf(gc), fullRead.scenarios, "$label cover over Goal badge must not prove Grandmasters")
+                assertFalse(com.steve1316.uma_android_automation.bot.provesScenario(gm, fullRead))
+                assertFalse(com.steve1316.uma_android_automation.bot.provesScenario(gc, fullRead))
             }
+            // A pure-red cover over all three GM coral/warm points with a white (860, 182) Goal margin
+            // must also never falsely prove Grandmasters on a non-GM frame.
+            val pureRedTopOverlay =
+                com.steve1316.uma_android_automation.utils.SparkPixelSampler { x, y ->
+                    if (x in 760..920 && y in 165..200) 0xFFFFFFFF.toInt() else 0xFFFF0000.toInt()
+                }
+            assertFalse(
+                com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(pureRedTopOverlay, 1080, 1920),
+                "pure-red top overlay must never match grandmastersCareerScreenMarkersPresent",
+            )
 
             // Stock-skin URA trainee Goal badges (green and pink) keep header-clear true on try 1.
             for ((label, rgb) in listOf(

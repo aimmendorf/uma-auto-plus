@@ -161,13 +161,13 @@ private fun gmScaleY(y: Int, band: ScreenBand, width: Int, height: Int): Int =
     gameY(y.toDouble(), band, width, height).toInt().coerceIn(0, height - 1)
 
 private fun isGmHeaderCoralBar(r: Int, g: Int, b: Int): Boolean =
-    r >= 205 && r - g >= 95 && r - b >= 95 && abs(g - b) <= 25
+    r >= 205 && g >= 55 && b >= 45 && r - g >= 95 && r - b >= 95 && abs(g - b) <= 25
 
 private fun isGmGoalCoralFill(r: Int, g: Int, b: Int): Boolean =
-    r >= 200 && r - g >= 100 && r - b >= 100 && abs(g - b) <= 25
+    r >= 200 && g >= 55 && b >= 45 && r - g >= 100 && r - b >= 100 && abs(g - b) <= 25
 
 private fun isGmSubCalendarWarmFill(r: Int, g: Int, b: Int): Boolean =
-    r >= 150 && r - g >= 55 && r - b >= 70 && g >= b && g - b <= 35
+    r >= 150 && g >= 55 && b >= 45 && r - g >= 55 && r - b >= 70 && g >= b && g - b <= 35
 
 private fun isGmGoalCardWhite(r: Int, g: Int, b: Int): Boolean =
     r >= 235 && g >= 235 && b >= 235
