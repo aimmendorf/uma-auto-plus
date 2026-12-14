@@ -1898,6 +1898,12 @@ abstract class Campaign(game: Game) : Task(game) {
      * `[GC_PP_INCOME]` uses it to tell apart Pre-Debut trainings that share one canonical turn number. */
     fun currentDecisionSeq(): Int? = careerStateSeq.current()
 
+    protected fun invalidateDateAfterTurnAdvance() {
+        bHasCheckedDateThisTurn = false
+        date.lastUpdateSucceeded = false
+        date.lastUpdateDayExact = false
+    }
+
     /** Every turn-advancing path that resets [bHasCheckedDateThisTurn] must also rearm CareerState, or that turn produces no shadow snapshot.
      * [executeAction] does this inline; overrides that bypass it (e.g. Trackblazer's TRAIN fast path) call this directly. */
     protected fun armCareerStateForNewTurn() {
@@ -5531,6 +5537,7 @@ abstract class Campaign(game: Game) : Task(game) {
                 } else {
                     mandatoryRacePrepAbortGuard.reset()
                 }
+                invalidateDateAfterTurnAdvance()
             } else if (checkRacingScreen()) {
                 // If the bot is already at the Racing screen, then complete this standalone race.
                 careerScreenObservedThisTask = true
@@ -5539,6 +5546,7 @@ abstract class Campaign(game: Game) : Task(game) {
                     detectedKnownScreen = false
                 } else {
                     resetRaceScreenAbortGuards()
+                    invalidateDateAfterTurnAdvance()
                 }
             } else if (checkEndScreen()) {
                 resetRaceScreenAbortGuards()

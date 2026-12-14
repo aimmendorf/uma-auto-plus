@@ -274,6 +274,7 @@ class GrandConcert(game: Game) : Campaign(game) {
                 cycle.noteConcertPerformed(date.day.takeIf { date.dayObserved })?.let { turn ->
                     MessageLog.i(TAG, "[GRAND_CONCERT] [LESSON_BUY] New concert cycle (turn ${turn + 1}); song counter reset after the turn-$turn concert.")
                 }
+                invalidateDateAfterTurnAdvance()
                 return true
             }
             if (concertEscortAttempts < MAX_CONCERT_ESCORT_ATTEMPTS) {
