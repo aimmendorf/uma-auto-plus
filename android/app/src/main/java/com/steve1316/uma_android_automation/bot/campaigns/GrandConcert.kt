@@ -631,6 +631,10 @@ class GrandConcert(game: Game) : Campaign(game) {
         )
     }
 
+    override fun onCareerReenteredFromLobby() {
+        lastNoBuyVisitDay = -1
+    }
+
     /**
      * Per-turn Lesson-shop visit. Any read failure, mismatch, or unexpected screen aborts without another tap; the
      * shop's own Back is the way out. Bounded by [MAX_LESSON_VISITS_PER_RUN] and [MAX_PURCHASES_PER_VISIT].
@@ -638,7 +642,7 @@ class GrandConcert(game: Game) : Campaign(game) {
     override fun onBeforeMainScreenUpdate() {
         stopOnUnsupportedScreen()
         if (lessonVisitsThisRun >= MAX_LESSON_VISITS_PER_RUN) return
-        if (!date.dayObserved || !date.lastUpdateSucceeded) {
+        if (!bHasCheckedDateThisTurn || !date.dayObserved || !date.lastUpdateSucceeded) {
             updateDate(isOnMainScreen = true)
         }
         syncCycleToDate()

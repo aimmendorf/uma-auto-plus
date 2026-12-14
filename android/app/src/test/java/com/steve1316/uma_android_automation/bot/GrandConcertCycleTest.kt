@@ -305,6 +305,20 @@ class GrandConcertCycleTest {
             ),
         )
 
+        // Exact date whose freshness flag was cleared (for example continue_career or lobby re-entry
+        // before OCR succeeds) must NOT open Lessons even though dayObserved and dayExact remain true.
+        assertFalse(
+            GrandConcert.shouldOpenLessonShopForDate(
+                dayObserved = true,
+                dayExact = true,
+                dateReadFresh = false,
+                visitDay = 16,
+                lastNoBuyVisitDay = -1,
+                visitsThisRun = 1,
+            ),
+            "dayObserved=true and dayExact=true with dateReadFresh=false must stay closed",
+        )
+
         // Failed OCR read or in-process continue_career invalidates freshness (lastUpdateSucceeded = false):
         // must force a fresh read and refuse to open on a stale date if that read fails.
         resumedDate.applyParsedDay(null)
@@ -336,14 +350,32 @@ class GrandConcertCycleTest {
 
         val gcSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/GrandConcert.kt")
         val hook = method(gcSrc, "override fun onBeforeMainScreenUpdate()")
-        val readDateIdx = hook.indexOf("if (!date.dayObserved || !date.lastUpdateSucceeded) {\n            updateDate(isOnMainScreen = true)\n        }")
+        val readDateIdx = hook.indexOf("if (!bHasCheckedDateThisTurn || !date.dayObserved || !date.lastUpdateSucceeded) {\n            updateDate(isOnMainScreen = true)\n        }")
         val gateIdx = hook.indexOf("!shouldOpenLessonShopForDate(")
         val openIdx = hook.indexOf("lessonVisitsThisRun++")
-        assertTrue(readDateIdx in 0 until gateIdx && gateIdx < openIdx, "onBeforeMainScreenUpdate must refresh stale/unobserved dates and pass shouldOpenLessonShopForDate before opening")
+        assertTrue(readDateIdx in 0 until gateIdx && gateIdx < openIdx, "onBeforeMainScreenUpdate must refresh on every new turn (!bHasCheckedDateThisTurn) or stale/unobserved date before opening")
+        assertTrue(
+            method(gcSrc, "override fun onCareerReenteredFromLobby()").contains("lastNoBuyVisitDay = -1"),
+            "GrandConcert must clear lastNoBuyVisitDay on lobby re-entry or game reopen",
+        )
 
         val campaignSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt")
         val continueBlock = campaignSrc.substringAfter("\"continue_career\" -> {").substringBefore("else -> {")
-        assertTrue(continueBlock.contains("bHasCheckedDateThisTurn = false") && continueBlock.contains("date.lastUpdateSucceeded = false"))
+        assertTrue(
+            continueBlock.contains("bHasCheckedDateThisTurn = false") &&
+                continueBlock.contains("date.lastUpdateSucceeded = false") &&
+                continueBlock.contains("onCareerReenteredFromLobby()"),
+        )
+        val lobbyReentryBlock =
+            campaignSrc
+                .substringAfter("val result = navigator.navigate(reuseLastLaunchSetup = true, resumeInProgressCareer = true)")
+                .substringBefore("if (result.reasonKey == \"CAREER_SLOT_EMPTY_MID_RUN\")")
+        assertTrue(
+            lobbyReentryBlock.contains("bHasCheckedDateThisTurn = false") &&
+                lobbyReentryBlock.contains("date.lastUpdateSucceeded = false") &&
+                lobbyReentryBlock.contains("onCareerReenteredFromLobby()"),
+            "navigator lobby re-entry must invalidate date flags and clear same-turn scenario marks",
+        )
         val mainScreen = campaignSrc.substringAfter("open fun handleMainScreen(): Boolean {").substringBefore("val newTurn =")
         assertTrue(mainScreen.contains("preHookObservedDateChange(") && mainScreen.contains("val effectiveDateChanged = dateChanged || preHookChanged"))
     }

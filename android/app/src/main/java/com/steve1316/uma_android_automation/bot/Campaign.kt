@@ -1929,6 +1929,15 @@ abstract class Campaign(game: Game) : Task(game) {
      * `[GC_PP_INCOME]` uses it to tell apart Pre-Debut trainings that share one canonical turn number. */
     fun currentDecisionSeq(): Int? = careerStateSeq.current()
 
+    /** Hook for scenario-specific state that should be cleared after a lobby re-entry or game reopen (e.g. Grand Concert's same-turn no-buy mark). */
+    protected open fun onCareerReenteredFromLobby() {}
+
+    protected fun invalidateDateReadState() {
+        bHasCheckedDateThisTurn = false
+        date.lastUpdateSucceeded = false
+        onCareerReenteredFromLobby()
+    }
+
     /** Every turn-advancing path that resets [bHasCheckedDateThisTurn] must also rearm CareerState, or that turn produces no shadow snapshot.
      * [executeAction] does this inline; overrides that bypass it (e.g. Trackblazer's TRAIN fast path) call this directly. */
     protected fun armCareerStateForNewTurn() {
@@ -2493,6 +2502,7 @@ abstract class Campaign(game: Game) : Task(game) {
                     SessionTally.lobbyReentries.incrementAndGet()
                     bHasCheckedDateThisTurn = false
                     date.lastUpdateSucceeded = false
+                    onCareerReenteredFromLobby()
                     MessageLog.w(TAG, "[RECOVERY] Continue Career dialog mid-career: pressed Resume to re-enter this career (attempt $lobbyReentryAttempts/$maxLobbyReentryAttempts).")
                     game.waitForLoading()
                     game.wait(1.0)
@@ -6106,6 +6116,7 @@ abstract class Campaign(game: Game) : Task(game) {
             val attempt = unresponsiveGameReopens + 1
             unresponsiveGameReopens = unresponsiveReopensAfter(reopen, attempt, Build.VERSION.SDK_INT)
             if (reopen != GameReopen.NOT_DISPATCHED) {
+                invalidateDateReadState()
                 val tried =
                     if (unresponsiveGameReopens > attempt) {
                         "a re-front, the run's last try (this Android version does not let the bot close the game)"
@@ -6150,6 +6161,7 @@ abstract class Campaign(game: Game) : Task(game) {
         if (closesAnrDialog(unresponsiveGameReopens) && game.closeAnrDialog()) {
             unresponsiveGameReopens++
             val reopen = game.relaunchAfterAnrClose()
+            invalidateDateReadState()
             MessageLog.w(
                 TAG,
                 "[RECOVERY] Android reported the game as not responding; pressed Close app and relaunched it " +
@@ -6222,6 +6234,9 @@ abstract class Campaign(game: Game) : Task(game) {
                 val result = navigator.navigate(reuseLastLaunchSetup = true, resumeInProgressCareer = true)
                 if (result.success && !result.careerLaunched) {
                     MessageLog.i(TAG, "[RECOVERY] Re-entered the career via the navigator; settling any restored dialogs before resuming the in-career loop.")
+                    bHasCheckedDateThisTurn = false
+                    date.lastUpdateSucceeded = false
+                    onCareerReenteredFromLobby()
                     game.wait(1.0)
                     settleResumedCareerOrHalt()
                     consecutiveUnknownScreenCount = 0
@@ -6277,6 +6292,7 @@ abstract class Campaign(game: Game) : Task(game) {
             gameRestartAttemptsThisEpisode++
             val reopen = game.reopenGame(gameRestartAttemptsThisEpisode)
             if (reopen != GameReopen.NOT_DISPATCHED) {
+                invalidateDateReadState()
                 val detail =
                     if (blankTransitionStuck) {
                         "Stuck on an unchanged blank or striped transition screen for $count cycles; skipping gesture rebinds and reopening the game"
