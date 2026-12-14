@@ -470,6 +470,84 @@ class LegacySelectNavigationTest {
             assertTrue(restartBranch in navStart until loop, "restartingLaunch branch precedes the loop")
             assertTrue(reset in restartBranch until loop, "navigate() must reset legacyPostAutoSelectState after restartingLaunch so a second navigation never inherits an old miss count")
         }
+
+        @Test
+        fun `Confirm Auto-Select dialog opened while waiting on Legacy Select is confirmed instead of cancelled as unmatched`() {
+            assertTrue(
+                CareerLaunchNavigator.shouldConfirmLegacyAutoSelectDialog(
+                    dialogTitle = "Confirm Auto-Select",
+                    awaitingLegacyAutoSelect = true,
+                    legacyAutoSelectAlreadyDone = false,
+                    resumeInProgressCareerMode = false,
+                    finalizeToHomeMode = false,
+                ),
+            )
+            assertTrue(
+                CareerLaunchNavigator.shouldConfirmLegacyAutoSelectDialog(
+                    dialogTitle = "Auto-Select",
+                    awaitingLegacyAutoSelect = true,
+                    legacyAutoSelectAlreadyDone = false,
+                    resumeInProgressCareerMode = false,
+                    finalizeToHomeMode = false,
+                ),
+            )
+            assertFalse(
+                CareerLaunchNavigator.shouldConfirmLegacyAutoSelectDialog(
+                    dialogTitle = "Confirm Auto-Select",
+                    awaitingLegacyAutoSelect = false,
+                    legacyAutoSelectAlreadyDone = false,
+                    resumeInProgressCareerMode = false,
+                    finalizeToHomeMode = false,
+                ),
+                "must never confirm outside Legacy Select (for example Support Deck)",
+            )
+            assertFalse(
+                CareerLaunchNavigator.shouldConfirmLegacyAutoSelectDialog(
+                    dialogTitle = "Confirm Auto-Select",
+                    awaitingLegacyAutoSelect = true,
+                    legacyAutoSelectAlreadyDone = true,
+                    resumeInProgressCareerMode = false,
+                    finalizeToHomeMode = false,
+                ),
+            )
+            assertFalse(
+                CareerLaunchNavigator.shouldConfirmLegacyAutoSelectDialog(
+                    dialogTitle = "Confirm Auto-Select",
+                    awaitingLegacyAutoSelect = true,
+                    legacyAutoSelectAlreadyDone = false,
+                    resumeInProgressCareerMode = true,
+                    finalizeToHomeMode = false,
+                ),
+            )
+            assertFalse(
+                CareerLaunchNavigator.shouldConfirmLegacyAutoSelectDialog(
+                    dialogTitle = "Confirm Auto-Select",
+                    awaitingLegacyAutoSelect = true,
+                    legacyAutoSelectAlreadyDone = false,
+                    resumeInProgressCareerMode = false,
+                    finalizeToHomeMode = true,
+                ),
+            )
+            assertFalse(
+                CareerLaunchNavigator.shouldConfirmLegacyAutoSelectDialog(
+                    dialogTitle = "Purchase Daily Race Ticket",
+                    awaitingLegacyAutoSelect = true,
+                    legacyAutoSelectAlreadyDone = false,
+                    resumeInProgressCareerMode = false,
+                    finalizeToHomeMode = false,
+                ),
+            )
+
+            val detect = navigator.substringAfter("private fun detectScreenState(").substringBefore("private fun handleState(")
+            val confirmCheckIdx = detect.indexOf("shouldConfirmLegacyAutoSelectDialog(")
+            val unmatchedIdx = detect.indexOf("LaunchScreenState.UNMATCHED_CONFIRM_DIALOG ->")
+            assertTrue(
+                confirmCheckIdx in 0 until unmatchedIdx,
+                "Confirm Auto-Select check must precede UNMATCHED_CONFIRM_DIALOG in detectScreenState",
+            )
+            val legacyHandler = navigator.substringAfter("private fun handleLegacySelectScreen(): TransitionResult {").substringBefore("private fun confirmLegacyAutoSelectDialog(): TransitionResult {")
+            assertTrue(legacyHandler.contains("if (pendingLegacyConfirmAutoSelectDialog)") && legacyHandler.contains("confirmLegacyAutoSelectDialog()"))
+        }
     }
 
     private data class NccMatch(

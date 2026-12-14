@@ -304,6 +304,32 @@ class TextScaleFallbackTest {
         val startModule = File(root(), "android/app/src/main/java/com/steve1316/uma_android_automation/StartModule.kt").readText().replace("\r\n", "\n")
         val session = startModule.substring(startModule.indexOf("fun onStartEvent(event: StartEvent) {"))
         assertTrue(session.indexOf("TextScaleFallback.resetGate()") in 0 until session.indexOf("dispatchDiagnostic("), "reset before the session's first navigation")
+        val coldStartBranch = session.substringAfter("if (coldStartNavigator != null && coldStartNavigator.isOnHomeScreen()) {")
+        val coldMeasureIdx = coldStartBranch.indexOf("coldStartNavigator.measureTextScale()")
+        val coldNavIdx = coldStartBranch.indexOf("navigateWithDeadline(")
+        assertTrue(
+            coldMeasureIdx in 0 until coldNavIdx,
+            "cold-start Home launch must measure text scale before navigating so Auto-Select gets scaled retries",
+        )
+    }
+
+    @Test
+    @DisplayName("gate measured at Home survives a later unmeasured screen within the same session")
+    fun measuredGateSurvivesLaterNotMeasured() {
+        val at480 = textScaleFixture("menu_480")
+        val noAnchor = textScaleFixture("absent/m240_stat_table_header_skill_points")
+        assertTrue(TextScaleFallback.measureAtStart(confidence) { gateScores(at480, it) }.contains("scaled retries on"))
+        assertEquals(true, TextScaleFallback.textShrinks)
+
+        assertEquals(TextScaleFallback.NOT_MEASURED, TextScaleFallback.measureAtStart(confidence) { gateScores(noAnchor, it) })
+        assertEquals(true, TextScaleFallback.textShrinks, "an unmeasured screen later in the session must keep the measured true verdict")
+        assertEquals(TextScaleFallback.LADDER, TextScaleFallback().scalesAfterMiss("components/button/auto_select"))
+
+        val at240 = textScaleFixture("menu_240")
+        assertTrue(TextScaleFallback.measureAtStart(confidence) { gateScores(at240, it) }.contains("no scaled retries"))
+        assertEquals(false, TextScaleFallback.textShrinks)
+        assertEquals(TextScaleFallback.NOT_MEASURED, TextScaleFallback.measureAtStart(confidence) { gateScores(noAnchor, it) })
+        assertEquals(false, TextScaleFallback.textShrinks, "an unmeasured screen later in the session must keep the measured false verdict")
     }
 
     @Test

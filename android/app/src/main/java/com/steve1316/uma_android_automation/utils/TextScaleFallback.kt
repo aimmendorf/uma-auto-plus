@@ -147,7 +147,11 @@ class TextScaleFallback {
             return best.key <= 0.98 && best.value - atFullSize >= MIN_GAIN
         }
 
-        /** Sets [textShrinks] from the first [ANCHORS] entry on screen ([scores] gives null when it cannot score one) and returns the log line. */
+        /**
+         * Sets [textShrinks] from the first [ANCHORS] entry on screen ([scores] gives null when it cannot score one) and
+         * returns the log line. When no anchor is visible on the current screen, any verdict already measured this session
+         * is kept intact instead of cleared back to null.
+         */
         fun measureAtStart(
             confidence: Double,
             scores: (template: String) -> Map<Double, Double>?,
@@ -163,7 +167,6 @@ class TextScaleFallback {
                     "[LAYOUT] Text scale $scale from $name: no scaled retries."
                 }
             }
-            gate.set(null)
             return NOT_MEASURED
         }
     }
