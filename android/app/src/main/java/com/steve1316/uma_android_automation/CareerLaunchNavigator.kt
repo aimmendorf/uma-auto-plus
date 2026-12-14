@@ -1003,6 +1003,30 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             return true
         }
 
+        /**
+         * True when an open confirmation dialog with [dialogTitle] is the Legacy Select Auto-Select
+         * confirmation that the navigator itself is waiting to confirm (for example when the player
+         * tapped Auto-Select while the navigator was waiting on Legacy Select). Never confirms on
+         * other screens, after Auto-Select is already done, during resume-in-progress recovery, or
+         * during finalize-to-home.
+         */
+        internal fun shouldConfirmLegacyAutoSelectDialog(
+            dialogTitle: String?,
+            awaitingLegacyAutoSelect: Boolean,
+            legacyAutoSelectAlreadyDone: Boolean,
+            resumeInProgressCareerMode: Boolean,
+            finalizeToHomeMode: Boolean,
+        ): Boolean =
+            awaitingLegacyAutoSelect &&
+                !legacyAutoSelectAlreadyDone &&
+                !resumeInProgressCareerMode &&
+                !finalizeToHomeMode &&
+                dialogTitle in
+                setOf(
+                    com.steve1316.uma_android_automation.components.DialogConfirmAutoSelect.title,
+                    com.steve1316.uma_android_automation.components.DialogAutoSelect.title,
+                )
+
         /** True when `navigate()` should mint a fresh [LaunchTransactionGate] pending id. */
         internal fun shouldBeginLaunchTransaction(
             resumeInProgressCareer: Boolean,
@@ -1310,6 +1334,8 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
     // The Auto-Select button stays visible after a successful run - without this guard the
     // navigator would re-enter Legacy Select handling each iteration instead of clicking Next.
     private var legacyAutoSelectAlreadyDone: Boolean = false
+    private var awaitingLegacyAutoSelect: Boolean = false
+    private var pendingLegacyConfirmAutoSelectDialog: Boolean = false
 
     /** The Home tab was tapped once this navigation: Home showed no CAREER button, or an unknown screen showed the tab unselected. */
     private var homeTabRetried: Boolean = false
@@ -1572,6 +1598,9 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
     @Volatile
     internal var lastHomeProbeQuickModeDialog: Boolean = false
 
+    /** Measures the device's text-scale gate on the current frame (used before cold-start Home launches). */
+    internal fun measureTextScale(): String = iu.measureTextScale()
+
     fun isOnHomeScreen(): Boolean {
         lastHomeProbeState = null
         lastHomeProbeQuickModeDialog = false
@@ -1668,6 +1697,8 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         autoFillAlreadyDone = false
         skipToggleAlreadyDone = false
         legacyAutoSelectAlreadyDone = false
+        awaitingLegacyAutoSelect = false
+        pendingLegacyConfirmAutoSelectDialog = false
         homeTabRetried = false
         traineeSelectBacks = 0
         lineageCaptureAttempted = false
@@ -2619,6 +2650,30 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             else -> Unit
         }
 
+        // If the navigator was waiting on Legacy Select for Auto-Select and the Confirm Auto-Select
+        // dialog opened (for example via a manual tap), confirm it instead of cancelling it as an
+        // unmatched OK+Cancel dialog.
+        if (!careerLaunchInitiated &&
+            awaitingLegacyAutoSelect &&
+            !legacyAutoSelectAlreadyDone &&
+            !resumeInProgressCareerMode &&
+            !finalizeToHomeMode &&
+            DialogUtils.check(iu, sourceBitmap = bitmap)
+        ) {
+            val title =
+                try {
+                    DialogUtils.getTitle(iu, bitmap, logOnMiss = false)
+                } catch (e: InterruptedException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+            if (shouldConfirmLegacyAutoSelectDialog(title, awaitingLegacyAutoSelect, legacyAutoSelectAlreadyDone, resumeInProgressCareerMode, finalizeToHomeMode)) {
+                pendingLegacyConfirmAutoSelectDialog = true
+                return LaunchScreenState.LEGACY_SELECT_SCREEN
+            }
+        }
+
         // The game's "quit the game?" confirmation dialog (Cancel / OK) and any unmatched
         // between-run OK+Cancel dialog (unread title, banner template miss, or unmapped title)
         // must never fall through to POST_RUN_RESULTS, whose handler clicks OK (closing the game
@@ -2976,6 +3031,10 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                     reasonKey = refusalKey,
                 )
             }
+        }
+        if (state != LaunchScreenState.LEGACY_SELECT_SCREEN && state != LaunchScreenState.UNKNOWN) {
+            awaitingLegacyAutoSelect = false
+            pendingLegacyConfirmAutoSelectDialog = false
         }
         return when (state) {
             LaunchScreenState.ACTIVE_TRAINING_MENU ->
@@ -10575,6 +10634,15 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             )
         }
 
+        if (pendingLegacyConfirmAutoSelectDialog) {
+            pendingLegacyConfirmAutoSelectDialog = false
+            awaitingLegacyAutoSelect = false
+            legacyAutoSelectAlreadyDone = true
+            MessageLog.i(TAG, "[NAV] Confirm Auto-Select dialog is already open on Legacy Select. Confirming...")
+            return confirmLegacyAutoSelectDialog()
+        }
+
+        awaitingLegacyAutoSelect = true
         MessageLog.i(TAG, "[NAV] On Legacy Select screen. Clicking Auto-Select...")
         if (!ButtonAutoSelect.click(iu)) {
             // Reached here via the title co-signal on a frame where Auto-Select has not rendered yet
@@ -10586,9 +10654,13 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         }
         // Mark as done even if subsequent steps fail - the button stays visible after click,
         // so without this guard the next iteration would re-enter this handler.
+        awaitingLegacyAutoSelect = false
         legacyAutoSelectAlreadyDone = true
         waitSafe(2.0)
+        return confirmLegacyAutoSelectDialog()
+    }
 
+    private fun confirmLegacyAutoSelectDialog(): TransitionResult {
         // The Confirm Auto-Select dialog has 1-2 checkboxes: "Include Guests" (always; borrowing a
         // guest parent costs monies) and, during the Racing Carnival event, a free spark-bonus tick.
         // Default OFF: leave them unticked so Auto-Select uses only owned umas (free) - which suits

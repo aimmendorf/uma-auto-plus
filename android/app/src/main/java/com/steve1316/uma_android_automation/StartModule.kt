@@ -3485,6 +3485,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     val coldStartNavigator = if (isMiscMode) null else CareerLaunchNavigator(context)
                     try {
                         if (coldStartNavigator != null && coldStartNavigator.isOnHomeScreen()) {
+                            MessageLog.i(TAG, coldStartNavigator.measureTextScale())
                             MessageLog.i(TAG, "[QUEUE] Game is on the home screen. Launching a career for run $startFromRun...")
                             sendQueueProgressEvent(startFromRun, totalRuns, "navigating")
                             val navResult = navigateWithDeadline(coldStartReuse, coldStartNavigator, coldStartOnHome = !resumeReEntersCareer, careerInFlight = resumeReEntersCareer)
