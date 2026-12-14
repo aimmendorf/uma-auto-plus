@@ -627,21 +627,34 @@ class GameDate {
      * @param isOnMainScreen If true, skip the check for the training/race button in OCR.
      * @return True if the date was updated successfully, false otherwise.
      */
-    fun update(imageUtils: CustomImageUtils, scenario: String? = null, isOnMainScreen: Boolean = false): Boolean {
+    fun update(imageUtils: CustomImageUtils, scenario: String? = null, isOnMainScreen: Boolean = false): Boolean =
+        updateWithResolver(imageUtils, scenario = scenario, isOnMainScreen = isOnMainScreen) { parsedDay, _ -> parsedDay }
+
+    /**
+     * Same as [update], but lets scenario subclasses remap an inferred pre-debut fallback day
+     * before [applyParsedDay] writes [day] or fires [ProgressEvent.DATE_CHANGE].
+     */
+    internal fun updateWithResolver(
+        imageUtils: CustomImageUtils,
+        scenario: String? = null,
+        isOnMainScreen: Boolean = false,
+        resolveDay: (parsedDay: Int, exact: Boolean) -> Int,
+    ): Boolean {
         if (!scenario.isNullOrBlank()) this.scenario = scenario
         val dayBefore = day
         // First try to detect if we're in the Finale season.
         val finalsRead = getFinalsDayWithExactness(imageUtils, isOnMainScreen = isOnMainScreen, scenario = scenario)
-        val parsedDay: Int?
+        val rawParsedDay: Int?
         val exact: Boolean
         if (finalsRead.day != null) {
-            parsedDay = finalsRead.day
+            rawParsedDay = finalsRead.day
             exact = finalsRead.exact
         } else {
             val parsedDate = fromDateString(s = finalsRead.dayString, imageUtils = imageUtils, scenario = scenario)
-            parsedDay = parsedDate?.day
+            rawParsedDay = parsedDate?.day
             exact = parsedDate?.lastUpdateDayExact ?: false
         }
+        val parsedDay = rawParsedDay?.let { resolveDay(it, exact) }
         if (!applyParsedDay(parsedDay, exact = exact)) {
             MessageLog.e(TAG, "[ERROR] GameDate.update:: fromDateString returned null.")
             return false

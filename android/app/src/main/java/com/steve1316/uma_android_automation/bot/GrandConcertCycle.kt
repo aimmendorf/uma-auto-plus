@@ -20,10 +20,36 @@ internal class GrandConcertCycle(
     /** The turn a turn-moving step started on, until the next date read shows where the turn is. */
     private var advancedFromTurn: Int? = null
 
+    /** Nesting depth of [trackStep] so nested advancing steps fire [onStepMoved] at most once per turn. */
+    @PublishedApi
+    internal var trackStepDepth: Int = 0
+
+    @PublishedApi
+    internal var stepMovedInOutermostCall: Boolean = false
+
     /** A step that started on an unread date is ignored for cycle estimation, while still notifying [onStepMoved]. */
     fun noteTurnAdvanced(fromTurn: Int) {
         if (fromTurn > 1) advancedFromTurn = maxOf(advancedFromTurn ?: 0, fromTurn)
-        onStepMoved?.invoke()
+        if (trackStepDepth > 0) {
+            stepMovedInOutermostCall = true
+        } else {
+            onStepMoved?.invoke()
+        }
+    }
+
+    @PublishedApi
+    internal fun enterTrackStep() {
+        if (trackStepDepth == 0) stepMovedInOutermostCall = false
+        trackStepDepth++
+    }
+
+    @PublishedApi
+    internal fun exitTrackStep() {
+        trackStepDepth = (trackStepDepth - 1).coerceAtLeast(0)
+        if (trackStepDepth == 0 && stepMovedInOutermostCall) {
+            stepMovedInOutermostCall = false
+            onStepMoved?.invoke()
+        }
     }
 
     /**
@@ -32,9 +58,14 @@ internal class GrandConcertCycle(
      */
     inline fun <T> trackStep(dateDay: Int, moved: (T) -> Boolean, step: () -> T): T {
         val fromTurn = visitTurn(dateDay)
-        val result = step()
-        if (moved(result)) noteTurnAdvanced(fromTurn)
-        return result
+        enterTrackStep()
+        try {
+            val result = step()
+            if (moved(result)) noteTurnAdvanced(fromTurn)
+            return result
+        } finally {
+            exitTrackStep()
+        }
     }
 
     fun noteDateRead() {
@@ -91,25 +122,65 @@ internal class GrandConcertCycle(
 
 /**
  * Tracks pre-debut turns in Grand Concert, where the HUD shows "Pre-Debut" with no remaining-turn counter so OCR falls back
- * to inferred day 12 (`lastUpdateDayExact = false`). Advances an internal turn (1..12) once per turn-advancing action while
- * keeping `lastUpdateDayExact = false` so the Lesson shop stays closed until an exact date is read (Debut race day or Turn 13).
+ * to inferred day 12 (`lastUpdateDayExact = false`).
+ *
+ * On a freshly launched career ([freshCareer] = true), advances an internal turn (1..12) by the exact count of advancing
+ * steps since the last successful read, remapping before [GameDate.applyParsedDay] writes [GameDate.day] so `DATE_CHANGE`
+ * never bounces through fallback day 12. On a resumed career ([freshCareer] = false), keeps [GameDate.day] at fallback 12
+ * so unanchored turns never fabricate day-1..N telemetry or trip Stop at Date, while still returning `changed = true` once
+ * per advancing step so turn-start stat refreshes run every turn. In both modes `lastUpdateDayExact` stays `false` until an
+ * exact date is read (Debut race day or Turn 13).
  */
-internal class GrandConcertPreDebutTracker {
+internal class GrandConcertPreDebutTracker(
+    private val isFreshCareer: () -> Boolean = { true },
+) {
+    constructor(freshCareer: Boolean) : this({ freshCareer })
+
     var active: Boolean = false
         private set
 
     var internalTurn: Int = 1
         private set
 
-    private var stepAdvancedSinceRead: Boolean = false
+    private var pendingAdvances: Int = 0
+    private var lastReadWasPreDebut: Boolean = false
+    private var lastReadConsumedAdvance: Boolean = false
+    private var activeFreshCareer: Boolean = false
 
     fun noteStepAdvanced() {
-        stepAdvancedSinceRead = true
+        pendingAdvances++
     }
 
     /**
-     * Reconciles [date] after `super.updateDate` and returns whether the effective date changed for turn-start refreshes.
-     * Failed reads preserve both [active] and any pending step advance so the next successful read still advances once.
+     * Resolves an OCR-parsed day before [GameDate.applyParsedDay] mutates `date.day` or notes `DATE_CHANGE`.
+     * Only invoked on successful OCR parses; failed reads leave [active] and [pendingAdvances] intact.
+     */
+    fun resolveParsedDay(parsedDay: Int, exact: Boolean): Int {
+        lastReadWasPreDebut = false
+        lastReadConsumedAdvance = false
+        if (exact || parsedDay != PRE_DEBUT_FALLBACK_DAY) {
+            active = false
+            pendingAdvances = 0
+            return parsedDay
+        }
+        lastReadWasPreDebut = true
+        if (!active) {
+            active = true
+            activeFreshCareer = isFreshCareer()
+            internalTurn = 1
+            pendingAdvances = 0
+            lastReadConsumedAdvance = true
+        } else if (pendingAdvances > 0) {
+            internalTurn = (internalTurn + pendingAdvances).coerceAtMost(PRE_DEBUT_FALLBACK_DAY)
+            pendingAdvances = 0
+            lastReadConsumedAdvance = true
+        }
+        return if (activeFreshCareer) internalTurn else PRE_DEBUT_FALLBACK_DAY
+    }
+
+    /**
+     * Reconciles the date-changed signal after `super.updateDate` (which already called [resolveParsedDay] on success).
+     * Failed reads preserve both [active] and [pendingAdvances] so subsequent turns do not lose advances.
      */
     fun onDateRead(
         date: GameDate,
@@ -118,21 +189,12 @@ internal class GrandConcertPreDebutTracker {
         superChanged: Boolean,
     ): Boolean {
         if (!date.lastUpdateSucceeded) return false
-        if (date.lastUpdateDayExact || date.day != PRE_DEBUT_FALLBACK_DAY) {
-            active = false
-            stepAdvancedSinceRead = false
-            return superChanged
+        if (!lastReadWasPreDebut) return superChanged
+        return if (activeFreshCareer) {
+            !prevObserved || date.day != prevDay || lastReadConsumedAdvance
+        } else {
+            !prevObserved || lastReadConsumedAdvance
         }
-        if (!active) {
-            active = true
-            internalTurn = 1
-            stepAdvancedSinceRead = false
-        } else if (stepAdvancedSinceRead) {
-            internalTurn = (internalTurn + 1).coerceAtMost(PRE_DEBUT_FALLBACK_DAY)
-            stepAdvancedSinceRead = false
-        }
-        date.applyParsedDay(internalTurn, exact = false)
-        return !prevObserved || date.day != prevDay
     }
 
     companion object {
