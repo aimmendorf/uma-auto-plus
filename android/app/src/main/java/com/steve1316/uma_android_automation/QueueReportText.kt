@@ -102,7 +102,7 @@ private fun endingText(end: SessionEnd, r: JSONObject): ReportText {
         SessionEnd.STOPPED_BY_BOT -> {
             val why = keyText(key, r)
             // Continuing replays the same scenario check, so that stop's fix starts over instead.
-            val continues = resumable && key != "CAREER_SCENARIO_MISMATCH" && key != "CAREER_SCENARIO_UNPROVEN"
+            val continues = resumable && key != "CAREER_SCENARIO_MISMATCH" && key != "CAREER_SCENARIO_UNPROVEN" && key != "CAREER_SLOT_EMPTY_MID_RUN"
             ReportText(haltTitle(resumable), "The bot stopped the queue with $done of ${runsPhrase(total)} done: ${why.reason}" + runNotes(r), why.next(continues))
         }
         SessionEnd.SERVICE_ENDED ->
@@ -482,6 +482,11 @@ internal val REPORT_REASON_KEYS =
             KeyText(
                 "the top of the screen stayed covered, so Grand Concert could not be told from Grandmasters. The career is kept.",
                 "Clear any notification or overlay at the top of the screen",
+            ),
+        "CAREER_SLOT_EMPTY_MID_RUN" to
+            KeyText(
+                "after returning to Home mid-career, the game opened new-career setup instead of resuming the career, so the bot stopped without starting a new career or spending TP.",
+                "Check the game's Home screen",
             ),
     )
 

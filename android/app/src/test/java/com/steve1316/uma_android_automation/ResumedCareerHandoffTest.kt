@@ -1,5 +1,6 @@
 package com.steve1316.uma_android_automation
 
+import com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -87,7 +88,7 @@ class ResumedCareerHandoffTest {
         @Test
         fun `after a Resume any screen but the dialog is handed over before a launch handler can act on it`() {
             val loop = block(navigator, "val detectedState =\n", "handleState(currentState, reuseLastLaunchSetup, autoFillSupports)")
-            val guard = "if (resumeHandoverPending && detectedState != LaunchScreenState.CONTINUE_CAREER_DIALOG) {"
+            val guard = "if (shouldHandOverResumedCareer(resumeHandoverPending, detectedState, resumeInProgressCareerMode)) {"
             val at = loop.indexOf(guard)
             assertTrue(at >= 0, "the handover is checked on every detected screen")
             assertTrue(at < loop.indexOf("if (detectedState != LaunchScreenState.UNKNOWN) {"), "before stuck counting, unknown handling and any relaunch")
@@ -238,6 +239,32 @@ class ResumedCareerHandoffTest {
             val loop = campaign.indexOf("if (checkTrainingEventScreen()) {")
             val recovery = campaign.indexOf("recoverFromUnknownScreen(consecutiveUnknownScreenCount)")
             assertTrue(loop in 0 until recovery, "the handed-over event is picked, not tapped")
+        }
+
+        @Test
+        fun `mid-career lobby recovery refuses fresh career-launch screens and halts with CAREER_SLOT_EMPTY_MID_RUN`() {
+            val refused =
+                listOf(
+                    LaunchScreenState.SCENARIO_SELECT,
+                    LaunchScreenState.TRAINEE_SELECT_SCREEN,
+                    LaunchScreenState.LEGACY_SELECT_SCREEN,
+                    LaunchScreenState.SUPPORT_DECK_SCREEN,
+                    LaunchScreenState.PRE_RUN_CONFIRMATION,
+                    LaunchScreenState.QUICK_MODE_PROMPT,
+                    LaunchScreenState.TP_RESTORE_DIALOG,
+                    LaunchScreenState.RECOVER_TP_QUANTITY,
+                    LaunchScreenState.VETERAN_UMAMUSUME_MAX,
+                )
+            for (state in refused) {
+                assertEquals("CAREER_SLOT_EMPTY_MID_RUN", CareerLaunchNavigator.resumeInProgressRefusalReason(state), state.name)
+                assertFalse(CareerLaunchNavigator.shouldHandOverResumedCareer(true, state, resumeInProgressCareerMode = true), state.name)
+            }
+            assertFalse(CareerLaunchNavigator.shouldHandOverResumedCareer(true, LaunchScreenState.HOME_SCREEN, resumeInProgressCareerMode = true))
+            assertTrue(CareerLaunchNavigator.shouldHandOverResumedCareer(true, LaunchScreenState.ACTIVE_TRAINING_MENU, resumeInProgressCareerMode = true))
+            assertTrue(navigator.contains("if (resumeInProgressCareerMode) {"))
+            assertTrue(campaign.contains("if (result.success && !result.careerLaunched)"))
+            assertTrue(campaign.contains("if (result.reasonKey == \"CAREER_SLOT_EMPTY_MID_RUN\")"))
+            assertFalse(com.steve1316.uma_android_automation.bot.shouldRecordCareerEnd(com.steve1316.uma_android_automation.bot.TaskResultCode.TASK_RESULT_MANUALLY_STOPPED, "CAREER_SLOT_EMPTY_MID_RUN"))
         }
     }
 }

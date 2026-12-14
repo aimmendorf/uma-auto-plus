@@ -17,11 +17,12 @@ internal data class CareerEndKey(
     val legacyUnversioned: Boolean = false,
 )
 
-/** Stop keys for a resumed career halted before playing a turn; the career stays running in the game's slot. */
-private val RESUME_HALT_STOP_KEYS =
+/** Stop keys for a resumed career halted before playing a turn or an empty-slot mid-run refusal, where no career end should be recorded. */
+internal val RESUME_HALT_STOP_KEYS =
     setOf(
         "CAREER_SCENARIO_UNPROVEN",
         "CAREER_SCENARIO_HEADER_COVERED",
+        "CAREER_SLOT_EMPTY_MID_RUN",
         "CAREER_SCENARIO_MISMATCH",
         "SCENARIO_MISMATCH",
         "TRAINEE_MISMATCH",
@@ -30,8 +31,7 @@ private val RESUME_HALT_STOP_KEYS =
 
 /**
  * True when a task exit should write `[CAREER_END]` records and stash career-end facts. A halted
- * resume (`CAREER_SCENARIO_UNPROVEN`, `CAREER_SCENARIO_MISMATCH`, `SCENARIO_MISMATCH`,
- * `TRAINEE_MISMATCH`) leaves the career running in the game's slot and must not record a career end.
+ * resume or empty-slot refusal ([RESUME_HALT_STOP_KEYS]) leaves no completed career end to record.
  */
 internal fun shouldRecordCareerEnd(resultCode: TaskResultCode, queueStopKey: String?): Boolean =
     !(

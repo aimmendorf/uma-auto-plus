@@ -965,6 +965,45 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             }
 
         /**
+         * Returns the failure reasonKey when [state] must be refused in resume-in-progress mode, or
+         * null when mid-career lobby recovery may handle it. Mid-career recovery may only re-enter
+         * the existing career (Home -> Continue Career -> in-career screen) and must never enter
+         * fresh career setup, TP restore, or Start Career inside the old run.
+         */
+        internal fun resumeInProgressRefusalReason(state: LaunchScreenState): String? =
+            when (state) {
+                LaunchScreenState.SCENARIO_SELECT,
+                LaunchScreenState.TRAINEE_SELECT_SCREEN,
+                LaunchScreenState.LEGACY_SELECT_SCREEN,
+                LaunchScreenState.SUPPORT_DECK_SCREEN,
+                LaunchScreenState.PRE_RUN_CONFIRMATION,
+                LaunchScreenState.QUICK_MODE_PROMPT,
+                LaunchScreenState.TP_RESTORE_DIALOG,
+                LaunchScreenState.RECOVER_TP_QUANTITY,
+                LaunchScreenState.VETERAN_UMAMUSUME_MAX,
+                -> "CAREER_SLOT_EMPTY_MID_RUN"
+                else -> null
+            }
+
+        /**
+         * True when a post-Resume detection may hand the resumed career back to the campaign. In
+         * [resumeInProgressCareerMode] (live lobby recovery), landing on Home or any fresh-career
+         * setup screen must NOT hand over as success; falling through to [handleState] refuses it
+         * with `CAREER_SLOT_EMPTY_MID_RUN` instead of letting the campaign loop proceed unverified.
+         */
+        internal fun shouldHandOverResumedCareer(
+            resumeHandoverPending: Boolean,
+            detectedState: LaunchScreenState,
+            resumeInProgressCareerMode: Boolean,
+        ): Boolean {
+            if (!resumeHandoverPending || detectedState == LaunchScreenState.CONTINUE_CAREER_DIALOG) return false
+            if (resumeInProgressCareerMode && (detectedState == LaunchScreenState.HOME_SCREEN || resumeInProgressRefusalReason(detectedState) != null)) {
+                return false
+            }
+            return true
+        }
+
+        /**
          * Reconciles the Support Formation deck identity from [ocrLabel] and the 10-dot page
          * indicator sampled from [sampler]. Extracted so JVM tests exercise the real reconciliation
          * path (including custom-renamed dot fallback and non-formation rejection) directly.
@@ -1804,8 +1843,9 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             MessageLog.i(TAG, "[NAV] Attempt $attempt: Detected state = $detectedState (previous = $currentState)")
             if (detectedState != LaunchScreenState.DIALOG_HANDLED || pendingBetweenRunDialog != BetweenRunDialog.DATA_DOWNLOAD) betweenRunRecovery.dataDownloadPromptGone()
             // After a Resume the career belongs to the campaign: only the Continue Career dialog itself is
-            // still tapped here, every other screen is handed over rather than driven by launch handlers.
-            if (resumeHandoverPending && detectedState != LaunchScreenState.CONTINUE_CAREER_DIALOG) {
+            // still tapped here, every other screen is handed over rather than driven by launch handlers
+            // (except in mid-career lobby recovery, where Home or fresh-career setup must not hand over).
+            if (shouldHandOverResumedCareer(resumeHandoverPending, detectedState, resumeInProgressCareerMode)) {
                 MessageLog.i(TAG, "[NAV] The resumed career is on $detectedState; handing it to the campaign.")
                 return NavigationResult(success = true, lastDetectedState = detectedState.name, careerResumed = true)
             }
@@ -2841,6 +2881,17 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                         reasonKey = refusalKey,
                     )
                 }
+            }
+        }
+        if (resumeInProgressCareerMode) {
+            resumeInProgressRefusalReason(state)?.let { refusalKey ->
+                return TransitionResult.Failed(
+                    reason = "Mid-career lobby recovery refused fresh-career screen ${state.name}.",
+                    transition = "${state.name} -> ACTIVE_TRAINING_MENU (refused in resume-in-progress mode)",
+                    isRecoverable = true,
+                    recommendedAction = "Return to the in-progress career and restart the bot.",
+                    reasonKey = refusalKey,
+                )
             }
         }
         return when (state) {

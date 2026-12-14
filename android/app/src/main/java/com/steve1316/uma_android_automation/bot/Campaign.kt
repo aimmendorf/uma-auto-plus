@@ -6181,7 +6181,7 @@ abstract class Campaign(game: Game) : Task(game) {
                 SessionTally.lobbyReentries.incrementAndGet()
                 MessageLog.w(TAG, "[RECOVERY] Detected the game's Home lobby mid-career (likely a daily-reset bounce). Re-entering the in-progress career in place (attempt $lobbyReentryAttempts/$maxLobbyReentryAttempts)...")
                 val result = navigator.navigate(reuseLastLaunchSetup = true, resumeInProgressCareer = true)
-                if (result.success) {
+                if (result.success && !result.careerLaunched) {
                     MessageLog.i(TAG, "[RECOVERY] Re-entered the career via the navigator; settling any restored dialogs before resuming the in-career loop.")
                     bHasCheckedDateThisTurn = false
                     date.lastUpdateSucceeded = false
@@ -6196,6 +6196,16 @@ abstract class Campaign(game: Game) : Task(game) {
                     consecutiveUnknownScreenCount = 0
                     lobbyReentryAttempts = 0
                     return
+                }
+                if (result.reasonKey == "CAREER_SLOT_EMPTY_MID_RUN") {
+                    val reason =
+                        "Stopped: mid-career lobby recovery found no in-progress career to re-enter (game opened fresh career setup). " +
+                            "No new career was started and no TP was spent."
+                    MessageLog.e(TAG, "[RECOVERY] $reason")
+                    StartModule.queueStopKey = "CAREER_SLOT_EMPTY_MID_RUN"
+                    StartModule.queueStopReason = reason
+                    StartModule.queueStopRequested = true
+                    throw InterruptedException(reason)
                 }
                 MessageLog.w(TAG, "[RECOVERY] Lobby re-entry failed (${result.failureReason}); falling through to the standard recovery ladder.")
             }
