@@ -595,7 +595,7 @@ internal data class ScenarioScreenRead(
     val scenarios: Set<String>,
     val grandConcertMarkersMatched: Boolean = false,
     val headerClear: Boolean = true,
-    val grandConcertHeaderMatched: Boolean = headerClear,
+    val grandConcertHeaderMatched: Boolean = false,
 )
 
 /**

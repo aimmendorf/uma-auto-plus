@@ -943,25 +943,13 @@ class ResumedCareerScenarioTest {
             width: Int,
             height: Int,
             buttonMatches: Set<String>,
-        ): ScenarioScreenRead {
-            val headerClear = com.steve1316.uma_android_automation.utils.scenarioTopBandGoalCardWhite(sampler, width, height)
-            val gcMarkers = com.steve1316.uma_android_automation.utils.grandConcertCareerScreenMarkersPresent(sampler, width, height)
-            val gmHeader =
-                gm !in buttonMatches &&
-                    !gcMarkers &&
-                    (buttonMatches - gc).isEmpty() &&
-                    com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(sampler, width, height)
-            return ScenarioScreenRead(
-                scenarios =
-                    com.steve1316.uma_android_automation.bot.resolveDetectedCareerScenarios(
-                        buttonMatches = buttonMatches,
-                        grandConcertMarkersMatched = gcMarkers,
-                        grandmastersHeaderMatched = gmHeader,
-                    ),
-                grandConcertMarkersMatched = gcMarkers,
-                headerClear = headerClear,
+        ): ScenarioScreenRead =
+            com.steve1316.uma_android_automation.bot.readScenarioScreenFromProbes(
+                matchedButtons = buttonMatches,
+                sampler = sampler,
+                width = width,
+                height = height,
             )
-        }
 
         private fun fullScreenTopBandSampler(
             topCrop: com.steve1316.uma_android_automation.utils.FixturePng,
@@ -1464,7 +1452,9 @@ class ResumedCareerScenarioTest {
             val gmRead = readFromTurn1Top(fullScreenTopBandSampler(gmTurn1), 1080, 1920, buttonMatches = setOf(gc))
             val gmBannerCovered = readFromTurn1Top(fullScreenTopBandSampler(realBannerTop), 1080, 1920, buttonMatches = setOf(gc))
             val gcBannerCovered = readFromTurn1Top(fullScreenTopBandSampler(gcTurn1) { _, y -> y < 240 }, gcTurn1.width, gcTurn1.height, buttonMatches = setOf(gc))
-            val gcClear = ScenarioScreenRead(setOf(gc), grandConcertMarkersMatched = false, headerClear = true)
+            val gcClear = ScenarioScreenRead(setOf(gc), grandConcertMarkersMatched = false, headerClear = true, grandConcertHeaderMatched = true)
+            assertFalse(ScenarioScreenRead(setOf(gc)).grandConcertHeaderMatched)
+            assertFalse(com.steve1316.uma_android_automation.bot.provesScenario(gc, ScenarioScreenRead(setOf(gc))))
 
             assertEquals(setOf(gm), gmRead.scenarios)
             assertEquals(setOf(gc), gmBannerCovered.scenarios)
@@ -1708,7 +1698,23 @@ class ResumedCareerScenarioTest {
                     com.steve1316.uma_android_automation.utils.scenarioTopBandGoalCardWhite(covered, 1080, 1920),
                     "$label cover over Goal badge must not pass scenarioTopBandGoalCardWhite",
                 )
+                assertFalse(
+                    com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(covered, 1080, 1920),
+                    "$label cover over Goal badge must not pass grandmastersCareerScreenMarkersPresent",
+                )
+                val fullRead = readFromTurn1Top(covered, 1080, 1920, buttonMatches = setOf(gc))
+                assertEquals(setOf(gc), fullRead.scenarios, "$label cover over Goal badge must not prove Grandmasters")
+                assertFalse(com.steve1316.uma_android_automation.bot.provesScenario(gm, fullRead))
+                assertFalse(com.steve1316.uma_android_automation.bot.provesScenario(gc, fullRead))
             }
+            val pureRedTopOverlay =
+                com.steve1316.uma_android_automation.utils.SparkPixelSampler { x, y ->
+                    if (x in 760..920 && y in 165..200) 0xFFFFFFFF.toInt() else 0xFFFF0000.toInt()
+                }
+            assertFalse(
+                com.steve1316.uma_android_automation.utils.grandmastersCareerScreenMarkersPresent(pureRedTopOverlay, 1080, 1920),
+                "pure-red top overlay must never match grandmastersCareerScreenMarkersPresent",
+            )
 
             // Stock-skin URA trainee Goal badges (green and pink) keep header-clear true on try 1.
             for ((label, rgb) in listOf(
