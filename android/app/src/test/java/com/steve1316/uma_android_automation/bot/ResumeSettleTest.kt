@@ -5,6 +5,7 @@ import com.steve1316.uma_android_automation.utils.SparkPixelSampler
 import com.steve1316.uma_android_automation.utils.grandConcertLessonConfirmationPresent
 import com.steve1316.uma_android_automation.utils.grandConcertLessonListPresent
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
@@ -433,8 +434,29 @@ class ResumeSettleTest {
                     backOutFromTrainingSelection = { false },
                 )
             assertEquals(TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED, stuckPostResume?.code)
-            assertEquals("STUCK_ON_SCREEN", stuckPostResume?.reasonKey)
+            assertEquals("RESUME_DIALOG_UNSETTLED", stuckPostResume?.reasonKey)
             assertEquals(true, stuckPostResume?.careerStarted)
+            assertFalse(
+                shouldRecordCareerEnd(TaskResultCode.TASK_RESULT_MANUALLY_STOPPED, "RESUME_DIALOG_UNSETTLED"),
+                "RESUME_DIALOG_UNSETTLED must not record an INCOMPLETE career end",
+            )
+            assertFalse(
+                com.steve1316.uma_android_automation.StartModule.isPreCareerLaunchStop(true, stuckPostResume!!),
+                "a post-resume unsettled error carries careerStarted=true and must not attach as a pre-career launch stop",
+            )
+            assertEquals(
+                Triple(2, 1, 1),
+                com.steve1316.uma_android_automation.StartModule.queueHaltCounts(queueHaltRun = 2, completedRuns = 1, totalRuns = 3),
+                "queueHaltCounts must report completedRuns as doneRuns instead of counting the halted run as finished",
+            )
+
+            // Direct continue_career dialog in Campaign settles restored dialogs too.
+            val continueCareerBranch = campaignSrc.substringAfter("\"continue_career\" -> {").substringBefore("else -> {")
+            assertTrue(continueCareerBranch.contains("settleResumedCareerOrHalt()"))
+            val lobbySuccess = campaignSrc.substringAfter("if (result.success && !result.careerLaunched) {").substringBefore("if (result.reasonKey == \"CAREER_SLOT_EMPTY_MID_RUN\")")
+            assertTrue(lobbySuccess.contains("settleResumedCareerOrHalt()"))
+            assertTrue(campaignSrc.contains("StartModule.queueStopKey = \"RESUME_DIALOG_UNSETTLED\""))
+            assertTrue(game.contains("settleResumedCareerAndCheckUnsettled()?.let { return stopForUnsettledResumeDialog(it.message) }"))
 
             // Close-only Umamusume Details card never aborts resume.
             assertEquals(false, hasUnsettledResumeCommitDialog(ResumeScreen(dialogTitle = "Umamusume Details", grandConcertDialog = true, cancel = false)))

@@ -2786,6 +2786,41 @@
                 "reason": "The bot stopped the run: after returning to Home mid-career, the game opened new-career setup instead of resuming the career, so the bot stopped without starting a new career or spending TP.",
                 "nextAction": "Check the game's Home screen, then press Start in UMA Auto+."
             }
+        },
+        {
+            "name": "bot stop: resumed career dialog could not be dismissed, queue paused",
+            "report": {
+                "kind": "STOPPED_BY_BOT",
+                "queueEnabled": true,
+                "totalRuns": 3,
+                "completedRuns": 1,
+                "resumable": true,
+                "reasonKey": "RESUME_DIALOG_UNSETTLED"
+            },
+            "text": {
+                "title": "Queue paused",
+                "reason": "The bot stopped the queue with 1 of 3 runs done: an open turn-committing dialog in the resumed career could not be dismissed, so the bot stopped before confirming it. The career is kept.",
+                "nextAction": "Close that dialog in the game, then press Start in UMA Auto+ within 24 hours, with Run Queue on and the same number of runs, to continue the queue."
+            }
+        },
+        {
+            "name": "single run: resumed career dialog could not be dismissed",
+            "report": {
+                "kind": "SINGLE_RUN_ENDED",
+                "totalRuns": 1,
+                "reasonKey": "RESUME_DIALOG_UNSETTLED",
+                "runs": [
+                    {
+                        "run": 1,
+                        "resultCode": "TASK_RESULT_MANUALLY_STOPPED"
+                    }
+                ]
+            },
+            "text": {
+                "title": "Run stopped",
+                "reason": "The bot stopped the run: an open turn-committing dialog in the resumed career could not be dismissed, so the bot stopped before confirming it. The career is kept.",
+                "nextAction": "Close that dialog in the game, then press Start in UMA Auto+."
+            }
         }
     ]
 }

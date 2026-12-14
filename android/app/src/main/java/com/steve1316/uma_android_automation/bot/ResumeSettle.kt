@@ -113,7 +113,7 @@ internal fun runPostResumeSettle(
             return TaskResult.Error(
                 TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED,
                 "Could not dismiss $unsettledLabel on resume.",
-                reasonKey = "STUCK_ON_SCREEN",
+                reasonKey = "RESUME_DIALOG_UNSETTLED",
                 careerStarted = true,
             )
         }

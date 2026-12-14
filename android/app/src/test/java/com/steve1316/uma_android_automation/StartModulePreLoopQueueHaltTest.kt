@@ -218,8 +218,8 @@ class StartModulePreLoopQueueHaltTest {
         @Test
         fun `it reports the halted run from queueHaltRun`() {
             assertTrue(
-                haltBranch.contains("val reachedRuns = if (queueHaltRun > 0) queueHaltRun else completedRuns"),
-                "the halt branch must report the run count the failing site recorded",
+                haltBranch.contains("val (reachedRuns, doneRuns, unrun) = queueHaltCounts(queueHaltRun, completedRuns, totalRuns)"),
+                "the halt branch must derive reachedRuns, doneRuns, and unrun from queueHaltCounts(queueHaltRun, completedRuns, totalRuns)",
             )
         }
 

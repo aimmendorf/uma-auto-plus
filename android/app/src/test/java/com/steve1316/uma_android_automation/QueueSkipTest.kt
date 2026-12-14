@@ -115,7 +115,7 @@ class QueueSkipTest {
 
         @Test
         fun `a run whose own launch stopped keeps its reason, and its trainee's own stop skips or halts`() {
-            assertTrue(start.contains("val launchStop = (result as? TaskResult.Error)?.takeIf { enableRunQueue && it.reasonKey.isNotEmpty() }"))
+            assertTrue(start.contains("val launchStop = (result as? TaskResult.Error)?.takeIf { isPreCareerLaunchStop(enableRunQueue, it) }"))
             assertTrue(start.contains("val unplayable = if (queueSkipRequested || queueStopRequested) null else launchStop?.let { unplayableRunStep(it.reasonKey, rotation.enabled) }"))
             val effective = after("val effectiveResult =").substringBefore("if (finishesLastCareer(")
             assertTrue(effective.indexOf("unplayable == UnplayableRunStep.SKIP ->") > effective.indexOf("queueStopRequested ->"), "a Stop or a skip request wins")

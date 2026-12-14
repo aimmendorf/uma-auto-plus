@@ -488,6 +488,11 @@ internal val REPORT_REASON_KEYS =
                 "after returning to Home mid-career, the game opened new-career setup instead of resuming the career, so the bot stopped without starting a new career or spending TP.",
                 "Check the game's Home screen",
             ),
+        "RESUME_DIALOG_UNSETTLED" to
+            KeyText(
+                "an open turn-committing dialog in the resumed career could not be dismissed, so the bot stopped before confirming it. The career is kept.",
+                "Close that dialog in the game",
+            ),
     )
 
 private val DECK_TEXT get() = KeyText("the support deck for the next career could not be set up.", "Set up the deck in the game (or change Required Support Deck)")

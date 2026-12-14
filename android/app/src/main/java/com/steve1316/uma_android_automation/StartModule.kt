@@ -799,6 +799,20 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
         fun finishesLastCareer(runIndex: Int, totalRuns: Int, resultCode: TaskResultCode): Boolean =
             runIndex == totalRuns && resultCode == TaskResultCode.TASK_RESULT_COMPLETE
 
+        internal fun isPreCareerLaunchStop(enableRunQueue: Boolean, result: TaskResult): Boolean =
+            enableRunQueue && result is TaskResult.Error && result.reasonKey.isNotEmpty() && !result.careerStarted
+
+        internal fun queueHaltCounts(
+            queueHaltRun: Int,
+            completedRuns: Int,
+            totalRuns: Int,
+        ): Triple<Int, Int, Int> {
+            val reachedRuns = if (queueHaltRun > 0) queueHaltRun else completedRuns
+            val doneRuns = completedRuns.coerceIn(0, totalRuns)
+            val unrun = (totalRuns - reachedRuns).coerceAtLeast(0)
+            return Triple(reachedRuns, doneRuns, unrun)
+        }
+
         /**
          * True when a COMPLETE run re-entered a career-end screen whose career was already
          * recorded AND already credited to an earlier run (persisted on `queueState.careerEndKey`,
@@ -3700,7 +3714,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     }
 
                     // A launch stopped by its trainee's own conflict started no career: a rotation skips it, else it halts.
-                    val launchStop = (result as? TaskResult.Error)?.takeIf { enableRunQueue && it.reasonKey.isNotEmpty() }
+                    val launchStop = (result as? TaskResult.Error)?.takeIf { isPreCareerLaunchStop(enableRunQueue, it) }
                     val unplayable = if (queueSkipRequested || queueStopRequested) null else launchStop?.let { unplayableRunStep(it.reasonKey, rotation.enabled) }
 
                     // Determine the effective result considering queue flags. A stop (user or bot halt)
@@ -4262,9 +4276,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         // interrupted run; PHASE_LAUNCHING starts the next owed run).
                         // Count from the halted run index, not this session's completions: runs
                         // before startFromRun finished in an earlier session and are still done.
-                        val reachedRuns = if (queueHaltRun > 0) queueHaltRun else completedRuns
-                        val doneRuns = if (queueHaltFinishLost) completedRuns else reachedRuns
-                        val unrun = (totalRuns - reachedRuns).coerceAtLeast(0)
+                        val (reachedRuns, doneRuns, unrun) = queueHaltCounts(queueHaltRun, completedRuns, totalRuns)
                         val haltBody =
                             queueHaltReportBody(
                                 ledger = ledger,
