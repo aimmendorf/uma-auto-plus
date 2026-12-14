@@ -1264,14 +1264,13 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 } catch (_: Exception) {
                     ""
                 }
-            val dotDeck =
-                SupportDeckTypeProbe.readActiveDeckDot(
+            val dotProbe =
+                SupportDeckTypeProbe.probeActiveDeckDot(
                     sampler = sampler,
                     width = width,
                     height = height,
                 )
-            val ocrDeck = SupportDeckSelector.parseDeckLabel(raw, dotDeck)
-            return raw to SupportDeckSelector.resolveDeckIdentity(ocrDeck, dotDeck, raw)
+            return raw to SupportDeckSelector.resolveDeckIdentity(raw, dotProbe)
         }
 
         internal fun formatDeckNumberDiagnosticLines(
@@ -1284,7 +1283,8 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             boxW: Int,
             boxH: Int,
         ): List<String> {
-            val dotDeck = SupportDeckTypeProbe.readActiveDeckDot(sampler = sampler, width = width, height = height)
+            val dotProbe = SupportDeckTypeProbe.probeActiveDeckDot(sampler = sampler, width = width, height = height)
+            val dotDeck = (dotProbe as? SupportDeckTypeProbe.DeckDotProbeResult.Active)?.slot
             var ocrError: String? = null
             val raw =
                 try {
@@ -1296,7 +1296,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                     ""
                 }
             val ocrDeck = if (ocrError != null) null else SupportDeckSelector.parseDeckLabel(raw, dotDeck)
-            val resolved = if (ocrError != null) dotDeck else SupportDeckSelector.resolveDeckIdentity(ocrDeck, dotDeck, raw)
+            val resolved = if (ocrError != null) dotDeck else SupportDeckSelector.resolveDeckIdentity(raw, dotProbe)
             val rawDisplay = if (ocrError != null) "<ocr failed: $ocrError>" else raw.replace("\n", " ").trim()
             val guidance =
                 when {

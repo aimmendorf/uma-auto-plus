@@ -373,30 +373,57 @@ object SupportDeckTypeProbe {
         return Triple(rSum / count, gSum / count, bSum / count)
     }
 
+    /** Outcome of sampling the 10-dot Support Formation page indicator. */
+    sealed class DeckDotProbeResult {
+        /** Verified 6-slot Support Formation with exactly 1 active green dot and 9 inactive brown dots. */
+        data class Active(val slot: Int) : DeckDotProbeResult()
+
+        /** Screen did not pass the 6-slot Support Formation chrome gate. */
+        data object NotSupportFormation : DeckDotProbeResult()
+
+        /** Verified Support Formation whose dot bar contradicts a single active deck (2+ green dots or 10 brown dots). */
+        data class Contradictory(val activeSlots: Set<Int>, val inactiveSlots: Set<Int>) : DeckDotProbeResult()
+
+        /** Verified Support Formation where one or more dots could not be classified cleanly. */
+        data class Unreadable(val activeSlots: Set<Int>, val inactiveSlots: Set<Int>) : DeckDotProbeResult()
+    }
+
+    /**
+     * Samples the 10 page-indicator dots below Reset / Auto-Fill on a Support Formation screen and
+     * distinguishes a non-formation screen, a contradictory dot bar, and an unreadable/occluded dot
+     * bar instead of collapsing all three into null.
+     */
+    fun probeActiveDeckDot(sampler: SparkPixelSampler, width: Int, height: Int): DeckDotProbeResult {
+        if (!isSixSlotSupportFormation(sampler, width, height)) return DeckDotProbeResult.NotSupportFormation
+        val activeSlots = mutableSetOf<Int>()
+        val inactiveSlots = mutableSetOf<Int>()
+        var unclassified = 0
+        for (i in 0 until PAGE_DOT_COUNT) {
+            val (r, g, b) = dotPatchMeanRgb(sampler, FIRST_PAGE_DOT_X + i * PAGE_DOT_PITCH_X, PAGE_DOT_Y, width, height)
+            val isActiveGreen = g >= 180 && r in 100..205 && b <= 80 && g - r >= 35 && g - b >= 120
+            val isInactiveBrown = r in 80..170 && g in 35..110 && b <= 70 && r - g >= 30 && g - b >= 15
+            when {
+                isActiveGreen -> activeSlots += i + 1
+                isInactiveBrown -> inactiveSlots += i + 1
+                else -> unclassified++
+            }
+        }
+        return when {
+            activeSlots.size > 1 -> DeckDotProbeResult.Contradictory(activeSlots, inactiveSlots)
+            unclassified == 0 && activeSlots.size == 1 -> DeckDotProbeResult.Active(activeSlots.single())
+            unclassified == 0 -> DeckDotProbeResult.Contradictory(activeSlots, inactiveSlots)
+            else -> DeckDotProbeResult.Unreadable(activeSlots, inactiveSlots)
+        }
+    }
+
     /**
      * Reads the active 1..10 deck slot from the 10 page-indicator dots below Reset / Auto-Fill on
      * a verified 6-slot Support Formation screen. Fails closed (null) unless the Support Formation
      * chrome matches and all 10 dots classify cleanly as exactly 1 active green dot and 9 inactive
      * brown dots.
      */
-    fun readActiveDeckDot(sampler: SparkPixelSampler, width: Int, height: Int): Int? {
-        if (!isSixSlotSupportFormation(sampler, width, height)) return null
-        var activeSlot: Int? = null
-        for (i in 0 until PAGE_DOT_COUNT) {
-            val (r, g, b) = dotPatchMeanRgb(sampler, FIRST_PAGE_DOT_X + i * PAGE_DOT_PITCH_X, PAGE_DOT_Y, width, height)
-            val isActiveGreen = g >= 180 && r in 100..205 && b <= 80 && g - r >= 35 && g - b >= 120
-            val isInactiveBrown = r in 80..170 && g in 35..110 && b <= 70 && r - g >= 30 && g - b >= 15
-            when {
-                isActiveGreen -> {
-                    if (activeSlot != null) return null
-                    activeSlot = i + 1
-                }
-                isInactiveBrown -> Unit
-                else -> return null
-            }
-        }
-        return activeSlot
-    }
+    fun readActiveDeckDot(sampler: SparkPixelSampler, width: Int, height: Int): Int? =
+        (probeActiveDeckDot(sampler, width, height) as? DeckDotProbeResult.Active)?.slot
 
     private fun isPanelWhite(argb: Int): Boolean {
         val r = (argb shr 16) and 0xFF
