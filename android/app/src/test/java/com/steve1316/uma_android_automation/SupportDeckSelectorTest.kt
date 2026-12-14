@@ -437,6 +437,39 @@ class SupportDeckSelectorTest {
             val unreadable = CareerLaunchNavigator.revokeCachedBuildAwareReadyIfDeckDrifted(readyLaunch, currentDeck = null, requiredDeck = null)
             assertTrue(unreadable != null && !BuildAwareLaunchGate.canStartCareer(unreadable.state))
         }
+
+        @Test
+        fun `debugDeckNumberRead reconciles OCR with page dots and reports custom-name dot resolution`() {
+            val renamedImg = loadFixture("traineeindeck/deck1_renamed_masked.png")
+            val sampler = SparkPixelSampler { x, y -> renamedImg.getRGB(x, y) }
+            val renamedLines =
+                CareerLaunchNavigator.formatDeckNumberDiagnosticLines(
+                    ocrLabel = { "fan farmin" },
+                    sampler = sampler,
+                    width = renamedImg.width,
+                    height = renamedImg.height,
+                    boxX = 360,
+                    boxY = 480,
+                    boxW = 360,
+                    boxH = 80,
+                )
+            assertTrue(renamedLines[1].contains("ocrDeck=null dotDeck=1 resolved=1"), renamedLines[1])
+            assertTrue(renamedLines[2].contains("Resolved Deck 1 from Support Formation page dots"), renamedLines[2])
+
+            val contradictedLines =
+                CareerLaunchNavigator.formatDeckNumberDiagnosticLines(
+                    ocrLabel = { "Deck 4" },
+                    sampler = sampler,
+                    width = renamedImg.width,
+                    height = renamedImg.height,
+                    boxX = 360,
+                    boxY = 480,
+                    boxW = 360,
+                    boxH = 80,
+                )
+            assertTrue(contradictedLines[1].contains("ocrDeck=4 dotDeck=1 resolved=null"), contradictedLines[1])
+            assertTrue(contradictedLines[2].contains("contradiction fails closed in production"), contradictedLines[2])
+        }
     }
 
     @Nested
