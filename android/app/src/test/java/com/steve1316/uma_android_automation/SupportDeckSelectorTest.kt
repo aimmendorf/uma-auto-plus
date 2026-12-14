@@ -209,10 +209,35 @@ class SupportDeckSelectorTest {
                 ),
                 "standalone Deck 1 glyph must fail closed when page dot reads another deck",
             )
-            // Upper-case L / lower-case i trailing lookalikes and mixed/conflicting deck reads fail closed even with a dot.
-            for (raw in listOf("Deck 7 L", "Deck 7 i", "Deck 7L", "Deck 7i", "Deck 10 L", "Deck 01 Deck 2", "Deck 11 Deck 2", "Deck 1 Deck 2")) {
+            // Upper-case L / lower-case i / O / slash trailing lookalikes and mixed/conflicting deck reads fail closed even with a dot.
+            for (raw in listOf(
+                "Deck 7 L",
+                "Deck 7 i",
+                "Deck 7L",
+                "Deck 7i",
+                "Deck 10 L",
+                "Deck 1/0",
+                "Deck 1 / 0",
+                "Deck 1O",
+                "Deck 1o",
+                "Deck 1 O",
+                "Deck 10O",
+                "Deck 10/10",
+                "Deck O1",
+                "Deck lO",
+                "Deck I/0",
+                "Deck 01 Deck 2",
+                "Deck 11 Deck 2",
+                "Deck 1 Deck 2",
+                "Deck 2 Deck 7",
+                "Deck 2 Deck l",
+            )) {
                 assertNull(SupportDeckSelector.parseDeckLabel(raw, dotDeck = null), "'$raw' must not parse without dots")
                 assertNull(SupportDeckSelector.parseDeckLabel(raw, dotDeck = 2), "'$raw' must not parse with dot 2")
+                assertNull(
+                    SupportDeckSelector.resolveDeckIdentity(SupportDeckSelector.parseDeckLabel(raw, dotDeck = null), dotDeck = null, ocrText = raw),
+                    "malformed or conflicting '$raw' must fail closed without dots",
+                )
                 assertNull(
                     SupportDeckSelector.resolveDeckIdentity(SupportDeckSelector.parseDeckLabel(raw, dotDeck = 2), dotDeck = 2, ocrText = raw),
                     "malformed or conflicting '$raw' must fail closed even when dot reads 2",
@@ -220,15 +245,17 @@ class SupportDeckSelectorTest {
             }
             assertEquals(10, SupportDeckSelector.parseDeckLabel("Deck 10", dotDeck = null))
             assertEquals(10, SupportDeckSelector.resolveDeckIdentity(10, dotDeck = 10, ocrText = "Deck 10"))
-            assertEquals(
-                2,
-                SupportDeckSelector.resolveDeckIdentity(
-                    SupportDeckSelector.parseDeckLabel("Deck list", dotDeck = 2),
-                    dotDeck = 2,
-                    ocrText = "Deck list",
-                ),
-                "custom name 'Deck list' must still resolve via the verified page dot",
-            )
+            for (customName in listOf("Deck list", "Deck long", "Deck one", "Deck of cards")) {
+                assertEquals(
+                    2,
+                    SupportDeckSelector.resolveDeckIdentity(
+                        SupportDeckSelector.parseDeckLabel(customName, dotDeck = 2),
+                        dotDeck = 2,
+                        ocrText = customName,
+                    ),
+                    "custom name '$customName' must still resolve via the verified page dot",
+                )
+            }
         }
 
         @Test
