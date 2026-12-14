@@ -1304,7 +1304,17 @@ class Game(
             MessageLog.i(TAG, "[INFO] Bot started on the Training selection screen. Pressed Back to return to the training menu.")
         }
         if (!isMiscTask && !isOnTrainingMenu()) {
-            if (isOnCareerEndScreen()) {
+            val postSettleScreen = readResumeScreen()
+            if (hasUnsettledResumeCommitDialog(postSettleScreen)) {
+                val unsettledLabel = resumeSettleStep(postSettleScreen)?.screen ?: "the ${postSettleScreen.dialogTitle ?: "open"} confirmation"
+                MessageLog.e(TAG, "[ERROR] Resume settle could not dismiss $unsettledLabel; stopping before navigation can confirm it.")
+                return TaskResult.Error(
+                    TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED,
+                    "Could not dismiss $unsettledLabel on resume.",
+                    reasonKey = "STUCK_ON_SCREEN",
+                    careerStarted = true,
+                )
+            } else if (isOnCareerEndScreen()) {
                 // Started on a career-end screen: the campaign loop buys skills and finishes the bookkeeping; the navigator would press Complete Career with points unspent.
                 MessageLog.i(TAG, "[INFO] Bot started on a career-end screen. Skipping auto-navigation; the campaign will buy skills and finish the career.")
             } else {

@@ -438,6 +438,13 @@ class ResumeSettleTest {
 
             // Close-only Umamusume Details card never aborts resume.
             assertEquals(false, hasUnsettledResumeCommitDialog(ResumeScreen(dialogTitle = "Umamusume Details", grandConcertDialog = true, cancel = false)))
+
+            // Direct startup settles before navigation and stops if a turn-committing confirmation stayed open.
+            val start = game.substring(game.indexOf("fun start(): TaskResult"))
+            val settle = start.indexOf("if (!isMiscTask) settleResumedCareer(")
+            val unsettledGuard = start.indexOf("if (hasUnsettledResumeCommitDialog(postSettleScreen)) {")
+            val nav = start.indexOf("navigator.navigate(")
+            assertTrue(unsettledGuard in (settle + 1) until nav, "unsettled commit-dialog guard must run after settleResumedCareer and before navigator.navigate")
         }
 
         private fun source(relative: String): String = File(kotlinRoot(), relative).readText().replace("\r\n", "\n")
