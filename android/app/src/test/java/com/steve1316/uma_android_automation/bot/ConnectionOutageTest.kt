@@ -163,6 +163,48 @@ class ConnectionOutageTest {
 
             // Even if the thread is interrupted during teardown flush, waitForTeardownFlush swallows it cleanly.
             waitForTeardownFlush(1000L) { throw InterruptedException("stop during teardown") }
+
+            // Polling mode exits early as soon as the Discord queue drains, and survives an earlier interrupt.
+            var polls = 0
+            val chunks = mutableListOf<Long>()
+            waitForTeardownFlush(
+                delayMs = 500L,
+                isDrained = { ++polls >= 3 },
+                pollIntervalMs = 100L,
+                sleep = { ms ->
+                    chunks += ms
+                    if (chunks.size == 1) throw InterruptedException("stop interrupt on first chunk")
+                },
+            )
+            assertEquals(listOf(100L, 100L), chunks, "polling must continue past an interrupted chunk and stop once drained")
+
+            // Bounded cap: never spins past delayMs when the queue never drains.
+            var boundedTotal = 0L
+            waitForTeardownFlush(
+                delayMs = 250L,
+                isDrained = { false },
+                pollIntervalMs = 100L,
+                sleep = { boundedTotal += it },
+            )
+            assertEquals(250L, boundedTotal)
+        }
+
+        @Test
+        fun `MiscTask skips Home follow-ups when stopped, skipped, or breakpointed`() {
+            assertTrue(com.steve1316.uma_android_automation.bot.misc.MiscTask.shouldRunFollowUps(TaskResult.Success(TaskResultCode.TASK_RESULT_COMPLETE, "done")))
+            for (code in listOf(
+                TaskResultCode.TASK_RESULT_MANUALLY_STOPPED,
+                TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE,
+                TaskResultCode.TASK_RESULT_BREAKPOINT_REACHED,
+            )) {
+                assertFalse(
+                    com.steve1316.uma_android_automation.bot.misc.MiscTask.shouldRunFollowUps(TaskResult.Success(code, "ended")),
+                    "$code must not launch Legend Race or daily extras follow-ups",
+                )
+            }
+            assertFalse(
+                com.steve1316.uma_android_automation.bot.misc.MiscTask.shouldRunFollowUps(TaskResult.Error(TaskResultCode.TASK_RESULT_CONNECTION_ERROR, "lost")),
+            )
         }
     }
 
@@ -303,8 +345,22 @@ class ConnectionOutageTest {
 
             val gameSrc = source("$base/bot/Game.kt")
             val gameEnd = gameSrc.substringAfter("val taskResult: TaskResult = task.start(")
-            assertTrue(gameEnd.contains("waitForTeardownFlush("), "Game.start teardown must use waitForTeardownFlush for Discord flush")
+            assertTrue(gameEnd.contains("waitForTeardownFlush(") && gameEnd.contains("DiscordUtils.queue.isEmpty()"), "Game.start teardown must poll Discord queue drain via waitForTeardownFlush")
             assertFalse(gameEnd.contains("wait(1.0"), "Game.start teardown must not call wait() which re-throws InterruptedException on stop")
+
+            val startSrc = source("$base/StartModule.kt")
+            val notifyHalt = block(startSrc, "private fun notifyQueueHalted(", "\n    }")
+            assertTrue(
+                notifyHalt.contains("waitForTeardownFlush(") && notifyHalt.contains("DiscordUtils.queue.isEmpty()"),
+                "StartModule.notifyQueueHalted must drain the queued Discord halt alert",
+            )
+
+            val miscSrc = source("$base/bot/misc/MiscTask.kt")
+            val miscStart = block(miscSrc, "override fun start(maxRuntimeMinutes: Int): TaskResult {", "\n    }")
+            assertTrue(
+                miscStart.indexOf("if (!shouldRunFollowUps(result)) return result") in 0 until miscStart.indexOf("runFollowUp(\"[LEGEND_RACE]\")"),
+                "MiscTask.start must exit early on MANUALLY_STOPPED/SKIPPED before running follow-ups",
+            )
         }
 
         @Test

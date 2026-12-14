@@ -2558,6 +2558,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
         if (!DiscordUtils.enableDiscordNotifications) return
         try {
             DiscordUtils.queue.add(formatQueueHaltDiscordAlert(MessageLog.getSystemTimeString(), completedRuns, totalRuns, unrun, reason, reportBody))
+            com.steve1316.uma_android_automation.bot.waitForTeardownFlush(1500L, isDrained = { DiscordUtils.queue.isEmpty() })
         } catch (e: Exception) {
             Log.e(TAG, "[ERROR] notifyQueueHalted:: Could not queue the Discord alert: ${e.message}")
         }
