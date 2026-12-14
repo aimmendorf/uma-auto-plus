@@ -30,6 +30,10 @@ abstract class MiscTask(game: Game) : Task(game) {
     companion object {
         const val MAX_ITERATIONS_SAFETY: Int = 300
 
+        /** Only a normally completed misc task runs Home follow-ups (Legend Race, daily extras); manual stops and queue skips return immediately. */
+        internal fun shouldRunFollowUps(result: TaskResult): Boolean =
+            result is TaskResult.Success && result.code == TaskResultCode.TASK_RESULT_COMPLETE
+
         /** A stop the bot requested in a follow-up ([botStopReason], a purchase prompt included) ends the run as that stop, as in the mode's own loop; a user Stop leaves the mode's result. */
         internal fun followUpStopResult(botStopReason: String?): TaskResult? =
             botStopReason?.let { TaskResult.Success(TaskResultCode.TASK_RESULT_MANUALLY_STOPPED, it) }
@@ -60,6 +64,7 @@ abstract class MiscTask(game: Game) : Task(game) {
     override fun start(maxRuntimeMinutes: Int): TaskResult {
         val result = super.start(maxRuntimeMinutes)
         if (result !is TaskResult.Success) return result
+        if (!shouldRunFollowUps(result)) return result
         val stop =
             runFollowUp("[LEGEND_RACE]") { GameLegendDevice.runFromSettings(game, ::handleIncidentalPopups) }
                 ?: runFollowUp("[DAILY_EXTRAS]") { GameExtrasDevice.runFromSettings(game)?.let { "${it.joinToString("; ")}." } }

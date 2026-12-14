@@ -81,13 +81,35 @@ sealed interface TaskResult {
 /**
  * Waits briefly during run teardown (for example to let the Discord queue drain) without checking
  * stop/skip latches or re-raising [InterruptedException] after the run's result is already settled.
+ * When [isDrained] is provided, polls in bounded [pollIntervalMs] chunks, clears any thread
+ * interrupt flag between chunks, and exits as soon as [isDrained] returns true.
  */
-internal fun waitForTeardownFlush(delayMs: Long = 1000L, sleep: (Long) -> Unit = Thread::sleep) {
+internal fun waitForTeardownFlush(
+    delayMs: Long = 1000L,
+    isDrained: (() -> Boolean)? = null,
+    pollIntervalMs: Long = 100L,
+    sleep: (Long) -> Unit = Thread::sleep,
+) {
     if (delayMs <= 0L) return
-    try {
-        sleep(delayMs)
-    } catch (_: InterruptedException) {
-        // Teardown flush is best-effort once the task result has been settled.
+    if (isDrained == null) {
+        try {
+            sleep(delayMs)
+        } catch (_: InterruptedException) {
+            // Teardown flush is best-effort once the task result has been settled.
+        }
+        return
+    }
+    val stepMs = pollIntervalMs.coerceAtLeast(1L)
+    var remaining = delayMs
+    while (remaining > 0L) {
+        if (isDrained()) return
+        val chunk = minOf(stepMs, remaining)
+        try {
+            sleep(chunk)
+        } catch (_: InterruptedException) {
+            Thread.interrupted()
+        }
+        remaining -= chunk
     }
 }
 
@@ -208,9 +230,9 @@ abstract class Task(game: Game) : DialogHandler(game) {
 
         if (DiscordUtils.enableDiscordNotifications) {
             DiscordUtils.queue.add("```diff\n$diffChar ${MessageLog.getSystemTimeString()} $discordMessage.\n```")
-            // Teardown runs after the stop/skip result is settled; wait without checking stop flags so
+            // Teardown runs after the stop/skip result is settled; poll without checking stop flags so
             // an already-set queueStopRequested does not re-throw InterruptedException into runSingleGame().
-            waitForTeardownFlush(1000L)
+            waitForTeardownFlush(1500L, isDrained = { DiscordUtils.queue.isEmpty() })
         }
     }
 
