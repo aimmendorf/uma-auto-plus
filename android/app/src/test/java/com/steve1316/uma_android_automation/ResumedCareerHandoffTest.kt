@@ -307,8 +307,8 @@ class ResumedCareerHandoffTest {
                 ),
             )
             assertTrue(
-                navigator.contains("if (!resumeInProgressCareer && !finalizeToHome) {\n            LaunchTransactionGate.beginLaunch("),
-                "mid-career lobby recovery and finalize-only passes must not mint a fresh LaunchTransactionGate launch",
+                navigator.contains("if (shouldBeginLaunchTransaction(resumeInProgressCareer, finalizeToHome, preservePendingLaunchTransaction)) {\n            LaunchTransactionGate.beginLaunch("),
+                "mid-career lobby recovery, finalize-only passes, and secondary post-launch navigation must gate LaunchTransactionGate.beginLaunch",
             )
             val lobby = campaign.substring(campaign.indexOf("val result = navigator.navigate(reuseLastLaunchSetup = true, resumeInProgressCareer = true)"))
             assertTrue(
