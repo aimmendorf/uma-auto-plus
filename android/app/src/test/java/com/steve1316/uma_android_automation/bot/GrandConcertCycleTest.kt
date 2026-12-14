@@ -521,6 +521,68 @@ class GrandConcertCycleTest {
         assertFalse(strategyBranch.contains("date.day == 1"), "strategy dialog must check !date.dayObserved instead of date.day == 1")
     }
 
+    @Test
+    fun `races and concerts invalidate stale exact date flags so lessons read the new turn first`() {
+        val date =
+            com.steve1316.uma_android_automation.types.GameDate(
+                com.steve1316.uma_android_automation.types.DateYear.JUNIOR,
+                com.steve1316.uma_android_automation.types.DateMonth.JUNE,
+                com.steve1316.uma_android_automation.types.DatePhase.LATE,
+            )
+        // Debut race day read exact Turn 12 on the mandatory race prep screen.
+        assertTrue(date.applyParsedDay(12, exact = true))
+        assertTrue(date.dayObserved && date.lastUpdateSucceeded && date.lastUpdateDayExact)
+
+        // After the debut race finishes, stale Turn 12 flags must be cleared before the next main-screen Lessons check.
+        date.lastUpdateSucceeded = false
+        date.lastUpdateDayExact = false
+        assertFalse(
+            GrandConcert.shouldOpenLessonShopForDate(
+                dayObserved = date.dayObserved,
+                dayExact = date.lastUpdateDayExact,
+                dateReadFresh = date.lastUpdateSucceeded,
+                visitDay = date.day,
+                lastNoBuyVisitDay = -1,
+                visitsThisRun = 0,
+            ),
+            "post-race stale Turn 12 flags must never let Lessons open before a fresh Turn 13 read",
+        )
+        // Once the main screen reads exact Turn 13, Lessons may open on Turn 13 (not Turn 12).
+        assertTrue(date.applyParsedDay(13, exact = true))
+        assertTrue(
+            GrandConcert.shouldOpenLessonShopForDate(
+                dayObserved = date.dayObserved,
+                dayExact = date.lastUpdateDayExact,
+                dateReadFresh = date.lastUpdateSucceeded,
+                visitDay = date.day,
+                lastNoBuyVisitDay = -1,
+                visitsThisRun = 0,
+            ),
+        )
+
+        val campaignSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt")
+        val invalidateHelper = method(campaignSrc, "protected fun invalidateDateAfterTurnAdvance(")
+        assertTrue(invalidateHelper.contains("bHasCheckedDateThisTurn = false"))
+        assertTrue(invalidateHelper.contains("date.lastUpdateSucceeded = false"))
+        assertTrue(invalidateHelper.contains("date.lastUpdateDayExact = false"))
+        val mandatoryRaceBranch = campaignSrc.substringAfter("else if (checkMandatoryRacePrepScreen()) {").substringBefore("else if (checkRacingScreen()) {")
+        assertTrue(
+            mandatoryRaceBranch.contains("invalidateDateAfterTurnAdvance()"),
+            "mandatory/debut race prep must invalidate stale race-day date flags after the race runs",
+        )
+        val standaloneRaceBranch = campaignSrc.substringAfter("else if (checkRacingScreen()) {").substringBefore("else if (checkEndScreen()) {")
+        assertTrue(
+            standaloneRaceBranch.contains("invalidateDateAfterTurnAdvance()"),
+            "standalone race screen must invalidate stale date flags after the race runs",
+        )
+        val gcSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/GrandConcert.kt")
+        val concertEscortBranch = gcSrc.substringAfter("if (runConcertEscort()) {").substringBefore("if (concertEscortAttempts < MAX_CONCERT_ESCORT_ATTEMPTS)")
+        assertTrue(
+            concertEscortBranch.contains("invalidateDateAfterTurnAdvance()"),
+            "finishing a Grand Concert escort must invalidate stale date flags before the next Lessons gate",
+        )
+    }
+
     /** One declaration: up to the blank line that follows it. */
     private fun declaration(source: String, signature: String): String {
         val start = source.indexOf(signature)

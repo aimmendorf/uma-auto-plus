@@ -1932,9 +1932,14 @@ abstract class Campaign(game: Game) : Task(game) {
     /** Hook for scenario-specific state that should be cleared after a lobby re-entry or game reopen (e.g. Grand Concert's same-turn no-buy mark). */
     protected open fun onCareerReenteredFromLobby() {}
 
-    protected fun invalidateDateReadState() {
+    protected fun invalidateDateAfterTurnAdvance() {
         bHasCheckedDateThisTurn = false
         date.lastUpdateSucceeded = false
+        date.lastUpdateDayExact = false
+    }
+
+    protected fun invalidateDateReadState() {
+        invalidateDateAfterTurnAdvance()
         onCareerReenteredFromLobby()
     }
 
@@ -5637,6 +5642,7 @@ abstract class Campaign(game: Game) : Task(game) {
                 } else {
                     mandatoryRacePrepAbortGuard.reset()
                 }
+                invalidateDateAfterTurnAdvance()
             } else if (checkRacingScreen()) {
                 // If the bot is already at the Racing screen, then complete this standalone race.
                 careerScreenObservedThisTask = true
@@ -5645,6 +5651,7 @@ abstract class Campaign(game: Game) : Task(game) {
                     detectedKnownScreen = false
                 } else {
                     resetRaceScreenAbortGuards()
+                    invalidateDateAfterTurnAdvance()
                 }
             } else if (checkEndScreen()) {
                 resetRaceScreenAbortGuards()
