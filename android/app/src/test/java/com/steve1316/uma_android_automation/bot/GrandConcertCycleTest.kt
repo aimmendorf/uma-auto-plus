@@ -351,7 +351,7 @@ class GrandConcertCycleTest {
 
         val gcSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/GrandConcert.kt")
         val hook = method(gcSrc, "override fun onBeforeMainScreenUpdate()")
-        val readDateIdx = hook.indexOf("if (!bHasCheckedDateThisTurn || !date.dayObserved || !date.lastUpdateSucceeded) {\n            if (updateDate(isOnMainScreen = true)) {\n                pendingPreUpdateDateChange = true\n            }\n        }")
+        val readDateIdx = hook.indexOf("if (!bHasCheckedDateThisTurn || !date.dayObserved || !date.lastUpdateSucceeded) {\n            if (updateDate(isOnMainScreen = true)) {\n                pendingPreUpdateDateChange = true\n            }")
         val gateIdx = hook.indexOf("!shouldOpenLessonShopForDate(")
         val openIdx = hook.indexOf("lessonVisitsThisRun++")
         assertTrue(readDateIdx in 0 until gateIdx && gateIdx < openIdx, "onBeforeMainScreenUpdate must refresh on every new turn (!bHasCheckedDateThisTurn) or stale/unobserved date before opening")
@@ -657,6 +657,47 @@ class GrandConcertCycleTest {
         assertTrue(gameSrc.contains("(task as? GrandConcert)?.resetLessonVisitStateForFreshCareer()"))
         val campaignSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt")
         assertTrue(campaignSrc.contains("GrandConcert.clearPersistedLessonVisitState(game.myContext)"))
+    }
+
+    @Test
+    fun `failed second date read after fresh grand concert pre-hook read still fires stop at date and stop before finals`() {
+        val date =
+            com.steve1316.uma_android_automation.types.GameDate(
+                com.steve1316.uma_android_automation.types.DateYear.SENIOR,
+                com.steve1316.uma_android_automation.types.DateMonth.DECEMBER,
+                com.steve1316.uma_android_automation.types.DatePhase.LATE,
+            )
+        // Pre-hook read succeeds on turn 72 (exact).
+        assertTrue(date.applyParsedDay(72, exact = true))
+        val preHookFresh = date.lastUpdateSucceeded
+        val preHookExact = date.lastUpdateDayExact
+        assertTrue(preHookFresh && preHookExact)
+
+        // Follow-up read inside handleMainScreen() fails OCR: without preserveFreshPreHookDateRead, both stops would skip.
+        assertFalse(date.applyParsedDay(null, exact = false))
+        assertFalse(date.lastUpdateSucceeded)
+        assertFalse(com.steve1316.uma_android_automation.bot.shouldStopBeforeFinals(date.day, initialTurn = 1, dateReadFresh = date.lastUpdateSucceeded))
+        assertFalse(com.steve1316.uma_android_automation.bot.shouldStopAtDate(date.day, targetDay = 72, initialTurn = 1, dateReadFresh = date.lastUpdateSucceeded))
+
+        // Preserving the same-turn pre-hook freshness restores both flags so configured stops still fire.
+        com.steve1316.uma_android_automation.bot.preserveFreshPreHookDateRead(date, preHookFresh, preHookExact)
+        assertTrue(date.lastUpdateSucceeded)
+        assertTrue(date.lastUpdateDayExact)
+        assertTrue(com.steve1316.uma_android_automation.bot.shouldStopBeforeFinals(date.day, initialTurn = 1, dateReadFresh = date.lastUpdateSucceeded))
+        assertTrue(com.steve1316.uma_android_automation.bot.shouldStopAtDate(date.day, targetDay = 72, initialTurn = 1, dateReadFresh = date.lastUpdateSucceeded))
+
+        // Without a fresh pre-hook read, a failed main-screen read stays stale and does not trigger stops.
+        assertFalse(date.applyParsedDay(null, exact = false))
+        com.steve1316.uma_android_automation.bot.preserveFreshPreHookDateRead(date, preHookFresh = false, preHookDayExact = true)
+        assertFalse(date.lastUpdateSucceeded)
+        assertFalse(date.lastUpdateDayExact)
+
+        val campaignSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt")
+        val handleMain = method(campaignSrc, "open fun handleMainScreen(")
+        assertTrue(handleMain.contains("bPreHookDateReadFresh = false"))
+        assertTrue(handleMain.contains("preserveFreshPreHookDateRead(date, preHookFresh, preHookDayExact)"))
+        val gcSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/GrandConcert.kt")
+        assertTrue(method(gcSrc, "override fun onBeforeMainScreenUpdate(").contains("bPreHookDateReadFresh = true"))
     }
 
     /** One declaration: up to the blank line that follows it. */

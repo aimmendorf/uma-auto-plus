@@ -692,6 +692,9 @@ class GrandConcert(game: Game) : Campaign(game) {
             if (updateDate(isOnMainScreen = true)) {
                 pendingPreUpdateDateChange = true
             }
+            if (date.lastUpdateSucceeded) {
+                bPreHookDateReadFresh = true
+            }
         }
         syncCycleToDate()
         restoreLessonVisitStateIfNeeded()
