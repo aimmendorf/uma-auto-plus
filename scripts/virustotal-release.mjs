@@ -283,6 +283,16 @@ export async function curlRequest({ url, apiKey, formFilePath = null, maxTimeSec
                 "-",
             ]
             const child = spawn("curl", args, { stdio: ["pipe", "pipe", "pipe"] })
+            const hardKillTimer = setTimeout(() => {
+                try {
+                    child.kill("SIGKILL")
+                } catch {
+                    // Best-effort cleanup if the process already exited.
+                }
+                finishReject(new Error(`curl exceeded hard timeout (${boundedMaxTime}s)`))
+            }, (boundedMaxTime + 5) * 1000)
+            hardKillTimer.unref?.()
+            const clearKillTimer = () => clearTimeout(hardKillTimer)
             let stdout = ""
             child.stdout.on("data", (chunk) => {
                 stdout += chunk.toString("utf8")
@@ -290,8 +300,12 @@ export async function curlRequest({ url, apiKey, formFilePath = null, maxTimeSec
             // Discard raw curl stderr so an upload URL can never be echoed on transport errors.
             child.stderr.resume()
             child.stdin.on("error", () => {})
-            child.on("error", () => finishReject(new Error("Failed to invoke curl.")))
+            child.on("error", () => {
+                clearKillTimer()
+                finishReject(new Error("Failed to invoke curl."))
+            })
             child.on("close", (code) => {
+                clearKillTimer()
                 if (code !== 0) {
                     finishReject(new Error(`curl exited with status ${code}`))
                     return
@@ -325,9 +339,75 @@ export async function curlRequest({ url, apiKey, formFilePath = null, maxTimeSec
     }
 }
 
-function hasCompletedFileReport(json) {
-    const stats = json?.data?.attributes?.last_analysis_stats
-    return Boolean(stats && typeof stats === "object" && Object.keys(stats).length > 0)
+function isPlainObject(value) {
+    return Boolean(value) && typeof value === "object" && !Array.isArray(value)
+}
+
+export function hasCompletedFileReport(json, expectedSha256) {
+    if (!isPlainObject(json) || !isPlainObject(json.data)) return false
+    const expected = normalizeSha256Digest(expectedSha256)
+    const reportId = normalizeSha256Digest(json.data.id)
+    if (!expected || reportId !== expected) return false
+    const stats = json.data.attributes?.last_analysis_stats
+    if (!isPlainObject(stats)) return false
+    const values = Object.values(stats)
+    if (values.length === 0) return false
+    let totalEngines = 0
+    for (const v of values) {
+        if (typeof v !== "number" || !Number.isFinite(v) || v < 0) return false
+        totalEngines += v
+    }
+    return totalEngines > 0
+}
+
+export function validateManifestForTag(manifest, tag) {
+    const validTag = validateReleaseTag(tag)
+    if (!isPlainObject(manifest)) {
+        throw new Error("Invalid scan manifest.")
+    }
+    if (validateReleaseTag(manifest.tag || "") !== validTag) {
+        throw new Error(`Manifest tag does not match requested release tag ${validTag}.`)
+    }
+    if (!Array.isArray(manifest.files) || manifest.files.length === 0) {
+        throw new Error("Manifest contains no APK entries.")
+    }
+    const expectedNames = new Set(expectedReleaseApkNames(validTag))
+    const seenNames = new Set()
+    for (const item of manifest.files) {
+        if (!isPlainObject(item) || typeof item.name !== "string" || typeof item.path !== "string") {
+            throw new Error("Manifest contains a malformed APK entry.")
+        }
+        if (!normalizeSha256Digest(item.sha256)) {
+            throw new Error(`Manifest entry ${item.name} has an invalid SHA-256 digest.`)
+        }
+        if (seenNames.has(item.name)) {
+            throw new Error(`Duplicate manifest APK entry: ${item.name}`)
+        }
+        seenNames.add(item.name)
+    }
+    if (seenNames.size !== expectedNames.size || [...expectedNames].some((name) => !seenNames.has(name))) {
+        throw new Error(`Manifest APK set does not match expected ABIs for ${validTag}.`)
+    }
+    return manifest.files
+}
+
+function defaultWaitDeadline(ms, signal) {
+    return new Promise((resolve) => {
+        if (signal?.aborted) {
+            resolve()
+            return
+        }
+        const timer = setTimeout(resolve, Math.max(1, ms))
+        timer.unref?.()
+        signal?.addEventListener(
+            "abort",
+            () => {
+                clearTimeout(timer)
+                resolve()
+            },
+            { once: true },
+        )
+    })
 }
 
 function isNonRetryableClientError(status) {
@@ -340,6 +420,7 @@ export async function scanReleaseApks({
     httpRequest = curlRequest,
     now = () => Date.now(),
     sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    waitDeadline = defaultWaitDeadline,
     minIntervalMs = MIN_REQUEST_INTERVAL_MS,
     totalTimeoutMs = TOTAL_TIMEOUT_MS,
     log = (line) => console.log(line),
@@ -428,8 +509,23 @@ export async function scanReleaseApks({
             1,
             Math.min(300, Math.floor((remainingBeforeMs - DEADLINE_SAFETY_MARGIN_MS) / 1000)),
         )
+        const deadlineController = new AbortController()
         try {
-            const response = await httpRequest({ url, apiKey, formFilePath, maxTimeSec })
+            const raceOutcome = await Promise.race([
+                httpRequest({ url, apiKey, formFilePath, maxTimeSec }).then((response) => ({
+                    kind: "response",
+                    response,
+                })),
+                waitDeadline(remainingBeforeMs, deadlineController.signal).then(() => ({
+                    kind: "deadline",
+                })),
+            ])
+            deadlineController.abort()
+            if (raceOutcome.kind === "deadline") {
+                lastRequestAtMs = Math.max(now(), deadlineMs)
+                return { timedOut: true }
+            }
+            const { response } = raceOutcome
             lastRequestAtMs = now()
             if (response.status === 401 || response.status === 403) {
                 const authErr = new Error(
@@ -452,6 +548,7 @@ export async function scanReleaseApks({
             rateLimitAttempt = 0
             return { response }
         } catch (err) {
+            deadlineController.abort()
             lastRequestAtMs = now()
             if (err instanceof Error && err.message.startsWith("VirusTotal rejected authentication")) {
                 throw err
@@ -500,7 +597,7 @@ export async function scanReleaseApks({
             const { status, json } = res.response
             if (status === 200) {
                 st.preChecked = true
-                if (hasCompletedFileReport(json)) {
+                if (hasCompletedFileReport(json, st.sha256)) {
                     markReady(st)
                     log(`Existing VirusTotal report already ready for ${st.name}; skipping upload.`)
                 }
@@ -627,9 +724,11 @@ export async function scanReleaseApks({
                     recordTransientError(st, "file report")
                     continue
                 }
-                const { status } = res.response
-                if (status === 200) {
+                const { status, json } = res.response
+                if (status === 200 && hasCompletedFileReport(json, st.sha256)) {
                     markReady(st)
+                } else if (status === 200) {
+                    recordTransientError(st, "file report (incomplete body)", status)
                 } else if (status === 404) {
                     // File index can lag briefly behind analysis completion; retry on next pass.
                     st.transientErrors = 0
@@ -687,15 +786,15 @@ async function runCli(argv) {
         const releaseJsonPath = flags["release-json"]
         const apksDir = flags["apks-dir"]
         const manifestOut = flags["manifest-out"]
-        const tag = flags.tag ? validateReleaseTag(flags.tag) : null
-        if (!releaseJsonPath || !apksDir || !manifestOut) {
+        if (!releaseJsonPath || !apksDir || !manifestOut || !flags.tag) {
             throw new Error(
-                "Usage: verify-digests [--tag <vX.Y.Z>] --release-json <path> --apks-dir <dir> --manifest-out <path>",
+                "Usage: verify-digests --tag <vX.Y.Z> --release-json <path> --apks-dir <dir> --manifest-out <path>",
             )
         }
+        const tag = validateReleaseTag(flags.tag)
         const releaseData = JSON.parse(fs.readFileSync(releaseJsonPath, "utf8"))
         const verified = await verifyDownloadedApkDigests({ releaseData, apksDir, tag })
-        fs.writeFileSync(manifestOut, `${JSON.stringify({ files: verified }, null, 2)}\n`, { mode: 0o600 })
+        fs.writeFileSync(manifestOut, `${JSON.stringify({ tag, files: verified }, null, 2)}\n`, { mode: 0o600 })
         for (const item of verified) {
             console.log(`Verified SHA-256 for ${item.name}: ${item.sha256}`)
         }
@@ -709,11 +808,12 @@ async function runCli(argv) {
             throw new Error("Usage: scan --tag <vX.Y.Z> --manifest <path>")
         }
         const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"))
+        const manifestFiles = validateManifestForTag(manifest, tag)
         const apiKey = process.env.VT_API_KEY || ""
         const printedNames = new Set()
         try {
             const outcome = await scanReleaseApks({
-                files: manifest.files,
+                files: manifestFiles,
                 apiKey,
                 onFileReady: (item) => {
                     if (!printedNames.has(item.name)) {
