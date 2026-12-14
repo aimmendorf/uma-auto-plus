@@ -118,7 +118,9 @@ internal fun isBlankOrStripedTransitionFrame(grid: IntArray): Boolean {
             }
         }
     }
-    if (p95 - p5 <= 36 && pairs > 0 && edges * 25 <= pairs) return true
+    // Bright blank or pale-striped transition wipe (white/cream loading screens); near-black screens
+    // are excluded so dark in-game menus and tallying screens still follow the normal rebind ladder.
+    if (p5 >= 180 && p95 - p5 <= 36 && pairs > 0 && edges * 25 <= pairs) return true
 
     // High-contrast two-tone striped transition wipe: almost every cell sits in two narrow luminance bands
     // with negligible mid-tone detail, uniform mean luminance across top/middle/bottom thirds (rejecting

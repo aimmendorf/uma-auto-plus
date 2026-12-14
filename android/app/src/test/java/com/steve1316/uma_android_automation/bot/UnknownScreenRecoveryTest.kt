@@ -68,7 +68,7 @@ class UnknownScreenRecoveryTest {
     @DisplayName("Blank or striped transition screen early reopen")
     inner class BlankTransitionDetection {
         @Test
-        fun `detects solid white, solid black, and uniform striped transition frames while rejecting every real full-height game fixture`() {
+        fun `detects bright blank and uniform striped transition frames while rejecting near-black screens and every real full-height game fixture`() {
             val solidWhite = IntArray(HOME_GRID_W * HOME_GRID_H) { 250 }
             val solidBlack = IntArray(HOME_GRID_W * HOME_GRID_H) { 4 }
             val paleStripedWipe =
@@ -82,23 +82,55 @@ class UnknownScreenRecoveryTest {
                     val gy = idx / HOME_GRID_W
                     if (gy % 2 == 0) 15 else 240
                 }
+            // Non-uniform third-band two-tone grids (high edge density, 0 mid-tones, 100% near-bands)
+            // must fail the third-band luminance uniformity check.
+            val splitGradientTwoTone =
+                IntArray(HOME_GRID_W * HOME_GRID_H) { idx ->
+                    val gx = idx % HOME_GRID_W
+                    val gy = idx / HOME_GRID_W
+                    when {
+                        gy < HOME_GRID_H / 3 -> 15
+                        gy < (HOME_GRID_H * 2) / 3 -> if ((gx + gy) % 2 == 0) 15 else 240
+                        else -> 240
+                    }
+                }
+            val centeredTwoToneCard =
+                IntArray(HOME_GRID_W * HOME_GRID_H) { idx ->
+                    val gx = idx % HOME_GRID_W
+                    val gy = idx / HOME_GRID_W
+                    if (gy in (HOME_GRID_H / 3) until ((HOME_GRID_H * 2) / 3)) {
+                        if ((gx + gy) % 2 == 0) 15 else 240
+                    } else {
+                        15
+                    }
+                }
             assertTrue(isBlankOrStripedTransitionFrame(solidWhite))
-            assertTrue(isBlankOrStripedTransitionFrame(solidBlack))
+            assertFalse(isBlankOrStripedTransitionFrame(solidBlack), "near-black screens must not trigger early reopen")
             assertTrue(isBlankOrStripedTransitionFrame(paleStripedWipe))
             assertTrue(isBlankOrStripedTransitionFrame(darkStripedWipe))
+            assertFalse(isBlankOrStripedTransitionFrame(splitGradientTwoTone), "non-uniform top/mid/bottom thirds must fail")
+            assertFalse(isBlankOrStripedTransitionFrame(centeredTwoToneCard), "centered two-tone card with matching top/bottom thirds must fail")
 
-            // Real repo transition/dark-stall captures match positively, while every real unmasked gameplay,
-            // dialog, lobby, race, and result PNG fixture under resources/fixtures stays negative.
-            val positiveTransitionFixtures =
-                setOf(
+            // Real bright loading capture matches positively; near-black in-game menus, tallying screens,
+            // and every other full-height PNG fixture under resources/fixtures stay negative.
+            val positiveTransitionFixtures = setOf("titlescreen/now_loading.png")
+            val mustNotReopenFixtures =
+                listOf(
+                    "grandconcert/concert_playback_menu.png",
+                    "tallying/team_race_tallying.png",
+                    "dailyraces/mumu_counter_0of6.png",
                     "racestall/gm_turn78_dark_cutscene_now.png",
-                    "titlescreen/now_loading.png",
                 )
             val fixturesRoot = requireNotNull(repoFile("android/app/src/test/resources/fixtures/frozengame/live_training_1.png").parentFile?.parentFile)
             for (rel in positiveTransitionFixtures) {
                 val img = File(fixturesRoot, rel).inputStream().use { FixturePng.read(it) }
                 val grid = frozenFrameGrid(img.width, img.height, button = null, topInset = 0) { x, y -> img.getRGB(x, y) }
-                assertTrue(isBlankOrStripedTransitionFrame(grid), "expected real transition/dark-stall capture to match: $rel")
+                assertTrue(isBlankOrStripedTransitionFrame(grid), "expected real bright loading capture to match: $rel")
+            }
+            for (rel in mustNotReopenFixtures) {
+                val img = File(fixturesRoot, rel).inputStream().use { FixturePng.read(it) }
+                val grid = frozenFrameGrid(img.width, img.height, button = null, topInset = 0) { x, y -> img.getRGB(x, y) }
+                assertFalse(isBlankOrStripedTransitionFrame(grid), "near-black in-game screen must not trigger early reopen: $rel")
             }
             var checkedFixtures = 0
             fixturesRoot.walkTopDown().filter { it.isFile && it.extension == "png" }.forEach { pngFile ->
@@ -107,21 +139,19 @@ class UnknownScreenRecoveryTest {
                 val img = pngFile.inputStream().use { FixturePng.read(it) }
                 if (img.height < 1000) return@forEach
                 val grid = frozenFrameGrid(img.width, img.height, button = null, topInset = 0) { x, y -> img.getRGB(x, y) }
-                val unmasked = grid.filter { it != FROZEN_GRID_MASKED }
-                if (unmasked.count { it == 0 } * 100 >= unmasked.size * 85) return@forEach
                 checkedFixtures++
                 assertFalse(
                     isBlankOrStripedTransitionFrame(grid),
                     "real screen fixture must not match blank/striped transition detector: $rel",
                 )
             }
-            assertTrue(checkedFixtures >= 40, "expected >= 40 full-height fixtures checked, got $checkedFixtures")
+            assertTrue(checkedFixtures >= 45, "expected >= 45 full-height fixtures checked, got $checkedFixtures")
         }
 
         @Test
         fun `BlankTransitionWatch triggers only after sustained unchanged blank frames and resets on change or real UI`() {
             val blank = IntArray(HOME_GRID_W * HOME_GRID_H) { 246 }
-            val differentBlank = IntArray(HOME_GRID_W * HOME_GRID_H) { 12 }
+            val differentBlank = IntArray(HOME_GRID_W * HOME_GRID_H) { 205 }
             val realUi = IntArray(HOME_GRID_W * HOME_GRID_H) { idx -> ((idx * 37) % 220) + 15 }
             val watch = BlankTransitionWatch()
 
