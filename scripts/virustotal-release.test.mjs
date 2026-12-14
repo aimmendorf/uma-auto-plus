@@ -15,11 +15,13 @@ import {
     expectedReleaseApkNames,
     formatSummaryMarkdown,
     formatVtLinkLine,
+    hasCompletedFileReport,
     isAllowedVirusTotalUrl,
     normalizeSha256Digest,
     parseResponseHeaders,
     parseRetryAfterMs,
     scanReleaseApks,
+    validateManifestForTag,
     validateReleaseTag,
     verifyDownloadedApkDigests,
 } from "./virustotal-release.mjs"
@@ -190,7 +192,7 @@ test("scanReleaseApks pre-checks existing reports, paces >= 16 s, honors Retry-A
             return {
                 status: 200,
                 headers: new Map(),
-                json: { data: { attributes: { last_analysis_stats: { harmless: 0, undetected: 60 } } } },
+                json: { data: { id: hash3, attributes: { last_analysis_stats: { harmless: 0, undetected: 60 } } } },
             }
         }
         if (url.endsWith(`/files/${hash1}`)) {
@@ -199,14 +201,25 @@ test("scanReleaseApks pre-checks existing reports, paces >= 16 s, honors Retry-A
                 return { status: 404, headers: new Map(), json: {} }
             }
             file1PostChecks += 1
-            return { status: file1PostChecks === 1 ? 404 : 200, headers: new Map(), json: {} }
+            return {
+                status: file1PostChecks === 1 ? 404 : 200,
+                headers: new Map(),
+                json:
+                    file1PostChecks === 1
+                        ? {}
+                        : { data: { id: hash1, attributes: { last_analysis_stats: { harmless: 0, undetected: 62 } } } },
+            }
         }
         if (url.endsWith(`/files/${hash2}`)) {
             if (!file2PreChecked) {
                 file2PreChecked = true
                 return { status: 404, headers: new Map(), json: {} }
             }
-            return { status: 200, headers: new Map(), json: { data: { id: hash2 } } }
+            return {
+                status: 200,
+                headers: new Map(),
+                json: { data: { id: hash2, attributes: { last_analysis_stats: { harmless: 1, undetected: 61 } } } },
+            }
         }
         if (url.endsWith("/files/upload_url")) {
             uploadUrlCalls += 1
@@ -292,7 +305,13 @@ test("scanReleaseApks caps curl maxTimeSec inside the 15-minute deadline and mar
     const mockHttp = async ({ url, maxTimeSec }) => {
         seenMaxTimes.push(maxTimeSec)
         if (url.endsWith(`/files/${hash1}`)) {
-            return { status: file1Uploaded ? 200 : 404, headers: new Map(), json: {} }
+            return {
+                status: file1Uploaded ? 200 : 404,
+                headers: new Map(),
+                json: file1Uploaded
+                    ? { data: { id: hash1, attributes: { last_analysis_stats: { harmless: 0, undetected: 60 } } } }
+                    : {},
+            }
         }
         if (url.endsWith(`/files/${hash2}`)) {
             // Stays 404 even after analysis completes until timeout cutoff.
@@ -394,7 +413,7 @@ test("scanReleaseApks treats an in-flight request that finishes past the 15-minu
             return {
                 status: 200,
                 headers: new Map(),
-                json: { data: { attributes: { last_analysis_stats: { undetected: 60 } } } },
+                json: { data: { id: hash, attributes: { last_analysis_stats: { undetected: 60 } } } },
             }
         },
         now: () => clockMs,
@@ -429,7 +448,7 @@ test("scanReleaseApks fails fast on HTTP 401 while attaching partialResults and 
                         return {
                             status: 200,
                             headers: new Map(),
-                            json: { data: { attributes: { last_analysis_stats: { undetected: 50 } } } },
+                            json: { data: { id: hashReady, attributes: { last_analysis_stats: { undetected: 50 } } } },
                         }
                     }
                     return { status: 401, headers: new Map(), json: null }
@@ -471,11 +490,83 @@ test("buildCurlConfig enforces VirusTotal HTTPS host allowlist and curlRequest l
     assert.deepEqual(after, [], "invalid curl config must reject before creating a temp directory")
 })
 
+test("scanReleaseApks aborts a never-resolving request at the deadline and rejects empty or malformed HTTP 200 reports", async () => {
+    const hash = sha256Hex("apk-hung")
+    let hungClockMs = 1_000_000
+    const hungOutcome = await scanReleaseApks({
+        files: [{ name: "UMA-Auto-Plus-v1.10.1-arm64-v8a-release.apk", path: "/tmp/a.apk", sha256: hash }],
+        apiKey: "vt-test-key",
+        httpRequest: () => new Promise(() => {}),
+        now: () => hungClockMs,
+        waitDeadline: async (ms) => {
+            hungClockMs += ms
+        },
+        log: () => {},
+    })
+    assert.equal(hungOutcome.allReady, false)
+    assert.equal(hungOutcome.results[0].ready, false)
+
+    // Strict report validation in both pre-check and post-upload polling.
+    assert.equal(hasCompletedFileReport({}, hash), false)
+    assert.equal(hasCompletedFileReport({ data: { id: hash, attributes: { last_analysis_stats: [] } } }, hash), false)
+    assert.equal(hasCompletedFileReport({ data: { id: hash, attributes: { last_analysis_stats: { undetected: 0 } } } }, hash), false)
+    assert.equal(hasCompletedFileReport({ data: { id: sha256Hex("other"), attributes: { last_analysis_stats: { undetected: 50 } } } }, hash), false)
+    assert.equal(hasCompletedFileReport({ data: { id: hash, attributes: { last_analysis_stats: { undetected: 50 } } } }, hash), true)
+
+    let clockMs = 1_000_000
+    let postReportCalls = 0
+    const badBodyOutcome = await scanReleaseApks({
+        files: [{ name: "UMA-Auto-Plus-v1.10.1-arm64-v8a-release.apk", path: "/tmp/a.apk", sha256: hash }],
+        apiKey: "vt-test-key",
+        httpRequest: async ({ url }) => {
+            if (url.endsWith(`/files/${hash}`)) {
+                postReportCalls += 1
+                // Pre-check returns empty 200 (must NOT mark ready), then post-upload returns malformed 200 repeatedly.
+                return { status: 200, headers: new Map(), json: {} }
+            }
+            if (url.endsWith("/files/upload_url")) {
+                return { status: 200, headers: new Map(), json: { data: "https://www.virustotal.com/_ah/upload/bad200" } }
+            }
+            if (url.startsWith("https://www.virustotal.com/_ah/upload/")) {
+                return { status: 200, headers: new Map(), json: { data: { id: "an-bad200" } } }
+            }
+            if (url.endsWith("/analyses/an-bad200")) {
+                return { status: 200, headers: new Map(), json: { data: { attributes: { status: "completed" } } } }
+            }
+            throw new Error(`Unexpected URL: ${url}`)
+        },
+        now: () => clockMs,
+        sleep: async (ms) => {
+            clockMs += ms
+        },
+        log: () => {},
+    })
+    assert.equal(badBodyOutcome.allReady, false)
+    assert.equal(badBodyOutcome.results[0].ready, false)
+    assert.ok(postReportCalls >= 2, "empty 200 on pre-check must proceed to upload and never mark ready on empty 200 after analysis")
+})
+
+test("validateManifestForTag binds manifest tag and exact 3-ABI APK names to requested release tag", () => {
+    const validFiles = [
+        { name: "UMA-Auto-Plus-v1.10.2-arm64-v8a-release.apk", path: "/tmp/a.apk", sha256: sha256Hex("a") },
+        { name: "UMA-Auto-Plus-v1.10.2-armeabi-v7a-release.apk", path: "/tmp/b.apk", sha256: sha256Hex("b") },
+        { name: "UMA-Auto-Plus-v1.10.2-x86_64-release.apk", path: "/tmp/c.apk", sha256: sha256Hex("c") },
+    ]
+    assert.equal(validateManifestForTag({ tag: "v1.10.2", files: validFiles }, "v1.10.2").length, 3)
+    assert.throws(() => validateManifestForTag({ tag: "v1.10.1", files: validFiles }, "v1.10.2"))
+    assert.throws(() => validateManifestForTag({ files: validFiles }, "v1.10.2"))
+    assert.throws(() => validateManifestForTag({ tag: "v1.10.2", files: validFiles.slice(0, 2) }, "v1.10.2"))
+})
+
 test("virustotal.yml workflow matches release scan contract and security rules without external YAML deps", () => {
     const raw = fs.readFileSync(WORKFLOW_PATH, "utf8").replace(/\r\n/g, "\n")
 
     assert.match(raw, /^permissions:\n  contents: read$/m)
-    assert.match(raw, /^concurrency:\n  group: virustotal-release-scan\n  cancel-in-progress: false$/m)
+    assert.equal(/^concurrency:/m.test(raw), false, "concurrency must be scoped to jobs.scan, not workflow-level")
+    assert.match(
+        raw,
+        /^  scan:\n[\s\S]*?^    concurrency:\n      group: virustotal-release-scan-\$\{\{ inputs\.tag \|\| github\.event\.workflow_run\.head_branch \}\}\n      cancel-in-progress: false$/m,
+    )
     assert.match(raw, /workflow_run:\n\s+workflows:\s*\['Build APK'\]\n\s+types:\s*\[completed\]/m)
     assert.match(raw, /workflow_dispatch:\n\s+inputs:\n\s+tag:[\s\S]*?required:\s*true/m)
     assert.match(raw, /runs-on:\s*ubuntu-latest/)

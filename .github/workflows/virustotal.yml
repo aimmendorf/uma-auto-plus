@@ -14,15 +14,14 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: virustotal-release-scan
-  cancel-in-progress: false
-
 jobs:
   scan:
     name: Scan release APKs on VirusTotal
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    concurrency:
+      group: virustotal-release-scan-${{ inputs.tag || github.event.workflow_run.head_branch }}
+      cancel-in-progress: false
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'workflow_run' &&
