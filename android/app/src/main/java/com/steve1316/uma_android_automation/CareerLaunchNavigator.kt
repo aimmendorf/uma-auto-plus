@@ -1031,6 +1031,33 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             return raw to SupportDeckSelector.resolveDeckIdentity(raw, dotProbe)
         }
 
+        internal fun shouldReverifyLegacyPostBorrowDeck(
+            postBorrowVerified: Boolean,
+            startCareerClickAttempts: Int,
+        ): Boolean = !postBorrowVerified || startCareerClickAttempts > 0
+
+        internal fun revokeCachedBuildAwareReadyIfDeckDrifted(
+            existing: BuildAwareLaunchResult,
+            currentDeck: Int?,
+            requiredDeck: Int?,
+        ): BuildAwareLaunchResult? {
+            val expectedDeck = existing.deckNumberAtEnd
+            val deckIntact =
+                currentDeck != null &&
+                    expectedDeck != null &&
+                    currentDeck == expectedDeck &&
+                    (requiredDeck == null || currentDeck == requiredDeck)
+            if (deckIntact) return null
+            val brokenPre = existing.preconditions.copy(ownedDeckIntact = false)
+            return existing.copy(
+                state = BuildAwareLaunchGate.evaluate(brokenPre),
+                preconditions = brokenPre,
+                furthestStage = BuildAwareLaunchGate.furthestStageReached(brokenPre),
+                deckNumberAtEnd = currentDeck,
+                reason = "active support deck changed or became unreadable before Start Career retry",
+            )
+        }
+
         /** Resets the session-scoped TP restore counter and derives the session's cap from the
          * configured queue length. Called when a new bot session starts. */
         internal fun resetTpRestoresForSession(totalRuns: Int = 1) {
@@ -6303,6 +6330,9 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             // still exactly the required deck, so a borrow that disturbed the active formation cannot
             // start the wrong deck. Belt-and-suspenders: both verifications must hold before the click.
             if (requiredDeck != null) {
+                if (shouldReverifyLegacyPostBorrowDeck(supportDeckPostBorrowVerified, startCareerClickAttempts)) {
+                    supportDeckPostBorrowVerified = false
+                }
                 if (!supportDeckPostBorrowVerified) {
                     val postBorrow = readDeckNumber(bitmap)
                     when {
@@ -6463,6 +6493,29 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             supportDeckPreBorrowVerified = true
             supportDeckPostBorrowVerified = true
             MessageLog.i(TAG, "[NAV] [LAUNCH] Build-aware launch READY_TO_START_CAREER: verified borrow ${launch.intent?.displayName} (deck ${launch.deckNumberAtEnd}).")
+        } else {
+            val currentDeck = readDeckNumber(iu.getSourceBitmap())
+            val revoked = revokeCachedBuildAwareReadyIfDeckDrifted(existing, currentDeck, requiredDeck)
+            if (revoked != null) {
+                lastBuildAwareLaunchResult = revoked
+                supportDeckPostBorrowVerified = false
+                val rolledBack =
+                    if (existing.slotCommitted) {
+                        val rolled = rollbackCommittedBorrow()
+                        MessageLog.w(TAG, "[NAV] [LAUNCH] Build-aware Start Career retry blocked (deck ${existing.deckNumberAtEnd}->$currentDeck); committed borrow rollback empty=$rolled.")
+                        rolled
+                    } else {
+                        true
+                    }
+                buildAwareLaunchBlocked = true
+                val rollbackNote = if (rolledBack) "" else " Friends slot rollback did not confirm empty; verify the borrowed support card before retrying."
+                return TransitionResult.Failed(
+                    reason = "Build-aware Start Career retry refused: active support deck changed or became unreadable (expected ${existing.deckNumberAtEnd}, read $currentDeck).$rollbackNote",
+                    transition = "SUPPORT_DECK_SCREEN -> PRE_RUN_CONFIRMATION",
+                    recommendedAction = "Re-select the expected support deck on Support Formation and restart the queue.$rollbackNote",
+                    reasonKey = "REQUIRED_DECK",
+                )
+            }
         }
 
         val readyLaunch = lastBuildAwareLaunchResult

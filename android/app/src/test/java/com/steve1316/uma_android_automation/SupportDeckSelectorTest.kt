@@ -403,6 +403,40 @@ class SupportDeckSelectorTest {
                 "readDeckNumberWithRaw must delegate directly to readDeckIdentityFromScreen",
             )
         }
+
+        @Test
+        fun `Start Career retries on Support Formation re-verify deck identity and fail closed if the deck drifted or became unreadable`() {
+            assertFalse(CareerLaunchNavigator.shouldReverifyLegacyPostBorrowDeck(postBorrowVerified = true, startCareerClickAttempts = 0))
+            assertTrue(CareerLaunchNavigator.shouldReverifyLegacyPostBorrowDeck(postBorrowVerified = true, startCareerClickAttempts = 1))
+            assertTrue(CareerLaunchNavigator.shouldReverifyLegacyPostBorrowDeck(postBorrowVerified = false, startCareerClickAttempts = 0))
+
+            val readyPre =
+                LaunchPreconditions(
+                    intentPresent = true,
+                    intentBuildAware = true,
+                    freshLocateUnique = true,
+                    borrowSelected = true,
+                    borrowIdentityVerified = true,
+                    ownedDeckIntact = true,
+                    upstreamLaunchGatesHeld = true,
+                    onSupportFormation = true,
+                    startCareerPresent = true,
+                    noDebugConflict = true,
+                )
+            val readyLaunch =
+                BuildAwareLaunchResult(
+                    state = BuildAwareLaunchGate.evaluate(readyPre),
+                    preconditions = readyPre,
+                    furthestStage = BuildAwareLaunchGate.furthestStageReached(readyPre),
+                    slotCommitted = true,
+                    deckNumberAtEnd = 5,
+                )
+            assertNull(CareerLaunchNavigator.revokeCachedBuildAwareReadyIfDeckDrifted(readyLaunch, currentDeck = 5, requiredDeck = 5))
+            val drifted = CareerLaunchNavigator.revokeCachedBuildAwareReadyIfDeckDrifted(readyLaunch, currentDeck = 4, requiredDeck = 5)
+            assertTrue(drifted != null && !BuildAwareLaunchGate.canStartCareer(drifted.state))
+            val unreadable = CareerLaunchNavigator.revokeCachedBuildAwareReadyIfDeckDrifted(readyLaunch, currentDeck = null, requiredDeck = null)
+            assertTrue(unreadable != null && !BuildAwareLaunchGate.canStartCareer(unreadable.state))
+        }
     }
 
     @Nested
