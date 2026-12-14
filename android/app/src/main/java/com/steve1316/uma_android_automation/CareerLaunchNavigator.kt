@@ -1269,6 +1269,9 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                     com.steve1316.uma_android_automation.components.DialogAutoSelect.title,
                 )
 
+        internal fun formatBorrowRollbackLogStatus(rolledBack: Boolean): String =
+            if (rolledBack) "committed borrow rolled back (empty=true)" else "committed borrow rollback failed (empty=false)"
+
         /** True when `navigate()` should mint a fresh [LaunchTransactionGate] pending id. */
         internal fun shouldBeginLaunchTransaction(
             resumeInProgressCareer: Boolean,
@@ -6967,7 +6970,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 val rolledBack =
                     if (launch.slotCommitted) {
                         val rolled = rollbackCommittedBorrow()
-                        MessageLog.w(TAG, "[NAV] [LAUNCH] Build-aware launch blocked (${launch.state}); committed borrow rolled back (empty=$rolled). No career started.")
+                        MessageLog.w(TAG, "[NAV] [LAUNCH] Build-aware launch blocked (${launch.state}); ${formatBorrowRollbackLogStatus(rolled)}. No career started.")
                         rolled
                     } else {
                         true
@@ -6985,7 +6988,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 val rolledBack =
                     if (launch.slotCommitted) {
                         val rolled = rollbackCommittedBorrow()
-                        MessageLog.w(TAG, "[NAV] [LAUNCH] Build-aware READY active deck ${launch.deckNumberAtEnd} != required $requiredDeck; committed borrow rolled back (empty=$rolled).")
+                        MessageLog.w(TAG, "[NAV] [LAUNCH] Build-aware READY active deck ${launch.deckNumberAtEnd} != required $requiredDeck; ${formatBorrowRollbackLogStatus(rolled)}.")
                         rolled
                     } else {
                         true
@@ -7007,7 +7010,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 val rolledBack =
                     if (existing.slotCommitted) {
                         val rolled = rollbackCommittedBorrow()
-                        MessageLog.w(TAG, "[NAV] [LAUNCH] Build-aware Start Career retry blocked (deck ${existing.deckNumberAtEnd}->$currentDeck); committed borrow rolled back (empty=$rolled).")
+                        MessageLog.w(TAG, "[NAV] [LAUNCH] Build-aware Start Career retry blocked (deck ${existing.deckNumberAtEnd}->$currentDeck); ${formatBorrowRollbackLogStatus(rolled)}.")
                         rolled
                     } else {
                         true

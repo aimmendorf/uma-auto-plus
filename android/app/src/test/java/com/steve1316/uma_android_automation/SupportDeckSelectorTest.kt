@@ -532,6 +532,9 @@ class SupportDeckSelectorTest {
             val buildHandler = navSrc.substringAfter("private fun handleBuildAwareLaunch(").substringBefore("private fun runBorrowStep(")
             assertTrue(buildHandler.contains("revokeCachedBuildAwareReadyIfDeckDrifted(existing, currentDeck, requiredDeck)"))
             assertTrue(buildHandler.contains("buildReadyWrongDeckFailure(launch.deckNumberAtEnd, requiredDeck, launch.slotCommitted, rolledBack)"))
+            assertEquals("committed borrow rolled back (empty=true)", CareerLaunchNavigator.formatBorrowRollbackLogStatus(true))
+            assertEquals("committed borrow rollback failed (empty=false)", CareerLaunchNavigator.formatBorrowRollbackLogStatus(false))
+            assertFalse(buildHandler.contains("committed borrow rolled back (empty=\$rolled)"), "failed rollback must not log 'rolled back'")
         }
     }
 
