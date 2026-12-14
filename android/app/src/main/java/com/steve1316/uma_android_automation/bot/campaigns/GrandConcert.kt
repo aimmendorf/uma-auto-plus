@@ -646,7 +646,7 @@ class GrandConcert(game: Game) : Campaign(game) {
     }
 
     private fun persistLessonVisitState() {
-        runCatching {
+        observe {
             StartModule.setQueueStateValue(
                 game.myContext,
                 LESSON_VISIT_STATE_KEY,
@@ -670,7 +670,7 @@ class GrandConcert(game: Game) : Campaign(game) {
             lastNoBuyVisitDay = -1
             lastLessonVisitDay = -1
             restoredLessonVisitTrainee = ""
-            runCatching { clearPersistedLessonVisitState(game.myContext) }
+            observe { clearPersistedLessonVisitState(game.myContext) }
             MessageLog.i(TAG, "[GRAND_CONCERT] [LESSON_READ] Cleared restored lesson visit state after trainee mismatch ($savedTrainee vs $currentTrainee).")
         } else {
             restoredLessonVisitTrainee = ""
@@ -681,7 +681,8 @@ class GrandConcert(game: Game) : Campaign(game) {
         if (lessonVisitStateRestored) return
         if (!date.dayObserved || !date.lastUpdateDayExact) return
         lessonVisitStateRestored = true
-        val raw = runCatching { StartModule.queueStateValue(game.myContext, LESSON_VISIT_STATE_KEY) }.getOrNull()
+        var raw: String? = null
+        observe { raw = StartModule.queueStateValue(game.myContext, LESSON_VISIT_STATE_KEY) }
         val restored =
             restoreLessonVisitStateForResume(
                 raw = raw,
@@ -701,7 +702,7 @@ class GrandConcert(game: Game) : Campaign(game) {
                     "visits=$lessonVisitsThisRun/$MAX_LESSON_VISITS_PER_RUN, lastNoBuyVisitDay=$lastNoBuyVisitDay.",
             )
         } else if (!raw.isNullOrBlank()) {
-            runCatching { clearPersistedLessonVisitState(game.myContext) }
+            observe { clearPersistedLessonVisitState(game.myContext) }
         }
     }
 
@@ -715,9 +716,10 @@ class GrandConcert(game: Game) : Campaign(game) {
         if (lessonVisitStateRestored) {
             persistLessonVisitState()
         } else {
-            val raw = runCatching { StartModule.queueStateValue(game.myContext, LESSON_VISIT_STATE_KEY) }.getOrNull()
+            var raw: String? = null
+            observe { raw = StartModule.queueStateValue(game.myContext, LESSON_VISIT_STATE_KEY) }
             clearNoBuyDayInPersistedLessonVisitState(raw)?.let { updated ->
-                runCatching { StartModule.setQueueStateValue(game.myContext, LESSON_VISIT_STATE_KEY, updated) }
+                observe { StartModule.setQueueStateValue(game.myContext, LESSON_VISIT_STATE_KEY, updated) }
             }
         }
     }

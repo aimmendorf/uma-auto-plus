@@ -4499,8 +4499,8 @@ abstract class Campaign(game: Game) : Task(game) {
             val preHookChanged = pendingPreUpdateDateChange
             pendingPreUpdateDateChange = false
             val dateChanged = updateDate()
-            preserveFreshPreHookDateRead(date, preHookFresh, preHookDayExact)
             if (watchSameTurn(sourceBitmap)) return true
+            preserveFreshPreHookDateRead(date, preHookFresh, preHookDayExact)
             val effectiveDateChanged = dateChanged || preHookChanged
             val newTurn = effectiveDateChanged || !trainee.bHasUpdatedStats
             racing.encounteredRacingPopup = racingPopupTurn.armedAfterDateRead(newTurn, racing.encounteredRacingPopup)
