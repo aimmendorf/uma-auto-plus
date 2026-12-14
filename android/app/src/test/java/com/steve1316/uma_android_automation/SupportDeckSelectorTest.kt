@@ -209,6 +209,26 @@ class SupportDeckSelectorTest {
                 ),
                 "standalone Deck 1 glyph must fail closed when page dot reads another deck",
             )
+            // Upper-case L / lower-case i trailing lookalikes and mixed/conflicting deck reads fail closed even with a dot.
+            for (raw in listOf("Deck 7 L", "Deck 7 i", "Deck 7L", "Deck 7i", "Deck 10 L", "Deck 01 Deck 2", "Deck 11 Deck 2", "Deck 1 Deck 2")) {
+                assertNull(SupportDeckSelector.parseDeckLabel(raw, dotDeck = null), "'$raw' must not parse without dots")
+                assertNull(SupportDeckSelector.parseDeckLabel(raw, dotDeck = 2), "'$raw' must not parse with dot 2")
+                assertNull(
+                    SupportDeckSelector.resolveDeckIdentity(SupportDeckSelector.parseDeckLabel(raw, dotDeck = 2), dotDeck = 2, ocrText = raw),
+                    "malformed or conflicting '$raw' must fail closed even when dot reads 2",
+                )
+            }
+            assertEquals(10, SupportDeckSelector.parseDeckLabel("Deck 10", dotDeck = null))
+            assertEquals(10, SupportDeckSelector.resolveDeckIdentity(10, dotDeck = 10, ocrText = "Deck 10"))
+            assertEquals(
+                2,
+                SupportDeckSelector.resolveDeckIdentity(
+                    SupportDeckSelector.parseDeckLabel("Deck list", dotDeck = 2),
+                    dotDeck = 2,
+                    ocrText = "Deck list",
+                ),
+                "custom name 'Deck list' must still resolve via the verified page dot",
+            )
         }
 
         @Test
@@ -283,6 +303,35 @@ class SupportDeckSelectorTest {
             assertNull(
                 CareerLaunchNavigator.readDeckIdentityFromScreen({ "" }, borrowPickerWithPaintedDots, borrowPicker.width, borrowPicker.height).second,
                 "navigator deck read must reject a non-formation screen even when valid page dots are present",
+            )
+            assertNull(
+                CareerLaunchNavigator.readDeckIdentityFromScreen({ "Deck 7" }, borrowPickerWithPaintedDots, borrowPicker.width, borrowPicker.height).second,
+                "navigator deck read must reject valid numeric OCR on a non-formation screen",
+            )
+            assertNull(
+                CareerLaunchNavigator.readDeckIdentityFromScreen({ "Deck 7" }, twoGreenDots, img.width, img.height).second,
+                "navigator deck read must reject valid numeric OCR when two dots are active green",
+            )
+            assertNull(
+                CareerLaunchNavigator.readDeckIdentityFromScreen({ "Deck 7" }, zeroGreenDots, img.width, img.height).second,
+                "navigator deck read must reject valid numeric OCR when all 10 dots are inactive brown",
+            )
+            assertNull(
+                CareerLaunchNavigator.readDeckIdentityFromScreen({ "Deck 7" }, coveredDot, img.width, img.height).second,
+                "navigator deck read must reject 'Deck 7' when dot 5 is occluded and visible dot 1 is active green / dot 7 is inactive brown",
+            )
+            assertEquals(
+                1,
+                CareerLaunchNavigator.readDeckIdentityFromScreen({ "Deck 1" }, coveredDot, img.width, img.height).second,
+                "clean numeric OCR matching the visible active dot on a verified formation with one unrelated occluded dot remains accepted",
+            )
+            assertEquals(
+                7,
+                SupportDeckSelector.resolveDeckIdentity(
+                    "Deck 7",
+                    SupportDeckTypeProbe.DeckDotProbeResult.Unreadable(activeSlots = emptySet(), inactiveSlots = emptySet()),
+                ),
+                "verified Support Formation with all dots occluded still allows clean numeric OCR",
             )
         }
 

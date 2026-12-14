@@ -1022,14 +1022,13 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 } catch (_: Exception) {
                     ""
                 }
-            val dotDeck =
-                SupportDeckTypeProbe.readActiveDeckDot(
+            val dotProbe =
+                SupportDeckTypeProbe.probeActiveDeckDot(
                     sampler = sampler,
                     width = width,
                     height = height,
                 )
-            val ocrDeck = SupportDeckSelector.parseDeckLabel(raw, dotDeck)
-            return raw to SupportDeckSelector.resolveDeckIdentity(ocrDeck, dotDeck, raw)
+            return raw to SupportDeckSelector.resolveDeckIdentity(raw, dotProbe)
         }
 
         /** Resets the session-scoped TP restore counter and derives the session's cap from the

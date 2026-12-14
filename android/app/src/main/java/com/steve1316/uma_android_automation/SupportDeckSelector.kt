@@ -71,25 +71,30 @@ internal object SupportDeckSelector {
     private val deckLabelRegex = Regex("""deck\s*(10|[1-9])(?![\dlI|])(?!\s*[\dlI|])""", RegexOption.IGNORE_CASE)
     private val deckOneGlyphRegex = Regex("""(?i:deck)\s*[lI|](?=(?:\s|$))(?!\s*[\dlI|])""")
     private val malformedDeckNumericOrGlyphRegex =
-        Regex("""(?i:deck)\s*(?:0\d*|\d{2,}|[1-9]\s*[\dlI|]|[lI|](?:[\dlI|/]|(?:\s+[\dlI|])))""")
+        Regex("""(?i:deck)\s*(?:0\d*|1[1-9]|[2-9]\d|\d{3,}|10\s*[\dlLiI|]|1\s+[\dlLiI|]|1[lLiI|]|[2-9]\s*[\dlLiI|]|[lI|](?:[\dlI|/]|(?:\s+[\dlI|])))""")
 
     internal fun hasStandaloneDeckOneGlyph(ocrText: String): Boolean =
-        deckLabelRegex.find(ocrText) == null && deckOneGlyphRegex.containsMatchIn(ocrText)
+        !hasMalformedDeckLabel(ocrText) && deckLabelRegex.find(ocrText) == null && deckOneGlyphRegex.containsMatchIn(ocrText)
 
-    internal fun hasMalformedDeckLabel(ocrText: String): Boolean =
-        parseDeckLabel(ocrText, dotDeck = MIN_DECK) == null && malformedDeckNumericOrGlyphRegex.containsMatchIn(ocrText)
+    internal fun hasMalformedDeckLabel(ocrText: String): Boolean {
+        if (malformedDeckNumericOrGlyphRegex.containsMatchIn(ocrText)) return true
+        val distinctMatches = deckLabelRegex.findAll(ocrText).mapNotNull { it.groupValues[1].toIntOrNull() }.toSet()
+        return distinctMatches.size > 1
+    }
 
     /**
      * Parse the OCR of the deck-selector label into an exact 1..10 identity. Requires a recognizable
      * "Deck" token immediately before the number, so a stray count elsewhere in the crop cannot be
      * read as the deck; a number outside 1..10, a leading zero ("Deck 01"), a trailing or
-     * space-separated digit/lookalike suffix, a missing token, or an empty read is UNKNOWN (null).
+     * space-separated digit/lookalike suffix, conflicting/mixed deck reads ("Deck 01 Deck 2"), a
+     * missing token, or an empty read is UNKNOWN (null).
      * Accepts a standalone `l`, `I`, or `|` directly after "Deck" as `1` only when [dotDeck] also
      * reads `1` (corroborating the common OCR misread of "Deck 1"), while rejecting repeated bars,
      * split digits, words, punctuation suffixes, and uncorroborated glyphs when page dots are null.
      * No fuzzy nearest-deck: an unreadable label fails closed upstream, it never guesses.
      */
     fun parseDeckLabel(ocrText: String, dotDeck: Int? = null): Int? {
+        if (hasMalformedDeckLabel(ocrText)) return null
         val match = deckLabelRegex.find(ocrText)
         if (match != null) {
             val parsed = match.groupValues[1].toIntOrNull() ?: return null
@@ -102,16 +107,16 @@ internal object SupportDeckSelector {
      * Reconciles the OCR deck label with the 10-dot page indicator. When both read a deck they
      * must agree (any disagreement fails closed as null); a standalone Deck-1 lookalike glyph in
      * [ocrText] is accepted only when [dotDeck] is `1` and fails closed on null or any other dot;
-     * a malformed numeric/glyph "Deck ..." OCR read (such as "Deck 11", "Deck 01", "Deck 1|", or
-     * "Deck 7 l") fails closed even when [dotDeck] is present; when a deck has a custom name or
-     * empty OCR, the verified page-dot index supplies its exact 1..10 slot.
+     * a malformed numeric/glyph "Deck ..." OCR read (such as "Deck 11", "Deck 01", "Deck 1|",
+     * "Deck 7 L", or "Deck 01 Deck 2") fails closed even when [dotDeck] is present; when a deck
+     * has a custom name or empty OCR, the verified page-dot index supplies its exact 1..10 slot.
      */
     fun resolveDeckIdentity(ocrDeck: Int?, dotDeck: Int?, ocrText: String = ""): Int? {
+        if (ocrText.isNotEmpty() && hasMalformedDeckLabel(ocrText)) {
+            return null
+        }
         if (ocrText.isNotEmpty() && hasStandaloneDeckOneGlyph(ocrText)) {
             return if (dotDeck == MIN_DECK) MIN_DECK else null
-        }
-        if (ocrDeck == null && ocrText.isNotEmpty() && hasMalformedDeckLabel(ocrText)) {
-            return null
         }
         return when {
             ocrDeck != null && dotDeck != null -> if (ocrDeck == dotDeck) ocrDeck else null
@@ -119,6 +124,33 @@ internal object SupportDeckSelector {
             else -> dotDeck
         }
     }
+
+    /**
+     * Reconciles [ocrText] with the structured [SupportDeckTypeProbe.DeckDotProbeResult].
+     * Fails closed (null) on non-Support-Formation screens, contradictory dot bars (2+ active
+     * green dots or 10 inactive brown dots), or unreadable dot bars whose visible dots contradict
+     * the parsed OCR deck.
+     */
+    internal fun resolveDeckIdentity(
+        ocrText: String,
+        dotProbe: com.steve1316.uma_android_automation.utils.SupportDeckTypeProbe.DeckDotProbeResult,
+    ): Int? =
+        when (dotProbe) {
+            is com.steve1316.uma_android_automation.utils.SupportDeckTypeProbe.DeckDotProbeResult.Active ->
+                resolveDeckIdentity(parseDeckLabel(ocrText, dotProbe.slot), dotProbe.slot, ocrText)
+            com.steve1316.uma_android_automation.utils.SupportDeckTypeProbe.DeckDotProbeResult.NotSupportFormation,
+            is com.steve1316.uma_android_automation.utils.SupportDeckTypeProbe.DeckDotProbeResult.Contradictory,
+            -> null
+            is com.steve1316.uma_android_automation.utils.SupportDeckTypeProbe.DeckDotProbeResult.Unreadable -> {
+                val ocrDeck = parseDeckLabel(ocrText, dotDeck = null)
+                val resolved = resolveDeckIdentity(ocrDeck, dotDeck = null, ocrText = ocrText) ?: return null
+                if (dotProbe.activeSlots.any { it != resolved } || resolved in dotProbe.inactiveSlots) {
+                    null
+                } else {
+                    resolved
+                }
+            }
+        }
 
     /** The arrow to tap to move one step from [current] toward [requested], or null when already there. */
     fun stepToward(current: Int, requested: Int): Direction? =
