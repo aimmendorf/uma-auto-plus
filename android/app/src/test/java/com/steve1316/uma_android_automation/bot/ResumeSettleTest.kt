@@ -467,6 +467,50 @@ class ResumeSettleTest {
             val unsettledGuard = start.indexOf("if (hasUnsettledResumeCommitDialog(postSettleScreen)) {")
             val nav = start.indexOf("navigator.navigate(")
             assertTrue(unsettledGuard in (settle + 1) until nav, "unsettled commit-dialog guard must run after settleResumedCareer and before navigator.navigate")
+
+            // A pending queue Skip during settle never replaces an unsettled turn-committing confirmation
+            // with SKIPPED_BY_QUEUE; it returns RESUME_DIALOG_UNSETTLED so the queue halts with the career intact.
+            val skipDuringSettle =
+                runPostResumeSettle(
+                    readScreen = { ResumeScreen(dialogTitle = "Rest", cancel = true) },
+                    press = { true },
+                    settle = { throw InterruptedException("skip requested during settle wait") },
+                    onTrainingMenu = { false },
+                    onTrainingSelection = { false },
+                    backOutFromTrainingSelection = { false },
+                    skipRequested = { true },
+                    stopRequested = { false },
+                )
+            assertEquals("RESUME_DIALOG_UNSETTLED", skipDuringSettle?.reasonKey)
+            assertEquals(true, skipDuringSettle?.careerStarted)
+            assertTrue(com.steve1316.uma_android_automation.StartModule.isResumeHaltResult(skipDuringSettle!!, stopKey = null))
+            assertEquals(
+                TaskResultCode.TASK_RESULT_MANUALLY_STOPPED,
+                com.steve1316.uma_android_automation.StartModule.resultForStoppedRun(skipDuringSettle, skipDuringSettle.message).code,
+            )
+
+            var stopPropagated = false
+            try {
+                runPostResumeSettle(
+                    readScreen = { ResumeScreen(dialogTitle = "Rest", cancel = true) },
+                    press = { true },
+                    settle = { throw InterruptedException("user stop") },
+                    onTrainingMenu = { false },
+                    onTrainingSelection = { false },
+                    backOutFromTrainingSelection = { false },
+                    skipRequested = { true },
+                    stopRequested = { true },
+                )
+            } catch (_: InterruptedException) {
+                stopPropagated = true
+            }
+            assertTrue(stopPropagated, "a real Stop during settle must still unwind via InterruptedException")
+
+            val startModuleSrc = source("StartModule.kt")
+            assertTrue(startModuleSrc.contains("if (isResumeHaltResult(result, queueStopKey) && !queueStopRequested)"))
+            assertTrue(game.contains("skipRequested = { StartModule.queueSkipRequested }"))
+            val preNavBlock = start.substringBefore("if (!isMiscTask && !isOnTrainingMenu()) {")
+            assertTrue(preNavBlock.contains("unsettledResumeErrorOnSkipInterrupt("))
         }
 
         private fun source(relative: String): String = File(kotlinRoot(), relative).readText().replace("\r\n", "\n")

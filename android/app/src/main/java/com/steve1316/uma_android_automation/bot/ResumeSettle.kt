@@ -85,6 +85,26 @@ internal fun settleResumedCareer(readScreen: () -> ResumeScreen, press: (ResumeS
     return presses
 }
 
+internal fun unsettledResumeErrorOnSkipInterrupt(
+    e: InterruptedException,
+    readScreen: () -> ResumeScreen,
+    skipRequested: () -> Boolean,
+    stopRequested: () -> Boolean,
+    onUnsettledError: (String) -> Unit = {},
+): TaskResult.Error {
+    if (!skipRequested() || stopRequested()) throw e
+    val postSkipScreen = readScreen()
+    if (!hasUnsettledResumeCommitDialog(postSkipScreen)) throw e
+    val unsettledLabel = resumeSettleStep(postSkipScreen)?.screen ?: "the ${postSkipScreen.dialogTitle ?: "open"} confirmation"
+    onUnsettledError(unsettledLabel)
+    return TaskResult.Error(
+        TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED,
+        "Could not dismiss $unsettledLabel on resume.",
+        reasonKey = "RESUME_DIALOG_UNSETTLED",
+        careerStarted = true,
+    )
+}
+
 /**
  * Full post-Resume settle pass used after a Continue Career / Resume tap (in [Game.start] and
  * mid-career lobby recovery): cancels any restored turn-committing confirmation or backs out of
@@ -100,10 +120,16 @@ internal fun runPostResumeSettle(
     backOutFromTrainingSelection: () -> Boolean,
     onBackedOutOfTrainingSelection: () -> Unit = {},
     onUnsettledError: (String) -> Unit = {},
+    skipRequested: () -> Boolean = { false },
+    stopRequested: () -> Boolean = { false },
 ): TaskResult.Error? {
-    settleResumedCareer(readScreen, press, settle, onTrainingMenu)
-    if (onTrainingSelection() && backOutFromTrainingSelection()) {
-        onBackedOutOfTrainingSelection()
+    try {
+        settleResumedCareer(readScreen, press, settle, onTrainingMenu)
+        if (onTrainingSelection() && backOutFromTrainingSelection()) {
+            onBackedOutOfTrainingSelection()
+        }
+    } catch (e: InterruptedException) {
+        return unsettledResumeErrorOnSkipInterrupt(e, readScreen, skipRequested, stopRequested, onUnsettledError)
     }
     if (!onTrainingMenu()) {
         val postSettleScreen = readScreen()

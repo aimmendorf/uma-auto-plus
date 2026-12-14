@@ -699,6 +699,15 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
         ): Boolean = enableRunQueue && !isMiscQueue && stopByPlayer && (runIndex > 1 || careerAlreadyInSlot)
 
         /**
+         * True when a run ended with a resume-preservation halt key (such as an unsettled Rest/Training
+         * confirmation after Resume). A pending queue Skip must never override this halt and launch
+         * the next run over an unresolved career.
+         */
+        internal fun isResumeHaltResult(result: TaskResult, stopKey: String?): Boolean =
+            ((result as? TaskResult.Error)?.reasonKey in com.steve1316.uma_android_automation.bot.RESUME_HALT_STOP_KEYS) ||
+                (stopKey in com.steve1316.uma_android_automation.bot.RESUME_HALT_STOP_KEYS)
+
+        /**
          * A Stop landing inside launch navigation comes back as an error, and a Stop landing during
          * skip teardown comes back as SKIPPED_BY_QUEUE; report either as MANUALLY_STOPPED so manual
          * stop bookkeeping keeps the persisted active-career resume record.
@@ -709,6 +718,11 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     TaskResult.Success(
                         TaskResultCode.TASK_RESULT_MANUALLY_STOPPED,
                         botStopReason ?: "Bot was manually stopped by the user.",
+                    )
+                result is TaskResult.Error && result.reasonKey in com.steve1316.uma_android_automation.bot.RESUME_HALT_STOP_KEYS ->
+                    TaskResult.Success(
+                        TaskResultCode.TASK_RESULT_MANUALLY_STOPPED,
+                        botStopReason ?: result.message,
                     )
                 botStopReason == null && result is TaskResult.Error ->
                     TaskResult.Success(TaskResultCode.TASK_RESULT_MANUALLY_STOPPED, "Bot was manually stopped by the user.")
@@ -3726,8 +3740,13 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     val launchStop = (result as? TaskResult.Error)?.takeIf { isPreCareerLaunchStop(enableRunQueue, it) }
                     val unplayable = if (queueSkipRequested || queueStopRequested) null else launchStop?.let { unplayableRunStep(it.reasonKey, rotation.enabled) }
 
-                    // Determine the effective result considering queue flags. A stop (user or bot halt)
-                    // takes precedence over a simultaneous queue skip.
+                    // Determine the effective result considering queue flags. A fatal resume-preservation
+                    // halt or a stop (user or bot halt) always takes precedence over a simultaneous queue skip.
+                    if (isResumeHaltResult(result, queueStopKey) && !queueStopRequested) {
+                        queueStopRequested = true
+                        if (queueStopKey == null) queueStopKey = (result as? TaskResult.Error)?.reasonKey
+                        if (queueStopReason == null) queueStopReason = result.message
+                    }
                     val effectiveResult =
                         when {
                             queueStopRequested -> {
