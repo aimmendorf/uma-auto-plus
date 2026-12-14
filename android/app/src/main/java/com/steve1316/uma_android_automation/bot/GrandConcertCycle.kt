@@ -72,6 +72,9 @@ internal class GrandConcertCycle(
         advancedFromTurn = null
     }
 
+    /** True when a turn-moving step ran since the last successful date read. */
+    fun hasPendingAdvance(): Boolean = advancedFromTurn != null
+
     /**
      * Called after [noteDateRead]. A no-buy mark past the turn the next hook computes came from a visit labelled one turn ahead (a step
      * reported a move it did not make); left there it would skip the real next turn's visit. Compared with [visitTurn], not the raw date:

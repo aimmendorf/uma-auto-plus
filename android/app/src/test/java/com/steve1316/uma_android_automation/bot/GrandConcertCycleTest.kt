@@ -351,7 +351,7 @@ class GrandConcertCycleTest {
 
         val gcSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/GrandConcert.kt")
         val hook = method(gcSrc, "override fun onBeforeMainScreenUpdate()")
-        val readDateIdx = hook.indexOf("if (!bHasCheckedDateThisTurn || !date.dayObserved || !date.lastUpdateSucceeded) {\n            if (updateDate(isOnMainScreen = true)) {\n                pendingPreUpdateDateChange = true\n            }")
+        val readDateIdx = hook.indexOf("if (!bHasCheckedDateThisTurn || !date.dayObserved || !date.lastUpdateSucceeded || cycle.hasPendingAdvance()) {\n            if (updateDate(isOnMainScreen = true)) {\n                pendingPreUpdateDateChange = true\n            }")
         val gateIdx = hook.indexOf("!shouldOpenLessonShopForDate(")
         val openIdx = hook.indexOf("lessonVisitsThisRun++")
         assertTrue(readDateIdx in 0 until gateIdx && gateIdx < openIdx, "onBeforeMainScreenUpdate must refresh on every new turn (!bHasCheckedDateThisTurn) or stale/unobserved date before opening")
@@ -512,7 +512,7 @@ class GrandConcertCycleTest {
         assertTrue(gcSrc.contains("GrandConcertPreDebutTracker(isFreshCareer = { game.careerLaunched })"))
         assertTrue(gcSrc.contains("override fun resolveParsedDateDay(parsedDay: Int, exact: Boolean): Int = preDebutTracker.resolveParsedDay(parsedDay, exact)"))
         assertTrue(method(gcSrc, "override fun updateDate(").contains("preDebutTracker.onDateRead(date, prevDay, prevObserved, superChanged)"))
-        assertTrue(gcSrc.contains("GrandConcertCycle(onStepMoved = { preDebutTracker.noteStepAdvanced() })"))
+        assertTrue(gcSrc.contains("GrandConcertCycle(onStepMoved = { preDebutTracker.noteStepAdvanced(); invalidateDateAfterTurnAdvance() })"))
         assertTrue(method(gcSrc, "override fun grandConcertPointContext(").contains("if (!date.dayObserved) return null"))
         val campaignSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt")
         val stopAtDateFn = campaignSrc.substringAfter("open fun checkStopAtDate(").substringBefore("private var turnsWithPersistentNegativeStatus")
@@ -731,6 +731,161 @@ class GrandConcertCycleTest {
         assertTrue(handleMain.contains("preserveFreshPreHookDateRead(date, preHookFresh, preHookDayExact)"))
         val gcSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/GrandConcert.kt")
         assertTrue(method(gcSrc, "override fun onBeforeMainScreenUpdate(").contains("bPreHookDateReadFresh = true"))
+    }
+
+    @Test
+    fun `lessons waits for the turn date read and opens at most once per game turn even after a buy or same-turn date read`() {
+        val gcSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/GrandConcert.kt")
+        val hook = method(gcSrc, "override fun onBeforeMainScreenUpdate()")
+        val spendIdx = hook.indexOf("spendVisit(")
+        assertTrue(spendIdx > 0)
+        val afterSpend = hook.substring(spendIdx)
+        assertFalse(
+            afterSpend.contains("outcome.purchases > outcome.gateAdvances"),
+            "a completed shop visit must close the turn even after a real purchase instead of reopening on the same turn",
+        )
+        assertTrue(
+            afterSpend.contains("lastNoBuyVisitDay = visitDay") && afterSpend.contains("lastLessonVisitDay = visitDay"),
+            "every completed visit must record both same-turn guards before persisting",
+        )
+        assertTrue(
+            gcSrc.contains("GrandConcertCycle(onStepMoved = { preDebutTracker.noteStepAdvanced(); invalidateDateAfterTurnAdvance() })"),
+            "every turn-advancing step in GrandConcert must invalidate stale date flags immediately",
+        )
+        assertTrue(
+            hook.contains("cycle.hasPendingAdvance()"),
+            "onBeforeMainScreenUpdate must refresh the date and gate opening whenever a turn advance is pending",
+        )
+
+        val date =
+            com.steve1316.uma_android_automation.types.GameDate(
+                com.steve1316.uma_android_automation.types.DateYear.JUNIOR,
+                com.steve1316.uma_android_automation.types.DateMonth.DECEMBER,
+                com.steve1316.uma_android_automation.types.DatePhase.LATE,
+            )
+        var dateInvalidated = false
+        val cycle = GrandConcertCycle(onStepMoved = { dateInvalidated = true })
+
+        // Turn 24 finishes its concert; before Turn 25's date read lands, date.day is still 24 while cycle.visitTurn(24) is 25.
+        assertTrue(date.applyParsedDay(24, exact = true))
+        cycle.noteDateRead()
+        cycle.noteConcertPerformed(24)
+        assertEquals(25, cycle.visitTurn(date.day))
+        assertFalse(
+            GrandConcert.shouldOpenLessonShopForDate(
+                dayObserved = date.dayObserved,
+                dayExact = date.lastUpdateDayExact,
+                dateReadFresh = date.lastUpdateSucceeded,
+                visitDay = cycle.visitTurn(date.day),
+                lastNoBuyVisitDay = -1,
+                visitsThisRun = 9,
+                lastVisitedDay = -1,
+                observedDay = date.day,
+                pendingTurnAdvance = cycle.hasPendingAdvance(),
+            ),
+            "Lessons must wait for Turn 25's date read instead of opening on stale Turn 24 labelled as Turn 25",
+        )
+
+        // Exact Turn 25 date read lands: Visit 10 opens on Turn 25.
+        assertTrue(date.applyParsedDay(25, exact = true))
+        cycle.noteDateRead()
+        val firstVisitDay = cycle.visitTurn(date.day)
+        assertEquals(25, firstVisitDay)
+        assertTrue(
+            GrandConcert.shouldOpenLessonShopForDate(
+                dayObserved = date.dayObserved,
+                dayExact = date.lastUpdateDayExact,
+                dateReadFresh = date.lastUpdateSucceeded,
+                visitDay = firstVisitDay,
+                lastNoBuyVisitDay = -1,
+                visitsThisRun = 9,
+                lastVisitedDay = -1,
+                observedDay = date.day,
+                pendingTurnAdvance = cycle.hasPendingAdvance(),
+            ),
+            "once Turn 25's exact date read lands, Visit 10 opens on Turn 25",
+        )
+
+        // Visit 10 completes (even after buying a lesson) -> records Turn 25 as visited.
+        // Then handleMainScreen reads Turn 25 again and a mid-turn dialog (Fans/Aptitudes) re-enters the hook on Turn 25:
+        // Visit 11 MUST NOT open on Turn 25.
+        var lastNoBuy = firstVisitDay
+        var lastVisited = firstVisitDay
+        assertTrue(date.applyParsedDay(25, exact = true))
+        cycle.noteDateRead()
+        lastNoBuy = cycle.noBuyMarkAfterDateRead(lastNoBuy, date.day)
+        lastVisited = cycle.noBuyMarkAfterDateRead(lastVisited, date.day)
+        assertFalse(
+            GrandConcert.shouldOpenLessonShopForDate(
+                dayObserved = date.dayObserved,
+                dayExact = date.lastUpdateDayExact,
+                dateReadFresh = date.lastUpdateSucceeded,
+                visitDay = cycle.visitTurn(date.day),
+                lastNoBuyVisitDay = lastNoBuy,
+                visitsThisRun = 10,
+                lastVisitedDay = lastVisited,
+                observedDay = date.day,
+                pendingTurnAdvance = cycle.hasPendingAdvance(),
+            ),
+            "after Visit 10 and the follow-up Turn 25 date read, no second visit may open on Turn 25",
+        )
+
+        // Even if lastNoBuy was cleared by lobby re-entry on Turn 25, lastVisitedDay still blocks a duplicate Turn 25 visit.
+        assertFalse(
+            GrandConcert.shouldOpenLessonShopForDate(
+                dayObserved = date.dayObserved,
+                dayExact = date.lastUpdateDayExact,
+                dateReadFresh = date.lastUpdateSucceeded,
+                visitDay = cycle.visitTurn(date.day),
+                lastNoBuyVisitDay = -1,
+                visitsThisRun = 10,
+                lastVisitedDay = lastVisited,
+                observedDay = date.day,
+                pendingTurnAdvance = cycle.hasPendingAdvance(),
+            ),
+            "lastVisitedDay must block a second visit on Turn 25 even if lastNoBuyVisitDay is -1",
+        )
+
+        // Turn 74 step reports an advance, so cycle.visitTurn(74) would guess 75 while date.day is 74:
+        // pendingTurnAdvance blocks opening before the fresh read, and once OCR reads Turn 74, visitDay stays 74 (never 75).
+        assertTrue(date.applyParsedDay(74, exact = true))
+        cycle.noteDateRead()
+        cycle.trackStep(date.day, { it }) { true }
+        assertTrue(dateInvalidated)
+        assertTrue(cycle.hasPendingAdvance())
+        assertEquals(75, cycle.visitTurn(date.day))
+        assertFalse(
+            GrandConcert.shouldOpenLessonShopForDate(
+                dayObserved = date.dayObserved,
+                dayExact = date.lastUpdateDayExact,
+                dateReadFresh = date.lastUpdateSucceeded,
+                visitDay = cycle.visitTurn(date.day),
+                lastNoBuyVisitDay = -1,
+                visitsThisRun = 40,
+                lastVisitedDay = 73,
+                observedDay = date.day,
+                pendingTurnAdvance = cycle.hasPendingAdvance(),
+            ),
+            "a pending turn advance must never open Lessons labelled Turn 75 while date.day is still 74",
+        )
+        assertTrue(date.applyParsedDay(74, exact = true))
+        cycle.noteDateRead()
+        assertFalse(cycle.hasPendingAdvance())
+        assertEquals(74, cycle.visitTurn(date.day), "after Turn 74 is re-read, visitDay matches Turn 74 rather than 75")
+        assertTrue(
+            GrandConcert.shouldOpenLessonShopForDate(
+                dayObserved = date.dayObserved,
+                dayExact = date.lastUpdateDayExact,
+                dateReadFresh = date.lastUpdateSucceeded,
+                visitDay = cycle.visitTurn(date.day),
+                lastNoBuyVisitDay = 73,
+                visitsThisRun = 40,
+                lastVisitedDay = 73,
+                observedDay = date.day,
+                pendingTurnAdvance = cycle.hasPendingAdvance(),
+            ),
+            "a genuinely new observed turn opens normally once its fresh exact date read completes",
+        )
     }
 
     /** One declaration: up to the blank line that follows it. */
