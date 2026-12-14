@@ -5333,6 +5333,7 @@ abstract class Campaign(game: Game) : Task(game) {
                 runCatching { StartModule.setQueueStateValue(game.myContext, CAREER_PROGRESS_SETTING, "") }
                 runCatching { Racing.resetStallRestartBudget(game.myContext) }
                 runCatching { Racing.resetActiveRaceAttempt(game.myContext) }
+                runCatching { com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.clearPersistedLessonVisitState(game.myContext) }
             }
             return "[CAREER_END] Already recorded for this career ($resolvedName, $scenarioToken); not recording it again. Re-read: fans=${trainee.fans} " +
                 "spd=${st.speed} sta=${st.stamina} pwr=${st.power} grt=${st.guts} wit=${st.wit} skillPts=$skillPts estScore=${trainee.estimatedRank?.totalScore ?: "none"}"
@@ -5390,6 +5391,7 @@ abstract class Campaign(game: Game) : Task(game) {
             runCatching { StartModule.setQueueStateValue(game.myContext, CAREER_PROGRESS_SETTING, "") }
             runCatching { Racing.resetStallRestartBudget(game.myContext) }
             runCatching { Racing.resetActiveRaceAttempt(game.myContext) }
+            runCatching { com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.clearPersistedLessonVisitState(game.myContext) }
         }
 
         return buildString {

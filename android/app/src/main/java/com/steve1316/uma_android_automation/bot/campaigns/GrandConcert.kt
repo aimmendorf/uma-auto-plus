@@ -1,5 +1,6 @@
 package com.steve1316.uma_android_automation.bot.campaigns
 
+import android.content.Context
 import android.graphics.Bitmap
 import com.steve1316.uma_android_automation.BuildConfig
 import com.steve1316.uma_android_automation.StartModule
@@ -107,6 +108,10 @@ class GrandConcert(game: Game) : Campaign(game) {
      * not read yet) never blocks.
      */
     private var lastNoBuyVisitDay = -1
+
+    private var lastLessonVisitDay = -1
+    private var lessonVisitStateRestored = false
+    private var restoredLessonVisitTrainee = ""
 
     /** Tracks pre-debut turns (1..12) when Grand Concert's HUD shows "Pre-Debut" without a remaining-turn counter. */
     private val preDebutTracker = GrandConcertPreDebutTracker(isFreshCareer = { game.careerLaunched })
@@ -632,8 +637,91 @@ class GrandConcert(game: Game) : Campaign(game) {
         )
     }
 
+    internal fun resetLessonVisitStateForFreshCareer() {
+        lessonVisitsThisRun = 0
+        lastNoBuyVisitDay = -1
+        lastLessonVisitDay = -1
+        lessonVisitStateRestored = true
+        restoredLessonVisitTrainee = ""
+    }
+
+    private fun persistLessonVisitState() {
+        observe {
+            StartModule.setQueueStateValue(
+                game.myContext,
+                LESSON_VISIT_STATE_KEY,
+                encodeLessonVisitState(
+                    visits = lessonVisitsThisRun,
+                    lastNoBuyVisitDay = lastNoBuyVisitDay,
+                    savedAtMs = System.currentTimeMillis(),
+                    trainee = trainee.name.ifBlank { restoredLessonVisitTrainee },
+                    lastVisitDay = lastLessonVisitDay,
+                ),
+            )
+        }
+    }
+
+    private fun validateRestoredLessonVisitTrainee() {
+        val savedTrainee = restoredLessonVisitTrainee
+        val currentTrainee = trainee.name.trim()
+        if (savedTrainee.isBlank() || currentTrainee.isBlank()) return
+        if (shouldClearRestoredLessonVisitForTrainee(savedTrainee, currentTrainee)) {
+            lessonVisitsThisRun = 0
+            lastNoBuyVisitDay = -1
+            lastLessonVisitDay = -1
+            restoredLessonVisitTrainee = ""
+            observe { clearPersistedLessonVisitState(game.myContext) }
+            MessageLog.i(TAG, "[GRAND_CONCERT] [LESSON_READ] Cleared restored lesson visit state after trainee mismatch ($savedTrainee vs $currentTrainee).")
+        } else {
+            restoredLessonVisitTrainee = ""
+        }
+    }
+
+    private fun restoreLessonVisitStateIfNeeded() {
+        if (lessonVisitStateRestored) return
+        if (!date.dayObserved || !date.lastUpdateDayExact) return
+        lessonVisitStateRestored = true
+        var raw: String? = null
+        observe { raw = StartModule.queueStateValue(game.myContext, LESSON_VISIT_STATE_KEY) }
+        val restored =
+            restoreLessonVisitStateForResume(
+                raw = raw,
+                freshCareer = game.careerLaunched,
+                currentTrainee = trainee.name,
+                observedDay = date.day,
+            )
+        if (restored != null) {
+            lessonVisitsThisRun = restored.visits
+            lastNoBuyVisitDay = restored.lastNoBuyVisitDay
+            lastLessonVisitDay = restored.lastVisitDay
+            restoredLessonVisitTrainee = restored.trainee
+            validateRestoredLessonVisitTrainee()
+            MessageLog.i(
+                TAG,
+                "[GRAND_CONCERT] [LESSON_READ] Restored lesson visit state on resume: " +
+                    "visits=$lessonVisitsThisRun/$MAX_LESSON_VISITS_PER_RUN, lastNoBuyVisitDay=$lastNoBuyVisitDay.",
+            )
+        } else if (!raw.isNullOrBlank()) {
+            observe { clearPersistedLessonVisitState(game.myContext) }
+        }
+    }
+
+    override fun onAfterTurnStartUpdates() {
+        super.onAfterTurnStartUpdates()
+        validateRestoredLessonVisitTrainee()
+    }
+
     override fun onCareerReenteredFromLobby() {
         lastNoBuyVisitDay = -1
+        if (lessonVisitStateRestored) {
+            persistLessonVisitState()
+        } else {
+            var raw: String? = null
+            observe { raw = StartModule.queueStateValue(game.myContext, LESSON_VISIT_STATE_KEY) }
+            clearNoBuyDayInPersistedLessonVisitState(raw)?.let { updated ->
+                observe { StartModule.setQueueStateValue(game.myContext, LESSON_VISIT_STATE_KEY, updated) }
+            }
+        }
     }
 
     /**
@@ -642,6 +730,7 @@ class GrandConcert(game: Game) : Campaign(game) {
      */
     override fun onBeforeMainScreenUpdate() {
         stopOnUnsupportedScreen()
+        validateRestoredLessonVisitTrainee()
         if (lessonVisitsThisRun >= MAX_LESSON_VISITS_PER_RUN) return
         if (!bHasCheckedDateThisTurn || !date.dayObserved || !date.lastUpdateSucceeded) {
             if (updateDate(isOnMainScreen = true)) {
@@ -649,6 +738,9 @@ class GrandConcert(game: Game) : Campaign(game) {
             }
         }
         syncCycleToDate()
+        restoreLessonVisitStateIfNeeded()
+        validateRestoredLessonVisitTrainee()
+        if (lessonVisitsThisRun >= MAX_LESSON_VISITS_PER_RUN) return
         val visitDay = cycle.visitTurn(date.day)
         if (
             !shouldOpenLessonShopForDate(
@@ -672,6 +764,8 @@ class GrandConcert(game: Game) : Campaign(game) {
         }
 
         lessonVisitsThisRun++
+        lastLessonVisitDay = visitDay
+        persistLessonVisitState()
         MessageLog.i(
             TAG,
             "[GRAND_CONCERT] [LESSON_READ] Lessons button state=$slot; opening shop for visit " +
@@ -690,6 +784,7 @@ class GrandConcert(game: Game) : Campaign(game) {
             // A no-buy or gate-advance-only visit blocks later ticks this turn; a real purchase leaves the door open
             // for the restock. Chaining gate advances would drain points into junk techniques.
             lastNoBuyVisitDay = if (outcome.purchases > outcome.gateAdvances) -1 else visitDay
+            persistLessonVisitState()
         } else {
             MessageLog.w(TAG, "[GRAND_CONCERT] [LESSON_READ] Lesson list did not open or was unreadable; clawing back to the career screen.")
         }
@@ -1248,6 +1343,103 @@ class GrandConcert(game: Game) : Campaign(game) {
             } else {
                 context.copy(songsLearnedThisCycle = songsThisCycle)
             }
+
+        /** Same 24-hour freshness window as saved queue state so a stale lesson-visit record never leaks across days. */
+        internal const val LESSON_VISIT_STATE_KEY = "grandConcertLessonVisitState"
+        internal const val LESSON_VISIT_STATE_MAX_AGE_MS: Long = 24 * 60 * 60 * 1000L
+
+        internal data class LessonVisitState(
+            val visits: Int,
+            val lastNoBuyVisitDay: Int,
+            val savedAtMs: Long,
+            val trainee: String,
+            val lastVisitDay: Int = lastNoBuyVisitDay,
+        )
+
+        internal fun encodeLessonVisitState(
+            visits: Int,
+            lastNoBuyVisitDay: Int,
+            savedAtMs: Long,
+            trainee: String,
+            lastVisitDay: Int = lastNoBuyVisitDay,
+        ): String {
+            val cleanTrainee = trainee.replace('|', ' ').replace('\n', ' ').replace('\r', ' ').trim()
+            return "${visits.coerceAtLeast(0)}|$lastNoBuyVisitDay|$savedAtMs|$lastVisitDay|$cleanTrainee"
+        }
+
+        internal fun parseLessonVisitState(
+            raw: String?,
+            nowMs: Long = System.currentTimeMillis(),
+        ): LessonVisitState? {
+            if (raw.isNullOrBlank()) return null
+            val parts = raw.split('|', limit = 5)
+            if (parts.size < 3) return null
+            val visits = parts[0].toIntOrNull()?.takeIf { it >= 0 } ?: return null
+            val lastNoBuy = parts[1].toIntOrNull()?.takeIf { it == -1 || it in 1..CAREER_END_TURN } ?: return null
+            val savedAtMs = parts[2].toLongOrNull()?.takeIf { it > 0L } ?: return null
+            if (nowMs - savedAtMs > LESSON_VISIT_STATE_MAX_AGE_MS || savedAtMs > nowMs + 60_000L) return null
+            val lastVisitDay: Int
+            val trainee: String
+            if (parts.size >= 5) {
+                lastVisitDay = parts[3].toIntOrNull()?.takeIf { it == -1 || it in 1..CAREER_END_TURN } ?: return null
+                trainee = parts[4].trim()
+            } else {
+                lastVisitDay = lastNoBuy
+                trainee = parts.getOrNull(3)?.trim().orEmpty()
+            }
+            return LessonVisitState(
+                visits = visits,
+                lastNoBuyVisitDay = lastNoBuy,
+                savedAtMs = savedAtMs,
+                trainee = trainee,
+                lastVisitDay = lastVisitDay,
+            )
+        }
+
+        internal fun shouldClearRestoredLessonVisitForTrainee(
+            restoredTrainee: String,
+            observedTrainee: String,
+        ): Boolean =
+            restoredTrainee.isNotBlank() &&
+                observedTrainee.isNotBlank() &&
+                !restoredTrainee.trim().equals(observedTrainee.trim(), ignoreCase = true)
+
+        internal fun clearNoBuyDayInPersistedLessonVisitState(
+            raw: String?,
+            nowMs: Long = System.currentTimeMillis(),
+        ): String? {
+            val saved = parseLessonVisitState(raw, nowMs) ?: return null
+            return encodeLessonVisitState(
+                visits = saved.visits,
+                lastNoBuyVisitDay = -1,
+                savedAtMs = nowMs,
+                trainee = saved.trainee,
+                lastVisitDay = saved.lastVisitDay,
+            )
+        }
+
+        internal fun restoreLessonVisitStateForResume(
+            raw: String?,
+            freshCareer: Boolean,
+            currentTrainee: String,
+            observedDay: Int?,
+            nowMs: Long = System.currentTimeMillis(),
+        ): LessonVisitState? {
+            if (freshCareer) return null
+            val saved = parseLessonVisitState(raw, nowMs) ?: return null
+            if (shouldClearRestoredLessonVisitForTrainee(saved.trainee, currentTrainee)) {
+                return null
+            }
+            val highWaterDay = maxOf(saved.lastNoBuyVisitDay, saved.lastVisitDay)
+            if (observedDay != null && observedDay > 1 && highWaterDay > 1 && observedDay < highWaterDay) {
+                return null
+            }
+            return saved
+        }
+
+        internal fun clearPersistedLessonVisitState(context: Context) {
+            StartModule.setQueueStateValue(context, LESSON_VISIT_STATE_KEY, "")
+        }
 
         /** Every Grand Concert screen the bot drives, the finale included, is measured on the mapped surfaces. */
         fun supportsScreen(

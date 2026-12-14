@@ -47,6 +47,7 @@ import com.steve1316.uma_android_automation.bot.ConnectionLostException
 import com.steve1316.uma_android_automation.bot.Game
 import com.steve1316.uma_android_automation.bot.GrandConcertScenario
 import com.steve1316.uma_android_automation.bot.SparkRerollGate
+import com.steve1316.uma_android_automation.bot.campaigns.GrandConcert
 import com.steve1316.uma_android_automation.bot.TaskResult
 import com.steve1316.uma_android_automation.bot.TaskResultCode
 import com.steve1316.uma_android_automation.bot.careerEndKeyAlreadyCredited
@@ -888,9 +889,10 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             }
         }
 
-        /** Clears `careerEndKey` once a freshly launched career replaces the previous one in the single slot. */
+        /** Clears `careerEndKey` and persisted Grand Concert lesson-visit state once a freshly launched career replaces the previous one in the single slot. */
         internal fun clearPersistedCareerEndKey(context: Context) {
             setQueueStateValue(context, CAREER_END_KEY_SETTING, "")
+            runCatching { GrandConcert.clearPersistedLessonVisitState(context) }
         }
 
         /** Clears the credited flag on `careerEndKey` when `haltCareerNotFinished` / `markFinishLost` revokes credit, only if it matches [expectedKey] and [expectedCreditedRun]. */

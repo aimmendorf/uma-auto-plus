@@ -1379,6 +1379,7 @@ class Game(
                     (task as? Campaign)?.resetActiveRaceAttemptForFreshCareer()
                     runCatching { Grandmasters.clearPendingSpecialRace(myContext) }
                     (task as? Grandmasters)?.resetSpecialRaceStateForFreshCareer()
+                    (task as? GrandConcert)?.resetLessonVisitStateForFreshCareer()
                 }
                 if (navResult.scenarioPicked && pickedScenarioMatchesRun(navResult.pickedScenario, scenario)) careerScenarioPicked = true
                 MessageLog.i(TAG, "[INFO] Auto-navigation complete. Bot is now on the training menu.")
