@@ -921,6 +921,22 @@ internal fun preHookObservedDateChange(
     observedAfter: Boolean,
 ): Boolean = observedAfter && (!observedBefore || dayAfter != dayBefore)
 
+/**
+ * Keeps a fresh date read obtained during [Campaign.onBeforeMainScreenUpdate] intact when
+ * [Campaign.handleMainScreen]'s follow-up date read on the same turn fails OCR, so Stop at Date
+ * and Stop Before Finals are never skipped on that turn.
+ */
+internal fun preserveFreshPreHookDateRead(
+    date: GameDate,
+    preHookFresh: Boolean,
+    preHookDayExact: Boolean,
+) {
+    if (preHookFresh && !date.lastUpdateSucceeded && date.dayObserved) {
+        date.lastUpdateSucceeded = true
+        date.lastUpdateDayExact = preHookDayExact
+    }
+}
+
 /** The fixed match bar for the scenario buttons, independent of player template confidence overrides. */
 internal fun scenarioButtonConfidence(playerConfidence: Double): Double = SCENARIO_BUTTON_CONFIDENCE
 
@@ -1864,6 +1880,9 @@ abstract class Campaign(game: Game) : Task(game) {
 
     /** Set when [onBeforeMainScreenUpdate] advances or first observes the date so [handleMainScreen] keeps `dateChanged = true`. */
     protected var pendingPreUpdateDateChange: Boolean = false
+
+    /** Set when [onBeforeMainScreenUpdate] completes a fresh date read on the current turn so a failed follow-up read does not clear freshness. */
+    protected var bPreHookDateReadFresh: Boolean = false
 
     private val racingPopupTurn = RacingPopupTurn()
 
@@ -4388,6 +4407,7 @@ abstract class Campaign(game: Game) : Task(game) {
 
         val dayBeforeHook = date.day
         val observedBeforeHook = date.dayObserved
+        bPreHookDateReadFresh = false
         // Scenario-specific pre-update hook.
         onBeforeMainScreenUpdate()
         if (preHookObservedDateChange(dayBeforeHook, observedBeforeHook, date.day, date.dayObserved)) {
@@ -4409,10 +4429,14 @@ abstract class Campaign(game: Game) : Task(game) {
         // Operations to be done every time the date changes.
         // Skip if we've already checked the date this turn and no game-advancing action was taken.
         if (!bHasCheckedDateThisTurn) {
+            val preHookFresh = bPreHookDateReadFresh
+            val preHookDayExact = date.lastUpdateDayExact
+            bPreHookDateReadFresh = false
             val preHookChanged = pendingPreUpdateDateChange
             pendingPreUpdateDateChange = false
             val dateChanged = updateDate()
             if (watchSameTurn(sourceBitmap)) return true
+            preserveFreshPreHookDateRead(date, preHookFresh, preHookDayExact)
             val effectiveDateChanged = dateChanged || preHookChanged
             val newTurn = effectiveDateChanged || !trainee.bHasUpdatedStats
             racing.encounteredRacingPopup = racingPopupTurn.armedAfterDateRead(newTurn, racing.encounteredRacingPopup)
