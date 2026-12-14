@@ -68,10 +68,16 @@ internal object SupportDeckSelector {
             requestedIndexOrNull(queueDeckIndex)
         }
 
-    private val deckLabelRegex = Regex("""deck\s*(10|[1-9])(?![\dlI|])(?!\s*[\dlI|])""", RegexOption.IGNORE_CASE)
-    private val deckOneGlyphRegex = Regex("""(?i:deck)\s*[lI|](?=(?:\s|$))(?!\s*[\dlI|])""")
+    private val deckLabelRegex = Regex("""deck\s*(10|[1-9])(?![\dlLiI|oO/])(?!\s*[\dlLiI|/])(?!\s+[oO](?:\s|$|\d))""", RegexOption.IGNORE_CASE)
+    private val deckOneGlyphRegex = Regex("""(?i:deck)\s*[lI|](?=(?:\s|$))(?!\s*[\dlLiI|/])(?!\s+[oO](?:\s|$|\d))""")
     private val malformedDeckNumericOrGlyphRegex =
-        Regex("""(?i:deck)\s*(?:0\d*|1[1-9]|[2-9]\d|\d{3,}|10\s*[\dlLiI|]|1\s+[\dlLiI|]|1[lLiI|]|[2-9]\s*[\dlLiI|]|[lI|](?:[\dlI|/]|(?:\s+[\dlI|])))""")
+        Regex(
+            """(?i:deck)\s*(?:0\d*|[oO]\d+|1[1-9]|[2-9]\d|\d{3,}|""" +
+                """10(?:\s*[\dlLiI|/]|[oO]|\s+[oO](?=\s|$|\d))|""" +
+                """1(?:\s+[\dlLiI|/]|[lLiI|oO/]|\s+[oO](?=\s|$|\d))|""" +
+                """[2-9](?:\s*[\dlLiI|/]|[oO]|\s+[oO](?=\s|$|\d))|""" +
+                """[lI|](?:[\dlI|/]|[oO](?=\s|$|\d)|\s+[\dlLiI|/]|(?:\s+[oO](?=\s|$|\d))))""",
+        )
 
     internal fun hasStandaloneDeckOneGlyph(ocrText: String): Boolean =
         !hasMalformedDeckLabel(ocrText) && deckLabelRegex.find(ocrText) == null && deckOneGlyphRegex.containsMatchIn(ocrText)
@@ -79,7 +85,9 @@ internal object SupportDeckSelector {
     internal fun hasMalformedDeckLabel(ocrText: String): Boolean {
         if (malformedDeckNumericOrGlyphRegex.containsMatchIn(ocrText)) return true
         val distinctMatches = deckLabelRegex.findAll(ocrText).mapNotNull { it.groupValues[1].toIntOrNull() }.toSet()
-        return distinctMatches.size > 1
+        if (distinctMatches.size > 1) return true
+        if (distinctMatches.isNotEmpty() && deckOneGlyphRegex.containsMatchIn(ocrText)) return true
+        return false
     }
 
     /**
