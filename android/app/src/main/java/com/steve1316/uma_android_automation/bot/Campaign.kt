@@ -2495,6 +2495,8 @@ abstract class Campaign(game: Game) : Task(game) {
                     date.lastUpdateSucceeded = false
                     MessageLog.w(TAG, "[RECOVERY] Continue Career dialog mid-career: pressed Resume to re-enter this career (attempt $lobbyReentryAttempts/$maxLobbyReentryAttempts).")
                     game.waitForLoading()
+                    game.wait(1.0)
+                    settleResumedCareerOrHalt()
                 } else {
                     MessageLog.w(TAG, "[RECOVERY] Continue Career dialog mid-career: Resume was not found (attempt $lobbyReentryAttempts/$maxLobbyReentryAttempts).")
                 }
@@ -6132,6 +6134,15 @@ abstract class Campaign(game: Game) : Task(game) {
         throw InterruptedException("Android stopped delivering the bot's taps on $where. Turn UMA Auto+ off and on again in Settings > Accessibility, then press Start.")
     }
 
+    private fun settleResumedCareerOrHalt() {
+        game.settleResumedCareerAndCheckUnsettled()?.let { unsettled ->
+            StartModule.queueStopKey = "RESUME_DIALOG_UNSETTLED"
+            StartModule.queueStopReason = unsettled.message
+            StartModule.queueStopRequested = true
+            throw InterruptedException(unsettled.message)
+        }
+    }
+
     private fun recoverFromUnknownScreen(count: Int) {
         // Before every tap and the reopen rung: a restarted game shows the prompt again.
         if (DialogUtils.gameUpdatePromptShown(game.imageUtils)) DialogUtils.stopForGameUpdate()
@@ -6212,12 +6223,7 @@ abstract class Campaign(game: Game) : Task(game) {
                 if (result.success && !result.careerLaunched) {
                     MessageLog.i(TAG, "[RECOVERY] Re-entered the career via the navigator; settling any restored dialogs before resuming the in-career loop.")
                     game.wait(1.0)
-                    game.settleResumedCareerAndCheckUnsettled()?.let { unsettled ->
-                        StartModule.queueStopKey = "STUCK_ON_SCREEN"
-                        StartModule.queueStopReason = unsettled.message
-                        StartModule.queueStopRequested = true
-                        throw InterruptedException(unsettled.message)
-                    }
+                    settleResumedCareerOrHalt()
                     consecutiveUnknownScreenCount = 0
                     lobbyReentryAttempts = 0
                     return

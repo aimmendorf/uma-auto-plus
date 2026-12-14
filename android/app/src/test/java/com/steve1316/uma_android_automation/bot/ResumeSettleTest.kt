@@ -5,6 +5,7 @@ import com.steve1316.uma_android_automation.utils.SparkPixelSampler
 import com.steve1316.uma_android_automation.utils.grandConcertLessonConfirmationPresent
 import com.steve1316.uma_android_automation.utils.grandConcertLessonListPresent
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
@@ -469,28 +470,53 @@ class ResumeSettleTest {
             val nav = start.indexOf("navigator.navigate(")
             assertTrue(unsettledGuard in (settle + 1) until nav, "unsettled commit-dialog guard must run after settleResumedCareer and before navigator.navigate")
             val guardBlock = start.substring(unsettledGuard, start.indexOf("} else if (isOnCareerEndScreen()) {", unsettledGuard))
-            assertTrue(guardBlock.contains("return TaskResult.Error("))
-            assertTrue(guardBlock.contains("reasonKey = \"STUCK_ON_SCREEN\""))
-            assertTrue(guardBlock.contains("careerStarted = true"))
+            assertTrue(guardBlock.contains("return stopForUnsettledResumeDialog("))
+            val stopHelper = game.substringAfter("private fun stopForUnsettledResumeDialog(message: String): TaskResult.Success {").substringBefore("\n    }\n")
+            assertTrue(stopHelper.contains("StartModule.queueStopKey = \"RESUME_DIALOG_UNSETTLED\""))
+            assertTrue(stopHelper.contains("StartModule.queueStopReason = message"))
+            assertTrue(stopHelper.contains("StartModule.queueStopRequested = true"))
+            assertTrue(stopHelper.contains("return TaskResult.Success(TaskResultCode.TASK_RESULT_MANUALLY_STOPPED, message)"))
 
-            // After navigator Resume or live lobby recovery returns careerResumed, a second settle+unsettled
-            // check must run before campaign processing so a restored Rest/Infirmary/Race/Recreation/Learn
-            // confirmation cannot reach DialogHandler's generic OK click.
+            // After navigator Resume or live lobby recovery returns careerResumed, or after a direct
+            // in-career Continue Career dialog clicks Resume, a settle+unsettled check must run before
+            // campaign dialog handling can confirm a restored Rest/Infirmary/Race/Recreation/Learn prompt.
             val afterNav = start.substring(start.indexOf("if (navResult.careerLaunched)"))
             val taskStartIdx = afterNav.indexOf("val taskResult: TaskResult = task.start(")
             assertTrue(
                 afterNav.substring(0, taskStartIdx).contains("if (navResult.careerResumed)") &&
-                    afterNav.substring(0, taskStartIdx).contains("settleResumedCareerAndCheckUnsettled()"),
-                "Game.start must run a second settleResumedCareerAndCheckUnsettled() after navResult.careerResumed before task.start()",
+                    afterNav.substring(0, taskStartIdx).contains("settleResumedCareerAndCheckUnsettled()?.let { return stopForUnsettledResumeDialog(it.message) }"),
+                "Game.start must stop cleanly with RESUME_DIALOG_UNSETTLED if post-Resume settle leaves a dialog open",
             )
             val campaignSrc = source("bot/Campaign.kt")
+            val continueCareerBranch =
+                campaignSrc
+                    .substringAfter("\"continue_career\" -> {")
+                    .substringBefore("else -> {")
+            assertTrue(
+                continueCareerBranch.contains("settleResumedCareerOrHalt()"),
+                "direct in-career Continue Career handling must settle restored dialogs before DialogHandler can confirm them",
+            )
             val lobbySuccess =
                 campaignSrc
                     .substringAfter("val result = navigator.navigate(reuseLastLaunchSetup = true, resumeInProgressCareer = true)")
                     .substringBefore("if (result.reasonKey == \"CAREER_SLOT_EMPTY_MID_RUN\")")
             assertTrue(
-                lobbySuccess.contains("game.settleResumedCareerAndCheckUnsettled()"),
-                "live lobby recovery must run game.settleResumedCareerAndCheckUnsettled() after Resume succeeds",
+                lobbySuccess.contains("settleResumedCareerOrHalt()"),
+                "live lobby recovery must run settleResumedCareerOrHalt() after Resume succeeds",
+            )
+            val settleOrHalt = campaignSrc.substringAfter("private fun settleResumedCareerOrHalt() {").substringBefore("\n    }\n")
+            assertTrue(settleOrHalt.contains("game.settleResumedCareerAndCheckUnsettled()"))
+            assertTrue(settleOrHalt.contains("StartModule.queueStopKey = \"RESUME_DIALOG_UNSETTLED\""))
+            assertTrue(settleOrHalt.contains("StartModule.queueStopRequested = true"))
+            assertFalse(
+                shouldRecordCareerEnd(TaskResultCode.TASK_RESULT_MANUALLY_STOPPED, "RESUME_DIALOG_UNSETTLED"),
+                "halting on an unsettled resume dialog must not record a [CAREER_END] or INCOMPLETE outcome",
+            )
+            assertFalse(
+                shouldRecordCareerEnd(TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE, "RESUME_DIALOG_UNSETTLED"),
+            )
+            assertTrue(
+                shouldRecordCareerEnd(TaskResultCode.TASK_RESULT_COMPLETE, "RESUME_DIALOG_UNSETTLED"),
             )
 
             // Behavioral coverage of runPostResumeSettle (the post-Resume confirmation settle + unsettled guard):
@@ -544,7 +570,7 @@ class ResumeSettleTest {
             assertNull(selectionErr)
             assertTrue(backedOutLogged)
 
-            // 3) An unsettled Rest confirmation after Resume returns a fatal STUCK_ON_SCREEN error with careerStarted = true.
+            // 3) An unsettled Rest confirmation after Resume returns a fatal RESUME_DIALOG_UNSETTLED error with careerStarted = true.
             val stuckPostResume =
                 runPostResumeSettle(
                     readScreen = { ResumeScreen(dialogTitle = "Rest", cancel = true) },
@@ -555,8 +581,25 @@ class ResumeSettleTest {
                     backOutFromTrainingSelection = { false },
                 )
             assertEquals(TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED, stuckPostResume?.code)
-            assertEquals("STUCK_ON_SCREEN", stuckPostResume?.reasonKey)
+            assertEquals("RESUME_DIALOG_UNSETTLED", stuckPostResume?.reasonKey)
             assertEquals(true, stuckPostResume?.careerStarted)
+            assertFalse(
+                com.steve1316.uma_android_automation.StartModule.stopEndedRunLaunch(
+                    TaskResult.Success(TaskResultCode.TASK_RESULT_MANUALLY_STOPPED, stuckPostResume!!.message),
+                    careerInFlight = false,
+                ),
+                "controlled bot stop for RESUME_DIALOG_UNSETTLED must preserve the in-flight career on run 1",
+            )
+            assertTrue(
+                com.steve1316.uma_android_automation.StartModule.keepsResumeRecordAfterStop(
+                    queueStopRequested = true,
+                    botStopReason = stuckPostResume.message,
+                    lastCareerFinished = false,
+                    stopLeftCareer = true,
+                    launchStopped = false,
+                ),
+                "controlled bot stop for RESUME_DIALOG_UNSETTLED must keep the saved queue state",
+            )
         }
 
         private fun source(relative: String): String = File(kotlinRoot(), relative).readText().replace("\r\n", "\n")

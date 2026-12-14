@@ -2854,6 +2854,41 @@
                 "reason": "The bot stopped the run: after returning to Home mid-career, the game opened new-career setup instead of resuming the career, so the bot stopped without starting a new career or spending TP.",
                 "nextAction": "Check the game's Home screen, then press Start in UMA Auto+."
             }
+        },
+        {
+            "name": "bot stop: confirmation dialog stayed open on resume, queue kept",
+            "report": {
+                "kind": "STOPPED_BY_BOT",
+                "queueEnabled": true,
+                "totalRuns": 3,
+                "completedRuns": 0,
+                "resumable": true,
+                "reasonKey": "RESUME_DIALOG_UNSETTLED"
+            },
+            "text": {
+                "title": "Queue paused",
+                "reason": "The bot stopped the queue with 0 of 3 runs done: it could not dismiss a confirmation dialog that was already open on resume, so it stopped without confirming it. The career is kept.",
+                "nextAction": "Close that dialog in the game, then press Start in UMA Auto+ within 24 hours, with Run Queue on and the same number of runs, to continue the queue."
+            }
+        },
+        {
+            "name": "single run: confirmation dialog stayed open on resume",
+            "report": {
+                "kind": "SINGLE_RUN_ENDED",
+                "totalRuns": 1,
+                "reasonKey": "RESUME_DIALOG_UNSETTLED",
+                "runs": [
+                    {
+                        "run": 1,
+                        "resultCode": "TASK_RESULT_MANUALLY_STOPPED"
+                    }
+                ]
+            },
+            "text": {
+                "title": "Run stopped",
+                "reason": "The bot stopped the run: it could not dismiss a confirmation dialog that was already open on resume, so it stopped without confirming it. The career is kept.",
+                "nextAction": "Close that dialog in the game, then press Start in UMA Auto+."
+            }
         }
     ]
 }
