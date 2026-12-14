@@ -840,6 +840,8 @@ class Game(
             onUnsettledError = { unsettledLabel ->
                 MessageLog.e(TAG, "[ERROR] Post-resume settle could not dismiss $unsettledLabel; stopping before the campaign can confirm it.")
             },
+            skipRequested = { StartModule.queueSkipRequested },
+            stopRequested = { StartModule.queueStopRequested || !BotService.isRunning },
         )
 
     private fun stopForUnsettledResumeDialog(message: String): TaskResult.Success {
