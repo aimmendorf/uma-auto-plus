@@ -2296,7 +2296,7 @@ abstract class Campaign(game: Game) : Task(game) {
                     trainee.bTemporaryRunningStyleAptitudesUpdated = racing.updateRaceScreenRunningStyleAptitudes()
                 }
 
-                if (date.day == 1) {
+                if (!date.dayObserved) {
                     MessageLog.i(TAG, "[DIALOG] Unknown date. Using Original race strategy.")
                 }
 
@@ -2304,7 +2304,7 @@ abstract class Campaign(game: Game) : Task(game) {
                 val runningStyleString: String =
                     when {
                         // Special case for when the bot has not been able to check the date i.e. when the bot starts at the race screen.
-                        date.day == 1 -> racing.resolveStrategyForCurrentRace(isJuniorYear = false)
+                        !date.dayObserved -> racing.resolveStrategyForCurrentRace(isJuniorYear = false)
 
                         date.year == DateYear.JUNIOR -> racing.resolveStrategyForCurrentRace(isJuniorYear = true)
 
@@ -3215,6 +3215,9 @@ abstract class Campaign(game: Game) : Task(game) {
         } else if (!date.dayObserved || !dateReadFresh) {
             Log.d(TAG, "\n[DEBUG] checkStopAtDate:: Date not freshly read for this turn; skipping Stop at Date check.")
             return false
+        } else if (!date.lastUpdateDayExact && date.day <= 12) {
+            Log.d(TAG, "\n[DEBUG] checkStopAtDate:: Pre-Debut date is inexact; waiting for an exact date read before Stop at Date.")
+            return false
         }
 
         MessageLog.i(TAG, "\n[DATE] Checking if bot should stop at any specified date. Current date: $date.")
@@ -3278,7 +3281,10 @@ abstract class Campaign(game: Game) : Task(game) {
     private var bForcedInfirmaryAttempted = false
 
     /** Whether the last [checkInjury] tap opened and accepted the Infirmary confirmation, which is what uses the turn; a tap on a disabled pill opens none. */
-    private var bInfirmaryVisitUsedTurn = false
+    protected var bInfirmaryVisitUsedTurn = false
+
+    /** Whether the last [executeAction] TRAIN call actually advanced the turn (from [Training.handleTrainingWithOutcome]). */
+    protected var bLastTrainingTurnAdvanced = false
 
     /**
      * Infirmary buttons for the active scenario's career screen, first match wins. Grand Concert draws a smaller pill that only its own template finds,
@@ -3439,6 +3445,9 @@ abstract class Campaign(game: Game) : Task(game) {
         }
     }
 
+    /** Hook for scenario subclasses to resolve an inferred pre-debut day before [GameDate] mutates or logs `DATE_CHANGE`. */
+    protected open fun resolveParsedDateDay(parsedDay: Int, exact: Boolean): Int = parsedDay
+
     /**
      * Updates the current date by detecting it on screen.
      *
@@ -3448,7 +3457,7 @@ abstract class Campaign(game: Game) : Task(game) {
     open fun updateDate(isOnMainScreen: Boolean = true): Boolean {
         MessageLog.i(TAG, "[DATE] Attempting to update the current date.")
         val prevDay: Int = date.day
-        if (!date.update(game.imageUtils, scenario = game.scenario, isOnMainScreen = isOnMainScreen)) {
+        if (!date.updateWithResolver(game.imageUtils, scenario = game.scenario, isOnMainScreen = isOnMainScreen, resolveDay = ::resolveParsedDateDay)) {
             MessageLog.e(TAG, "[ERROR] updateDate:: date.update() failed to update date.")
             return false
         }
@@ -5164,6 +5173,7 @@ abstract class Campaign(game: Game) : Task(game) {
         if (action == MainScreenAction.TRAIN && bForcedWitTraining) {
             MessageLog.i(TAG, "[INFO] Executing forced Wit training as requested by pre-summer logic.")
             val outcome = training.handleTrainingWithOutcome(StatName.WIT)
+            bLastTrainingTurnAdvanced = outcome.turnAdvanced
             bForcedWitTraining = false
             bHasCheckedDateThisTurn = false
             // Shadow-only: forced-Wit training advances to a new decision turn; rearm the CareerState build latch.
@@ -5193,6 +5203,7 @@ abstract class Campaign(game: Game) : Task(game) {
             MainScreenAction.TRAIN -> {
                 MessageLog.i(TAG, "[INFO] Decision made to train.")
                 val outcome = training.handleTrainingWithOutcome()
+                bLastTrainingTurnAdvanced = outcome.turnAdvanced
                 bHasCheckedDateThisTurn = false
                 careerStateLatch.armForNewTurnIf(outcome.turnAdvanced) // shadow-only: training advances the turn
             }

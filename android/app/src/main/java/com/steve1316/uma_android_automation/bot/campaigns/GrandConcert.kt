@@ -109,7 +109,7 @@ class GrandConcert(game: Game) : Campaign(game) {
     private var lastNoBuyVisitDay = -1
 
     /** Tracks pre-debut turns (1..12) when Grand Concert's HUD shows "Pre-Debut" without a remaining-turn counter. */
-    private val preDebutTracker = GrandConcertPreDebutTracker()
+    private val preDebutTracker = GrandConcertPreDebutTracker(isFreshCareer = { game.careerLaunched })
 
     /** Songs bought this concert cycle (a floor on the true count, so the deadline term can only overestimate urgency) and the visit's turn. */
     private val cycle = GrandConcertCycle(onStepMoved = { preDebutTracker.noteStepAdvanced() })
@@ -998,6 +998,8 @@ class GrandConcert(game: Game) : Campaign(game) {
         MessageLog.i(TAG, "[GRAND_CONCERT] [LESSON_BUY] Sparing the next song's point types: \"${pick.title}\" instead of \"${byOrder.title}\".")
     }
 
+    override fun resolveParsedDateDay(parsedDay: Int, exact: Boolean): Int = preDebutTracker.resolveParsedDay(parsedDay, exact)
+
     /** The visit hook runs before this read: a step that moved the turn since the last read means the hook saw the previous turn's date. */
     override fun updateDate(isOnMainScreen: Boolean): Boolean {
         val prevDay = date.day
@@ -1014,7 +1016,7 @@ class GrandConcert(game: Game) : Campaign(game) {
 
     // The turn is marked from each step whose result says the turn moved, also outside executeAction (a race day, a mood recovery).
 
-    override fun checkInjury(sourceBitmap: Bitmap?): Boolean = cycle.trackStep(date.day, { it }) { super.checkInjury(sourceBitmap) }
+    override fun checkInjury(sourceBitmap: Bitmap?): Boolean = cycle.trackStep(date.day, { it && bInfirmaryVisitUsedTurn }) { super.checkInjury(sourceBitmap) }
 
     override fun handleRaceEvents(isScheduledRace: Boolean): Boolean = cycle.trackStep(date.day, { it }) { super.handleRaceEvents(isScheduledRace) }
 
@@ -1027,9 +1029,8 @@ class GrandConcert(game: Game) : Campaign(game) {
     override fun handleRecreationDate(recoverMoodIfCompleted: Boolean, allowFinalOuting: Boolean, doDateRecreation: Boolean): Boolean =
         cycle.trackStep(date.day, { it }) { super.handleRecreationDate(recoverMoodIfCompleted, allowFinalOuting, doDateRecreation) }
 
-    /** Training reports no outcome here; its only non-advancing exits are a Training screen that did not open or return. */
     override fun executeAction(action: MainScreenAction, bIsScheduledRaceDay: Boolean): Boolean =
-        cycle.trackStep(date.day, { it && action == MainScreenAction.TRAIN }) { super.executeAction(action, bIsScheduledRaceDay) }
+        cycle.trackStep(date.day, { it && action == MainScreenAction.TRAIN && bLastTrainingTurnAdvanced }) { super.executeAction(action, bIsScheduledRaceDay) }
 
     /**
      * Tap the card, verify the confirmation dialog names exactly the intended card, and only then tap Learn. Every

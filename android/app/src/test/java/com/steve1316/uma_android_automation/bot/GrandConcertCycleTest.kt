@@ -159,13 +159,14 @@ class GrandConcertCycleTest {
         val escort = campaign.indexOf("if (runConcertEscort()) {")
         assertTrue(escort > 0)
         assertTrue(campaign.substring(escort, campaign.indexOf("return true", escort)).contains("cycle.noteConcertPerformed("))
-        // Every step whose result says the turn moved marks it, also outside executeAction (a race day, a mood recovery).
-        for (step in listOf("handleRaceEvents(", "handleRaceEventFallback(", "recoverEnergy(", "recoverMood(", "handleRecreationDate(", "executeAction(")) {
+        // Every step whose result says the turn moved marks it, also outside executeAction (infirmary, race day, mood recovery).
+        for (step in listOf("checkInjury(", "handleRaceEvents(", "handleRaceEventFallback(", "recoverEnergy(", "recoverMood(", "handleRecreationDate(", "executeAction(")) {
             val body = declaration(campaign, "override fun $step")
             assertTrue(body.contains("cycle.trackStep(date.day, "), "$step does not mark the turn from the cycle's estimate")
         }
-        // An executed action marks only TRAIN; a failed race, rest, recovery or outing marks through its own result.
-        assertTrue(declaration(campaign, "override fun executeAction(").contains("action == MainScreenAction.TRAIN"))
+        // Infirmary and training only mark an advance when the action actually consumed the turn.
+        assertTrue(declaration(campaign, "override fun checkInjury(").contains("it && bInfirmaryVisitUsedTurn"))
+        assertTrue(declaration(campaign, "override fun executeAction(").contains("action == MainScreenAction.TRAIN && bLastTrainingTurnAdvanced"))
         assertTrue(declaration(campaign, "override fun handleRaceEventFallback(").contains("it.turnAdvanced"))
         assertTrue(method(campaign, "override fun updateDate(").contains("cycle.noteDateRead()"))
         val updateDate = method(campaign, "override fun updateDate(")
@@ -395,7 +396,8 @@ class GrandConcertCycleTest {
             val prevDay = date.day
             val prevObserved = date.dayObserved
             val fallbackDay = com.steve1316.uma_android_automation.types.GameDate.parsePreDebutDate(-1).day
-            date.applyParsedDay(fallbackDay, exact = false)
+            val resolvedDay = tracker.resolveParsedDay(fallbackDay, exact = false)
+            date.applyParsedDay(resolvedDay, exact = false)
             val superChanged = date.day != prevDay
             return tracker.onDateRead(date, prevDay, prevObserved, superChanged)
         }
@@ -408,7 +410,7 @@ class GrandConcertCycleTest {
         assertFalse(date.lastUpdateDayExact)
         assertTrue(tracker.active)
 
-        assertFalse(simulatePreDebutFallbackRead(), "same-turn re-read without a step must not advance")
+        assertFalse(simulatePreDebutFallbackRead(), "same-turn re-read without a step must not advance or bounce to day 12")
         assertEquals(1, date.day)
         assertFalse(
             GrandConcert.shouldOpenLessonShopForDate(
@@ -422,7 +424,13 @@ class GrandConcertCycleTest {
             "tracked pre-debut turns keep lastUpdateDayExact = false so Lessons stays closed",
         )
 
-        // Nested turn-moving step on turn 1 advances only once, and a failed OCR read keeps the pending advance intact.
+        // Failed-OK infirmary or failed-open training step does NOT advance the internal turn.
+        cycle.trackStep(date.day, { it && false }) { true }
+        assertFalse(simulatePreDebutFallbackRead(), "failed-OK infirmary / failed-open training must not advance turn")
+        assertEquals(1, date.day)
+
+        // Nested turn-moving step on turn 1 advances only once; a failed OCR read followed by another
+        // advancing step keeps both pending advances so turn 1 jumps directly to turn 3 on the next good read.
         cycle.trackStep(date.day, { it }) {
             cycle.trackStep(date.day, { it }) { true }
             true
@@ -433,12 +441,13 @@ class GrandConcertCycleTest {
         assertFalse(tracker.onDateRead(date, beforeFailedDay, beforeFailedObserved, superChanged = false))
         assertEquals(1, date.day)
 
-        assertTrue(simulatePreDebutFallbackRead(), "next successful pre-debut read after failed OCR must advance to turn 2")
-        assertEquals(2, date.day)
+        cycle.trackStep(date.day, { it }) { true }
+        assertTrue(simulatePreDebutFallbackRead(), "next successful pre-debut read after two advances across a failed OCR must advance to turn 3")
+        assertEquals(3, date.day)
         assertTrue(date.bIsPreDebut)
 
-        // Advance through turns 3..12.
-        for (expectedTurn in 3..12) {
+        // Advance through turns 4..12.
+        for (expectedTurn in 4..12) {
             cycle.trackStep(date.day, { it }) { true }
             assertTrue(simulatePreDebutFallbackRead(), "expected dateChanged on turn $expectedTurn")
             assertEquals(expectedTurn, date.day)
@@ -449,17 +458,51 @@ class GrandConcertCycleTest {
         // Exact Turn 13 (Junior Year Early Jul) deactivates the pre-debut tracker cleanly.
         val prevDay12 = date.day
         val prevObs12 = date.dayObserved
-        date.applyParsedDay(13, exact = true)
+        val resolved13 = tracker.resolveParsedDay(13, exact = true)
+        date.applyParsedDay(resolved13, exact = true)
         assertTrue(tracker.onDateRead(date, prevDay12, prevObs12, superChanged = true))
         assertFalse(tracker.active)
         assertEquals(13, date.day)
         assertTrue(date.lastUpdateDayExact)
         assertFalse(date.bIsPreDebut)
 
+        // Resumed pre-debut career (freshCareer = false): never fabricates turn 1..N in GameDate,
+        // keeps fallback day 12 with lastUpdateDayExact = false, and still signals dateChanged once per step.
+        val resumedTracker = GrandConcertPreDebutTracker(freshCareer = false)
+        val resumedCycle = GrandConcertCycle(onStepMoved = { resumedTracker.noteStepAdvanced() })
+        val resumedDate =
+            com.steve1316.uma_android_automation.types.GameDate(
+                com.steve1316.uma_android_automation.types.DateYear.JUNIOR,
+                com.steve1316.uma_android_automation.types.DateMonth.JANUARY,
+                com.steve1316.uma_android_automation.types.DatePhase.EARLY,
+            )
+        fun readResumedPreDebut(): Boolean {
+            val prevDay = resumedDate.day
+            val prevObserved = resumedDate.dayObserved
+            val resolved = resumedTracker.resolveParsedDay(12, exact = false)
+            resumedDate.applyParsedDay(resolved, exact = false)
+            return resumedTracker.onDateRead(resumedDate, prevDay, prevObserved, resumedDate.day != prevDay)
+        }
+        assertTrue(readResumedPreDebut(), "first resumed pre-debut read signals dateChanged")
+        assertEquals(12, resumedDate.day, "resumed pre-debut must not fabricate turn 1")
+        assertFalse(resumedDate.lastUpdateDayExact)
+        assertFalse(readResumedPreDebut(), "same-turn re-read on resumed pre-debut stays unchanged")
+        resumedCycle.trackStep(resumedDate.day, { it }) { true }
+        assertTrue(readResumedPreDebut(), "advancing step on resumed pre-debut triggers turn-start stat refresh")
+        assertEquals(12, resumedDate.day, "resumed pre-debut keeps honest fallback day 12")
+        assertFalse(readResumedPreDebut(), "following re-read without step does not double-refresh")
+
         val gcSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/GrandConcert.kt")
+        assertTrue(gcSrc.contains("GrandConcertPreDebutTracker(isFreshCareer = { game.careerLaunched })"))
+        assertTrue(gcSrc.contains("override fun resolveParsedDateDay(parsedDay: Int, exact: Boolean): Int = preDebutTracker.resolveParsedDay(parsedDay, exact)"))
         assertTrue(method(gcSrc, "override fun updateDate(").contains("preDebutTracker.onDateRead(date, prevDay, prevObserved, superChanged)"))
         assertTrue(gcSrc.contains("GrandConcertCycle(onStepMoved = { preDebutTracker.noteStepAdvanced() })"))
         assertTrue(method(gcSrc, "override fun grandConcertPointContext(").contains("if (!date.dayObserved) return null"))
+        val campaignSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt")
+        val stopAtDateFn = campaignSrc.substringAfter("open fun checkStopAtDate(").substringBefore("private var turnsWithPersistentNegativeStatus")
+        assertTrue(stopAtDateFn.contains("!date.lastUpdateDayExact && date.day <= 12"), "inexact pre-debut reads must not seed or fire Stop at Date")
+        val strategyBranch = campaignSrc.substringAfter("\"strategy\" -> {").substringBefore("\"insufficient_fans\" ->")
+        assertFalse(strategyBranch.contains("date.day == 1"), "strategy dialog must check !date.dayObserved instead of date.day == 1")
     }
 
     @Test
