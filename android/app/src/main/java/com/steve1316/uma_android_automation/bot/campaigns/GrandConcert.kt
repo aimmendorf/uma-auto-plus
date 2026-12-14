@@ -117,7 +117,7 @@ class GrandConcert(game: Game) : Campaign(game) {
     private val preDebutTracker = GrandConcertPreDebutTracker(isFreshCareer = { game.careerLaunched })
 
     /** Songs bought this concert cycle (a floor on the true count, so the deadline term can only overestimate urgency) and the visit's turn. */
-    private val cycle = GrandConcertCycle(onStepMoved = { preDebutTracker.noteStepAdvanced() })
+    private val cycle = GrandConcertCycle(onStepMoved = { preDebutTracker.noteStepAdvanced(); invalidateDateAfterTurnAdvance() })
 
     /**
      * Songs bought across the career (milestone telemetry); a floor on the true total, like the cycle
@@ -732,7 +732,7 @@ class GrandConcert(game: Game) : Campaign(game) {
         stopOnUnsupportedScreen()
         validateRestoredLessonVisitTrainee()
         if (lessonVisitsThisRun >= MAX_LESSON_VISITS_PER_RUN) return
-        if (!bHasCheckedDateThisTurn || !date.dayObserved || !date.lastUpdateSucceeded) {
+        if (!bHasCheckedDateThisTurn || !date.dayObserved || !date.lastUpdateSucceeded || cycle.hasPendingAdvance()) {
             if (updateDate(isOnMainScreen = true)) {
                 pendingPreUpdateDateChange = true
             }
@@ -754,6 +754,9 @@ class GrandConcert(game: Game) : Campaign(game) {
                 lastNoBuyVisitDay,
                 lessonVisitsThisRun,
                 MAX_LESSON_VISITS_PER_RUN,
+                lastVisitedDay = lastLessonVisitDay,
+                observedDay = date.day,
+                pendingTurnAdvance = cycle.hasPendingAdvance(),
             )
         ) {
             return
@@ -783,10 +786,11 @@ class GrandConcert(game: Game) : Campaign(game) {
             lessonReader.logLessonList(list)
             logLessonScores(list, context)
             val stage = if (visitDay > 1) CONCERT_TURNS.count { it < visitDay } + 1 else null
-            val outcome = spendVisit(list, context, MAX_PURCHASES_PER_VISIT, GrandConcertPolicy.SPEND_MIN_SCORE, stage)
-            // A no-buy or gate-advance-only visit blocks later ticks this turn; a real purchase leaves the door open
-            // for the restock. Chaining gate advances would drain points into junk techniques.
-            lastNoBuyVisitDay = if (outcome.purchases > outcome.gateAdvances) -1 else visitDay
+            spendVisit(list, context, MAX_PURCHASES_PER_VISIT, GrandConcertPolicy.SPEND_MIN_SCORE, stage)
+            // spendVisit() already loops through restocked offers inside this single visit (up to MAX_PURCHASES_PER_VISIT),
+            // so close this turn unconditionally rather than reopening after mid-turn dialogs or a Stop/Start resume.
+            lastNoBuyVisitDay = visitDay
+            lastLessonVisitDay = visitDay
             persistLessonVisitState()
         } else {
             MessageLog.w(TAG, "[GRAND_CONCERT] [LESSON_READ] Lesson list did not open or was unreadable; clawing back to the career screen.")
@@ -1109,8 +1113,11 @@ class GrandConcert(game: Game) : Campaign(game) {
         if (preDebutTracker.active && changed) {
             MessageLog.i(TAG, "[GRAND_CONCERT] [PRE_DEBUT] Pre-debut date read has no turn counter; tracking internal $date.")
         }
-        cycle.noteDateRead()
+        if (date.lastUpdateSucceeded) {
+            cycle.noteDateRead()
+        }
         lastNoBuyVisitDay = cycle.noBuyMarkAfterDateRead(lastNoBuyVisitDay, date.day)
+        lastLessonVisitDay = cycle.noBuyMarkAfterDateRead(lastLessonVisitDay, date.day)
         return changed
     }
 
@@ -1320,12 +1327,17 @@ class GrandConcert(game: Game) : Campaign(game) {
             lastNoBuyVisitDay: Int,
             visitsThisRun: Int,
             maxVisits: Int = MAX_LESSON_VISITS_PER_RUN,
+            lastVisitedDay: Int = lastNoBuyVisitDay,
+            observedDay: Int = visitDay,
+            pendingTurnAdvance: Boolean = false,
         ): Boolean =
             dayObserved &&
                 dayExact &&
                 dateReadFresh &&
+                !pendingTurnAdvance &&
+                visitDay == observedDay &&
                 visitsThisRun < maxVisits &&
-                !(visitDay > 1 && visitDay == lastNoBuyVisitDay)
+                !(visitDay > 1 && (visitDay == lastNoBuyVisitDay || visitDay == lastVisitedDay))
 
         /** Convenience for callers that only have the raw settings string. */
         fun isGrandConcert(scenario: String?): Boolean = GrandConcertScenario.matches(scenario)
