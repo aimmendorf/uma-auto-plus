@@ -645,12 +645,45 @@ class GrandConcertCycleTest {
                 nowMs = now + GrandConcert.LESSON_VISIT_STATE_MAX_AGE_MS + 1L,
             ),
         )
+        // Backward-turn clearing still fires after a lesson purchase cleared lastNoBuyVisitDay to -1.
+        val afterPurchaseTurn50 =
+            GrandConcert.encodeLessonVisitState(
+                visits = 12,
+                lastNoBuyVisitDay = -1,
+                savedAtMs = now,
+                trainee = "Oguri Cap",
+                lastVisitDay = 50,
+            )
+        assertEquals(
+            null,
+            GrandConcert.restoreLessonVisitStateForResume(
+                raw = afterPurchaseTurn50,
+                freshCareer = false,
+                currentTrainee = "Oguri Cap",
+                observedDay = 13,
+                nowMs = now + 10_000L,
+            ),
+            "backward turn after a purchase must drop persisted state instead of inheriting visit count",
+        )
+        // Pre-restore lobby re-entry clears only lastNoBuyVisitDay while keeping visits, lastVisitDay, and trainee.
+        val lobbyUpdated = GrandConcert.clearNoBuyDayInPersistedLessonVisitState(encoded, nowMs = now + 5_000L)
+        val parsedLobby = GrandConcert.parseLessonVisitState(lobbyUpdated, nowMs = now + 5_000L)
+        assertEquals(5, parsedLobby?.visits)
+        assertEquals(-1, parsedLobby?.lastNoBuyVisitDay)
+        assertEquals(16, parsedLobby?.lastVisitDay)
+        assertEquals("Oguri Cap", parsedLobby?.trainee)
+        // Deferred trainee mismatch re-validation fires once trainee.name is populated later in the turn.
+        assertTrue(GrandConcert.shouldClearRestoredLessonVisitForTrainee("Oguri Cap", "Gold Ship"))
+        assertFalse(GrandConcert.shouldClearRestoredLessonVisitForTrainee("Oguri Cap", "oguri cap"))
+        assertFalse(GrandConcert.shouldClearRestoredLessonVisitForTrainee("Oguri Cap", ""))
 
         val gcSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/GrandConcert.kt")
         val hookBody = method(gcSrc, "override fun onBeforeMainScreenUpdate(")
         assertTrue(hookBody.contains("restoreLessonVisitStateIfNeeded()"))
         assertTrue(hookBody.indexOf("restoreLessonVisitStateIfNeeded()") < hookBody.indexOf("shouldOpenLessonShopForDate("))
         assertTrue(hookBody.contains("persistLessonVisitState()"))
+        assertTrue(method(gcSrc, "override fun onAfterTurnStartUpdates(").contains("validateRestoredLessonVisitTrainee()"))
+        assertTrue(method(gcSrc, "override fun onCareerReenteredFromLobby(").contains("clearNoBuyDayInPersistedLessonVisitState("))
         val startModuleSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/StartModule.kt")
         assertTrue(method(startModuleSrc, "internal fun clearPriorCareerInFlightState(").contains("GrandConcert.clearPersistedLessonVisitState(context)"))
         val gameSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Game.kt")
