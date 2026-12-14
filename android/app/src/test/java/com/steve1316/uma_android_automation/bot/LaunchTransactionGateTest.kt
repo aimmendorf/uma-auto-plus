@@ -159,12 +159,52 @@ class LaunchTransactionGateTest {
             assertNotEquals(stalePending.id, resumed.id, "resumed or hand-started career must not adopt an unrelated pending launch id")
             assertNull(LaunchTransactionGate.pending, "discarded pending id must be cleared")
 
+            // Queue launch mints transaction A and records deck observation under A; a secondary
+            // Game.start navigation with preservePendingLaunchTransaction = true must NOT mint B,
+            // so Game.start adopts A and its observations remain joined to the career.
+            val txA = LaunchTransactionGate.beginLaunch(nowMs = 10L)
+            com.steve1316.uma_android_automation.CareerLaunchNavigator.shouldBeginLaunchTransaction(
+                resumeInProgressCareer = false,
+                finalizeToHome = false,
+                preservePendingLaunchTransaction = true,
+            ).let { shouldMint ->
+                assertFalse(shouldMint, "secondary navigation after an already-launched career must preserve pending transaction A")
+                if (shouldMint) LaunchTransactionGate.beginLaunch(nowMs = 11L)
+            }
+            assertTrue(
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.shouldBeginLaunchTransaction(
+                    resumeInProgressCareer = false,
+                    finalizeToHome = false,
+                    preservePendingLaunchTransaction = false,
+                ),
+            )
+            assertFalse(
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.shouldBeginLaunchTransaction(
+                    resumeInProgressCareer = true,
+                    finalizeToHome = false,
+                    preservePendingLaunchTransaction = false,
+                ),
+            )
+            assertFalse(
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.shouldBeginLaunchTransaction(
+                    resumeInProgressCareer = false,
+                    finalizeToHome = true,
+                    preservePendingLaunchTransaction = false,
+                ),
+            )
+            val adopted = LaunchTransactionGate.adopt(nowMs = 12L, acceptPending = true)
+            assertEquals(txA.id, adopted.id, "Game.start must adopt transaction A instead of an empty replacement transaction")
+
             val navSrc = sourceFile("CareerLaunchNavigator.kt").readText().replace("\r\n", "\n")
             assertTrue(
-                navSrc.contains("if (!resumeInProgressCareer && !finalizeToHome) {\n            LaunchTransactionGate.beginLaunch("),
-                "finalizeToHome navigation must not mint a pending launch transaction",
+                navSrc.contains("if (shouldBeginLaunchTransaction(resumeInProgressCareer, finalizeToHome, preservePendingLaunchTransaction)) {\n            LaunchTransactionGate.beginLaunch("),
+                "navigate must gate beginLaunch through shouldBeginLaunchTransaction",
             )
             val gameSrc = sourceFile("bot/Game.kt").readText().replace("\r\n", "\n")
+            assertTrue(
+                gameSrc.contains("preservePendingLaunchTransaction = careerLaunched,"),
+                "Game.start secondary navigation must pass preservePendingLaunchTransaction = careerLaunched",
+            )
             assertTrue(
                 gameSrc.contains("LaunchTransactionGate.adopt(System.currentTimeMillis(), acceptPending = careerLaunched)"),
                 "Game.start must only adopt a pending launch id when careerLaunched is true",

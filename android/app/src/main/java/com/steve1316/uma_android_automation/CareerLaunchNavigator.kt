@@ -1003,6 +1003,13 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             return true
         }
 
+        /** True when `navigate()` should mint a fresh [LaunchTransactionGate] pending id. */
+        internal fun shouldBeginLaunchTransaction(
+            resumeInProgressCareer: Boolean,
+            finalizeToHome: Boolean,
+            preservePendingLaunchTransaction: Boolean,
+        ): Boolean = !resumeInProgressCareer && !finalizeToHome && !preservePendingLaunchTransaction
+
         /**
          * Reconciles the Support Formation deck identity from [ocrLabel] and the 10-dot page
          * indicator sampled from [sampler]. Extracted so JVM tests exercise the real reconciliation
@@ -1626,6 +1633,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         previousCareerComplete: Boolean = false,
         resumeInProgressCareer: Boolean = false,
         coldStartOnHome: Boolean = false,
+        preservePendingLaunchTransaction: Boolean = false,
         careerInFlight: Boolean = false,
     ): NavigationResult {
         val autoFillSupports = SettingsHelper.getBooleanSetting("runQueue", "autoFillSupports", true)
@@ -1697,7 +1705,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         // Legacy Select (which happens here, before the new career attaches) to the career that
         // attaches later - and, by minting fresh, can never carry the previous run's id. Any un-adopted
         // pending from a launch that never attached is discarded. The career adopts it in Game.start.
-        if (!resumeInProgressCareer && !finalizeToHome) {
+        if (shouldBeginLaunchTransaction(resumeInProgressCareer, finalizeToHome, preservePendingLaunchTransaction)) {
             LaunchTransactionGate.beginLaunch(System.currentTimeMillis())
         }
         // Explicit saved-support-formation contract for THIS launch. 0 = off (null, legacy); a

@@ -265,6 +265,10 @@ class ResumedCareerHandoffTest {
             assertTrue(campaign.contains("if (result.success && !result.careerLaunched)"))
             assertTrue(campaign.contains("if (result.reasonKey == \"CAREER_SLOT_EMPTY_MID_RUN\")"))
             assertFalse(com.steve1316.uma_android_automation.bot.shouldRecordCareerEnd(com.steve1316.uma_android_automation.bot.TaskResultCode.TASK_RESULT_MANUALLY_STOPPED, "CAREER_SLOT_EMPTY_MID_RUN"))
+            assertTrue(
+                navigator.contains("if (shouldBeginLaunchTransaction(resumeInProgressCareer, finalizeToHome, preservePendingLaunchTransaction)) {\n            LaunchTransactionGate.beginLaunch("),
+                "mid-career lobby recovery, finalize-only passes, and secondary post-launch navigation must gate LaunchTransactionGate.beginLaunch",
+            )
         }
     }
 }

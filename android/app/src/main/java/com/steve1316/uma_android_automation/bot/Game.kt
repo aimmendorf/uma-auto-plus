@@ -1362,6 +1362,7 @@ class Game(
                                 reuseSetup,
                                 singleRunTrainee = expectedTrainee,
                                 singleRunTraineeExcludes = expectedExcludes,
+                                preservePendingLaunchTransaction = careerLaunched,
                                 careerInFlight = navigatorCareerInFlight(careerInFlight, careerLaunched, onTrainingSelection),
                             ).also {
                                 navCareerStarted = navigator.careerStartTapped || navigator.careerResumed
