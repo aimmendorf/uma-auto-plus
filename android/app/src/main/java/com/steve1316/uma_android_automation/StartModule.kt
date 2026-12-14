@@ -49,6 +49,7 @@ import com.steve1316.uma_android_automation.bot.Game
 import com.steve1316.uma_android_automation.bot.GrandConcertScenario
 import com.steve1316.uma_android_automation.bot.Racing
 import com.steve1316.uma_android_automation.bot.SparkRerollGate
+import com.steve1316.uma_android_automation.bot.campaigns.GrandConcert
 import com.steve1316.uma_android_automation.bot.campaigns.Grandmasters
 import com.steve1316.uma_android_automation.bot.TaskResult
 import com.steve1316.uma_android_automation.bot.TaskResultCode
@@ -1108,6 +1109,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             runCatching { Racing.resetStallRestartBudget(context) }
             runCatching { Racing.resetActiveRaceAttempt(context) }
             runCatching { Grandmasters.clearPendingSpecialRace(context) }
+            runCatching { GrandConcert.clearPersistedLessonVisitState(context) }
             runCatching { clearStalePersistedLaunchDeck(context) }
         }
 

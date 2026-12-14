@@ -583,6 +583,82 @@ class GrandConcertCycleTest {
         )
     }
 
+    @Test
+    fun `lesson visit count and same-turn no-buy guard survive stop-start resume and clear on fresh careers`() {
+        val now = 1_700_000_000_000L
+        val encoded = GrandConcert.encodeLessonVisitState(visits = 5, lastNoBuyVisitDay = 16, savedAtMs = now, trainee = "Oguri Cap")
+
+        // Resuming on turn 16 restores visits=5 and lastNoBuyVisitDay=16, blocking a duplicate turn-16 visit.
+        val restoredTurn16 =
+            GrandConcert.restoreLessonVisitStateForResume(
+                raw = encoded,
+                freshCareer = false,
+                currentTrainee = "Oguri Cap",
+                observedDay = 16,
+                nowMs = now + 180_000L,
+            )
+        assertEquals(5, restoredTurn16?.visits)
+        assertEquals(16, restoredTurn16?.lastNoBuyVisitDay)
+        assertFalse(
+            GrandConcert.shouldOpenLessonShopForDate(
+                dayObserved = true,
+                dayExact = true,
+                dateReadFresh = true,
+                visitDay = 16,
+                lastNoBuyVisitDay = restoredTurn16!!.lastNoBuyVisitDay,
+                visitsThisRun = restoredTurn16.visits,
+            ),
+            "turn 16 must not open Lessons a second time after Stop/Start",
+        )
+        // Advancing to turn 17 opens visit 6/120 rather than restarting at 1/120.
+        assertTrue(
+            GrandConcert.shouldOpenLessonShopForDate(
+                dayObserved = true,
+                dayExact = true,
+                dateReadFresh = true,
+                visitDay = 17,
+                lastNoBuyVisitDay = restoredTurn16.lastNoBuyVisitDay,
+                visitsThisRun = restoredTurn16.visits,
+            ),
+        )
+
+        // Fresh launched career, different trainee, backward manual career turn, or expired state must not restore.
+        assertEquals(
+            null,
+            GrandConcert.restoreLessonVisitStateForResume(encoded, freshCareer = true, currentTrainee = "Oguri Cap", observedDay = 16, nowMs = now + 10_000L),
+        )
+        assertEquals(
+            null,
+            GrandConcert.restoreLessonVisitStateForResume(encoded, freshCareer = false, currentTrainee = "Gold Ship", observedDay = 16, nowMs = now + 10_000L),
+        )
+        assertEquals(
+            null,
+            GrandConcert.restoreLessonVisitStateForResume(encoded, freshCareer = false, currentTrainee = "Oguri Cap", observedDay = 13, nowMs = now + 10_000L),
+        )
+        assertEquals(
+            null,
+            GrandConcert.restoreLessonVisitStateForResume(
+                encoded,
+                freshCareer = false,
+                currentTrainee = "Oguri Cap",
+                observedDay = 16,
+                nowMs = now + GrandConcert.LESSON_VISIT_STATE_MAX_AGE_MS + 1L,
+            ),
+        )
+
+        val gcSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/GrandConcert.kt")
+        val hookBody = method(gcSrc, "override fun onBeforeMainScreenUpdate(")
+        assertTrue(hookBody.contains("restoreLessonVisitStateIfNeeded()"))
+        assertTrue(hookBody.indexOf("restoreLessonVisitStateIfNeeded()") < hookBody.indexOf("shouldOpenLessonShopForDate("))
+        assertTrue(hookBody.contains("persistLessonVisitState()"))
+        val startModuleSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/StartModule.kt")
+        assertTrue(method(startModuleSrc, "internal fun clearPriorCareerInFlightState(").contains("GrandConcert.clearPersistedLessonVisitState(context)"))
+        val gameSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Game.kt")
+        assertTrue(gameSrc.contains("(task as? GrandConcert)?.resetLessonVisitStateForFreshCareer()"))
+        val campaignSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt")
+        assertTrue(campaignSrc.contains("GrandConcert.clearPersistedLessonVisitState(game.myContext)"))
+    }
+
     /** One declaration: up to the blank line that follows it. */
     private fun declaration(source: String, signature: String): String {
         val start = source.indexOf(signature)
