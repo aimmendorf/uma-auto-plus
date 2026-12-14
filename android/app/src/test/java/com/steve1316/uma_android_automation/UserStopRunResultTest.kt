@@ -53,11 +53,36 @@ class UserStopRunResultTest {
     }
 
     @Test
-    fun `a run that did not error keeps its result when a stop lands`() {
-        for (code in listOf(TaskResultCode.TASK_RESULT_COMPLETE, TaskResultCode.TASK_RESULT_MANUALLY_STOPPED, TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE, TaskResultCode.TASK_RESULT_BREAKPOINT_REACHED)) {
+    fun `a run that completed, already stopped, or hit a breakpoint keeps its result when a stop lands`() {
+        for (code in listOf(TaskResultCode.TASK_RESULT_COMPLETE, TaskResultCode.TASK_RESULT_MANUALLY_STOPPED, TaskResultCode.TASK_RESULT_BREAKPOINT_REACHED)) {
             val result = TaskResult.Success(code, "done")
             assertSame(result, StartModule.resultForStoppedRun(result, botStopReason = null), "$code")
         }
+    }
+
+    @Test
+    fun `a stop landing during skip teardown converts SKIPPED_BY_QUEUE to MANUALLY_STOPPED so active career resume survives`() {
+        val skipped = TaskResult.Success(TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE, "Run was skipped from the queue controls.")
+        val playerStopped = StartModule.resultForStoppedRun(skipped, botStopReason = null)
+        assertTrue(playerStopped is TaskResult.Success)
+        assertEquals(TaskResultCode.TASK_RESULT_MANUALLY_STOPPED, playerStopped.code)
+        assertEquals("Bot was manually stopped by the user.", playerStopped.message)
+
+        val botStopped = StartModule.resultForStoppedRun(skipped, botStopReason = "Scenario mismatch.")
+        assertEquals(TaskResultCode.TASK_RESULT_MANUALLY_STOPPED, botStopped.code)
+        assertEquals("Scenario mismatch.", botStopped.message)
+
+        assertFalse(StartModule.stopEndedRunLaunch(skipped, careerInFlight = false))
+        assertTrue(
+            StartModule.keepsResumeRecordAfterStop(
+                queueStopRequested = true,
+                botStopReason = null,
+                lastCareerFinished = false,
+                stopLeftCareer = true,
+                launchStopped = false,
+            ),
+            "routing the stop into MANUALLY_STOPPED sets stopLeftCareer and preserves the active career record on the last run",
+        )
     }
 
     @Test

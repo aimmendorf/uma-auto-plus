@@ -698,12 +698,21 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             stopByPlayer: Boolean,
         ): Boolean = enableRunQueue && !isMiscQueue && stopByPlayer && (runIndex > 1 || careerAlreadyInSlot)
 
-        /** A Stop landing inside launch navigation comes back as an error; report the player's own Stop as MANUALLY_STOPPED. */
+        /**
+         * A Stop landing inside launch navigation comes back as an error, and a Stop landing during
+         * skip teardown comes back as SKIPPED_BY_QUEUE; report either as MANUALLY_STOPPED so manual
+         * stop bookkeeping keeps the persisted active-career resume record.
+         */
         fun resultForStoppedRun(result: TaskResult, botStopReason: String?): TaskResult =
-            if (botStopReason == null && result is TaskResult.Error) {
-                TaskResult.Success(TaskResultCode.TASK_RESULT_MANUALLY_STOPPED, "Bot was manually stopped by the user.")
-            } else {
-                result
+            when {
+                result.code == TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE ->
+                    TaskResult.Success(
+                        TaskResultCode.TASK_RESULT_MANUALLY_STOPPED,
+                        botStopReason ?: "Bot was manually stopped by the user.",
+                    )
+                botStopReason == null && result is TaskResult.Error ->
+                    TaskResult.Success(TaskResultCode.TASK_RESULT_MANUALLY_STOPPED, "Bot was manually stopped by the user.")
+                else -> result
             }
 
         /** The navigator's stop text after an error ended the service says so instead of reading as a stop. */
