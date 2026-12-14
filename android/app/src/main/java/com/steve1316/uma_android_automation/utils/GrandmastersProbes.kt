@@ -847,6 +847,7 @@ fun readGrandmastersTrainingFragments(
 private data class WisdomPinkPillMeasurement(
     val hits: Int,
     val solidRows: Int,
+    val textRows: Int,
 )
 
 private fun isWisdomPillPink(r: Int, g: Int, b: Int): Boolean = r >= 215 && g <= 85 && b >= 100
@@ -858,32 +859,51 @@ private fun measureWisdomPinkPill(
     x1: Int,
     y1: Int,
     minRunPx: Int,
+    minWhiteInRow: Int,
 ): WisdomPinkPillMeasurement {
     var hits = 0
     var solidRows = 0
+    var textRows = 0
     for (y in y0..y1 step 2) {
         var currentRun = 0
         var maxRowRun = 0
+        var firstPinkX = -1
+        var lastPinkX = -1
+        var whiteBetweenPink = 0
+        var pendingWhite = 0
+        var transitions = 0
+        var prevPink = false
         for (x in x0..x1 step 2) {
             val argb = sampler.argb(x, y)
             val r = (argb ushr 16) and 0xFF
             val g = (argb ushr 8) and 0xFF
             val b = argb and 0xFF
-            if (isWisdomPillPink(r, g, b)) {
+            val pink = isWisdomPillPink(r, g, b)
+            if (x > x0 && pink != prevPink) transitions++
+            prevPink = pink
+            if (pink) {
                 hits++
+                if (firstPinkX < 0) firstPinkX = x
+                lastPinkX = x
+                whiteBetweenPink += pendingWhite
+                pendingWhite = 0
                 currentRun += 2
                 if (currentRun > maxRowRun) maxRowRun = currentRun
             } else {
                 currentRun = 0
+                if (firstPinkX >= 0 && r >= 210 && g >= 210 && b >= 210) {
+                    pendingWhite++
+                }
             }
         }
         if (maxRowRun >= minRunPx) solidRows++
+        val pinkSpan = if (firstPinkX >= 0) lastPinkX - firstPinkX else 0
+        if (pinkSpan >= minRunPx && whiteBetweenPink >= minWhiteInRow && transitions >= 10) {
+            textRows++
+        }
     }
-    return WisdomPinkPillMeasurement(hits = hits, solidRows = solidRows)
+    return WisdomPinkPillMeasurement(hits = hits, solidRows = solidRows, textRows = textRows)
 }
-
-private fun countWisdomPinkPill(sampler: SparkPixelSampler, x0: Int, y0: Int, x1: Int, y1: Int): Int =
-    measureWisdomPinkPill(sampler, x0, y0, x1, y1, minRunPx = Int.MAX_VALUE).hits
 
 /** Main-screen Tree button layout where the "Wisdom Ready" pill is currently lit. */
 enum class GrandmastersMainTreeLayout(
@@ -896,8 +916,9 @@ enum class GrandmastersMainTreeLayout(
 
 /**
  * Resolves the main-screen Tree layout from measured normal and camp pill boxes.
- * Each candidate requires both pixel mass and a solid horizontal magenta pill band, and CAMP
- * overrides NORMAL only when NORMAL is invalid or CAMP leads by at least 1.5x.
+ * Each candidate requires pixel mass, solid horizontal magenta cap rows, and white-text-on-magenta
+ * interior rows ("Wisdom Ready"), rejecting solid pink character outfits; CAMP overrides NORMAL
+ * only when NORMAL is invalid or CAMP leads by at least 1.5x.
  */
 internal fun resolveWisdomReadyMainLayout(
     normalHits: Int,
@@ -906,9 +927,12 @@ internal fun resolveWisdomReadyMainLayout(
     campSolidRows: Int,
     minHits: Int,
     minSolidRows: Int = 4,
+    normalTextRows: Int = 4,
+    campTextRows: Int = 4,
+    minTextRows: Int = 4,
 ): GrandmastersMainTreeLayout? {
-    val normalValid = normalHits >= minHits && normalSolidRows >= minSolidRows
-    val campValid = campHits >= minHits && campSolidRows >= minSolidRows
+    val normalValid = normalHits >= minHits && normalSolidRows >= minSolidRows && normalTextRows >= minTextRows
+    val campValid = campHits >= minHits && campSolidRows >= minSolidRows && campTextRows >= minTextRows
     return when {
         campValid && (!normalValid || campHits * 2 >= normalHits * 3) -> GrandmastersMainTreeLayout.CAMP
         normalValid -> GrandmastersMainTreeLayout.NORMAL
@@ -919,7 +943,8 @@ internal fun resolveWisdomReadyMainLayout(
 /**
  * Returns which main-screen Tree layout ([GrandmastersMainTreeLayout.NORMAL] 4-button row or
  * [GrandmastersMainTreeLayout.CAMP] 3-button summer camp row) currently displays the lit magenta
- * "Wisdom Ready" pill, or null when neither pill box matches the horizontal pill shape and mass.
+ * "Wisdom Ready" pill, or null when neither pill box matches the pill caps, white text interior,
+ * and mass.
  */
 fun grandmastersWisdomReadyLayoutOnMain(
     sampler: SparkPixelSampler,
@@ -930,14 +955,17 @@ fun grandmastersWisdomReadyLayoutOnMain(
     val y0 = gmScaleY(1590, ScreenBand.BOTTOM, width, height)
     val y1 = gmScaleY(1640, ScreenBand.BOTTOM, width, height)
     val minRunPx = (130 * width) / 1080
-    val normal = measureWisdomPinkPill(sampler, gmScaleX(545, width), y0, gmScaleX(785, width), y1, minRunPx)
-    val camp = measureWisdomPinkPill(sampler, gmScaleX(420, width), y0, gmScaleX(660, width), y1, minRunPx)
+    val minWhiteInRow = maxOf(4, (10 * width) / 1080)
+    val normal = measureWisdomPinkPill(sampler, gmScaleX(545, width), y0, gmScaleX(785, width), y1, minRunPx, minWhiteInRow)
+    val camp = measureWisdomPinkPill(sampler, gmScaleX(420, width), y0, gmScaleX(660, width), y1, minRunPx, minWhiteInRow)
     return resolveWisdomReadyMainLayout(
         normalHits = normal.hits,
         normalSolidRows = normal.solidRows,
         campHits = camp.hits,
         campSolidRows = camp.solidRows,
         minHits = gmScaledCount(1000, width),
+        normalTextRows = normal.textRows,
+        campTextRows = camp.textRows,
     )
 }
 
@@ -948,15 +976,19 @@ fun grandmastersWisdomReadyOnMain(sampler: SparkPixelSampler, width: Int, height
 /** True when the magenta "Wisdom Ready" pill is lit above the right-side Tree button on a race-day main screen. */
 fun grandmastersWisdomReadyOnRaceDay(sampler: SparkPixelSampler, width: Int, height: Int): Boolean {
     if (width < 720 || height < 1280) return false
-    val hits =
-        countWisdomPinkPill(
+    val minRunPx = (130 * width) / 1080
+    val minWhiteInRow = maxOf(4, (10 * width) / 1080)
+    val measured =
+        measureWisdomPinkPill(
             sampler,
             gmScaleX(780, width),
             gmScaleY(1522, ScreenBand.BOTTOM, width, height),
             gmScaleX(1005, width),
             gmScaleY(1570, ScreenBand.BOTTOM, width, height),
+            minRunPx,
+            minWhiteInRow,
         )
-    return hits >= gmScaledCount(1000, width)
+    return measured.hits >= gmScaledCount(1000, width) && measured.solidRows >= 4 && measured.textRows >= 4
 }
 
 private fun isGmDialogGreen(r: Int, g: Int, b: Int): Boolean = g >= 180 && g - r >= 40 && g - b >= 120

@@ -320,6 +320,39 @@ class GrandmastersFragmentTest {
                 grandmastersWisdomReadyLayoutOnMain(verticalPinkStripe, 1080, 1920),
                 "an 80 px vertical pink patch must not match the 130+ px Wisdom Ready pill",
             )
+            // Wide solid pink character outfit spanning the entire normal and camp pill band (has >= 130 px solid
+            // magenta rows across the full height, but zero white-on-pink "Wisdom Ready" letter strokes) must return null.
+            val wideSolidPinkOutfit =
+                SparkPixelSampler { x, y ->
+                    if (x in 420..785 && y in 1590..1640) 0xFFFF3275.toInt() else 0xFF222222.toInt()
+                }
+            assertNull(
+                grandmastersWisdomReadyLayoutOnMain(wideSolidPinkOutfit, 1080, 1920),
+                "wide solid pink outfit without white pill text must return null",
+            )
+            assertFalse(
+                grandmastersWisdomReadyOnRaceDay(
+                    SparkPixelSampler { x, y ->
+                        if (x in 780..1005 && y in 1522..1570) 0xFFFF3275.toInt() else 0xFF222222.toInt()
+                    },
+                    1080,
+                    1920,
+                ),
+                "wide solid pink outfit in the race-day Tree box must return false",
+            )
+            // Pink outfit with a single broad white trim stripe (2 transitions per row, not >= 10 letter strokes) must also return null.
+            val pinkOutfitWithWhiteStripe =
+                SparkPixelSampler { x, y ->
+                    when {
+                        x in 640..690 && y in 1608..1626 -> 0xFFFFFFFF.toInt()
+                        x in 545..785 && y in 1590..1640 -> 0xFFFF3275.toInt()
+                        else -> 0xFF222222.toInt()
+                    }
+                }
+            assertNull(
+                grandmastersWisdomReadyLayoutOnMain(pinkOutfitWithWhiteStripe, 1080, 1920),
+                "pink outfit with a single white stripe must not fool the letter-stroke interior check",
+            )
             // Overlap dominance margin: when both boxes satisfy shape+mass, CAMP wins only at >= 1.5x NORMAL hits.
             assertEquals(
                 GrandmastersMainTreeLayout.NORMAL,
