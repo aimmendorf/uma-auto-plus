@@ -1311,12 +1311,29 @@ class Game(
         // A stop, crash or restart during the training analysis leaves the career on the Training selection screen, whose Skip pill the
         // navigator would read as the launch Quick Mode prompt. The game's Back returns to the training menu; a turn-committing
         // confirmation or an in-career list is cancelled or backed out of first (ResumeSettle.kt).
-        if (!isMiscTask) settleResumedCareer(::readResumeScreen, ::pressResumeSettle, { wait(1.0) }, ::isOnTrainingMenu)
-        val onTrainingSelection = !isMiscTask && isOnTrainingSelection()
-        if (onTrainingSelection) careerStartedInRun = true
-        if (onTrainingSelection && backOutOfTrainingSelection(::isOnTrainingSelection, { ButtonBack.click(imageUtils) }, { wait(1.0) }, ::isOnTrainingMenu)) {
-            MessageLog.i(TAG, "[INFO] Bot started on the Training selection screen. Pressed Back to return to the training menu.")
-        }
+        val onTrainingSelection =
+            try {
+                if (!isMiscTask) settleResumedCareer(::readResumeScreen, ::pressResumeSettle, { wait(1.0) }, ::isOnTrainingMenu)
+                val onTrainingSelection = !isMiscTask && isOnTrainingSelection()
+                if (onTrainingSelection) careerStartedInRun = true
+                if (onTrainingSelection && backOutOfTrainingSelection(::isOnTrainingSelection, { ButtonBack.click(imageUtils) }, { wait(1.0) }, ::isOnTrainingMenu)) {
+                    MessageLog.i(TAG, "[INFO] Bot started on the Training selection screen. Pressed Back to return to the training menu.")
+                }
+                onTrainingSelection
+            } catch (e: InterruptedException) {
+                if (isMiscTask) throw e
+                val unsettled =
+                    unsettledResumeErrorOnSkipInterrupt(
+                        e = e,
+                        readScreen = ::readResumeScreen,
+                        skipRequested = { StartModule.queueSkipRequested },
+                        stopRequested = { StartModule.queueStopRequested || !BotService.isRunning },
+                        onUnsettledError = { unsettledLabel ->
+                            MessageLog.e(TAG, "[ERROR] Resume settle could not dismiss $unsettledLabel; stopping before navigation can confirm it.")
+                        },
+                    )
+                return stopForUnsettledResumeDialog(unsettled.message)
+            }
         if (!isMiscTask && !isOnTrainingMenu()) {
             val postSettleScreen = readResumeScreen()
             if (hasUnsettledResumeCommitDialog(postSettleScreen)) {

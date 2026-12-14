@@ -101,6 +101,26 @@ internal fun settleResumedCareer(readScreen: () -> ResumeScreen, press: (ResumeS
  * an in-career list, backs out of the Training selection screen if needed, and returns a fatal
  * [TaskResult.Error] if a turn-committing dialog remains unsettled so the campaign never confirms it.
  */
+internal fun unsettledResumeErrorOnSkipInterrupt(
+    e: InterruptedException,
+    readScreen: () -> ResumeScreen,
+    skipRequested: () -> Boolean,
+    stopRequested: () -> Boolean,
+    onUnsettledError: (String) -> Unit = {},
+): TaskResult.Error {
+    if (!skipRequested() || stopRequested()) throw e
+    val postSkipScreen = readScreen()
+    if (!hasUnsettledResumeCommitDialog(postSkipScreen)) throw e
+    val unsettledLabel = resumeSettleStep(postSkipScreen)?.screen ?: "the ${postSkipScreen.dialogTitle ?: "open"} confirmation"
+    onUnsettledError(unsettledLabel)
+    return TaskResult.Error(
+        TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED,
+        "Could not dismiss $unsettledLabel on resume.",
+        reasonKey = "RESUME_DIALOG_UNSETTLED",
+        careerStarted = true,
+    )
+}
+
 internal fun runPostResumeSettle(
     readScreen: () -> ResumeScreen,
     press: (ResumeSettleStep) -> Boolean,
@@ -119,17 +139,7 @@ internal fun runPostResumeSettle(
             onBackedOutOfTrainingSelection()
         }
     } catch (e: InterruptedException) {
-        if (!skipRequested() || stopRequested()) throw e
-        val postSkipScreen = readScreen()
-        if (!hasUnsettledResumeCommitDialog(postSkipScreen)) throw e
-        val unsettledLabel = resumeSettleStep(postSkipScreen)?.screen ?: "the ${postSkipScreen.dialogTitle ?: "open"} confirmation"
-        onUnsettledError(unsettledLabel)
-        return TaskResult.Error(
-            TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED,
-            "Could not dismiss $unsettledLabel on resume.",
-            reasonKey = "RESUME_DIALOG_UNSETTLED",
-            careerStarted = true,
-        )
+        return unsettledResumeErrorOnSkipInterrupt(e, readScreen, skipRequested, stopRequested, onUnsettledError)
     }
     if (!onTrainingMenu()) {
         val postSettleScreen = readScreen()

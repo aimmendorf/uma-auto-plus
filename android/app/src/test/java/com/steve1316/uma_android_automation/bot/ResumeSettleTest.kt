@@ -653,6 +653,12 @@ class ResumeSettleTest {
                 source("bot/Game.kt").contains("skipRequested = { StartModule.queueSkipRequested }"),
                 "Game.settleResumedCareerAndCheckUnsettled must wire skipRequested so Skip cannot bypass an open commit dialog",
             )
+            val gameStart = source("bot/Game.kt").substringAfter("fun start(): TaskResult")
+            val preNavBlock = gameStart.substringBefore("if (!isMiscTask && !isOnTrainingMenu()) {")
+            assertTrue(
+                preNavBlock.contains("unsettledResumeErrorOnSkipInterrupt("),
+                "direct startup settle in Game.start() must also guard Skip interrupts when a commit dialog stays open",
+            )
         }
 
         private fun source(relative: String): String = File(kotlinRoot(), relative).readText().replace("\r\n", "\n")
