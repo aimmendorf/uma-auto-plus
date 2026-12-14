@@ -643,7 +643,9 @@ class GrandConcert(game: Game) : Campaign(game) {
         stopOnUnsupportedScreen()
         if (lessonVisitsThisRun >= MAX_LESSON_VISITS_PER_RUN) return
         if (!bHasCheckedDateThisTurn || !date.dayObserved || !date.lastUpdateSucceeded) {
-            updateDate(isOnMainScreen = true)
+            if (updateDate(isOnMainScreen = true)) {
+                pendingPreUpdateDateChange = true
+            }
         }
         syncCycleToDate()
         val visitDay = cycle.visitTurn(date.day)

@@ -351,7 +351,7 @@ class GrandConcertCycleTest {
 
         val gcSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/GrandConcert.kt")
         val hook = method(gcSrc, "override fun onBeforeMainScreenUpdate()")
-        val readDateIdx = hook.indexOf("if (!bHasCheckedDateThisTurn || !date.dayObserved || !date.lastUpdateSucceeded) {\n            updateDate(isOnMainScreen = true)\n        }")
+        val readDateIdx = hook.indexOf("if (!bHasCheckedDateThisTurn || !date.dayObserved || !date.lastUpdateSucceeded) {\n            if (updateDate(isOnMainScreen = true)) {\n                pendingPreUpdateDateChange = true\n            }\n        }")
         val gateIdx = hook.indexOf("!shouldOpenLessonShopForDate(")
         val openIdx = hook.indexOf("lessonVisitsThisRun++")
         assertTrue(readDateIdx in 0 until gateIdx && gateIdx < openIdx, "onBeforeMainScreenUpdate must refresh on every new turn (!bHasCheckedDateThisTurn) or stale/unobserved date before opening")
@@ -488,7 +488,23 @@ class GrandConcertCycleTest {
         assertFalse(resumedDate.lastUpdateDayExact)
         assertFalse(readResumedPreDebut(), "same-turn re-read on resumed pre-debut stays unchanged")
         resumedCycle.trackStep(resumedDate.day, { it }) { true }
-        assertTrue(readResumedPreDebut(), "advancing step on resumed pre-debut triggers turn-start stat refresh")
+        // Simulate the real two-read sequence on Turn 2 of a resumed pre-debut career:
+        // onBeforeMainScreenUpdate() reads first (consuming pendingAdvances and setting pendingPreUpdateDateChange),
+        // then handleMainScreen() reads a second time on the same turn where date.day stayed 12.
+        val hookChanged = readResumedPreDebut()
+        assertTrue(hookChanged, "pre-hook read on resumed pre-debut turn 2 must return true")
+        val preHookByDay =
+            com.steve1316.uma_android_automation.bot.preHookObservedDateChange(
+                dayBefore = 12,
+                observedBefore = true,
+                dayAfter = resumedDate.day,
+                observedAfter = resumedDate.dayObserved,
+            )
+        assertFalse(preHookByDay, "date.day stays 12 on resumed pre-debut, so day comparison alone misses the advance")
+        val pendingPreHookChange = hookChanged || preHookByDay
+        val mainScreenChanged = readResumedPreDebut()
+        assertFalse(mainScreenChanged, "second read inside handleMainScreen sees pendingAdvances already consumed")
+        assertTrue(mainScreenChanged || pendingPreHookChange, "combining hook return keeps newTurn=true for stat refresh")
         assertEquals(12, resumedDate.day, "resumed pre-debut keeps honest fallback day 12")
         assertFalse(readResumedPreDebut(), "following re-read without step does not double-refresh")
 
