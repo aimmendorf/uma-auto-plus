@@ -999,6 +999,73 @@ class GrandConcertCycleTest {
         )
     }
 
+    @Test
+    fun `resume restore wiring assigns persisted lesson state and opening lessons persists before tapping`() {
+        val now = 1_700_000_000_000L
+        // End-to-end Stop/Start on a visited turn (Turn 16): before tapping Lessons, Turn 16 is persisted with visits=5
+        // and lastVisitDay=16 (even if Stop interrupts inside the shop before spendVisit finishes).
+        val persistedBeforeTap =
+            GrandConcert.encodeLessonVisitState(
+                visits = 5,
+                lastNoBuyVisitDay = -1,
+                savedAtMs = now,
+                trainee = "Oguri Cap",
+                lastVisitDay = 16,
+            )
+        val restored =
+            GrandConcert.restoreLessonVisitStateForResume(
+                raw = persistedBeforeTap,
+                freshCareer = false,
+                currentTrainee = "Oguri Cap",
+                observedDay = 16,
+                nowMs = now + 60_000L,
+            )
+        assertEquals(5, restored?.visits)
+        assertEquals(16, restored?.lastVisitDay)
+        assertFalse(
+            GrandConcert.shouldOpenLessonShopForDate(
+                dayObserved = true,
+                dayExact = true,
+                dateReadFresh = true,
+                visitDay = 16,
+                lastNoBuyVisitDay = restored!!.lastNoBuyVisitDay,
+                visitsThisRun = restored.visits,
+                lastVisitedDay = restored.lastVisitDay,
+                observedDay = 16,
+                pendingTurnAdvance = false,
+            ),
+            "persisting lastVisitDay before tapping must block a second visit on Turn 16 even if Stop landed mid-shop",
+        )
+
+        val gcSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/GrandConcert.kt")
+        val restoreBody = method(gcSrc, "private fun restoreLessonVisitStateIfNeeded()")
+        assertTrue(restoreBody.contains("if (lessonVisitStateRestored) return"))
+        assertTrue(restoreBody.contains("if (!date.dayObserved || !date.lastUpdateDayExact) return"))
+        assertTrue(restoreBody.contains("lessonVisitStateRestored = true"))
+        assertTrue(restoreBody.contains("StartModule.queueStateValue(game.myContext, LESSON_VISIT_STATE_KEY)"))
+        assertTrue(restoreBody.contains("restoreLessonVisitStateForResume("))
+        assertTrue(restoreBody.contains("freshCareer = game.careerLaunched"))
+        assertTrue(restoreBody.contains("lessonVisitsThisRun = restored.visits"))
+        assertTrue(restoreBody.contains("lastNoBuyVisitDay = restored.lastNoBuyVisitDay"))
+        assertTrue(restoreBody.contains("lastLessonVisitDay = restored.lastVisitDay"))
+        assertTrue(restoreBody.contains("restoredLessonVisitTrainee = restored.trainee"))
+        assertTrue(restoreBody.contains("validateRestoredLessonVisitTrainee()"))
+        assertTrue(restoreBody.contains("clearPersistedLessonVisitState(game.myContext)"))
+
+        val hookBody = method(gcSrc, "override fun onBeforeMainScreenUpdate()")
+        val restoreCallIdx = hookBody.indexOf("restoreLessonVisitStateIfNeeded()")
+        val gateIdx = hookBody.indexOf("shouldOpenLessonShopForDate(")
+        val incIdx = hookBody.indexOf("lessonVisitsThisRun++")
+        val setDayIdx = hookBody.indexOf("lastLessonVisitDay = visitDay", incIdx)
+        val persistBeforeTapIdx = hookBody.indexOf("persistLessonVisitState()", incIdx)
+        val openTapIdx = hookBody.indexOf("\"gc_open_lessons\"")
+        val spendIdx = hookBody.indexOf("spendVisit(")
+        val persistAfterSpendIdx = hookBody.indexOf("persistLessonVisitState()", spendIdx)
+        assertTrue(restoreCallIdx in 0 until gateIdx, "restoreLessonVisitStateIfNeeded must run before the Lessons gate")
+        assertTrue(incIdx in (gateIdx + 1) until setDayIdx && setDayIdx < persistBeforeTapIdx && persistBeforeTapIdx < openTapIdx, "visit count and day must be persisted strictly before tapping gc_open_lessons")
+        assertTrue(persistAfterSpendIdx > spendIdx, "completed spend must also persist state after spendVisit")
+    }
+
     /** One declaration: up to the blank line that follows it. */
     private fun declaration(source: String, signature: String): String {
         val start = source.indexOf(signature)
