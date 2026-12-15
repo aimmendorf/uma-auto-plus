@@ -278,6 +278,90 @@ class SupportDeckSelectorTest {
         }
 
         @Test
+        fun `tall 20x9 phone Support Formation resolves Deck 7 via formation gate and page dots while non-formation tall frames fail closed`() {
+            val img = loadFixture("traineeindeck/deck7_tall_20x9_masked.png")
+            assertEquals(1080, img.width)
+            assertEquals(2316, img.height)
+            // Confirm top HUD band (y = 0..315) is solid black with no identifying account data.
+            for (y in listOf(0, 80, 160, 240, 315)) {
+                for (x in 0 until img.width step 40) {
+                    assertEquals(0xFF000000.toInt(), img.getRGB(x, y), "expected masked black pixel at ($x,$y)")
+                }
+            }
+            val sampler = SparkPixelSampler { x, y -> img.getRGB(x, y) }
+            val priorInset = com.steve1316.uma_android_automation.utils.screenTopInset
+            try {
+                // Works both when screenTopInset is uninitialized (0) and when set to the measured phone inset (94).
+                for (inset in listOf(0, 94)) {
+                    com.steve1316.uma_android_automation.utils.screenTopInset = inset
+                    assertTrue(
+                        SupportDeckTypeProbe.isSixSlotSupportFormation(sampler, img.width, img.height),
+                        "20:9 Support Formation must pass chrome gate with topInset=$inset",
+                    )
+                    assertEquals(
+                        SupportDeckTypeProbe.DeckDotProbeResult.Active(7),
+                        SupportDeckTypeProbe.probeActiveDeckDot(sampler, img.width, img.height),
+                        "20:9 Support Formation must read active dot 7 with topInset=$inset",
+                    )
+                    assertEquals(7, CareerLaunchNavigator.readDeckIdentityFromScreen({ "Deck 7" }, sampler, img.width, img.height).second)
+                    assertEquals(7, CareerLaunchNavigator.readDeckIdentityFromScreen({ "Speed Farm" }, sampler, img.width, img.height).second)
+                    assertEquals(7, CareerLaunchNavigator.readDeckIdentityFromScreen({ "" }, sampler, img.width, img.height).second)
+                    assertNull(
+                        CareerLaunchNavigator.readDeckIdentityFromScreen({ "Deck 6" }, sampler, img.width, img.height).second,
+                        "OCR/dot disagreement must still fail closed on 20:9 phones",
+                    )
+                }
+
+                // Also works on non-1080-wide tall 20:9 phones (720x1544, 2/3 scale) across zero and non-zero canonical insets.
+                for (inset in listOf(0, 24, 94)) {
+                    com.steve1316.uma_android_automation.utils.screenTopInset = inset
+                    assertEquals(
+                        SupportDeckTypeProbe.DeckDotProbeResult.Active(7),
+                        SupportDeckTypeProbe.probeActiveDeckDot(scaledSampler(img, 720, 1544), 720, 1544),
+                        "scaled 720x1544 20:9 Support Formation must resolve Deck 7 with topInset=$inset",
+                    )
+                }
+
+                // Cutout-less tall phone (actualInset=0, panel shifted up by 47 px) with stale screenTopInset=94
+                // must not clip the 60 px green header run or misread dots as Unreadable.
+                com.steve1316.uma_android_automation.utils.screenTopInset = 94
+                val noCutoutTallSampler =
+                    SparkPixelSampler { x, y ->
+                        val sy = (y + 47).coerceIn(0, img.height - 1)
+                        img.getRGB(x, sy)
+                    }
+                assertEquals(
+                    SupportDeckTypeProbe.DeckDotProbeResult.Active(7),
+                    SupportDeckTypeProbe.probeActiveDeckDot(noCutoutTallSampler, img.width, img.height),
+                    "cutout-less 20:9 frame with stale screenTopInset=94 must center cleanly on the header band and read Deck 7",
+                )
+
+                // Non-formation 20:9 screen (e.g. Friends pink bar missing or unrelated screen padded to 1080x2316) stays fail closed.
+                val withoutFriendsBar =
+                    SparkPixelSampler { x, y ->
+                        if (y in 1390..1490) 0xFFFFFFFF.toInt() else img.getRGB(x, y)
+                    }
+                assertFalse(SupportDeckTypeProbe.isSixSlotSupportFormation(withoutFriendsBar, img.width, img.height))
+                assertEquals(
+                    SupportDeckTypeProbe.DeckDotProbeResult.NotSupportFormation,
+                    SupportDeckTypeProbe.probeActiveDeckDot(withoutFriendsBar, img.width, img.height),
+                )
+                assertNull(CareerLaunchNavigator.readDeckIdentityFromScreen({ "Deck 7" }, withoutFriendsBar, img.width, img.height).second)
+
+                val borrowPicker = loadFixture("traineeindeck/borrow_picker_duplicate_support.png")
+                val tallBorrowPicker =
+                    SparkPixelSampler { x, y ->
+                        val sy = (y - 200).coerceIn(0, borrowPicker.height - 1)
+                        borrowPicker.getRGB(x, sy)
+                    }
+                assertFalse(SupportDeckTypeProbe.isSixSlotSupportFormation(tallBorrowPicker, 1080, 2316))
+                assertNull(CareerLaunchNavigator.readDeckIdentityFromScreen({ "Deck 7" }, tallBorrowPicker, 1080, 2316).second)
+            } finally {
+                com.steve1316.uma_android_automation.utils.screenTopInset = priorInset
+            }
+        }
+
+        @Test
         fun `existing Support Formation captures read their exact active deck slot from the page dots`() {
             val expected =
                 mapOf(
