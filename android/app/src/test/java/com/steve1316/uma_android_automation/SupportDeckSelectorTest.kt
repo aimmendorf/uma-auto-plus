@@ -259,6 +259,62 @@ class SupportDeckSelectorTest {
         }
 
         @Test
+        fun `suffixed Deck N labels accept matching page dots and fail closed on different or missing dots`() {
+            val suffixedDeck3 = listOf("Deck 3 Long", "Deck 3i", "Deck 3O", "Deck 3/0")
+            for (raw in suffixedDeck3) {
+                assertEquals(
+                    3,
+                    SupportDeckSelector.resolveDeckIdentity(
+                        SupportDeckSelector.parseDeckLabel(raw, dotDeck = 3),
+                        dotDeck = 3,
+                        ocrText = raw,
+                    ),
+                    "'$raw' must resolve to 3 when page dots prove deck 3",
+                )
+                assertEquals(
+                    3,
+                    SupportDeckSelector.resolveDeckIdentity(raw, SupportDeckTypeProbe.DeckDotProbeResult.Active(3)),
+                    "'$raw' with Active(3) must resolve to 3",
+                )
+                assertNull(
+                    SupportDeckSelector.resolveDeckIdentity(
+                        SupportDeckSelector.parseDeckLabel(raw, dotDeck = 4),
+                        dotDeck = 4,
+                        ocrText = raw,
+                    ),
+                    "'$raw' must fail closed when page dots prove deck 4",
+                )
+                assertNull(
+                    SupportDeckSelector.resolveDeckIdentity(raw, SupportDeckTypeProbe.DeckDotProbeResult.Active(4)),
+                    "'$raw' with Active(4) must fail closed",
+                )
+                assertNull(
+                    SupportDeckSelector.parseDeckLabel(raw, dotDeck = null),
+                    "'$raw' must not parse without page dots",
+                )
+                assertNull(
+                    SupportDeckSelector.resolveDeckIdentity(
+                        SupportDeckSelector.parseDeckLabel(raw, dotDeck = null),
+                        dotDeck = null,
+                        ocrText = raw,
+                    ),
+                    "'$raw' must fail closed with null dots",
+                )
+                assertNull(
+                    SupportDeckSelector.resolveDeckIdentity(
+                        raw,
+                        SupportDeckTypeProbe.DeckDotProbeResult.Unreadable(activeSlots = emptySet(), inactiveSlots = emptySet()),
+                    ),
+                    "'$raw' must fail closed when dots are unreadable",
+                )
+                assertNull(
+                    SupportDeckSelector.resolveDeckIdentity(raw, SupportDeckTypeProbe.DeckDotProbeResult.NotSupportFormation),
+                    "'$raw' must fail closed off Support Formation",
+                )
+            }
+        }
+
+        @Test
         fun `renamed Deck 1 capture with masked top HUD resolves to Deck 1 via page dots at 720p, 1080p, and 1440p`() {
             val img = loadFixture("traineeindeck/deck1_renamed_masked.png")
             assertEquals(1080, img.width)
