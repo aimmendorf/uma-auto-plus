@@ -825,6 +825,23 @@ class Training(private val game: Game, private val campaign: Campaign) {
         ): Boolean = (trainWitDuringFinale && day > 72) || day == finalTrainingTurnForScenario(scenario)
 
         /**
+         * Executes a training click (regular or forced Finale Wit), running [onClicked] and returning
+         * true only when [clickButton] actually dispatched the tap gesture.
+         */
+        internal fun executeTrainingClick(
+            clickButton: () -> Boolean,
+            onClicked: () -> Unit,
+            onFailed: () -> Unit = {},
+        ): Boolean {
+            if (!clickButton()) {
+                onFailed()
+                return false
+            }
+            onClicked()
+            return true
+        }
+
+        /**
          * Score the training option based on friendship bar progress.
          *
          * This method prefers training options with the least relationship progress, specifically focusing on blue bars.
@@ -3188,28 +3205,33 @@ class Training(private val game: Game, private val campaign: Campaign) {
                         MessageLog.v(TAG, "[TRAINING] There is not enough energy for training to be done but the setting to train Wit during the Finale is enabled. Forcing Wit training...")
                     }
                     // Directly attempt to tap Wit training.
-                    if (ButtonTrainingWit.click(game.imageUtils, taps = 3)) {
-                        game.waitForLoading()
-                        MessageLog.v(TAG, "[TRAINING] Successfully forced Wit training during the Finale instead of recovering energy.")
-                        firstTrainingCheck = false
-                        advanced = true
-                        campaign.clearUnmovedEnergyRecoveries()
-                        campaign.onTrainingExecuted(StatName.WIT)
-                        campaign.decisionTracer?.let { tracer ->
-                            // recommendTraining() already recorded selected=null for this empty-map turn; record the authoritative WIT selection now that
-                            // the forced tap succeeded, so lastOrNull() makes it the pick. Never runs on the failed-tap recovery branch, so a rest is never
-                            // mislabeled as a Wit training.
-                            val evidence = selectedTrainingEvidence(trainingMap, skippedTrainingMap, StatName.WIT)
-                            tracer.recordTrainingSelection(
-                                selected = StatName.WIT,
-                                source = SelectionSource.FORCED_DEFAULT,
-                                reason = "forced Wit training during Finale",
-                                pickedFailureChance = evidence.pickedFailureChance,
-                                pickedStatGains = evidence.pickedStatGains,
-                                pickedEvidence = evidence.pickedEvidence,
-                            )
-                        }
-                    } else {
+                    val forcedWitClicked =
+                        executeTrainingClick(
+                            clickButton = { ButtonTrainingWit.click(game.imageUtils, taps = 3) },
+                            onClicked = {
+                                game.waitForLoading()
+                                MessageLog.v(TAG, "[TRAINING] Successfully forced Wit training during the Finale instead of recovering energy.")
+                                firstTrainingCheck = false
+                                advanced = true
+                                campaign.clearUnmovedEnergyRecoveries()
+                                campaign.onTrainingExecuted(StatName.WIT)
+                                campaign.decisionTracer?.let { tracer ->
+                                    // recommendTraining() already recorded selected=null for this empty-map turn; record the authoritative WIT selection now that
+                                    // the forced tap succeeded, so lastOrNull() makes it the pick. Never runs on the failed-tap recovery branch, so a rest is never
+                                    // mislabeled as a Wit training.
+                                    val evidence = selectedTrainingEvidence(trainingMap, skippedTrainingMap, StatName.WIT)
+                                    tracer.recordTrainingSelection(
+                                        selected = StatName.WIT,
+                                        source = SelectionSource.FORCED_DEFAULT,
+                                        reason = "forced Wit training during Finale",
+                                        pickedFailureChance = evidence.pickedFailureChance,
+                                        pickedStatGains = evidence.pickedStatGains,
+                                        pickedEvidence = evidence.pickedEvidence,
+                                    )
+                                }
+                            },
+                        )
+                    if (!forcedWitClicked) {
                         MessageLog.w(TAG, "[WARN] handleTraining:: Could not find Wit training button. Falling back to recovering energy...")
                         ButtonBack.click(game.imageUtils)
                         game.wait(1.0)
@@ -3348,20 +3370,24 @@ class Training(private val game: Game, private val campaign: Campaign) {
 
             // These values are hardcoded and exhaustive. A KeyError would be a programmer error.
             val trainingButton: ComponentInterface = trainingButtons[trainingSelected]!!
-            if (trainingButton.click(game.imageUtils, taps = 3)) {
-                game.wait(game.dialogWaitDelay)
+            executed =
+                executeTrainingClick(
+                    clickButton = { trainingButton.click(game.imageUtils, taps = 3) },
+                    onClicked = {
+                        game.wait(game.dialogWaitDelay)
 
-                // Dismiss any popup warning about a scheduled race.
-                ButtonOk.click(game.imageUtils, region = game.imageUtils.regionMiddle)
-                game.waitForLoading()
+                        // Dismiss any popup warning about a scheduled race.
+                        ButtonOk.click(game.imageUtils, region = game.imageUtils.regionMiddle)
+                        game.waitForLoading()
 
-                MessageLog.v(TAG, "[TRAINING] Process to execute training completed.")
-                campaign.clearUnmovedEnergyRecoveries()
-                campaign.onTrainingExecuted(trainingSelected)
-                executed = true
-            } else {
-                MessageLog.w(TAG, "[TRAINING] Could not click $trainingSelected training button; turn did not advance.")
-            }
+                        MessageLog.v(TAG, "[TRAINING] Process to execute training completed.")
+                        campaign.clearUnmovedEnergyRecoveries()
+                        campaign.onTrainingExecuted(trainingSelected)
+                    },
+                    onFailed = {
+                        MessageLog.w(TAG, "[TRAINING] Could not click $trainingSelected training button; turn did not advance.")
+                    },
+                )
         } else {
             MessageLog.v(TAG, "[TRAINING] Conditions have not been met so training will not be done.")
         }
