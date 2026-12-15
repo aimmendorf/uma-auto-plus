@@ -569,6 +569,39 @@ class ResumeSettleTest {
                 )
             }
         }
+
+        @Test
+        fun `mid-career evidence rejects unread Options and standalone Race Details while accepting Purchase Alarm Clock and lesson confirmations`() {
+            for (name in listOf("options_skip_settings_top", "options_career_scenario_top", "options_career_scenario_on_top")) {
+                val unreadOptions = facts("/fixtures/resumesettle/$name.png", cancel = true, title = null)
+                assertTrue(unreadOptions.grandConcertDialog, "$name: precondition that Options triggers the lesson pill")
+                assertFalse(isMidCareerResumeScreen(unreadOptions), "$name with unreadable title must not count as in-career evidence")
+            }
+            assertFalse(
+                isMidCareerResumeScreen(ResumeScreen(dialogTitle = "Race Details", cancel = true, raceList = false)),
+                "standalone Race Details (Daily Races / Special Events) must not count as in-career evidence",
+            )
+            assertTrue(
+                isMidCareerResumeScreen(ResumeScreen(dialogTitle = "Race Details", cancel = true, raceList = true)),
+                "Career Race Details over the Career Race List still counts via raceList",
+            )
+            assertTrue(
+                isMidCareerResumeScreen(ResumeScreen(dialogTitle = "Purchase Alarm Clock", cancel = true, allowAlarmClockPurchase = false)),
+                "Purchase Alarm Clock is career-only and must count as in-career evidence",
+            )
+            assertTrue(
+                isMidCareerResumeScreen(ResumeScreen(dialogTitle = "Purchase Alarm Clock", cancel = true, allowAlarmClockPurchase = true)),
+                "Purchase Alarm Clock counts as in-career evidence regardless of retry policy",
+            )
+            assertTrue(
+                isMidCareerResumeScreen(facts(gc("learn_confirm_technique"), cancel = true, title = "Confirmation")),
+                "Grand Concert Learn lesson confirmation must count as in-career evidence",
+            )
+            assertTrue(
+                isMidCareerResumeScreen(facts(gc("schedule_confirm_technique"), cancel = true, title = "Schedule Race")),
+                "Grand Concert Schedule lesson confirmation must count as in-career evidence",
+            )
+        }
     }
 
     @Nested

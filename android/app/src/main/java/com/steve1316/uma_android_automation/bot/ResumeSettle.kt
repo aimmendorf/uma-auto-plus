@@ -33,6 +33,10 @@ internal data class ResumeSettleStep(val action: ResumeSettleAction, val screen:
 internal val TURN_COMMIT_DIALOG_TITLES: Set<String> =
     setOf("Rest", "Rest & Recreation", "Recreation", "Choose Recreation Partner", "Infirmary", "Race Details", "Confirm Use")
 
+/** Career-only turn-committing dialogs (excludes Race Details, which also appears in Daily Races and Special Events). */
+private val CAREER_ONLY_TURN_COMMIT_DIALOG_TITLES: Set<String> =
+    TURN_COMMIT_DIALOG_TITLES - "Race Details"
+
 /** Titles a Grand Concert lesson confirmation can read as via [DialogUtils.getTitle] ("Schedule" resolves to "Schedule Race"). */
 internal val GRAND_CONCERT_LESSON_DIALOG_TITLES: Set<String> =
     setOf("Confirmation", "Schedule", "Schedule Race")
@@ -97,8 +101,9 @@ internal fun isMidCareerResumeScreen(screen: ResumeScreen): Boolean =
     screen.midCareerSkillList ||
         screen.raceList ||
         screen.grandConcertLessonList ||
-        (screen.grandConcertDialog && screen.dialogTitle !in GRAND_CONCERT_NON_LESSON_TITLES && (screen.cancel || screen.dialogTitle in GRAND_CONCERT_LESSON_DIALOG_TITLES)) ||
-        screen.dialogTitle in TURN_COMMIT_DIALOG_TITLES ||
+        (screen.grandConcertDialog && screen.dialogTitle in GRAND_CONCERT_LESSON_DIALOG_TITLES) ||
+        screen.dialogTitle in CAREER_ONLY_TURN_COMMIT_DIALOG_TITLES ||
+        screen.dialogTitle == "Purchase Alarm Clock" ||
         (screen.dialogTitle == "Confirmation" && screen.learn)
 
 internal fun settleResumedCareer(
