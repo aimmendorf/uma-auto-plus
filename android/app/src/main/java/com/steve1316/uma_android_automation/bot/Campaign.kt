@@ -977,9 +977,57 @@ internal fun selectUnhandledCriticalRace(
     return null
 }
 
-/** Seeds the run's initial turn only after a real date read, so an unread default day=1 on resume cannot poison it and cause a double-stop. */
-internal fun seedStopInitialTurn(initialTurn: Int, currentDay: Int, dayObserved: Boolean): Int =
-    if (initialTurn == -1 && dayObserved) currentDay else initialTurn
+/**
+ * Counts distinct inexact pre-debut turns observed before the first exact date read so Stop at
+ * Date can seed a conservative initial-turn upper bound instead of seeding from Debut Day (12)
+ * and permanently skipping targets on or before the first exact read.
+ *
+ * Only real turn-advancing steps arm the next count, so same-turn retries, dialogs, or lobby
+ * re-entries never inflate the count or trigger an early stop.
+ */
+internal class InexactPreDebutStopBacktracker {
+    var observedTurns: Int = 0
+        private set
+
+    private var armedForNextTurn: Boolean = true
+
+    fun noteTurnAdvanced() {
+        armedForNextTurn = true
+    }
+
+    fun noteInexactPreDebutObserved() {
+        if (!armedForNextTurn) return
+        observedTurns = (observedTurns + 1).coerceAtMost(12)
+        armedForNextTurn = false
+    }
+
+    /**
+     * Number of distinct inexact pre-debut turns strictly prior to the current turn.
+     * Excludes the current turn when it was already observed inexact before a same-turn exact read
+     * (for example Grand Concert Debut Day Main reading inexact before the Race List reads exact Turn 12).
+     */
+    fun priorObservedTurns(): Int =
+        if (armedForNextTurn) observedTurns else (observedTurns - 1).coerceAtLeast(0)
+
+    fun reset() {
+        observedTurns = 0
+        armedForNextTurn = true
+    }
+}
+
+/** Seeds the run's initial turn only after a real date read, backtracking across any distinct prior inexact pre-debut turns observed before the first exact read. */
+internal fun seedStopInitialTurn(
+    initialTurn: Int,
+    currentDay: Int,
+    dayObserved: Boolean,
+    inexactPreDebutTurnsObserved: Int = 0,
+): Int {
+    if (initialTurn != -1 || !dayObserved) return initialTurn
+    if (inexactPreDebutTurnsObserved > 0) {
+        return (minOf(currentDay, 13) - inexactPreDebutTurnsObserved).coerceIn(1, 12)
+    }
+    return currentDay
+}
 
 /** Defers Stop at Date on an inexact pre-debut read unless the scenario tracks fresh pre-debut turns from Turn 1. */
 internal fun shouldDeferStopAtDateForInexactPreDebut(
@@ -1840,6 +1888,7 @@ abstract class Campaign(game: Game) : Task(game) {
 
     /** The turn number when the stop-at-date check first started. */
     protected var stopAtDateInitialTurnNumber: Int = -1
+    private val inexactPreDebutStopBacktracker = InexactPreDebutStopBacktracker()
 
     /** The turn number when the pre-finals stop check first started. */
     protected var stopBeforeFinalsInitialTurnNumber: Int = -1
@@ -1905,7 +1954,7 @@ abstract class Campaign(game: Game) : Task(game) {
     var shadowCareerState: CareerState? = null
         private set
 
-    private val careerStateLatch = CareerStateTurnLatch()
+    private val careerStateLatch = CareerStateTurnLatch { inexactPreDebutStopBacktracker.noteTurnAdvanced() }
 
     /** The `careerToken + seq` join authority between the career_state and decision_trace streams; restarts at seq 1 per Campaign. */
     private val careerStateSeq = CareerStateDecisionSequence()
@@ -3247,6 +3296,9 @@ abstract class Campaign(game: Game) : Task(game) {
             Log.d(TAG, "\n[DEBUG] checkStopAtDate:: Date not freshly read for this turn; skipping Stop at Date check.")
             return false
         } else if (shouldDeferStopAtDateForInexactPreDebut(date.day, date.lastUpdateDayExact, isInexactPreDebutTurnReliableForStop())) {
+            if (stopAtDateInitialTurnNumber == -1) {
+                inexactPreDebutStopBacktracker.noteInexactPreDebutObserved()
+            }
             Log.d(TAG, "\n[DEBUG] checkStopAtDate:: Pre-Debut date is inexact; waiting for an exact date read before Stop at Date.")
             return false
         }
@@ -3254,7 +3306,23 @@ abstract class Campaign(game: Game) : Task(game) {
         MessageLog.i(TAG, "\n[DATE] Checking if bot should stop at any specified date. Current date: $date.")
 
         // Track initial turn number on first fresh observed turn to avoid stopping immediately if bot starts on or after the target date.
-        stopAtDateInitialTurnNumber = seedStopInitialTurn(stopAtDateInitialTurnNumber, date.day, date.dayObserved && dateReadFresh)
+        val priorInitialTurn = stopAtDateInitialTurnNumber
+        val observedPreDebutTurns = inexactPreDebutStopBacktracker.priorObservedTurns()
+        stopAtDateInitialTurnNumber =
+            seedStopInitialTurn(
+                stopAtDateInitialTurnNumber,
+                date.day,
+                date.dayObserved && dateReadFresh,
+                observedPreDebutTurns,
+            )
+        val inferredFromPreDebut = priorInitialTurn == -1 && stopAtDateInitialTurnNumber != -1 && observedPreDebutTurns > 0
+        if (inferredFromPreDebut) {
+            inexactPreDebutStopBacktracker.reset()
+            MessageLog.i(
+                TAG,
+                "[DATE] Stop at Date inferred initial turn <= $stopAtDateInitialTurnNumber from $observedPreDebutTurns resumed pre-debut turn(s) observed before Turn ${date.day}.",
+            )
+        }
 
         for (stopAtDate in stopAtDates) {
             val parts = stopAtDate.split(" ")
@@ -3300,6 +3368,11 @@ abstract class Campaign(game: Game) : Task(game) {
                 MessageLog.v(TAG, "\n[END] Reached target date: $stopAtDate (target Turn $targetDay, stopped on $actualTurnLabel). $stopMessage")
                 game.notificationMessage = stopMessage
                 return true
+            } else if (inferredFromPreDebut && targetDay in stopAtDateInitialTurnNumber..date.day) {
+                MessageLog.i(
+                    TAG,
+                    "[DATE] Continuing past Stop at Date '$stopAtDate' (Turn $targetDay): inferred resume turn <= $stopAtDateInitialTurnNumber from $observedPreDebutTurns pre-debut turn(s) before Turn ${date.day} is not provably before the target.",
+                )
             }
         }
 
@@ -5594,6 +5667,7 @@ abstract class Campaign(game: Game) : Task(game) {
                     detectedKnownScreen = false
                 } else {
                     mandatoryRacePrepAbortGuard.reset()
+                    inexactPreDebutStopBacktracker.noteTurnAdvanced()
                 }
                 invalidateDateAfterTurnAdvance()
             } else if (checkRacingScreen()) {
@@ -5604,6 +5678,7 @@ abstract class Campaign(game: Game) : Task(game) {
                     detectedKnownScreen = false
                 } else {
                     resetRaceScreenAbortGuards()
+                    inexactPreDebutStopBacktracker.noteTurnAdvanced()
                     invalidateDateAfterTurnAdvance()
                 }
             } else if (checkEndScreen()) {

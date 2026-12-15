@@ -170,7 +170,9 @@ data class GrandConcertState(
  * outing) does not rebuild. [tracerWindowFresh] tracks whether the tracer opened its window this turn, so the
  * comparison never uses a stale tracer snapshot.
  */
-class CareerStateTurnLatch {
+class CareerStateTurnLatch(
+    private val onTurnArmed: () -> Unit = {},
+) {
     private var built: Boolean = false
     private var tracerFresh: Boolean = false
 
@@ -178,6 +180,7 @@ class CareerStateTurnLatch {
     fun armForNewTurn() {
         built = false
         tracerFresh = false
+        onTurnArmed()
     }
 
     /** Arms only when [advanced]: a RACE that runs advances the turn but one aborted by the consecutive-race warning does not, and must not yield a duplicate same-turn snapshot. */
