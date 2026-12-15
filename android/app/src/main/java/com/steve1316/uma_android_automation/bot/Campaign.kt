@@ -1061,6 +1061,56 @@ internal fun shouldDeferStopAtDateForInexactPreDebut(
 ): Boolean = !dayExact && day <= 12 && !preDebutTurnReliable
 
 /**
+ * Completes the post-Recreation-tap step inside [Campaign.recoverMood]. Preserves in-game skip
+ * confirmation (neither trainee picker nor OK dialog appears and Main is left immediately), while
+ * returning false when the picker or confirmation dialog stays open or Main never transitioned.
+ */
+internal fun completeMoodRecreationStep(
+    clickTraineeRow: () -> Boolean,
+    clickConfirmOk: () -> Boolean,
+    waitForLoading: () -> Unit,
+    traineeRowStillOpen: () -> Boolean,
+    dialogStillOpen: () -> Boolean,
+    stillOnMainScreen: () -> Boolean,
+    onTraineeClicked: () -> Unit = {},
+): Boolean {
+    if (clickTraineeRow()) {
+        onTraineeClicked()
+        waitForLoading()
+        return !traineeRowStillOpen()
+    }
+    val okClicked = clickConfirmOk()
+    waitForLoading()
+    if (okClicked) {
+        return !dialogStillOpen() && !traineeRowStillOpen()
+    }
+    if (traineeRowStillOpen() || dialogStillOpen() || stillOnMainScreen()) {
+        return false
+    }
+    return true
+}
+
+/**
+ * Fallback trainee recreation inside [Campaign.handleRecreationDate] when the date chain is
+ * already completed or unselectable. Returns true only if the trainee tap lands and closes the
+ * picker; otherwise cancels the popup and returns false.
+ */
+internal fun completeFallbackTraineeRecreation(
+    clickTraineeRow: () -> Boolean,
+    waitForLoading: () -> Unit,
+    traineeRowStillOpen: () -> Boolean,
+    clickCancel: () -> Boolean,
+): Boolean {
+    if (clickTraineeRow()) {
+        waitForLoading()
+        if (!traineeRowStillOpen()) return true
+    }
+    clickCancel()
+    waitForLoading()
+    return false
+}
+
+/**
  * Stops before the finals when a fresh date read shows the run reached turn 72 (or reached a Finale
  * screen after unread turn-72 race-day reads) from an earlier turn, so resuming on turn 72+ continues cleanly.
  */
@@ -3875,21 +3925,28 @@ abstract class Campaign(game: Game) : Task(game) {
                     }
 
                     // The Recreation popup is now open so an additional step is required to recover mood.
-                    if (LabelRecreationUmamusume.click(game.imageUtils)) {
-                        val dateState = if (recreationAttemptFailedThisTurn) "could not be started this turn" else "is already completed"
-                        MessageLog.v(TAG, "[MOOD] Recreation date $dateState. Recovering mood with the Umamusume now...")
-                        game.waitForLoading()
+                    recovered =
+                        completeMoodRecreationStep(
+                            clickTraineeRow = { LabelRecreationUmamusume.click(game.imageUtils) },
+                            clickConfirmOk = { ButtonOk.click(game.imageUtils, region = game.imageUtils.regionMiddle) },
+                            waitForLoading = { game.waitForLoading() },
+                            traineeRowStillOpen = { LabelRecreationUmamusume.check(game.imageUtils) },
+                            dialogStillOpen = { DialogUtils.check(game.imageUtils) },
+                            stillOnMainScreen = { checkMainScreen() },
+                            onTraineeClicked = {
+                                val dateState = if (recreationAttemptFailedThisTurn) "could not be started this turn" else "is already completed"
+                                MessageLog.v(TAG, "[MOOD] Recreation date $dateState. Recovering mood with the Umamusume now...")
+                            },
+                        )
+                    if (recovered) {
+                        if (ButtonRestAndRecreation.check(game.imageUtils, sourceBitmap = sourceBitmap)) {
+                            MessageLog.v(TAG, "[MOOD] Successfully recovered mood via Summer rest.")
+                        } else {
+                            MessageLog.v(TAG, "[MOOD] Successfully recovered mood.")
+                        }
                     } else {
-                        // Otherwise, dismiss the popup that says to confirm recreation if the user has not set it to skip the confirmation in their in-game settings.
-                        ButtonOk.click(game.imageUtils, region = game.imageUtils.regionMiddle)
-                        game.waitForLoading()
+                        MessageLog.w(TAG, "[MOOD] Recreation confirmation did not complete; turn did not advance.")
                     }
-                    if (ButtonRestAndRecreation.check(game.imageUtils, sourceBitmap = sourceBitmap)) {
-                        MessageLog.v(TAG, "[MOOD] Successfully recovered mood via Summer rest.")
-                    } else {
-                        MessageLog.v(TAG, "[MOOD] Successfully recovered mood.")
-                    }
-                    recovered = true
                 }
             }
             recovered
@@ -4013,9 +4070,12 @@ abstract class Campaign(game: Game) : Task(game) {
                 recreationChainComplete = true
                 if (recoverMoodIfCompleted) {
                     MessageLog.v(TAG, "[RECREATION_DATE] Mood requires recovery. Recovering mood with the Umamusume now...")
-                    LabelRecreationUmamusume.click(game.imageUtils)
-                    game.waitForLoading()
-                    true
+                    completeFallbackTraineeRecreation(
+                        clickTraineeRow = { LabelRecreationUmamusume.click(game.imageUtils) },
+                        waitForLoading = { game.waitForLoading() },
+                        traineeRowStillOpen = { LabelRecreationUmamusume.check(game.imageUtils) },
+                        clickCancel = { ButtonCancel.click(game.imageUtils) },
+                    )
                 } else {
                     MessageLog.i(TAG, "[RECREATION_DATE] Mood does not require recovery. Moving on...")
                     ButtonCancel.click(game.imageUtils)
@@ -4121,9 +4181,12 @@ abstract class Campaign(game: Game) : Task(game) {
                         recreationDateCompleted = true
                         recreationChainComplete = true
                         if (recoverMoodIfCompleted) {
-                            LabelRecreationUmamusume.click(game.imageUtils)
-                            game.waitForLoading()
-                            true
+                            completeFallbackTraineeRecreation(
+                                clickTraineeRow = { LabelRecreationUmamusume.click(game.imageUtils) },
+                                waitForLoading = { game.waitForLoading() },
+                                traineeRowStillOpen = { LabelRecreationUmamusume.check(game.imageUtils) },
+                                clickCancel = { ButtonCancel.click(game.imageUtils) },
+                            )
                         } else {
                             ButtonCancel.click(game.imageUtils)
                             false

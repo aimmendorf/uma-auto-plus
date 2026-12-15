@@ -1261,6 +1261,87 @@ class GrandConcertCycleTest {
     }
 
     @Test
+    fun `failed mood recreation picker or confirmation returns false without arming turn tracking`() {
+        val backtracker = com.steve1316.uma_android_automation.bot.InexactPreDebutStopBacktracker()
+        val latch = com.steve1316.uma_android_automation.bot.CareerStateTurnLatch { backtracker.noteTurnAdvanced() }
+        backtracker.noteInexactPreDebutObserved()
+
+        // 1. Recreation opens trainee picker, trainee click and OK confirm both fail, picker remains open.
+        val pickerFailed =
+            com.steve1316.uma_android_automation.bot.completeMoodRecreationStep(
+                clickTraineeRow = { false },
+                clickConfirmOk = { false },
+                waitForLoading = {},
+                traineeRowStillOpen = { true },
+                dialogStillOpen = { true },
+                stillOnMainScreen = { false },
+            )
+        latch.armForNewTurnIf(pickerFailed)
+        assertFalse(pickerFailed, "open trainee picker with failed selection and confirm must return false")
+        assertEquals(0, backtracker.priorObservedTurns(), "failed mood recreation must not arm turn tracking")
+
+        // 2. Confirmation dialog opens, OK tap fails, dialog remains open.
+        val confirmFailed =
+            com.steve1316.uma_android_automation.bot.completeMoodRecreationStep(
+                clickTraineeRow = { false },
+                clickConfirmOk = { false },
+                waitForLoading = {},
+                traineeRowStillOpen = { false },
+                dialogStillOpen = { true },
+                stillOnMainScreen = { false },
+            )
+        latch.armForNewTurnIf(confirmFailed)
+        assertFalse(confirmFailed, "open confirmation dialog after failed OK must return false")
+        assertEquals(0, backtracker.priorObservedTurns())
+
+        // 3. Completed-date fallback where trainee tap fails cancels the popup and returns false.
+        var fallbackCancelled = false
+        val fallbackFailed =
+            com.steve1316.uma_android_automation.bot.completeFallbackTraineeRecreation(
+                clickTraineeRow = { false },
+                waitForLoading = {},
+                traineeRowStillOpen = { true },
+                clickCancel = {
+                    fallbackCancelled = true
+                    true
+                },
+            )
+        latch.armForNewTurnIf(fallbackFailed)
+        assertFalse(fallbackFailed, "completed-date fallback must return false when trainee tap fails")
+        assertTrue(fallbackCancelled, "completed-date fallback must cancel the popup after a failed trainee tap")
+        assertEquals(0, backtracker.priorObservedTurns())
+
+        // 4. In-game skip confirmation ON: neither trainee row nor OK appears and Main is left immediately.
+        val skipConfirmSucceeded =
+            com.steve1316.uma_android_automation.bot.completeMoodRecreationStep(
+                clickTraineeRow = { false },
+                clickConfirmOk = { false },
+                waitForLoading = {},
+                traineeRowStillOpen = { false },
+                dialogStillOpen = { false },
+                stillOnMainScreen = { false },
+            )
+        latch.armForNewTurnIf(skipConfirmSucceeded)
+        assertTrue(skipConfirmSucceeded, "skip-confirmation recreation that left Main screen must still succeed")
+        assertEquals(1, backtracker.priorObservedTurns())
+
+        // 5. Completed-date fallback where trainee tap lands and closes popup succeeds without cancelling.
+        var cancelCalledOnSuccess = false
+        val fallbackSucceeded =
+            com.steve1316.uma_android_automation.bot.completeFallbackTraineeRecreation(
+                clickTraineeRow = { true },
+                waitForLoading = {},
+                traineeRowStillOpen = { false },
+                clickCancel = {
+                    cancelCalledOnSuccess = true
+                    true
+                },
+            )
+        assertTrue(fallbackSucceeded)
+        assertFalse(cancelCalledOnSuccess)
+    }
+
+    @Test
     fun `resume restore wiring assigns persisted lesson state and opening lessons persists before tapping`() {
         val now = 1_700_000_000_000L
         // End-to-end Stop/Start on a visited turn (Turn 16): before tapping Lessons, Turn 16 is persisted with visits=5
