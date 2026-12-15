@@ -123,11 +123,53 @@ internal fun settleResumedCareer(
     return presses
 }
 
+/** Result of validating the Skill List exit dialog ("Confirm", OK + Cancel) on a single capture. */
+internal data class SkillListExitDialogRead(
+    val bannerVisible: Boolean,
+    val dialogTitle: String?,
+    val hasOk: Boolean,
+    val hasCancel: Boolean,
+) {
+    val isConfirmedExitDialog: Boolean
+        get() = bannerVisible && dialogTitle.equals("Confirm", ignoreCase = true) && hasOk && hasCancel
+}
+
+/**
+ * Captures a fresh frame, validates that the exact frame is the Skill List exit confirmation
+ * ("Confirm" with OK and Cancel), and passes that same frame to [clickOk]. Re-checks
+ * [isStopped] before capture, after capture, and right before tapping so a stop or a replaced
+ * dialog (such as Purchase Alarm Clock) can never receive an unvalidated OK tap.
+ */
+internal fun <T> confirmValidatedSkillListExit(
+    isStopped: () -> Boolean,
+    capture: () -> T,
+    inspect: (T) -> SkillListExitDialogRead,
+    clickOk: (T) -> Boolean,
+): Boolean {
+    if (isStopped()) return false
+    val frame = capture()
+    if (isStopped()) return false
+    val read = inspect(frame)
+    if (!read.isConfirmedExitDialog || isStopped()) return false
+    return clickOk(frame)
+}
+
 /** Formats the settle press log truthfully, avoiding "Reset then Back" when Reset was not found. */
 internal fun resumeSettleActionLabel(action: ResumeSettleAction, resetPressed: Boolean): String =
     when (action) {
         ResumeSettleAction.RESET_AND_BACK -> if (resetPressed) action.button else ResumeSettleAction.BACK.button
         else -> action.button
+    }
+
+/** Builds the truthful log message for a resume-settle step, including Reset when Back did not land. */
+internal fun resumeSettlePressLog(step: ResumeSettleStep, resetPressed: Boolean, pressed: Boolean): String? =
+    when {
+        pressed -> {
+            val actionLabel = resumeSettleActionLabel(step.action, resetPressed)
+            "[INFO] Bot started on ${step.screen}. Pressed $actionLabel so the campaign decides again from the training menu."
+        }
+        resetPressed -> "[INFO] Bot started on ${step.screen}. Pressed Reset, but Back was not pressed."
+        else -> null
     }
 
 internal fun unsettledResumeErrorOnSkipInterrupt(
