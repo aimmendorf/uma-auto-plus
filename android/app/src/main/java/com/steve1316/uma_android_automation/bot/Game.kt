@@ -36,6 +36,7 @@ import com.steve1316.uma_android_automation.components.ButtonCancel
 import com.steve1316.uma_android_automation.components.ButtonCompleteCareer
 import com.steve1316.uma_android_automation.components.ButtonLearn
 import com.steve1316.uma_android_automation.components.ButtonLog
+import com.steve1316.uma_android_automation.components.ButtonOk
 import com.steve1316.uma_android_automation.components.ButtonRaceListFullStats
 import com.steve1316.uma_android_automation.components.ButtonReset
 import com.steve1316.uma_android_automation.components.ButtonRest
@@ -794,27 +795,31 @@ class Game(
                 disableRaceRetries = SettingsHelper.getBooleanSetting("racing", "disableRaceRetries", false),
                 alarmClockPolicy = SettingsHelper.getStringSetting("racing", "alarmClockPolicy", "Never"),
             )
+        val dialogTitle = if (DialogUtils.check(imageUtils, sourceBitmap = bitmap)) DialogUtils.getTitle(imageUtils, bitmap, logOnMiss = false) else null
         val midCareerSkillList =
             ButtonSkillListFullStats.check(imageUtils, sourceBitmap = bitmap) &&
                 ButtonLog.check(imageUtils, sourceBitmap = bitmap)
         return ResumeScreen(
-            dialogTitle = if (DialogUtils.check(imageUtils, sourceBitmap = bitmap)) DialogUtils.getTitle(imageUtils, bitmap, logOnMiss = false) else null,
+            dialogTitle = dialogTitle,
             grandConcertDialog = grandConcertFrame && grandConcertLessonConfirmationPresent(sampler, bitmap.width, bitmap.height),
             grandConcertLessonList = grandConcertFrame && grandConcertLessonListPresent(sampler, bitmap.width, bitmap.height),
             raceList = ButtonRaceListFullStats.check(imageUtils, sourceBitmap = bitmap),
             midCareerSkillList = midCareerSkillList,
             cancel = ButtonCancel.check(imageUtils, sourceBitmap = bitmap),
             back = ButtonBack.check(imageUtils, sourceBitmap = bitmap),
+            ok = dialogTitle.equals("Confirm", ignoreCase = true) && ButtonOk.check(imageUtils, sourceBitmap = bitmap),
             learn = ButtonLearn.check(imageUtils, sourceBitmap = bitmap),
             allowAlarmClockPurchase = allowAlarmClockPurchase,
         )
     }
 
     private fun pressResumeSettle(step: ResumeSettleStep): Boolean {
+        var resetPressed = false
         val effectiveAction =
             if (step.action == ResumeSettleAction.RESET_AND_BACK) {
                 // Drop any unconfirmed skill picks before backing out so the game does not pop a Confirm discard dialog.
-                if (ButtonReset.click(imageUtils)) {
+                resetPressed = ButtonReset.click(imageUtils)
+                if (resetPressed) {
                     wait(0.5)
                 }
                 ResumeSettleAction.BACK
@@ -825,9 +830,11 @@ class Game(
             when (effectiveAction) {
                 ResumeSettleAction.CANCEL -> ButtonCancel.click(imageUtils)
                 ResumeSettleAction.BACK -> ButtonBack.click(imageUtils)
+                ResumeSettleAction.CONFIRM_DISCARD_EXIT -> ButtonOk.click(imageUtils)
                 ResumeSettleAction.RESET_AND_BACK -> false
             }
-        if (pressed) MessageLog.i(TAG, "[INFO] Bot started on ${step.screen}. Pressed ${step.action.button} so the campaign decides again from the training menu.")
+        val actionLabel = resumeSettleActionLabel(step.action, resetPressed)
+        if (pressed) MessageLog.i(TAG, "[INFO] Bot started on ${step.screen}. Pressed $actionLabel so the campaign decides again from the training menu.")
         return pressed
     }
 

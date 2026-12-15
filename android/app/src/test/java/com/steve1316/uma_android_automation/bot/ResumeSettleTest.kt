@@ -88,8 +88,29 @@ class ResumeSettleTest {
         }
 
         @Test
-        fun `only non-committing Cancel, Back, and Reset then Back actions exist`() {
-            assertEquals(listOf("Cancel", "Back", "Reset then Back"), ResumeSettleAction.entries.map { it.button })
+        fun `only non-committing Cancel, Back, Reset then Back, and gated Skill List discard-exit OK actions exist`() {
+            assertEquals(listOf("Cancel", "Back", "Reset then Back", "OK"), ResumeSettleAction.entries.map { it.button })
+            assertNull(
+                resumeSettleStep(ResumeScreen(dialogTitle = "Confirm", ok = true, cancel = true), afterSkillListBack = false),
+                "standalone Confirm dialog without a preceding Skill List Back must never be confirmed",
+            )
+            assertEquals(
+                ResumeSettleAction.CONFIRM_DISCARD_EXIT,
+                resumeSettleStep(ResumeScreen(dialogTitle = "Confirm", ok = true, cancel = true), afterSkillListBack = true)?.action,
+                "Confirm exit dialog immediately after Skill List Back is confirmed to exit without buying",
+            )
+            assertEquals(
+                ResumeSettleAction.CANCEL,
+                resumeSettleStep(ResumeScreen(dialogTitle = "Purchase Alarm Clock", ok = true, cancel = true), afterSkillListBack = true)?.action,
+                "Purchase Alarm Clock still cancels rather than matching CONFIRM_DISCARD_EXIT",
+            )
+            assertNull(
+                resumeSettleStep(ResumeScreen(dialogTitle = "Confirmation", ok = true, cancel = true), afterSkillListBack = true),
+                "non-Confirm dialogs never match CONFIRM_DISCARD_EXIT even after Skill List Back",
+            )
+            assertEquals("Reset then Back", resumeSettleActionLabel(ResumeSettleAction.RESET_AND_BACK, resetPressed = true))
+            assertEquals("Back", resumeSettleActionLabel(ResumeSettleAction.RESET_AND_BACK, resetPressed = false))
+            assertEquals("OK", resumeSettleActionLabel(ResumeSettleAction.CONFIRM_DISCARD_EXIT, resetPressed = false))
         }
     }
 
@@ -208,6 +229,14 @@ class ResumeSettleTest {
                 2 to listOf(ResumeSettleAction.CANCEL, ResumeSettleAction.RESET_AND_BACK),
                 settle(mutableListOf(learnConfirmOverSkillList, midCareerSkillList, null)),
             )
+            // If Back opens the Skill List exit confirmation ("Confirm", OK + Cancel), settle confirms exit and reaches the training menu.
+            val exitConfirm = ResumeScreen(dialogTitle = "Confirm", ok = true, cancel = true)
+            assertEquals(
+                3 to listOf(ResumeSettleAction.CANCEL, ResumeSettleAction.RESET_AND_BACK, ResumeSettleAction.CONFIRM_DISCARD_EXIT),
+                settle(mutableListOf(learnConfirmOverSkillList, midCareerSkillList, exitConfirm, null)),
+            )
+            // A standalone "Confirm" dialog at startup (no prior Skill List Back) is never clicked with OK.
+            assertEquals(0 to emptyList<ResumeSettleAction>(), settle(mutableListOf(exitConfirm, null)))
             // Career-end Skill List has no Log button (midCareerSkillList = false), so it is left alone for career-end skill buying.
             assertEquals(0 to emptyList<ResumeSettleAction>(), settle(mutableListOf(ResumeScreen(midCareerSkillList = false, back = true), null)))
         }
@@ -346,13 +375,15 @@ class ResumeSettleTest {
         }
 
         @Test
-        fun `the settle presses only Cancel, Back, or Reset`() {
+        fun `the settle presses only Cancel, Back, Reset, or gated Skill List exit OK`() {
             val press = game.substringAfter("private fun pressResumeSettle(step: ResumeSettleStep): Boolean {").substringBefore("\n    }\n")
-            assertEquals(3, Regex("""\.click\(""").findAll(press).count())
+            assertEquals(4, Regex("""\.click\(""").findAll(press).count())
             assertTrue(press.contains("ResumeSettleAction.CANCEL -> ButtonCancel.click(imageUtils)"))
             assertTrue(press.contains("ResumeSettleAction.BACK -> ButtonBack.click(imageUtils)"))
+            assertTrue(press.contains("ResumeSettleAction.CONFIRM_DISCARD_EXIT -> ButtonOk.click(imageUtils)"))
             assertTrue(press.contains("ResumeSettleAction.RESET_AND_BACK") && press.contains("ButtonReset.click(imageUtils)"))
-            assertFalse(press.contains("ButtonOk.click(") || press.contains("ButtonConfirm.click(") || press.contains("ButtonLearn.click("))
+            assertTrue(press.contains("resumeSettleActionLabel(step.action, resetPressed)"))
+            assertFalse(press.contains("ButtonConfirm.click(") || press.contains("ButtonLearn.click("))
             assertTrue(!settleSource.contains(".click(") && !settleSource.contains("tap("), "the decision file never touches the screen")
         }
 
@@ -553,6 +584,34 @@ class ResumeSettleTest {
             assertTrue(
                 skillListIdx > 0 && resetIdx in skillListIdx until backIdx,
                 "handlePostRunResults must click ButtonReset before ButtonBack on SkillList so pending picks do not open a Confirm discard loop",
+            )
+            assertTrue(
+                postRun.indexOf("confirmSkillListExitDialogIfPresent()", backIdx) > backIdx,
+                "handlePostRunResults must confirm the Skill List exit dialog immediately after Back if it appears",
+            )
+            assertTrue(
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.shouldConfirmSkillListExitDialog(
+                    bannerVisible = true,
+                    dialogTitle = "Confirm",
+                    hasOk = true,
+                    hasCancel = true,
+                ),
+            )
+            assertFalse(
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.shouldConfirmSkillListExitDialog(
+                    bannerVisible = true,
+                    dialogTitle = "Purchase Daily Race Ticket",
+                    hasOk = true,
+                    hasCancel = true,
+                ),
+            )
+            assertFalse(
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.shouldConfirmSkillListExitDialog(
+                    bannerVisible = false,
+                    dialogTitle = "Confirm",
+                    hasOk = true,
+                    hasCancel = true,
+                ),
             )
             assertTrue(
                 nav.contains("oscillationTracker.record(detectedState"),

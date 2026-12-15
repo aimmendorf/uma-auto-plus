@@ -14,6 +14,7 @@ internal data class ResumeScreen(
     val midCareerSkillList: Boolean = false,
     val cancel: Boolean = false,
     val back: Boolean = false,
+    val ok: Boolean = false,
     val learn: Boolean = false,
     val allowAlarmClockPurchase: Boolean = false,
 )
@@ -23,6 +24,7 @@ internal enum class ResumeSettleAction(val button: String) {
     CANCEL("Cancel"),
     BACK("Back"),
     RESET_AND_BACK("Reset then Back"),
+    CONFIRM_DISCARD_EXIT("OK"),
 }
 
 internal data class ResumeSettleStep(val action: ResumeSettleAction, val screen: String)
@@ -39,13 +41,17 @@ internal val GRAND_CONCERT_LESSON_DIALOG_TITLES: Set<String> =
 private val GRAND_CONCERT_NON_LESSON_TITLES: Set<String> =
     setOf("Options", "Umamusume Details", "Skill Evolution")
 
-internal fun resumeSettleStep(screen: ResumeScreen): ResumeSettleStep? =
+internal fun resumeSettleStep(screen: ResumeScreen, afterSkillListBack: Boolean = false): ResumeSettleStep? =
     when {
         screen.dialogTitle in TURN_COMMIT_DIALOG_TITLES && screen.cancel -> ResumeSettleStep(ResumeSettleAction.CANCEL, "the ${screen.dialogTitle} confirmation")
         screen.dialogTitle == "Purchase Alarm Clock" && !screen.allowAlarmClockPurchase && screen.cancel ->
             ResumeSettleStep(ResumeSettleAction.CANCEL, "the Purchase Alarm Clock confirmation")
         // Four dialogs share this title; only the skill Learn one carries Learn (a Grand Concert lesson confirmation resolves to it too).
         screen.dialogTitle == "Confirmation" && screen.learn && screen.cancel -> ResumeSettleStep(ResumeSettleAction.CANCEL, "a Learn confirmation")
+        // Only after this settle pass just backed out of a verified mid-career Skill List: if Reset missed or left picks selected,
+        // Back pops "Confirm" (DialogSkillListConfirmExit) whose OK discards unconfirmed picks and exits without spending anything.
+        afterSkillListBack && screen.dialogTitle.equals("Confirm", ignoreCase = true) && screen.ok && screen.cancel ->
+            ResumeSettleStep(ResumeSettleAction.CONFIRM_DISCARD_EXIT, "the Skill List exit confirmation")
         // Tall dialogs such as Options and Skill Evolution can show coloured regions where the lesson pill sits.
         screen.grandConcertDialog && screen.cancel && screen.dialogTitle !in GRAND_CONCERT_NON_LESSON_TITLES ->
             ResumeSettleStep(ResumeSettleAction.CANCEL, "a Grand Concert lesson confirmation")
@@ -78,15 +84,24 @@ internal fun hasUnsettledResumeCommitDialog(screen: ResumeScreen): Boolean =
 
 internal fun settleResumedCareer(readScreen: () -> ResumeScreen, press: (ResumeSettleStep) -> Boolean, settle: () -> Unit, onTrainingMenu: () -> Boolean): Int {
     var presses = 0
+    var afterSkillListBack = false
     while (presses < MAX_RESUME_SETTLE_ACTIONS) {
-        val step = resumeSettleStep(readScreen()) ?: break
+        val step = resumeSettleStep(readScreen(), afterSkillListBack = afterSkillListBack) ?: break
         if (!press(step)) break
+        afterSkillListBack = step.action == ResumeSettleAction.RESET_AND_BACK
         presses++
         settle()
         if (onTrainingMenu()) break
     }
     return presses
 }
+
+/** Formats the settle press log truthfully, avoiding "Reset then Back" when Reset was not found. */
+internal fun resumeSettleActionLabel(action: ResumeSettleAction, resetPressed: Boolean): String =
+    when (action) {
+        ResumeSettleAction.RESET_AND_BACK -> if (resetPressed) action.button else ResumeSettleAction.BACK.button
+        else -> action.button
+    }
 
 internal fun unsettledResumeErrorOnSkipInterrupt(
     e: InterruptedException,

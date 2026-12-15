@@ -1036,6 +1036,13 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
 
         internal const val MAX_OSCILLATION_TRANSITIONS = 6
 
+        internal fun shouldConfirmSkillListExitDialog(
+            bannerVisible: Boolean,
+            dialogTitle: String?,
+            hasOk: Boolean,
+            hasCancel: Boolean,
+        ): Boolean = bannerVisible && hasOk && hasCancel && dialogTitle.equals("Confirm", ignoreCase = true)
+
         internal fun formatDeckReadLogLine(
             raw: String,
             dotProbe: SupportDeckTypeProbe.DeckDotProbeResult,
@@ -6023,6 +6030,34 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         return TransitionResult.Continue
     }
 
+    /**
+     * Confirms the Skill List exit dialog ("Confirm", OK + Cancel) only immediately after this
+     * navigator just pressed Back on a verified Skill List screen, so unconfirmed picks or unspent
+     * SP never trap Back -> Confirm -> Cancel -> SkillList in an oscillation loop.
+     */
+    private fun confirmSkillListExitDialogIfPresent(): Boolean {
+        if (!BotService.isRunning || StartModule.queueStopRequested) return false
+        val postBackBitmap = iu.getSourceBitmap()
+        val bannerUp = DialogUtils.check(iu, sourceBitmap = postBackBitmap)
+        val title =
+            if (bannerUp) {
+                try {
+                    DialogUtils.getTitle(iu, postBackBitmap, logOnMiss = false)
+                } catch (e: InterruptedException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+            } else {
+                null
+            }
+        val hasOk = bannerUp && ButtonOk.check(iu, sourceBitmap = postBackBitmap)
+        val hasCancel = bannerUp && ButtonCancel.check(iu, sourceBitmap = postBackBitmap)
+        if (!shouldConfirmSkillListExitDialog(bannerUp, title, hasOk, hasCancel)) return false
+        MessageLog.i(TAG, "[NAV] Skill List exit confirmation ('Confirm') appeared after Back; clicking OK to exit without buying skills.")
+        return ButtonOk.click(iu, sourceBitmap = postBackBitmap)
+    }
+
     private fun handlePostRunResults(): TransitionResult {
         // Cold-start Trainee Select liveness: during the trainee-selection window a POST_RUN_RESULTS
         // is almost always a churn-misread Scenario/Trainee Select whose green Next this handler would
@@ -6089,7 +6124,9 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             }
             if (ButtonBack.click(iu)) {
                 lastPostRunLabel = "skill_list_back"
-                waitSafe(1.5)
+                waitSafe(1.0)
+                confirmSkillListExitDialogIfPresent()
+                waitSafe(0.5)
                 return TransitionResult.Continue
             }
             MessageLog.w(TAG, "[NAV] ButtonBack click failed on SkillList screen. Falling through to standard post-run handling.")
