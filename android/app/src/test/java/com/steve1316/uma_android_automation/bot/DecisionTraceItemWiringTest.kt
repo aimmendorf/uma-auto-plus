@@ -85,8 +85,9 @@ class DecisionTraceItemWiringTest {
         val bare = Regex("""(?m)^\s+(campaign\.)?recover(Mood|Energy)\(\)\s*$""")
         assertEquals(emptyList<String>(), bare.findAll(trackblazer).map { it.value.trim() }.toList())
         assertEquals(emptyList<String>(), bare.findAll(training).map { it.value.trim() }.toList())
-        assertEquals(2, Regex("""if \(recoverMood\(\)\) decisionTracer\?\.recordRecoveryExecuted\(""").findAll(trackblazer).count())
-        // An energy recovery also decides whether the turn advanced, so it is kept and recorded on the next line.
+        // Mood and energy recoveries both decide whether the turn advanced, so each is kept and recorded on the next line.
+        val mood = Regex("""advanced = recoverMood\(\)\n\s+if \(advanced\) decisionTracer\?\.recordRecoveryExecuted\("RECOVER_MOOD"""")
+        assertEquals(2, mood.findAll(trackblazer).count())
         val energy = Regex("""advanced = (campaign\.)?recoverEnergy\(\)\n\s+if \(advanced\) (campaign\.)?decisionTracer\?\.recordRecoveryExecuted\("RECOVER_ENERGY"""")
         assertEquals(2, energy.findAll(trackblazer).count())
         assertEquals(2, energy.findAll(training).count())

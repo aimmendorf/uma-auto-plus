@@ -1645,9 +1645,10 @@ class Trackblazer(game: Game) : Campaign(game) {
             }
 
             if (trainingSelected != null) {
-                training.executeTraining(trainingSelected)
-                bCompletedTrainingThisTurn = true
-                advanced = true
+                if (training.executeTraining(trainingSelected)) {
+                    bCompletedTrainingThisTurn = true
+                    advanced = true
+                }
             } else {
                 MessageLog.w(TAG, "[WARN] handleTrackblazerTraining:: Irregular training became unavailable after item check. Backing out.")
                 ButtonBack.click(game.imageUtils)
@@ -1824,9 +1825,10 @@ class Trackblazer(game: Game) : Campaign(game) {
 
         // Final Training Execution.
         if (trainingSelected != null) {
-            training.executeTraining(trainingSelected)
-            bCompletedTrainingThisTurn = true
-            advanced = true
+            if (training.executeTraining(trainingSelected)) {
+                bCompletedTrainingThisTurn = true
+                advanced = true
+            }
         } else {
             // Resting is 62.5% chance of +50 energy; Shrine (clears status conditions) is 30% in recreation.
             if (trainee.mood <= Mood.NORMAL || trainee.energy <= 50) {
@@ -1838,8 +1840,8 @@ class Trackblazer(game: Game) : Campaign(game) {
                 if (checkMainScreen()) {
                     if (trainee.mood == Mood.AWFUL || (trainee.mood <= Mood.NORMAL && trainee.energy >= 20)) {
                         MessageLog.i(TAG, "[TRACKBLAZER] Mood is ${trainee.mood}. Attempting to recover mood.")
-                        if (recoverMood()) decisionTracer?.recordRecoveryExecuted("RECOVER_MOOD", "No suitable training; mood ${trainee.mood}.")
-                        advanced = true
+                        advanced = recoverMood()
+                        if (advanced) decisionTracer?.recordRecoveryExecuted("RECOVER_MOOD", "No suitable training; mood ${trainee.mood}.")
                     } else {
                         MessageLog.i(TAG, "[TRACKBLAZER] Energy is ${trainee.energy}%. Attempting to recover energy.")
                         advanced = recoverEnergy()
@@ -1877,8 +1879,8 @@ class Trackblazer(game: Game) : Campaign(game) {
                     if (checkMainScreen()) {
                         if (trainee.mood == Mood.AWFUL || (trainee.mood <= Mood.NORMAL && trainee.energy >= 20)) {
                             MessageLog.i(TAG, "[TRACKBLAZER] Mood is ${trainee.mood}. Attempting to recover mood.")
-                            if (recoverMood()) decisionTracer?.recordRecoveryExecuted("RECOVER_MOOD", "Cannot force $forcedStat training ($forceRefusal).")
-                            advanced = true
+                            advanced = recoverMood()
+                            if (advanced) decisionTracer?.recordRecoveryExecuted("RECOVER_MOOD", "Cannot force $forcedStat training ($forceRefusal).")
                         } else {
                             MessageLog.i(TAG, "[TRACKBLAZER] Energy is ${trainee.energy}%. Attempting to recover energy.")
                             advanced = recoverEnergy()
@@ -1890,10 +1892,11 @@ class Trackblazer(game: Game) : Campaign(game) {
                         TAG,
                         "[TRACKBLAZER] Still no suitable training found. Energy (${trainee.energy}%) and Mood (${trainee.mood}) are sufficient. Forcing $forcedStat training.",
                     )
-                    training.executeTraining(forcedStat)
-                    bCompletedTrainingThisTurn = true
-                    training.firstTrainingCheck = false
-                    advanced = true
+                    if (training.executeTraining(forcedStat)) {
+                        bCompletedTrainingThisTurn = true
+                        training.firstTrainingCheck = false
+                        advanced = true
+                    }
                 }
             }
         }

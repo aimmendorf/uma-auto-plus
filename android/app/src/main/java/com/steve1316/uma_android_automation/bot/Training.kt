@@ -3285,9 +3285,11 @@ class Training(private val game: Game, private val campaign: Campaign) {
                     )
                 }
 
-                executeTraining(trainingSelected)
-                firstTrainingCheck = false
-                advanced = true
+                val executed = executeTraining(trainingSelected)
+                if (executed) {
+                    firstTrainingCheck = false
+                    advanced = true
+                }
             }
 
             MessageLog.v(TAG, "[TRAINING] Training process completed. Total time: ${System.currentTimeMillis() - startTime}ms")
@@ -3315,10 +3317,11 @@ class Training(private val game: Game, private val campaign: Campaign) {
      */
     private fun trainingButtonsForScenario(): Map<StatName, ComponentInterface> = trainingButtonsFor(GrandConcertScenario.matches(game.scenario))
 
-    fun executeTraining(trainingSelected: StatName?) {
+    fun executeTraining(trainingSelected: StatName?): Boolean {
         StatusBoard.action("training", trainingSelected?.name)
         MessageLog.v(TAG, "[TRAINING] Now starting process to execute $trainingSelected training...")
 
+        var executed = false
         if (trainingSelected != null) {
             MessageLog.v(TAG, "[TRAINING] Executing the $trainingSelected Training.\n")
 
@@ -3341,20 +3344,25 @@ class Training(private val game: Game, private val campaign: Campaign) {
 
             // These values are hardcoded and exhaustive. A KeyError would be a programmer error.
             val trainingButton: ComponentInterface = trainingButtons[trainingSelected]!!
-            trainingButton.click(game.imageUtils, taps = 3)
-            game.wait(game.dialogWaitDelay)
+            if (trainingButton.click(game.imageUtils, taps = 3)) {
+                game.wait(game.dialogWaitDelay)
 
-            // Dismiss any popup warning about a scheduled race.
-            ButtonOk.click(game.imageUtils, region = game.imageUtils.regionMiddle)
-            game.waitForLoading()
+                // Dismiss any popup warning about a scheduled race.
+                ButtonOk.click(game.imageUtils, region = game.imageUtils.regionMiddle)
+                game.waitForLoading()
 
-            MessageLog.v(TAG, "[TRAINING] Process to execute training completed.")
-            campaign.clearUnmovedEnergyRecoveries()
+                MessageLog.v(TAG, "[TRAINING] Process to execute training completed.")
+                campaign.clearUnmovedEnergyRecoveries()
+                executed = true
+            } else {
+                MessageLog.w(TAG, "[TRAINING] Could not click $trainingSelected training button; turn did not advance.")
+            }
         } else {
             MessageLog.v(TAG, "[TRAINING] Conditions have not been met so training will not be done.")
         }
 
         // Now reset the Training maps and analysis cache.
         clearAnalysisCache()
+        return executed
     }
 }
