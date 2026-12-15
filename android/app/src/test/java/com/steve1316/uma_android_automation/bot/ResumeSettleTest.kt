@@ -449,6 +449,81 @@ class ResumeSettleTest {
             assertEquals(0, presses, "misc tasks must never press resume settle buttons")
             assertFalse(marked, "misc tasks must never mark a career started")
         }
+
+        @Test
+        fun `skill list exit aborts before Reset, Back, and Confirm OK whenever stop is raised at any step`() {
+            fun runExitScenario(
+                initialStopped: Boolean = false,
+                resetReturns: Boolean = true,
+                backReturns: Boolean = true,
+                stopDuringReset: Boolean = false,
+                stopDuringResetWait: Boolean = false,
+                stopDuringBackWait: Boolean = false,
+                stopDuringDialogCapture: Boolean = false,
+                stopDuringDialogOcr: Boolean = false,
+            ): Pair<Boolean, List<String>> {
+                var stopped = initialStopped
+                val actions = mutableListOf<String>()
+                val validatedFrame = Any()
+                val ok =
+                    com.steve1316.uma_android_automation.CareerLaunchNavigator.executeSkillListExit(
+                        isStopped = { stopped },
+                        clickReset = {
+                            if (stopDuringReset) stopped = true
+                            if (resetReturns) actions += "reset"
+                            resetReturns
+                        },
+                        waitAfterReset = { if (stopDuringResetWait) stopped = true },
+                        clickBack = {
+                            if (backReturns) actions += "back"
+                            backReturns
+                        },
+                        waitAfterBack = { if (stopDuringBackWait) stopped = true },
+                        confirmExitDialog = {
+                            confirmValidatedSkillListExit(
+                                isStopped = { stopped },
+                                capture = {
+                                    if (stopDuringDialogCapture) stopped = true
+                                    validatedFrame
+                                },
+                                inspect = {
+                                    if (stopDuringDialogOcr) stopped = true
+                                    SkillListExitDialogRead(
+                                        bannerVisible = true,
+                                        dialogTitle = "Confirm",
+                                        hasOk = true,
+                                        hasCancel = true,
+                                    )
+                                },
+                                clickOk = { frame ->
+                                    assertTrue(frame === validatedFrame)
+                                    actions += "ok"
+                                    true
+                                },
+                            )
+                        },
+                        waitAfterConfirm = {},
+                    )
+                return ok to actions
+            }
+
+            // 1. Stop raised during detection before entry -> zero taps.
+            assertEquals(false to emptyList<String>(), runExitScenario(initialStopped = true))
+            // 2. Stop raised during post-Reset wait -> Reset only, no Back or OK.
+            assertEquals(false to listOf("reset"), runExitScenario(stopDuringResetWait = true))
+            // 3. Reset absent/false and stop raised -> zero taps (no unchecked Back).
+            assertEquals(false to emptyList<String>(), runExitScenario(resetReturns = false, stopDuringReset = true))
+            // 4. Stop raised during post-Back wait -> Reset + Back, no dialog capture or OK.
+            assertEquals(false to listOf("reset", "back"), runExitScenario(stopDuringBackWait = true))
+            // 5. Stop raised during dialog capture -> no OCR or OK.
+            assertEquals(true to listOf("reset", "back"), runExitScenario(stopDuringDialogCapture = true))
+            // 6. Stop raised during dialog OCR/matching -> no OK tap.
+            assertEquals(true to listOf("reset", "back"), runExitScenario(stopDuringDialogOcr = true))
+            // 7. Failed Back -> no dialog confirm tap.
+            assertEquals(false to listOf("reset"), runExitScenario(backReturns = false))
+            // 8. Happy path -> Reset, Back, and validated OK on exact frame.
+            assertEquals(true to listOf("reset", "back", "ok"), runExitScenario())
+        }
     }
 
     @Nested
@@ -979,11 +1054,11 @@ class ResumeSettleTest {
             )
             val skillListBlock = postRun.substring(skillListIdx, postRun.indexOf("if (ButtonCompleteCareer.check(", skillListIdx))
             val refuseIdx = skillListBlock.indexOf("shouldRefusePostRunSkillList(finalizeToHomeMode, followsFinishedCareer)")
-            val resetInBlock = skillListBlock.indexOf("ButtonReset.click(")
             val stopInBlock = skillListBlock.indexOf("shouldAbortSkillListExitAfterReset(BotService.isRunning, StartModule.queueStopRequested)")
+            val resetInBlock = skillListBlock.indexOf("ButtonReset.click(")
             val backInBlock = skillListBlock.indexOf("ButtonBack.click(")
             assertTrue(refuseIdx in 0 until resetInBlock, "misc-task refusal must precede ButtonReset.click")
-            assertTrue(stopInBlock in resetInBlock until backInBlock, "stop check after Reset wait must precede ButtonBack.click")
+            assertTrue(stopInBlock in refuseIdx until backInBlock, "stop predicate must guard executeSkillListExit before Reset and Back")
             assertTrue(
                 skillListBlock.contains("re-detecting without pressing Confirm on a stale capture") &&
                     skillListBlock.substringAfter("re-detecting without pressing Confirm on a stale capture").contains("return TransitionResult.Continue"),
