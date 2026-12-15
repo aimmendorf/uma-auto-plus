@@ -990,6 +990,13 @@ internal fun selectUnhandledCriticalRace(
 internal fun seedStopInitialTurn(initialTurn: Int, currentDay: Int, dayObserved: Boolean): Int =
     if (initialTurn == -1 && dayObserved) currentDay else initialTurn
 
+/** Defers Stop at Date on an inexact pre-debut read unless the scenario tracks fresh pre-debut turns from Turn 1. */
+internal fun shouldDeferStopAtDateForInexactPreDebut(
+    day: Int,
+    dayExact: Boolean,
+    preDebutTurnReliable: Boolean,
+): Boolean = !dayExact && day <= 12 && !preDebutTurnReliable
+
 /**
  * Stops before the finals when a fresh date read shows the run reached turn 72 (or reached a Finale
  * screen after unread turn-72 race-day reads) from an earlier turn, so resuming on turn 72+ continues cleanly.
@@ -3260,6 +3267,9 @@ abstract class Campaign(game: Game) : Task(game) {
         return false
     }
 
+    /** True when an inexact pre-debut day is a fresh career tracked from Turn 1 rather than an unanchored fallback. */
+    protected open fun isInexactPreDebutTurnReliableForStop(): Boolean = false
+
     /**
      * Checks if the bot should stop at any of the user-specified dates.
      *
@@ -3272,7 +3282,7 @@ abstract class Campaign(game: Game) : Task(game) {
         } else if (!date.dayObserved || !dateReadFresh) {
             Log.d(TAG, "\n[DEBUG] checkStopAtDate:: Date not freshly read for this turn; skipping Stop at Date check.")
             return false
-        } else if (!date.lastUpdateDayExact && date.day <= 12) {
+        } else if (shouldDeferStopAtDateForInexactPreDebut(date.day, date.lastUpdateDayExact, isInexactPreDebutTurnReliableForStop())) {
             Log.d(TAG, "\n[DEBUG] checkStopAtDate:: Pre-Debut date is inexact; waiting for an exact date read before Stop at Date.")
             return false
         }

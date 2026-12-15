@@ -1104,6 +1104,8 @@ class GrandConcert(game: Game) : Campaign(game) {
 
     override fun resolveParsedDateDay(parsedDay: Int, exact: Boolean): Int = preDebutTracker.resolveParsedDay(parsedDay, exact)
 
+    override fun isInexactPreDebutTurnReliableForStop(): Boolean = preDebutTracker.isFreshTrackedTurn()
+
     /** The visit hook runs before this read: a step that moved the turn since the last read means the hook saw the previous turn's date. */
     override fun updateDate(isOnMainScreen: Boolean): Boolean {
         val prevDay = date.day

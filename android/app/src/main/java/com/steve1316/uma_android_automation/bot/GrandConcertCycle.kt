@@ -154,6 +154,9 @@ internal class GrandConcertPreDebutTracker(
         pendingAdvances++
     }
 
+    /** True while tracking a freshly launched pre-debut career from Turn 1, where internal turns are reliable for Stop at Date. */
+    fun isFreshTrackedTurn(): Boolean = active && activeFreshCareer
+
     /**
      * Resolves an OCR-parsed day before [GameDate.applyParsedDay] mutates `date.day` or notes `DATE_CHANGE`.
      * Only invoked on successful OCR parses; failed reads leave [active] and [pendingAdvances] intact.

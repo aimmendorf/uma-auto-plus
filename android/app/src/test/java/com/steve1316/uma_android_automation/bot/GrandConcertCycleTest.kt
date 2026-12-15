@@ -516,7 +516,14 @@ class GrandConcertCycleTest {
         assertTrue(method(gcSrc, "override fun grandConcertPointContext(").contains("if (!date.dayObserved) return null"))
         val campaignSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt")
         val stopAtDateFn = campaignSrc.substringAfter("open fun checkStopAtDate(").substringBefore("private var turnsWithPersistentNegativeStatus")
-        assertTrue(stopAtDateFn.contains("!date.lastUpdateDayExact && date.day <= 12"), "inexact pre-debut reads must not seed or fire Stop at Date")
+        assertTrue(
+            stopAtDateFn.contains("shouldDeferStopAtDateForInexactPreDebut(date.day, date.lastUpdateDayExact, isInexactPreDebutTurnReliableForStop())"),
+            "checkStopAtDate must defer inexact pre-debut reads only when the scenario does not track fresh pre-debut turns",
+        )
+        assertTrue(
+            gcSrc.contains("override fun isInexactPreDebutTurnReliableForStop(): Boolean = preDebutTracker.isFreshTrackedTurn()"),
+            "GrandConcert must report fresh tracked pre-debut turns as reliable for Stop at Date",
+        )
         val strategyBranch = campaignSrc.substringAfter("\"strategy\" -> {").substringBefore("\"insufficient_fans\" ->")
         assertFalse(strategyBranch.contains("date.day == 1"), "strategy dialog must check !date.dayObserved instead of date.day == 1")
     }
@@ -885,6 +892,110 @@ class GrandConcertCycleTest {
                 pendingTurnAdvance = cycle.hasPendingAdvance(),
             ),
             "a genuinely new observed turn opens normally once its fresh exact date read completes",
+        )
+    }
+
+    @Test
+    fun `grand concert stop at date in pre-debut fires on fresh careers and stays deferred on resumed pre-debut`() {
+        // Fresh Grand Concert career: tracker starts at Turn 1 with activeFreshCareer=true.
+        val freshTracker = GrandConcertPreDebutTracker(freshCareer = true)
+        val freshDate =
+            com.steve1316.uma_android_automation.types.GameDate(
+                com.steve1316.uma_android_automation.types.DateYear.JUNIOR,
+                com.steve1316.uma_android_automation.types.DateMonth.JANUARY,
+                com.steve1316.uma_android_automation.types.DatePhase.EARLY,
+            )
+        var freshInitialTurn = -1
+        fun readFreshPreDebut() {
+            val resolved = freshTracker.resolveParsedDay(12, exact = false)
+            freshDate.applyParsedDay(resolved, exact = false)
+        }
+        // Turn 1: inexact pre-debut read on fresh career is reliable, so Stop at Date seeds initialTurn = 1.
+        readFreshPreDebut()
+        assertTrue(freshTracker.isFreshTrackedTurn())
+        assertFalse(
+            com.steve1316.uma_android_automation.bot.shouldDeferStopAtDateForInexactPreDebut(
+                day = freshDate.day,
+                dayExact = freshDate.lastUpdateDayExact,
+                preDebutTurnReliable = freshTracker.isFreshTrackedTurn(),
+            ),
+            "fresh Grand Concert pre-debut must not defer Stop at Date seeding",
+        )
+        freshInitialTurn =
+            com.steve1316.uma_android_automation.bot.seedStopInitialTurn(
+                freshInitialTurn,
+                freshDate.day,
+                freshDate.dayObserved && freshDate.lastUpdateSucceeded,
+            )
+        assertEquals(1, freshInitialTurn)
+        assertFalse(
+            com.steve1316.uma_android_automation.bot.shouldStopAtDate(
+                currentDay = freshDate.day,
+                targetDay = 4,
+                initialTurn = freshInitialTurn,
+                dateReadFresh = freshDate.lastUpdateSucceeded,
+            ),
+        )
+        // Advance three turns to Junior Late Feb (Turn 4): Stop at Date fires on the fresh internal turn.
+        repeat(3) {
+            freshTracker.noteStepAdvanced()
+            readFreshPreDebut()
+        }
+        assertEquals(4, freshDate.day)
+        assertTrue(freshTracker.isFreshTrackedTurn())
+        assertFalse(
+            com.steve1316.uma_android_automation.bot.shouldDeferStopAtDateForInexactPreDebut(
+                day = freshDate.day,
+                dayExact = freshDate.lastUpdateDayExact,
+                preDebutTurnReliable = freshTracker.isFreshTrackedTurn(),
+            ),
+        )
+        assertTrue(
+            com.steve1316.uma_android_automation.bot.shouldStopAtDate(
+                currentDay = freshDate.day,
+                targetDay = 4,
+                initialTurn = freshInitialTurn,
+                dateReadFresh = freshDate.lastUpdateSucceeded,
+            ),
+            "fresh Grand Concert Stop at Date target inside pre-debut (Turn 4) must fire",
+        )
+
+        // Resumed Grand Concert career in pre-debut: tracker stays unanchored (isFreshTrackedTurn=false, day=12),
+        // so Stop at Date stays deferred and never fires early on fallback day 12.
+        val resumedTracker = GrandConcertPreDebutTracker(freshCareer = false)
+        val resumedDate =
+            com.steve1316.uma_android_automation.types.GameDate(
+                com.steve1316.uma_android_automation.types.DateYear.JUNIOR,
+                com.steve1316.uma_android_automation.types.DateMonth.JANUARY,
+                com.steve1316.uma_android_automation.types.DatePhase.EARLY,
+            )
+        val resumedResolved = resumedTracker.resolveParsedDay(12, exact = false)
+        resumedDate.applyParsedDay(resumedResolved, exact = false)
+        assertEquals(12, resumedDate.day)
+        assertFalse(resumedTracker.isFreshTrackedTurn())
+        assertTrue(
+            com.steve1316.uma_android_automation.bot.shouldDeferStopAtDateForInexactPreDebut(
+                day = resumedDate.day,
+                dayExact = resumedDate.lastUpdateDayExact,
+                preDebutTurnReliable = resumedTracker.isFreshTrackedTurn(),
+            ),
+            "resumed Grand Concert pre-debut fallback day 12 must defer Stop at Date until an exact read",
+        )
+        // Non-Grand-Concert fallback (preDebutTurnReliable=false) also stays deferred on inexact day <= 12.
+        assertTrue(
+            com.steve1316.uma_android_automation.bot.shouldDeferStopAtDateForInexactPreDebut(
+                day = 12,
+                dayExact = false,
+                preDebutTurnReliable = false,
+            ),
+        )
+        // Once exact Turn 13 is read, deferral ends immediately.
+        assertFalse(
+            com.steve1316.uma_android_automation.bot.shouldDeferStopAtDateForInexactPreDebut(
+                day = 13,
+                dayExact = true,
+                preDebutTurnReliable = false,
+            ),
         )
     }
 
