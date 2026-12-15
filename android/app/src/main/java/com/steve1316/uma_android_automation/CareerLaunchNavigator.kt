@@ -1532,53 +1532,61 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
 
     /**
      * Detects two-state A <-> B alternation (such as POST_RUN_RESULTS <-> UNMATCHED_CONFIRM_DIALOG)
-     * that resets [stuckInStateCount] every tick.
+     * that resets [stuckInStateCount] every tick. Distinguishes sub-keys (such as different
+     * BetweenRunDialog kinds) so distinct Home popups never trip as a loop.
      */
     internal class StateOscillationTracker(
         private val maxTransitions: Int = MAX_OSCILLATION_TRANSITIONS,
     ) {
-        var stateA: LaunchScreenState? = null
-            private set
-        var stateB: LaunchScreenState? = null
-            private set
-        var lastState: LaunchScreenState? = null
-            private set
+        private data class Entry(val state: LaunchScreenState, val subKey: String?)
+
+        private var entryA: Entry? = null
+        private var entryB: Entry? = null
+        private var lastEntry: Entry? = null
+
+        val stateA: LaunchScreenState?
+            get() = entryA?.state
+        val stateB: LaunchScreenState?
+            get() = entryB?.state
+        val lastState: LaunchScreenState?
+            get() = lastEntry?.state
         var transitions: Int = 0
             private set
 
         fun reset() {
-            stateA = null
-            stateB = null
-            lastState = null
+            entryA = null
+            entryB = null
+            lastEntry = null
             transitions = 0
         }
 
-        fun record(state: LaunchScreenState, exempt: Boolean = false): Boolean {
+        fun record(state: LaunchScreenState, exempt: Boolean = false, subKey: String? = null): Boolean {
             if (exempt) {
                 reset()
                 return false
             }
-            val prev = lastState
+            val current = Entry(state, subKey)
+            val prev = lastEntry
             if (prev == null) {
-                stateA = state
-                lastState = state
+                entryA = current
+                lastEntry = current
                 transitions = 0
                 return false
             }
-            if (state == prev) {
+            if (current == prev) {
                 return false
             }
-            if (stateB == null) {
-                stateB = state
-                lastState = state
+            if (entryB == null) {
+                entryB = current
+                lastEntry = current
                 transitions = 1
-            } else if (state == stateA || state == stateB) {
-                lastState = state
+            } else if (current == entryA || current == entryB) {
+                lastEntry = current
                 transitions++
             } else {
-                stateA = prev
-                stateB = state
-                lastState = state
+                entryA = prev
+                entryB = current
+                lastEntry = current
                 transitions = 1
             }
             return transitions >= maxTransitions
@@ -2460,14 +2468,18 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 }
                 val oscillationExempt =
                     detectedState == LaunchScreenState.ACTIVE_TRAINING_MENU ||
+                        (detectedState == LaunchScreenState.HOME_SCREEN && finalizeToHomeMode) ||
                         detectedState == LaunchScreenState.TAP_TO_CONTINUE ||
                         detectedState == LaunchScreenState.GAME_LOADING ||
                         titleLoggingIn ||
                         isConnectionRideOut(detectedState, pendingBetweenRunDialog)
-                if (oscillationTracker.record(detectedState, exempt = oscillationExempt)) {
+                val oscillationSubKey =
+                    if (detectedState == LaunchScreenState.DIALOG_HANDLED) pendingBetweenRunDialog?.name else null
+                if (oscillationTracker.record(detectedState, exempt = oscillationExempt, subKey = oscillationSubKey)) {
                     val stateA = oscillationTracker.stateA ?: detectedState
                     val stateB = oscillationTracker.stateB ?: detectedState
                     val transitions = oscillationTracker.transitions
+                    val oscillationKey = navigatorStuckKey(navRepairRefused, rebindIssuedOnThisScreen = false)
                     MessageLog.e(
                         TAG,
                         "[NAV] Alternating loop detected between $stateA and $stateB ($transitions transitions without progress); stopping navigation.",
@@ -2480,7 +2492,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                         failedTransition = "${stateA.name} <-> ${stateB.name}",
                         isRecoverable = true,
                         recommendedAction = "Manually advance past the looping screen and restart the queue.",
-                        reasonKey = STUCK_ON_SCREEN,
+                        reasonKey = oscillationKey,
                         screenshotPath = screenshotPath,
                     )
                 }
