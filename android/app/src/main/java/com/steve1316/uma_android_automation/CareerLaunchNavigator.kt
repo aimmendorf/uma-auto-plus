@@ -1302,6 +1302,25 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             queueStopRequested: Boolean,
         ): Boolean = !botRunning || queueStopRequested
 
+        /**
+         * Guards MID_CAREER_SKILL_SCREEN against continuing an unfinished career during between-run
+         * navigation, marks the career as resumed and in flight on legitimate resumes, and runs the
+         * Skill List exit action.
+         */
+        internal fun stepMidCareerSkillScreen(
+            followsFinishedCareer: Boolean,
+            newCareerLaunched: Boolean,
+            onCareerNotFinished: () -> TransitionResult,
+            onCareerResumedInFlight: () -> Unit,
+            exitSkillList: () -> TransitionResult,
+        ): TransitionResult {
+            if (careerStillInSlotAfterFinish(followsFinishedCareer, newCareerLaunched) { true }) {
+                return onCareerNotFinished()
+            }
+            onCareerResumedInFlight()
+            return exitSkillList()
+        }
+
         internal fun formatDeckReadLogLine(
             raw: String,
             dotProbe: SupportDeckTypeProbe.DeckDotProbeResult,
@@ -3333,12 +3352,12 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             // A frozen loading frame can keep an event's pill on screen, and no body tap advances it.
             if (gameLoading(bitmap)) return LaunchScreenState.GAME_LOADING
             val previousCareerScreensAhead = (previousCareerCompleteMode || finalizeToHomeMode) && !launchFlowEntered
-            if (isLaunchQuickModePrompt(resumeInProgressCareerMode || careerInFlightMode, skipToggleAlreadyDone, previousCareerScreensAhead)) {
+            if (isLaunchQuickModePrompt(resumeInProgressCareerMode || careerInFlightMode || careerResumed, skipToggleAlreadyDone, previousCareerScreensAhead)) {
                 return LaunchScreenState.QUICK_MODE_PROMPT
             }
             val reason =
                 when {
-                    resumeInProgressCareerMode || careerInFlightMode -> "a career resume is in progress"
+                    resumeInProgressCareerMode || careerInFlightMode || careerResumed -> "a career resume is in progress"
                     previousCareerScreensAhead -> "the previous career's screens come before Home"
                     else -> "this launch already handled its Quick Mode screen"
                 }
@@ -3970,6 +3989,11 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
      * Back, the navigation stops.
      */
     private fun handleTrainingSelectionScreen(): TransitionResult {
+        if (careerStillInSlotAfterFinish(followsFinishedCareer, newCareerLaunched) { true }) {
+            return careerNotFinished("TRAINING_SELECTION_SCREEN -> (the career is still in progress)")
+        }
+        careerResumed = true
+        rosterSelectionPending = false
         if (trainingSelectionBackPressed) {
             return TransitionResult.Failed(
                 reason = "Still on the Training selection screen after pressing Back.",
@@ -6458,26 +6482,35 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
      * navigation as resuming an in-flight career, resets any pending picks, backs out to the
      * training menu, and confirms the exit dialog if Back still raised it.
      */
-    private fun handleMidCareerSkillScreen(): TransitionResult {
-        careerResumed = true
-        val bitmap = iu.getSourceBitmap()
-        MessageLog.i(TAG, "[NAV] Mid-career Skill List detected; resetting pending picks and backing out to the training menu.")
-        if (ButtonReset.click(iu, sourceBitmap = bitmap)) {
-            waitSafe(0.5)
-            if (shouldAbortSkillListExitAfterReset(BotService.isRunning, StartModule.queueStopRequested)) {
-                return TransitionResult.Continue
-            }
-        }
-        if (ButtonBack.click(iu)) {
-            waitSafe(1.0)
-            confirmSkillListExitDialogIfPresent()
-            waitSafe(0.5)
-        } else {
-            MessageLog.w(TAG, "[NAV] ButtonBack click failed on mid-career Skill List; re-detecting without pressing Confirm.")
-            waitSafe(1.0)
-        }
-        return TransitionResult.Continue
-    }
+    private fun handleMidCareerSkillScreen(): TransitionResult =
+        stepMidCareerSkillScreen(
+            followsFinishedCareer = followsFinishedCareer,
+            newCareerLaunched = newCareerLaunched,
+            onCareerNotFinished = { careerNotFinished("MID_CAREER_SKILL_SCREEN -> (the career is still in progress)") },
+            onCareerResumedInFlight = {
+                careerResumed = true
+                rosterSelectionPending = false
+            },
+            exitSkillList = {
+                val bitmap = iu.getSourceBitmap()
+                MessageLog.i(TAG, "[NAV] Mid-career Skill List detected; resetting pending picks and backing out to the training menu.")
+                if (ButtonReset.click(iu, sourceBitmap = bitmap)) {
+                    waitSafe(0.5)
+                    if (shouldAbortSkillListExitAfterReset(BotService.isRunning, StartModule.queueStopRequested)) {
+                        return@stepMidCareerSkillScreen TransitionResult.Continue
+                    }
+                }
+                if (ButtonBack.click(iu)) {
+                    waitSafe(1.0)
+                    confirmSkillListExitDialogIfPresent()
+                    waitSafe(0.5)
+                } else {
+                    MessageLog.w(TAG, "[NAV] ButtonBack click failed on mid-career Skill List; re-detecting without pressing Confirm.")
+                    waitSafe(1.0)
+                }
+                TransitionResult.Continue
+            },
+        )
 
     /**
      * Confirms the Skill List exit dialog ("Confirm", OK + Cancel) only immediately after this
