@@ -1279,6 +1279,8 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             preservePendingLaunchTransaction: Boolean,
         ): Boolean = !resumeInProgressCareer && !finalizeToHome && !preservePendingLaunchTransaction
 
+        internal const val MAX_OSCILLATION_TRANSITIONS = 6
+
         internal fun formatDeckReadLogLine(
             raw: String,
             dotProbe: SupportDeckTypeProbe.DeckDotProbeResult,
@@ -1517,6 +1519,61 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
 
     init {
         rememberScreenTopInset(context)
+    }
+
+    /**
+     * Detects two-state A <-> B alternation (such as POST_RUN_RESULTS <-> UNMATCHED_CONFIRM_DIALOG)
+     * that resets [stuckInStateCount] every tick.
+     */
+    internal class StateOscillationTracker(
+        private val maxTransitions: Int = MAX_OSCILLATION_TRANSITIONS,
+    ) {
+        var stateA: LaunchScreenState? = null
+            private set
+        var stateB: LaunchScreenState? = null
+            private set
+        var lastState: LaunchScreenState? = null
+            private set
+        var transitions: Int = 0
+            private set
+
+        fun reset() {
+            stateA = null
+            stateB = null
+            lastState = null
+            transitions = 0
+        }
+
+        fun record(state: LaunchScreenState, exempt: Boolean = false): Boolean {
+            if (exempt) {
+                reset()
+                return false
+            }
+            val prev = lastState
+            if (prev == null) {
+                stateA = state
+                lastState = state
+                transitions = 0
+                return false
+            }
+            if (state == prev) {
+                return false
+            }
+            if (stateB == null) {
+                stateB = state
+                lastState = state
+                transitions = 1
+            } else if (state == stateA || state == stateB) {
+                lastState = state
+                transitions++
+            } else {
+                stateA = prev
+                stateB = state
+                lastState = state
+                transitions = 1
+            }
+            return transitions >= maxTransitions
+        }
     }
 
     /** Screen states in the between-run navigation flow. */
@@ -2252,6 +2309,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         var iterationsWithoutProgress = 0
         val seenStates = mutableSetOf<LaunchScreenState>()
         val progressBailThreshold = MAX_STUCK_ITERATIONS * 2
+        val oscillationTracker = StateOscillationTracker()
         // One-shot recovery for exceptions crossing the FSM boundary (see the catch blocks below).
         var exceptionRecoveryUsed = false
 
@@ -2316,6 +2374,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                         stuckInStateCount = 0
                         tapToContinueCount = 0
                         iterationsWithoutProgress = 0
+                        oscillationTracker.reset()
                         consecutiveUnknowns = 0
                         waitSafe(2.0)
                         continue
@@ -2386,6 +2445,32 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                     dialogTappedOnThisScreen = false
                     postRunLabelBefore = null
                     lastPostRunLabel = null
+                }
+                val oscillationExempt =
+                    detectedState == LaunchScreenState.ACTIVE_TRAINING_MENU ||
+                        detectedState == LaunchScreenState.TAP_TO_CONTINUE ||
+                        detectedState == LaunchScreenState.GAME_LOADING ||
+                        titleLoggingIn ||
+                        isConnectionRideOut(detectedState, pendingBetweenRunDialog)
+                if (oscillationTracker.record(detectedState, exempt = oscillationExempt)) {
+                    val stateA = oscillationTracker.stateA ?: detectedState
+                    val stateB = oscillationTracker.stateB ?: detectedState
+                    val transitions = oscillationTracker.transitions
+                    MessageLog.e(
+                        TAG,
+                        "[NAV] Alternating loop detected between $stateA and $stateB ($transitions transitions without progress); stopping navigation.",
+                    )
+                    val screenshotPath = captureFailureScreenshot("oscillation_${stateA.name}_${stateB.name}")
+                    return NavigationResult(
+                        success = false,
+                        lastDetectedState = detectedState.name,
+                        failureReason = "Alternating loop between $stateA and $stateB for $transitions transitions without advancing.",
+                        failedTransition = "${stateA.name} <-> ${stateB.name}",
+                        isRecoverable = true,
+                        recommendedAction = "Manually advance past the looping screen and restart the queue.",
+                        reasonKey = STUCK_ON_SCREEN,
+                        screenshotPath = screenshotPath,
+                    )
                 }
                 // TAP_TO_CONTINUE legitimately repeats across many cutscene frames under one state
                 // label, so it is exempt from stuckInStateCount above. Track it on its own higher cap
@@ -2626,6 +2711,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                         stuckInStateCount = 0
                         tapToContinueCount = 0
                         iterationsWithoutProgress = 0
+                        oscillationTracker.reset()
                         consecutiveUnknowns = 0
                         waitSafe(2.0)
                         continue
@@ -6387,8 +6473,11 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         // green Confirm button (which does nothing when no skills are selected). Detect the
         // SkillList screen via its unique Full Stats button and back out instead.
         if (ButtonSkillListFullStats.check(iu, sourceBitmap = bitmap)) {
-            MessageLog.w(TAG, "[NAV] SkillList screen detected during POST_RUN_RESULTS. Backing out via ButtonBack to escape Confirm-loop.")
-            if (ButtonBack.click(iu, sourceBitmap = bitmap)) {
+            MessageLog.w(TAG, "[NAV] SkillList screen detected during POST_RUN_RESULTS. Resetting pending picks and backing out via ButtonBack.")
+            if (ButtonReset.click(iu, sourceBitmap = bitmap)) {
+                waitSafe(0.5)
+            }
+            if (ButtonBack.click(iu)) {
                 lastPostRunLabel = "skill_list_back"
                 waitSafe(1.5)
                 return TransitionResult.Continue

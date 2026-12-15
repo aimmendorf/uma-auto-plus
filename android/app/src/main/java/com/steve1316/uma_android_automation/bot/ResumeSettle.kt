@@ -11,16 +11,18 @@ internal data class ResumeScreen(
     val grandConcertDialog: Boolean = false,
     val grandConcertLessonList: Boolean = false,
     val raceList: Boolean = false,
+    val midCareerSkillList: Boolean = false,
     val cancel: Boolean = false,
     val back: Boolean = false,
     val learn: Boolean = false,
     val allowAlarmClockPurchase: Boolean = false,
 )
 
-/** The only presses a run start may make here: neither commits anything. */
+/** The only presses a run start may make here: none commits a spend or a turn. */
 internal enum class ResumeSettleAction(val button: String) {
     CANCEL("Cancel"),
     BACK("Back"),
+    RESET_AND_BACK("Reset then Back"),
 }
 
 internal data class ResumeSettleStep(val action: ResumeSettleAction, val screen: String)
@@ -49,6 +51,7 @@ internal fun resumeSettleStep(screen: ResumeScreen): ResumeSettleStep? =
             ResumeSettleStep(ResumeSettleAction.CANCEL, "a Grand Concert lesson confirmation")
         screen.raceList && screen.back -> ResumeSettleStep(ResumeSettleAction.BACK, "the Race List")
         screen.grandConcertLessonList && screen.back -> ResumeSettleStep(ResumeSettleAction.BACK, "the Grand Concert lesson list")
+        screen.midCareerSkillList && screen.back -> ResumeSettleStep(ResumeSettleAction.RESET_AND_BACK, "the mid-career Skill List")
         else -> null
     }
 
