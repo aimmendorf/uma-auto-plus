@@ -674,6 +674,57 @@ class ResumeSettleTest {
             assertFalse(tracker.record(com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.GAME_LOADING, exempt = true))
             assertEquals(0, tracker.transitions)
 
+            // Three distinct handled Home popups in a row (Notices, Daily Sale, New Scenario) must NOT trip oscillation.
+            tracker.reset()
+            for ((state, subKey) in listOf(
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.HOME_SCREEN to null,
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.DIALOG_HANDLED to "NOTICES",
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.HOME_SCREEN to null,
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.DIALOG_HANDLED to "DAILY_SALE",
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.HOME_SCREEN to null,
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.DIALOG_HANDLED to "NEW_SCENARIO",
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.HOME_SCREEN to null,
+            )) {
+                assertFalse(tracker.record(state, subKey = subKey), "distinct Home popup $state/$subKey must not trip oscillation")
+            }
+
+            // Repeating the exact same dialog on Home 6 transitions still trips oscillation.
+            tracker.reset()
+            var sameDialogTripped = false
+            for ((state, subKey) in listOf(
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.HOME_SCREEN to null,
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.DIALOG_HANDLED to "NOTICES",
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.HOME_SCREEN to null,
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.DIALOG_HANDLED to "NOTICES",
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.HOME_SCREEN to null,
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.DIALOG_HANDLED to "NOTICES",
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.HOME_SCREEN to null,
+            )) {
+                if (tracker.record(state, subKey = subKey)) sameDialogTripped = true
+            }
+            assertTrue(sameDialogTripped, "repeating the same dialog on Home must still trip oscillation")
+
+            // Consecutive POST_RUN_RESULTS ticks (Next -> Close -> Next -> Close...) share subKey = null
+            // so normal multi-screen post-run chains never self-oscillate as POST_RUN_RESULTS <-> POST_RUN_RESULTS.
+            tracker.reset()
+            repeat(7) {
+                assertFalse(
+                    tracker.record(com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.POST_RUN_RESULTS, subKey = null),
+                    "consecutive POST_RUN_RESULTS ticks must never trip oscillation",
+                )
+            }
+            assertFalse(
+                nav.contains("LaunchScreenState.POST_RUN_RESULTS -> lastPostRunLabel"),
+                "oscillationSubKey must not vary POST_RUN_RESULTS by lastPostRunLabel",
+            )
+
+            // Oscillation exit preserves A11Y_GRANT_MISSING when accessibility repair was refused earlier,
+            // and exempts HOME_SCREEN in finalizeToHomeMode.
+            assertEquals("A11Y_GRANT_MISSING", navigatorStuckKey(repairRefused = true, rebindIssuedOnThisScreen = false))
+            assertTrue(nav.contains("(detectedState == LaunchScreenState.HOME_SCREEN && finalizeToHomeMode)"))
+            assertTrue(nav.contains("val oscillationKey = navigatorStuckKey(navRepairRefused, rebindIssuedOnThisScreen = false)"))
+            assertTrue(nav.contains("reasonKey = oscillationKey,"))
+
             // Cold queue start on a mid-career Skill List marks the career as in flight so a subsequent
             // navigation failure keeps the saved queue state instead of taking LAUNCH_FAILED_BEFORE_RUN.
             var midCareerObserved = false
