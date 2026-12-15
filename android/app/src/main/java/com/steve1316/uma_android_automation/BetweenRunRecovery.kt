@@ -45,7 +45,11 @@ internal class BetweenRunRecovery(
                 careerEndSinceHome = false
                 gameComingBack = false
             }
-            LaunchScreenState.CONTINUE_CAREER_DIALOG -> continueCareerSeen = true
+            LaunchScreenState.CONTINUE_CAREER_DIALOG,
+            LaunchScreenState.MID_CAREER_SKILL_SCREEN,
+            LaunchScreenState.TRAINING_SELECTION_SCREEN,
+            LaunchScreenState.ACTIVE_TRAINING_MENU,
+            -> continueCareerSeen = true
             in CAREER_END_STATES -> careerEndSinceHome = true
             else -> Unit
         }

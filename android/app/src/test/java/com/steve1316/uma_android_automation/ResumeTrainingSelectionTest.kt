@@ -124,7 +124,7 @@ class ResumeTrainingSelectionTest {
             assertTrue(navigator.contains("careerInFlightMode = careerInFlight\n"))
             assertEquals(6, count(navigator, "careerInFlightMode"), "declaration, its mention in the navigate() KDoc, assignment, the pill decision and its log reason, and the event-choices handoff only")
             assertTrue(body(navigator, "private fun handleTapToContinue(").contains("careerInFlightMode || careerResumed) && IconTrainingEventHorseshoe.check("))
-            assertTrue(navigator.contains("isLaunchQuickModePrompt(resumeInProgressCareerMode || careerInFlightMode, skipToggleAlreadyDone, previousCareerScreensAhead)"))
+            assertTrue(navigator.contains("isLaunchQuickModePrompt(resumeInProgressCareerMode || careerInFlightMode || careerResumed, skipToggleAlreadyDone, previousCareerScreensAhead)"))
             // A launch that starts over from the title screen keeps it.
             assertTrue(body(navigator, "private fun startLaunchOver(").contains("resumeInProgressCareer, coldStartOnHome, careerInFlight)"))
         }

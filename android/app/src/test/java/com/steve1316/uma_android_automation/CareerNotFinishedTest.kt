@@ -80,7 +80,7 @@ class CareerNotFinishedTest {
         fun `the checks read this flag, set only at the launch latch and reset per navigation`() {
             val navigator = source("$main/CareerLaunchNavigator.kt")
             assertFalse(navigator.contains("careerStillInSlotAfterFinish(followsFinishedCareer, careerLaunchInitiated)"), "the latch alone fires on the relaunch intro")
-            assertEquals(3, Regex(Regex.escape("careerStillInSlotAfterFinish(followsFinishedCareer, newCareerLaunched)")).findAll(navigator).count())
+            assertEquals(5, Regex(Regex.escape("careerStillInSlotAfterFinish(followsFinishedCareer, newCareerLaunched)")).findAll(navigator).count())
             val latchHelper = navigator.indexOf("internal fun applyLaunchStateLatch(")
             assertTrue(latchHelper >= 0, "applyLaunchStateLatch helper exists")
             assertTrue(
@@ -365,6 +365,84 @@ class CareerNotFinishedTest {
             val clearHelper = body(start, "internal fun clearPersistedCareerEndCredit(")
             assertTrue(markHelper.contains("markCareerEndKeyCreditedIfMatches(saved, expectedKey, creditedRun)"))
             assertTrue(clearHelper.contains("clearCareerEndKeyCreditIfMatches(saved, expectedKey, expectedCreditedRun)"))
+        }
+
+        @Test
+        fun `between-run navigation on a mid-career skill list halts with CAREER_NOT_FINISHED without tapping Reset or Back`() {
+            var resumedCalled = false
+            var exitCalled = false
+            val betweenRun =
+                CareerLaunchNavigator.stepMidCareerSkillScreen(
+                    followsFinishedCareer = true,
+                    newCareerLaunched = false,
+                    onCareerNotFinished = {
+                        CareerLaunchNavigator.TransitionResult.Failed(
+                            reason = "career still in progress",
+                            transition = "MID_CAREER_SKILL_SCREEN -> (the career is still in progress)",
+                            reasonKey = "CAREER_NOT_FINISHED",
+                        )
+                    },
+                    onCareerResumedInFlight = { resumedCalled = true },
+                    exitSkillList = {
+                        exitCalled = true
+                        CareerLaunchNavigator.TransitionResult.Continue
+                    },
+                )
+            val failed = betweenRun as CareerLaunchNavigator.TransitionResult.Failed
+            assertEquals("CAREER_NOT_FINISHED", failed.reasonKey)
+            assertFalse(resumedCalled, "between-run unfinished career must not mark careerResumed")
+            assertFalse(exitCalled, "between-run unfinished career must never tap Reset, Back, or OK")
+
+            // Once a new career was launched in this navigation, exiting a mid-career skill list is allowed.
+            val afterNewLaunch =
+                CareerLaunchNavigator.stepMidCareerSkillScreen(
+                    followsFinishedCareer = true,
+                    newCareerLaunched = true,
+                    onCareerNotFinished = { throw AssertionError("should not halt after newCareerLaunched=true") },
+                    onCareerResumedInFlight = { resumedCalled = true },
+                    exitSkillList = {
+                        exitCalled = true
+                        CareerLaunchNavigator.TransitionResult.Continue
+                    },
+                )
+            assertEquals(CareerLaunchNavigator.TransitionResult.Continue, afterNewLaunch)
+            assertTrue(resumedCalled)
+            assertTrue(exitCalled)
+        }
+
+        @Test
+        fun `discovering an in-flight career on a mid-career skill list suppresses launch Quick Mode and between-run relaunch`() {
+            var careerResumed = false
+            var rosterSelectionPending = true
+            val result =
+                CareerLaunchNavigator.stepMidCareerSkillScreen(
+                    followsFinishedCareer = false,
+                    newCareerLaunched = false,
+                    onCareerNotFinished = { throw AssertionError("unexpected halt on resume") },
+                    onCareerResumedInFlight = {
+                        careerResumed = true
+                        rosterSelectionPending = false
+                    },
+                    exitSkillList = { CareerLaunchNavigator.TransitionResult.Continue },
+                )
+            assertEquals(CareerLaunchNavigator.TransitionResult.Continue, result)
+            assertTrue(careerResumed)
+            assertFalse(rosterSelectionPending)
+            assertFalse(
+                com.steve1316.uma_android_automation.utils.isLaunchQuickModePrompt(
+                    resumingInProgressCareer = careerResumed,
+                    skipToggleAlreadyDone = false,
+                    previousCareerScreensAhead = false,
+                ),
+                "Skip pill after discovering a mid-career Skill List must not be treated as launch Quick Mode",
+            )
+
+            val recovery = BetweenRunRecovery(coldStartOnHome = true, previousCareerComplete = false, finalizeToHome = false, campaignOwnsCareer = false)
+            assertTrue(recovery.noCareerInFlight(careerLaunchInitiated = false))
+            recovery.onScreen(CareerLaunchNavigator.LaunchScreenState.MID_CAREER_SKILL_SCREEN)
+            assertFalse(recovery.noCareerInFlight(careerLaunchInitiated = false), "MID_CAREER_SKILL_SCREEN proves an occupied slot")
+            assertFalse(recovery.mayTapTitleScreen(careerLaunchInitiated = false))
+            assertFalse(recovery.mayRestartUnresponsiveGame(careerLaunchInitiated = false))
         }
     }
 
