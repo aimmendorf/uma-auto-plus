@@ -543,6 +543,7 @@ internal val STUCK_SCREEN_LABELS: Map<String, String> =
     mapOf(
         "CAREER_SUMMARY" to "the career summary screen",
         "CAREER_END_SKILL_SCREEN" to "the career-end Learn skills screen",
+        "MID_CAREER_SKILL_SCREEN" to "the mid-career Learn skills screen",
         "COMPLETE_CAREER_CONFIRMATION" to "the Complete Career confirmation dialog",
         "POST_RUN_RESULTS" to "a post-career results screen",
         "SKILL_EVOLUTION_DIALOG" to "the Skill Evolution dialog",

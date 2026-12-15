@@ -219,7 +219,8 @@ class Game(
             careerInFlight: Boolean,
             careerLaunched: Boolean,
             onTrainingSelection: Boolean,
-        ): Boolean = careerInFlight || careerLaunched || onTrainingSelection
+            observedInCareerScreen: Boolean = false,
+        ): Boolean = careerInFlight || careerLaunched || onTrainingSelection || observedInCareerScreen
 
         /**
          * True when a career is already occupying the game's slot for this run by the time
@@ -232,10 +233,12 @@ class Game(
             navResultCareerLaunched: Boolean,
             navResultCareerResumed: Boolean,
             navCareerStarted: Boolean,
+            observedInCareerScreen: Boolean = false,
         ): Boolean =
             careerInFlight ||
                 careerLaunched ||
                 onTrainingSelection ||
+                observedInCareerScreen ||
                 navResultCareerLaunched ||
                 navResultCareerResumed ||
                 navCareerStarted
@@ -311,6 +314,7 @@ class Game(
             navigate: () -> T,
             readNavCareerStarted: () -> Boolean,
             close: () -> Unit,
+            observedInCareerScreen: Boolean = false,
         ): Pair<T?, TaskResult.Error?> =
             try {
                 navigate() to null
@@ -327,6 +331,7 @@ class Game(
                         navResultCareerLaunched = false,
                         navResultCareerResumed = false,
                         navCareerStarted = readNavCareerStarted(),
+                        observedInCareerScreen = observedInCareerScreen,
                     )
                 null to
                     TaskResult.Error(
@@ -1329,9 +1334,19 @@ class Game(
         // A stop, crash or restart during the training analysis leaves the career on the Training selection screen, whose Skip pill the
         // navigator would read as the launch Quick Mode prompt. The game's Back returns to the training menu; a turn-committing
         // confirmation or an in-career list is cancelled or backed out of first (ResumeSettle.kt).
+        var observedInCareerScreen = false
         val onTrainingSelection =
             try {
-                if (!isMiscTask) settleResumedCareer(::readResumeScreen, ::pressResumeSettle, { wait(1.0) }, ::isOnTrainingMenu)
+                if (!isMiscTask) {
+                    settleResumedCareer(
+                        readScreen = ::readResumeScreen,
+                        press = ::pressResumeSettle,
+                        settle = { wait(1.0) },
+                        onTrainingMenu = ::isOnTrainingMenu,
+                        onMidCareerObserved = { observedInCareerScreen = true },
+                    )
+                }
+                if (observedInCareerScreen) careerStartedInRun = true
                 val onTrainingSelection = !isMiscTask && isOnTrainingSelection()
                 if (onTrainingSelection) careerStartedInRun = true
                 if (onTrainingSelection && backOutOfTrainingSelection(::isOnTrainingSelection, { ButtonBack.click(imageUtils) }, { wait(1.0) }, ::isOnTrainingMenu)) {
@@ -1354,6 +1369,10 @@ class Game(
             }
         if (!isMiscTask && !isOnTrainingMenu()) {
             val postSettleScreen = readResumeScreen()
+            if (isMidCareerResumeScreen(postSettleScreen)) {
+                observedInCareerScreen = true
+                careerStartedInRun = true
+            }
             if (hasUnsettledResumeCommitDialog(postSettleScreen)) {
                 val unsettledLabel = resumeSettleStep(postSettleScreen)?.screen ?: "the ${postSettleScreen.dialogTitle ?: "open"} confirmation"
                 MessageLog.e(TAG, "[ERROR] Resume settle could not dismiss $unsettledLabel; stopping before navigation can confirm it.")
@@ -1378,6 +1397,7 @@ class Game(
                         careerInFlight = careerInFlight,
                         careerLaunched = careerLaunched,
                         onTrainingSelection = onTrainingSelection,
+                        observedInCareerScreen = observedInCareerScreen,
                         isPlayerStop = { isPlayerStopInterrupt(BotService.isRunning, StartModule.queueStopRequested, StartModule.queueStopReason) },
                         awaitStopEvidence = { awaitLaunchStopEvidence() },
                         navigate = {
@@ -1386,7 +1406,7 @@ class Game(
                                 singleRunTrainee = expectedTrainee,
                                 singleRunTraineeExcludes = expectedExcludes,
                                 preservePendingLaunchTransaction = careerLaunched,
-                                careerInFlight = navigatorCareerInFlight(careerInFlight, careerLaunched, onTrainingSelection),
+                                careerInFlight = navigatorCareerInFlight(careerInFlight, careerLaunched, onTrainingSelection, observedInCareerScreen),
                             ).also {
                                 navCareerStarted = navigator.careerStartTapped || navigator.careerResumed
                             }
@@ -1419,6 +1439,7 @@ class Game(
                                 navResultCareerLaunched = navResult.careerLaunched,
                                 navResultCareerResumed = navResult.careerResumed,
                                 navCareerStarted = navCareerStarted,
+                                observedInCareerScreen = observedInCareerScreen,
                             ),
                     )
                 }

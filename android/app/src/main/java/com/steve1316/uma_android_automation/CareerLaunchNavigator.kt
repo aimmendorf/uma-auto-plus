@@ -778,6 +778,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             when (state) {
                 LaunchScreenState.ACTIVE_TRAINING_MENU,
                 LaunchScreenState.TRAINING_SELECTION_SCREEN,
+                LaunchScreenState.MID_CAREER_SKILL_SCREEN,
                 LaunchScreenState.CAREER_SUMMARY,
                 LaunchScreenState.CAREER_END_SKILL_SCREEN,
                 LaunchScreenState.COMPLETE_CAREER_CONFIRMATION,
@@ -925,6 +926,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 LaunchScreenState.ACTIVE_TRAINING_MENU,
                 LaunchScreenState.CONTINUE_CAREER_DIALOG,
                 LaunchScreenState.TRAINING_SELECTION_SCREEN,
+                LaunchScreenState.MID_CAREER_SKILL_SCREEN,
                 -> if (followsFinishedCareer) "CAREER_NOT_FINISHED" else STUCK_ON_SCREEN
                 LaunchScreenState.SCENARIO_SELECT,
                 LaunchScreenState.TRAINEE_SELECT_SCREEN,
@@ -1243,6 +1245,9 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
 
         /** Career-end "Learn" skill purchase screen - the skill list without the in-career Log button. */
         CAREER_END_SKILL_SCREEN,
+
+        /** In-career "Learn" skill purchase screen - the skill list carrying both Full Stats and the in-career Log button. */
+        MID_CAREER_SKILL_SCREEN,
 
         /** "Complete Career" confirmation dialog with "Cancel" and "Finish" buttons. */
         COMPLETE_CAREER_CONFIRMATION,
@@ -2620,14 +2625,17 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         // would end the career with the skill points unspent). Misordering it once completed a
         // career with ~1150 SP unspent.
         val skillLabelConfidence = 0.60
-        if (ButtonSkillListFullStats.check(iu, sourceBitmap = bitmap) &&
-            !ButtonLog.check(iu, sourceBitmap = bitmap) &&
-            (
+        if (ButtonSkillListFullStats.check(iu, sourceBitmap = bitmap)) {
+            if (ButtonLog.check(iu, sourceBitmap = bitmap)) {
+                if (!DialogUtils.check(iu, sourceBitmap = bitmap)) {
+                    return LaunchScreenState.MID_CAREER_SKILL_SCREEN
+                }
+            } else if (
                 LabelSkillListScreenSkillPoints.check(iu, sourceBitmap = bitmap, confidence = skillLabelConfidence) ||
                     LabelSkillListScreenSkillPointsV2.check(iu, sourceBitmap = bitmap, confidence = skillLabelConfidence)
-            )
-        ) {
-            return LaunchScreenState.CAREER_END_SKILL_SCREEN
+            ) {
+                return LaunchScreenState.CAREER_END_SKILL_SCREEN
+            }
         }
 
         // Scenario Select carousel - its header banner is unique to this screen. MUST precede the
@@ -3176,6 +3184,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                     isRecoverable = true,
                     recommendedAction = "Start the bot while on this screen - the startup career-end guard hands it to the campaign, which buys skills and then completes the career.",
                 )
+            LaunchScreenState.MID_CAREER_SKILL_SCREEN -> handleMidCareerSkillScreen()
             LaunchScreenState.COMPLETE_CAREER_CONFIRMATION -> handleCompleteCareerConfirmation()
             LaunchScreenState.SPARKS_SCREEN -> handleSparksScreen()
             LaunchScreenState.CONFIRM_REROLL_DIALOG -> handleConfirmRerollDialog()
@@ -6027,6 +6036,32 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             return TransitionResult.Continue
         }
         MessageLog.i(TAG, "[NAV] [EXPECT_TRAINEE] POST_RUN_RESULTS during the trainee-selection window; suppressing the generic Next and re-probing the roster (attempt $rosterExpectationReprobes/$MAX_ROSTER_EXPECTATION_REPROBES).")
+        return TransitionResult.Continue
+    }
+
+    /**
+     * MID_CAREER_SKILL_SCREEN: an active career's Skill List (Full Stats + Log). Marks this
+     * navigation as resuming an in-flight career, resets any pending picks, backs out to the
+     * training menu, and confirms the exit dialog if Back still raised it.
+     */
+    private fun handleMidCareerSkillScreen(): TransitionResult {
+        careerResumed = true
+        val bitmap = iu.getSourceBitmap()
+        MessageLog.i(TAG, "[NAV] Mid-career Skill List detected; resetting pending picks and backing out to the training menu.")
+        if (ButtonReset.click(iu, sourceBitmap = bitmap)) {
+            waitSafe(0.5)
+            if (!BotService.isRunning || StartModule.queueStopRequested) {
+                return TransitionResult.Continue
+            }
+        }
+        if (ButtonBack.click(iu)) {
+            waitSafe(1.0)
+            confirmSkillListExitDialogIfPresent()
+            waitSafe(0.5)
+        } else {
+            MessageLog.w(TAG, "[NAV] ButtonBack click failed on mid-career Skill List; re-detecting without pressing Confirm.")
+            waitSafe(1.0)
+        }
         return TransitionResult.Continue
     }
 

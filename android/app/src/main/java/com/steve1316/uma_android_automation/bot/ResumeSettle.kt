@@ -82,11 +82,28 @@ internal fun hasUnsettledResumeCommitDialog(screen: ResumeScreen): Boolean =
         (screen.dialogTitle == "Confirmation" && screen.learn) ||
         (screen.grandConcertDialog && screen.dialogTitle in GRAND_CONCERT_LESSON_DIALOG_TITLES)
 
-internal fun settleResumedCareer(readScreen: () -> ResumeScreen, press: (ResumeSettleStep) -> Boolean, settle: () -> Unit, onTrainingMenu: () -> Boolean): Int {
+/** True when [screen] proves an active in-progress career is already occupying the slot. */
+internal fun isMidCareerResumeScreen(screen: ResumeScreen): Boolean =
+    screen.midCareerSkillList ||
+        screen.raceList ||
+        screen.grandConcertLessonList ||
+        (screen.grandConcertDialog && screen.dialogTitle !in GRAND_CONCERT_NON_LESSON_TITLES && (screen.cancel || screen.dialogTitle in GRAND_CONCERT_LESSON_DIALOG_TITLES)) ||
+        screen.dialogTitle in TURN_COMMIT_DIALOG_TITLES ||
+        (screen.dialogTitle == "Confirmation" && screen.learn)
+
+internal fun settleResumedCareer(
+    readScreen: () -> ResumeScreen,
+    press: (ResumeSettleStep) -> Boolean,
+    settle: () -> Unit,
+    onTrainingMenu: () -> Boolean,
+    onMidCareerObserved: () -> Unit = {},
+): Int {
     var presses = 0
     var afterSkillListBack = false
     while (presses < MAX_RESUME_SETTLE_ACTIONS) {
-        val step = resumeSettleStep(readScreen(), afterSkillListBack = afterSkillListBack) ?: break
+        val screen = readScreen()
+        if (isMidCareerResumeScreen(screen)) onMidCareerObserved()
+        val step = resumeSettleStep(screen, afterSkillListBack = afterSkillListBack) ?: break
         if (!press(step)) break
         afterSkillListBack = step.action == ResumeSettleAction.RESET_AND_BACK
         presses++
