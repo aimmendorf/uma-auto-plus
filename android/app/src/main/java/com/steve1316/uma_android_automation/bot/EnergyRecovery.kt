@@ -53,8 +53,8 @@ internal const val MAX_UNCONFIRMED_ENERGY_RECOVERIES = 3
  * @param turnMoved See [confirmTurnMoved].
  * @param reopenFrozenGame Asked once the bound is reached, before [stop]: true when the screen was a frozen game and it was reopened. A frozen game
  *   that still shows the Main screen drops every Rest the same way, so its bound is a freeze, not a Rest the player must make.
- * @return False only when the turn provably did not move. An unconfirmed recovery (most often a dialog or transition after a real tap) counts as
- *   spent for the caller's turn bookkeeping, but still counts toward the bound.
+ * @return True only when the turn was confirmed to move. An unconfirmed recovery returns false so
+ *   callers do not arm turn bookkeeping for a stuck confirmation dialog or dropped tap, while still counting toward the unconfirmed bound.
  */
 internal fun recoverEnergyAndConfirmTurn(
     day: Int,
@@ -96,7 +96,7 @@ internal fun recoverEnergyAndConfirmTurn(
     if (recordUnmoved(provenUnmoved = moved == false)) return false
     val what = if (moved == false) "left turn $day unchanged" else "on turn $day could not be confirmed (a dialog, a transition or an unreadable screen)"
     warn("Energy recovery $what. The next try goes straight to Rest.")
-    return tapped && moved == null
+    return false
 }
 
 /** Bounded retry cap per dialog layer when backing out of Choose Recreation Partner -> Recreation. */
