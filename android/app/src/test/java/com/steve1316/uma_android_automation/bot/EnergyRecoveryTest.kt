@@ -156,13 +156,13 @@ class EnergyRecoveryTest {
         }
 
         @Test
-        fun `an unconfirmed recovery counts as spent, skips the outing next, and the third one in a row stops`() {
+        fun `an unconfirmed recovery does not count as a turn advance, skips the outing next, and the third one in a row stops`() {
             val screen = Screen(turnMoves = null)
             val unmoved = UnmovedEnergyRecoveries()
-            assertTrue(screen.recover(30, unmoved))
+            assertFalse(screen.recover(30, unmoved))
             assertTrue(screen.warnings.single().contains("could not be confirmed"))
             screen.calls.clear()
-            assertTrue(screen.recover(30, unmoved))
+            assertFalse(screen.recover(30, unmoved))
             assertEquals(listOf("rest", "turnMoved"), screen.calls)
             val stop = assertThrows(Stopped::class.java) { screen.recover(30, unmoved) }
             assertTrue(stop.message!!.contains("after 3 tries"))
@@ -172,7 +172,7 @@ class EnergyRecoveryTest {
         fun `one unconfirmed and one unchanged recovery do not stop yet, a third try does`() {
             val screen = Screen(turnMoves = null)
             val unmoved = UnmovedEnergyRecoveries()
-            assertTrue(screen.recover(30, unmoved))
+            assertFalse(screen.recover(30, unmoved))
             screen.turnMoves = false
             assertFalse(screen.recover(30, unmoved))
             screen.turnMoves = null
@@ -201,6 +201,38 @@ class EnergyRecoveryTest {
             val unmoved = UnmovedEnergyRecoveries()
             assertFalse(screen.recover(12, unmoved), "neither outing nor Rest was tapped and move was unconfirmed")
             assertEquals(listOf("outing", "rest", "turnMoved"), screen.calls)
+            assertEquals(1, unmoved.on(12))
+        }
+
+        @Test
+        fun `Rest tapped with confirmation dialog still open does not advance turn or arm pre-debut backtracker`() {
+            val backtracker = InexactPreDebutStopBacktracker()
+            val latch = CareerStateTurnLatch { backtracker.noteTurnAdvanced() }
+            backtracker.noteInexactPreDebutObserved()
+            val unmoved = UnmovedEnergyRecoveries()
+            val moved =
+                recoverEnergyAndConfirmTurn(
+                    day = 12,
+                    unmoved = unmoved,
+                    tryOuting = { false },
+                    rest = { true },
+                    raceDay = { false },
+                    turnMoved = {
+                        confirmTurnMoved(
+                            day = 12,
+                            energyBefore = 40,
+                            moodBefore = null,
+                            read = { TurnScreen(mainScreen = false, dialog = true) },
+                            wait = {},
+                        )
+                    },
+                    warn = {},
+                    reopenFrozenGame = { false },
+                    stop = { throw Stopped(it) },
+                )
+            latch.armForNewTurnIf(moved)
+            assertFalse(moved, "an open Rest confirmation dialog after missed OK taps must not report a turn advance")
+            assertEquals(0, backtracker.priorObservedTurns(), "unconfirmed Rest must not arm pre-debut turn tracking")
             assertEquals(1, unmoved.on(12))
         }
 
@@ -362,8 +394,8 @@ class EnergyRecoveryTest {
 
         @Test
         fun `on a stuck date, two Rests that land on a nearly full bar do not stop`() {
-            // 95 to 100 cannot show the proof margin, so each Rest is unconfirmed (spent), never proven unmoved.
-            assertEquals(List(2) { true }, restsInARow(stuckDay = 12, rests = 2, restGain = 30, energyBeforeRest = 95))
+            // 95 to 100 cannot show the proof margin, so each Rest is unconfirmed (does not count as a proven turn advance), never proven unmoved.
+            assertEquals(List(2) { false }, restsInARow(stuckDay = 12, rests = 2, restGain = 30, energyBeforeRest = 95))
         }
 
         @Test
