@@ -418,6 +418,122 @@ class SupportDeckSelectorTest {
         }
 
         @Test
+        fun `16x9 Support Formation Deck 9 with bottom-row Scenario Link glow and Deck 10 step sequence resolve cleanly`() {
+            val img = loadFixture("traineeindeck/deck9_scenario_link_glow_masked.png")
+            assertEquals(1080, img.width)
+            assertEquals(1920, img.height)
+            // Confirm top HUD band (y = 0..225) is solid black with no identifying account data.
+            for (y in listOf(0, 60, 120, 180, 225)) {
+                for (x in 0 until img.width step 40) {
+                    assertEquals(0xFF000000.toInt(), img.getRGB(x, y), "expected masked black pixel at ($x,$y)")
+                }
+            }
+            val sampler = SparkPixelSampler { x, y -> img.getRGB(x, y) }
+            assertTrue(
+                SupportDeckTypeProbe.isSixSlotSupportFormation(sampler, img.width, img.height),
+                "Deck 9 with Scenario Link card glow must pass the 6-slot Support Formation gate",
+            )
+            assertEquals(
+                SupportDeckTypeProbe.DeckDotProbeResult.Active(9),
+                SupportDeckTypeProbe.probeActiveDeckDot(sampler, img.width, img.height),
+            )
+            assertEquals(9, CareerLaunchNavigator.readDeckIdentityFromScreen({ "Deck 9" }, sampler, img.width, img.height).second)
+            assertEquals(9, CareerLaunchNavigator.readDeckIdentityFromScreen({ "" }, sampler, img.width, img.height).second)
+            assertNull(
+                CareerLaunchNavigator.readDeckIdentityFromScreen({ "Deck 8" }, sampler, img.width, img.height).second,
+                "OCR/dot disagreement must still fail closed on Deck 9",
+            )
+            assertEquals(9, SupportDeckTypeProbe.readActiveDeckDot(scaledSampler(img, 720, 1280), 720, 1280))
+            assertEquals(9, SupportDeckTypeProbe.readActiveDeckDot(scaledSampler(img, 1440, 2560), 1440, 2560))
+
+            // Even if all three bottom-row cards emit a Scenario Link glow down to y=1228 on Deck 10,
+            // the white bottom legend band and side flanks stay clean and Deck 10 resolves cleanly.
+            val allBottomGlowDeck10 =
+                SparkPixelSampler { x, y ->
+                    when {
+                        y in 1218..1230 && x in 200..880 -> 0xFF84EDCC.toInt()
+                        // Swap active dot from 9 (x=624) to 10 (x=648).
+                        x in 618..630 && y in 1436..1448 -> 0xFF794016.toInt()
+                        x in 642..654 && y in 1436..1448 -> 0xFF9CDE18.toInt()
+                        else -> img.getRGB(x, y)
+                    }
+                }
+            assertEquals(
+                SupportDeckTypeProbe.DeckDotProbeResult.Active(10),
+                SupportDeckTypeProbe.probeActiveDeckDot(allBottomGlowDeck10, img.width, img.height),
+            )
+            assertEquals(10, CareerLaunchNavigator.readDeckIdentityFromScreen({ "Deck 10" }, allBottomGlowDeck10, img.width, img.height).second)
+
+            // Stepping from Deck 10 -> Deck 9 (real glow frame) -> ... -> Deck 5 and Deck 5 -> 4 -> 3 both verify cleanly.
+            val deck5Img = loadFixture("traineeindeck/deck2_speed4_stamina2.png")
+            fun deckFrameSampler(slot: Int): SparkPixelSampler =
+                when (slot) {
+                    10 -> allBottomGlowDeck10
+                    9 -> sampler
+                    else -> {
+                        val activeX = 432 + (slot - 1) * 24
+                        SparkPixelSampler { x, y ->
+                            when {
+                                // Clear Deck 2's active dot (x=456) and light target slot dot.
+                                x in 450..462 && y in 1436..1448 -> 0xFF794016.toInt()
+                                x in (activeX - 6)..(activeX + 6) && y in 1436..1448 -> 0xFF9CDE18.toInt()
+                                else -> deck5Img.getRGB(x, y)
+                            }
+                        }
+                    }
+                }
+
+            val highSteps = mutableListOf(10, 9, 8, 7, 6, 5).iterator()
+            val highTaps = mutableListOf<SupportDeckSelector.Direction>()
+            val highOutcome =
+                SupportDeckSelector.run(
+                    requested = 5,
+                    readDeck = {
+                        val slot = highSteps.next()
+                        CareerLaunchNavigator.readDeckIdentityFromScreen(
+                            { "Deck $slot" },
+                            deckFrameSampler(slot),
+                            img.width,
+                            img.height,
+                        ).second
+                    },
+                    tapArrow = { highTaps.add(it) },
+                )
+            assertTrue(highOutcome is SupportDeckSelector.Outcome.Verified, "10 -> 5 sequence must verify across Deck 9 glow")
+            assertEquals(List(5) { SupportDeckSelector.Direction.LEFT }, highTaps)
+
+            val lowSteps = mutableListOf(5, 4, 3).iterator()
+            val lowTaps = mutableListOf<SupportDeckSelector.Direction>()
+            val lowOutcome =
+                SupportDeckSelector.run(
+                    requested = 3,
+                    readDeck = {
+                        val slot = lowSteps.next()
+                        CareerLaunchNavigator.readDeckIdentityFromScreen(
+                            { "Deck $slot" },
+                            deckFrameSampler(slot),
+                            img.width,
+                            img.height,
+                        ).second
+                    },
+                    tapArrow = { lowTaps.add(it) },
+                )
+            assertTrue(lowOutcome is SupportDeckSelector.Outcome.Verified, "5 -> 3 sequence must verify")
+            assertEquals(List(2) { SupportDeckSelector.Direction.LEFT }, lowTaps)
+
+            // Painted non-white flanks beside the legend strip must still fail closed.
+            val nonWhiteFlanks =
+                SparkPixelSampler { x, y ->
+                    if (y in 1255..1310 && (x in 110..190 || x in 890..970)) 0xFF334455.toInt() else img.getRGB(x, y)
+                }
+            assertFalse(SupportDeckTypeProbe.isSixSlotSupportFormation(nonWhiteFlanks, img.width, img.height))
+            assertEquals(
+                SupportDeckTypeProbe.DeckDotProbeResult.NotSupportFormation,
+                SupportDeckTypeProbe.probeActiveDeckDot(nonWhiteFlanks, img.width, img.height),
+            )
+        }
+
+        @Test
         fun `existing Support Formation captures read their exact active deck slot from the page dots`() {
             val expected =
                 mapOf(
@@ -541,6 +657,46 @@ class SupportDeckSelectorTest {
             assertTrue(
                 fn.contains("return readDeckIdentityFromScreen("),
                 "readDeckNumberWithRaw must delegate directly to readDeckIdentityFromScreen",
+            )
+            assertTrue(
+                fn.contains("formatDeckReadLogLine(raw, dotProbe, resolved)"),
+                "readDeckNumberWithRaw must log the dot probe result on every support deck read",
+            )
+
+            val logged = mutableListOf<String>()
+            CareerLaunchNavigator.readDeckIdentityFromScreen(
+                ocrLabel = { "Deck 9" },
+                sampler = SparkPixelSampler { x, y -> loadFixture("traineeindeck/deck9_scenario_link_glow_masked.png").getRGB(x, y) },
+                width = 1080,
+                height = 1920,
+                onRead = { raw, dotProbe, resolved ->
+                    logged += CareerLaunchNavigator.formatDeckReadLogLine(raw, dotProbe, resolved)
+                },
+            )
+            assertEquals(listOf("[SUPPORT_DECK] read raw='Deck 9' dots=Active(9) resolved=9"), logged)
+            assertEquals(
+                "[SUPPORT_DECK] read raw='Deck 9' dots=NotSupportFormation resolved=null",
+                CareerLaunchNavigator.formatDeckReadLogLine(
+                    "Deck 9",
+                    SupportDeckTypeProbe.DeckDotProbeResult.NotSupportFormation,
+                    null,
+                ),
+            )
+            assertEquals(
+                "[SUPPORT_DECK] read raw='Deck 9' dots=Contradictory(active=[1, 9], inactive=[2]) resolved=null",
+                CareerLaunchNavigator.formatDeckReadLogLine(
+                    "Deck 9",
+                    SupportDeckTypeProbe.DeckDotProbeResult.Contradictory(setOf(1, 9), setOf(2)),
+                    null,
+                ),
+            )
+            assertEquals(
+                "[SUPPORT_DECK] read raw='Deck 9' dots=Unreadable(active=[], inactive=[1]) resolved=9",
+                CareerLaunchNavigator.formatDeckReadLogLine(
+                    "Deck 9",
+                    SupportDeckTypeProbe.DeckDotProbeResult.Unreadable(emptySet(), setOf(1)),
+                    9,
+                ),
             )
         }
 
