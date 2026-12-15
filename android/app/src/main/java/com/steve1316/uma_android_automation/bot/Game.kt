@@ -37,6 +37,7 @@ import com.steve1316.uma_android_automation.components.ButtonCompleteCareer
 import com.steve1316.uma_android_automation.components.ButtonLearn
 import com.steve1316.uma_android_automation.components.ButtonLog
 import com.steve1316.uma_android_automation.components.ButtonRaceListFullStats
+import com.steve1316.uma_android_automation.components.ButtonReset
 import com.steve1316.uma_android_automation.components.ButtonRest
 import com.steve1316.uma_android_automation.components.ButtonSkillListFullStats
 import com.steve1316.uma_android_automation.components.ButtonTraining
@@ -793,11 +794,15 @@ class Game(
                 disableRaceRetries = SettingsHelper.getBooleanSetting("racing", "disableRaceRetries", false),
                 alarmClockPolicy = SettingsHelper.getStringSetting("racing", "alarmClockPolicy", "Never"),
             )
+        val midCareerSkillList =
+            ButtonSkillListFullStats.check(imageUtils, sourceBitmap = bitmap) &&
+                ButtonLog.check(imageUtils, sourceBitmap = bitmap)
         return ResumeScreen(
             dialogTitle = if (DialogUtils.check(imageUtils, sourceBitmap = bitmap)) DialogUtils.getTitle(imageUtils, bitmap, logOnMiss = false) else null,
             grandConcertDialog = grandConcertFrame && grandConcertLessonConfirmationPresent(sampler, bitmap.width, bitmap.height),
             grandConcertLessonList = grandConcertFrame && grandConcertLessonListPresent(sampler, bitmap.width, bitmap.height),
             raceList = ButtonRaceListFullStats.check(imageUtils, sourceBitmap = bitmap),
+            midCareerSkillList = midCareerSkillList,
             cancel = ButtonCancel.check(imageUtils, sourceBitmap = bitmap),
             back = ButtonBack.check(imageUtils, sourceBitmap = bitmap),
             learn = ButtonLearn.check(imageUtils, sourceBitmap = bitmap),
@@ -806,10 +811,21 @@ class Game(
     }
 
     private fun pressResumeSettle(step: ResumeSettleStep): Boolean {
+        val effectiveAction =
+            if (step.action == ResumeSettleAction.RESET_AND_BACK) {
+                // Drop any unconfirmed skill picks before backing out so the game does not pop a Confirm discard dialog.
+                if (ButtonReset.click(imageUtils)) {
+                    wait(0.5)
+                }
+                ResumeSettleAction.BACK
+            } else {
+                step.action
+            }
         val pressed =
-            when (step.action) {
+            when (effectiveAction) {
                 ResumeSettleAction.CANCEL -> ButtonCancel.click(imageUtils)
                 ResumeSettleAction.BACK -> ButtonBack.click(imageUtils)
+                ResumeSettleAction.RESET_AND_BACK -> false
             }
         if (pressed) MessageLog.i(TAG, "[INFO] Bot started on ${step.screen}. Pressed ${step.action.button} so the campaign decides again from the training menu.")
         return pressed

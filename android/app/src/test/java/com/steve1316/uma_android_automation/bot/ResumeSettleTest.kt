@@ -62,11 +62,13 @@ class ResumeSettleTest {
         }
 
         @Test
-        fun `the Race List and the lesson list are backed out of, only with their Back seen`() {
+        fun `the Race List, lesson list, and mid-career Skill List are settled only with their Back seen`() {
             assertEquals(ResumeSettleAction.BACK, step(ResumeScreen(raceList = true, back = true)))
             assertEquals(ResumeSettleAction.BACK, step(ResumeScreen(grandConcertLessonList = true, back = true)))
+            assertEquals(ResumeSettleAction.RESET_AND_BACK, step(ResumeScreen(midCareerSkillList = true, back = true)))
             assertNull(step(ResumeScreen(raceList = true)))
             assertNull(step(ResumeScreen(grandConcertLessonList = true)))
+            assertNull(step(ResumeScreen(midCareerSkillList = true)))
         }
 
         @Test
@@ -86,8 +88,8 @@ class ResumeSettleTest {
         }
 
         @Test
-        fun `only Cancel and Back exist`() {
-            assertEquals(listOf("Cancel", "Back"), ResumeSettleAction.entries.map { it.button })
+        fun `only non-committing Cancel, Back, and Reset then Back actions exist`() {
+            assertEquals(listOf("Cancel", "Back", "Reset then Back"), ResumeSettleAction.entries.map { it.button })
         }
     }
 
@@ -189,6 +191,25 @@ class ResumeSettleTest {
         @Test
         fun `a dialog over a list is cancelled, then the list is backed out of`() {
             assertEquals(2 to listOf(ResumeSettleAction.CANCEL, ResumeSettleAction.BACK), settle(mutableListOf(raceDetails, raceList, null)))
+        }
+
+        @Test
+        fun `resuming on a mid-career Learn confirmation cancels it, then resets pending picks and backs out to the training menu`() {
+            val learnConfirmOverSkillList =
+                ResumeScreen(
+                    dialogTitle = "Confirmation",
+                    midCareerSkillList = true,
+                    cancel = true,
+                    back = true,
+                    learn = true,
+                )
+            val midCareerSkillList = ResumeScreen(midCareerSkillList = true, back = true)
+            assertEquals(
+                2 to listOf(ResumeSettleAction.CANCEL, ResumeSettleAction.RESET_AND_BACK),
+                settle(mutableListOf(learnConfirmOverSkillList, midCareerSkillList, null)),
+            )
+            // Career-end Skill List has no Log button (midCareerSkillList = false), so it is left alone for career-end skill buying.
+            assertEquals(0 to emptyList<ResumeSettleAction>(), settle(mutableListOf(ResumeScreen(midCareerSkillList = false, back = true), null)))
         }
 
         @Test
@@ -325,11 +346,13 @@ class ResumeSettleTest {
         }
 
         @Test
-        fun `the settle presses only Cancel or Back`() {
+        fun `the settle presses only Cancel, Back, or Reset`() {
             val press = game.substringAfter("private fun pressResumeSettle(step: ResumeSettleStep): Boolean {").substringBefore("\n    }\n")
-            assertEquals(2, Regex("""\.click\(""").findAll(press).count())
+            assertEquals(3, Regex("""\.click\(""").findAll(press).count())
             assertTrue(press.contains("ResumeSettleAction.CANCEL -> ButtonCancel.click(imageUtils)"))
             assertTrue(press.contains("ResumeSettleAction.BACK -> ButtonBack.click(imageUtils)"))
+            assertTrue(press.contains("ResumeSettleAction.RESET_AND_BACK") && press.contains("ButtonReset.click(imageUtils)"))
+            assertFalse(press.contains("ButtonOk.click(") || press.contains("ButtonConfirm.click(") || press.contains("ButtonLearn.click("))
             assertTrue(!settleSource.contains(".click(") && !settleSource.contains("tap("), "the decision file never touches the screen")
         }
 
@@ -511,6 +534,98 @@ class ResumeSettleTest {
             assertTrue(game.contains("skipRequested = { StartModule.queueSkipRequested }"))
             val preNavBlock = start.substringBefore("if (!isMiscTask && !isOnTrainingMenu()) {")
             assertTrue(preNavBlock.contains("unsettledResumeErrorOnSkipInterrupt("))
+        }
+
+        @Test
+        fun `resuming on a mid-career SkillList resets pending picks and backs out cleanly while navigator caps alternating loops`() {
+            val read = game.substringAfter("private fun readResumeScreen(): ResumeScreen {").substringBefore("\n    }\n")
+            assertTrue(
+                read.contains("ButtonSkillListFullStats.check(imageUtils, sourceBitmap = bitmap)") &&
+                    read.contains("ButtonLog.check(imageUtils, sourceBitmap = bitmap)") &&
+                    read.contains("midCareerSkillList = "),
+                "readResumeScreen must detect mid-career SkillList via Full Stats + Log (excluding career-end Learn)",
+            )
+            val nav = source("CareerLaunchNavigator.kt")
+            val postRun = nav.substringAfter("private fun handlePostRunResults(): TransitionResult {").substringBefore("private fun handleCareerSummary(")
+            val skillListIdx = postRun.indexOf("if (ButtonSkillListFullStats.check(iu, sourceBitmap = bitmap)) {")
+            val resetIdx = postRun.indexOf("ButtonReset.click(", skillListIdx)
+            val backIdx = postRun.indexOf("ButtonBack.click(", skillListIdx)
+            assertTrue(
+                skillListIdx > 0 && resetIdx in skillListIdx until backIdx,
+                "handlePostRunResults must click ButtonReset before ButtonBack on SkillList so pending picks do not open a Confirm discard loop",
+            )
+            assertTrue(
+                nav.contains("oscillationTracker.record(detectedState"),
+                "CareerLaunchNavigator main loop must cap alternating two-state oscillation",
+            )
+
+            // Behavioral test of StateOscillationTracker on the exact live alternating sequence:
+            // POST_RUN_RESULTS <-> UNMATCHED_CONFIRM_DIALOG stops at 6 transitions instead of 21 silent attempts.
+            val tracker = com.steve1316.uma_android_automation.CareerLaunchNavigator.StateOscillationTracker()
+            val seq =
+                listOf(
+                    com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.POST_RUN_RESULTS,
+                    com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.UNMATCHED_CONFIRM_DIALOG,
+                    com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.POST_RUN_RESULTS,
+                    com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.UNMATCHED_CONFIRM_DIALOG,
+                    com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.POST_RUN_RESULTS,
+                    com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.UNMATCHED_CONFIRM_DIALOG,
+                    com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.POST_RUN_RESULTS,
+                )
+            var trippedAt = -1
+            for ((idx, state) in seq.withIndex()) {
+                if (tracker.record(state)) {
+                    trippedAt = idx
+                    break
+                }
+            }
+            assertEquals(6, trippedAt, "alternating POST_RUN_RESULTS <-> UNMATCHED_CONFIRM_DIALOG must trip on transition 6")
+            assertEquals(com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.POST_RUN_RESULTS, tracker.stateA)
+            assertEquals(com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.UNMATCHED_CONFIRM_DIALOG, tracker.stateB)
+
+            // Repeated frames inside an alternating loop still trip cleanly.
+            tracker.reset()
+            var trippedRepeated = false
+            for (state in listOf(
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.POST_RUN_RESULTS,
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.POST_RUN_RESULTS,
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.UNMATCHED_CONFIRM_DIALOG,
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.POST_RUN_RESULTS,
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.UNMATCHED_CONFIRM_DIALOG,
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.POST_RUN_RESULTS,
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.UNMATCHED_CONFIRM_DIALOG,
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.POST_RUN_RESULTS,
+            )) {
+                if (tracker.record(state)) trippedRepeated = true
+            }
+            assertTrue(trippedRepeated, "an alternating loop with a duplicate frame must still trip")
+
+            // Normal monotonic launch flow and exempt transient screens never trip.
+            tracker.reset()
+            for (state in listOf(
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.HOME_SCREEN,
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.SCENARIO_SELECT,
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.TRAINEE_SELECT_SCREEN,
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.LEGACY_SELECT_SCREEN,
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.SUPPORT_DECK_SCREEN,
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.PRE_RUN_CONFIRMATION,
+            )) {
+                assertFalse(tracker.record(state), "normal launch transition $state must never trip oscillation")
+            }
+            assertFalse(tracker.record(com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.GAME_LOADING, exempt = true))
+            assertEquals(0, tracker.transitions)
+
+            // Two transient dialog popups on Home (4 transitions < 6) do not trip oscillation.
+            tracker.reset()
+            for (state in listOf(
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.HOME_SCREEN,
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.DIALOG_HANDLED,
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.HOME_SCREEN,
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.DIALOG_HANDLED,
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.HOME_SCREEN,
+            )) {
+                assertFalse(tracker.record(state), "two Home dialog popups must not trip oscillation")
+            }
         }
 
         private fun source(relative: String): String = File(kotlinRoot(), relative).readText().replace("\r\n", "\n")
