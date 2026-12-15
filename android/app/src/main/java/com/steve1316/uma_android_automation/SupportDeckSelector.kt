@@ -78,6 +78,21 @@ internal object SupportDeckSelector {
                 """[2-9](?:\s*[\dlLiI|/]|[oO]|\s+[oO](?=\s|$|\d))|""" +
                 """[lI|](?:[\dlI|/]|[oO](?=\s|$|\d)|\s+[\dlLiI|/]|(?:\s+[oO](?=\s|$|\d))))""",
         )
+    private val hardMalformedDeckRegex =
+        Regex(
+            """(?i:deck)\s*(?:0\d*|[oO]\d+|1[1-9]|[2-9]\d|\d{3,}|""" +
+                """(?:10|[1-9])(?:\s*\||\s+\d)|""" +
+                """[lI|](?:[\dlI|/]|[oO](?=\s|$|\d)|\s+[\dlLiI|/]|(?:\s+[oO](?=\s|$|\d))))""",
+        )
+    private val suffixedDeckNumberRegex = Regex("""(?i:deck)\s*(10|[1-9])(?![0-9])""")
+
+    private fun suffixedDeckNumberOrNull(ocrText: String): Int? {
+        if (hardMalformedDeckRegex.containsMatchIn(ocrText)) return null
+        val distinct = suffixedDeckNumberRegex.findAll(ocrText).mapNotNull { it.groupValues[1].toIntOrNull() }.toSet()
+        if (distinct.size != 1) return null
+        if (deckOneGlyphRegex.containsMatchIn(ocrText)) return null
+        return distinct.single()
+    }
 
     internal fun hasStandaloneDeckOneGlyph(ocrText: String): Boolean =
         !hasMalformedDeckLabel(ocrText) && deckLabelRegex.find(ocrText) == null && deckOneGlyphRegex.containsMatchIn(ocrText)
@@ -112,15 +127,21 @@ internal object SupportDeckSelector {
     }
 
     /**
-     * Reconciles the OCR deck label with the 10-dot page indicator. When both read a deck they
-     * must agree (any disagreement fails closed as null); a standalone Deck-1 lookalike glyph in
-     * [ocrText] is accepted only when [dotDeck] is `1` and fails closed on null or any other dot;
-     * a malformed numeric/glyph "Deck ..." OCR read (such as "Deck 11", "Deck 01", "Deck 1|",
-     * "Deck 7 L", or "Deck 01 Deck 2") fails closed even when [dotDeck] is present; when a deck
-     * has a custom name or empty OCR, the verified page-dot index supplies its exact 1..10 slot.
+     * Reconciles the OCR deck label with the 10-dot page indicator. Page dots are the authority when
+     * present: when both read a deck they must agree (any disagreement fails closed as null); a
+     * standalone Deck-1 lookalike glyph in [ocrText] is accepted only when [dotDeck] is `1`; a
+     * suffixed `"Deck N ..."` label (such as `"Deck 3 Long"`, `"Deck 3i"`, `"Deck 3O"`, `"Deck 3/0"`)
+     * is accepted when [dotDeck] proves deck `N` and fails closed when the label's number differs
+     * from [dotDeck] or when [dotDeck] is null; out-of-range, leading-zero, pipe/split-digit, or
+     * conflicting multi-deck reads always fail closed; when a deck has a custom name without a deck
+     * number or empty OCR, the verified page-dot index supplies its exact 1..10 slot.
      */
     fun resolveDeckIdentity(ocrDeck: Int?, dotDeck: Int?, ocrText: String = ""): Int? {
         if (ocrText.isNotEmpty() && hasMalformedDeckLabel(ocrText)) {
+            if (dotDeck != null) {
+                val suffixed = suffixedDeckNumberOrNull(ocrText)
+                if (suffixed != null && suffixed == dotDeck) return dotDeck
+            }
             return null
         }
         if (ocrText.isNotEmpty() && hasStandaloneDeckOneGlyph(ocrText)) {
