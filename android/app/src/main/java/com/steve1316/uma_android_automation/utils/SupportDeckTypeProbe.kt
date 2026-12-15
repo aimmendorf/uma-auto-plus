@@ -39,8 +39,17 @@ object SupportDeckTypeProbe {
     private const val FIRST_LEGEND_X = 251
     private const val LEGEND_PITCH_X = 96
     private const val LEGEND_Y = 1262
-    private const val LEGEND_BG_TOP_Y = 1222
     private const val LEGEND_BG_BOTTOM_Y = 1332
+    // White panel flanks left and right of the 7 legend icons; immune to Scenario Link card glow bleeding down from row 2.
+    private val LEGEND_PANEL_FLANK_POINTS =
+        arrayOf(
+            130 to 1262,
+            170 to 1262,
+            910 to 1262,
+            950 to 1262,
+            130 to 1300,
+            950 to 1300,
+        )
 
     private const val FIRST_PAGE_DOT_X = 432
     private const val PAGE_DOT_PITCH_X = 24
@@ -150,16 +159,23 @@ object SupportDeckTypeProbe {
         val (afR, afG, afB) = patchMeanRgb(sampler, AUTO_FILL_BTN_X, ACTION_BTN_Y, width, height, offsetY1080)
         if (!(afG >= 170 && afG - afR >= 40 && afG - afB >= 120)) return false
 
-        var whiteCols = 0
+        var whiteBottomCols = 0
+        val legendBottomY = mapY(LEGEND_BG_BOTTOM_Y, width, height, offsetY1080)
         for (i in 0 until LEGEND_COUNT) {
             val cx = mapX(FIRST_LEGEND_X + i * LEGEND_PITCH_X, width)
-            if (isPanelWhite(sampler.argb(cx, mapY(LEGEND_BG_TOP_Y, width, height, offsetY1080))) &&
-                isPanelWhite(sampler.argb(cx, mapY(LEGEND_BG_BOTTOM_Y, width, height, offsetY1080)))
-            ) {
-                whiteCols++
+            if (isPanelWhite(sampler.argb(cx, legendBottomY))) {
+                whiteBottomCols++
             }
         }
-        return whiteCols >= 5
+        if (whiteBottomCols < 5) return false
+
+        var whiteFlanks = 0
+        for ((fx1080, fy1080) in LEGEND_PANEL_FLANK_POINTS) {
+            if (isPanelWhite(sampler.argb(mapX(fx1080, width), mapY(fy1080, width, height, offsetY1080)))) {
+                whiteFlanks++
+            }
+        }
+        return whiteFlanks >= 5
     }
 
     /**

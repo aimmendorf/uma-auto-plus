@@ -1034,6 +1034,24 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             preservePendingLaunchTransaction: Boolean,
         ): Boolean = !resumeInProgressCareer && !finalizeToHome && !preservePendingLaunchTransaction
 
+        internal fun formatDeckReadLogLine(
+            raw: String,
+            dotProbe: SupportDeckTypeProbe.DeckDotProbeResult,
+            resolved: Int?,
+        ): String {
+            val rawDisplay = raw.replace("\n", " ").trim()
+            val dotSummary =
+                when (dotProbe) {
+                    is SupportDeckTypeProbe.DeckDotProbeResult.Active -> "Active(${dotProbe.slot})"
+                    SupportDeckTypeProbe.DeckDotProbeResult.NotSupportFormation -> "NotSupportFormation"
+                    is SupportDeckTypeProbe.DeckDotProbeResult.Contradictory ->
+                        "Contradictory(active=${dotProbe.activeSlots}, inactive=${dotProbe.inactiveSlots})"
+                    is SupportDeckTypeProbe.DeckDotProbeResult.Unreadable ->
+                        "Unreadable(active=${dotProbe.activeSlots}, inactive=${dotProbe.inactiveSlots})"
+                }
+            return "[SUPPORT_DECK] read raw='$rawDisplay' dots=$dotSummary resolved=$resolved"
+        }
+
         /**
          * Reconciles the Support Formation deck identity from [ocrLabel] and the 10-dot page
          * indicator sampled from [sampler]. Extracted so JVM tests exercise the real reconciliation
@@ -1044,6 +1062,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             sampler: SparkPixelSampler,
             width: Int,
             height: Int,
+            onRead: ((raw: String, dotProbe: SupportDeckTypeProbe.DeckDotProbeResult, resolved: Int?) -> Unit)? = null,
         ): Pair<String, Int?> {
             val raw =
                 try {
@@ -1059,7 +1078,9 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                     width = width,
                     height = height,
                 )
-            return raw to SupportDeckSelector.resolveDeckIdentity(raw, dotProbe)
+            val resolved = SupportDeckSelector.resolveDeckIdentity(raw, dotProbe)
+            onRead?.invoke(raw, dotProbe, resolved)
+            return raw to resolved
         }
 
         internal fun formatDeckNumberDiagnosticLines(
@@ -7152,6 +7173,9 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             sampler = SparkPixelSampler { px, py -> bitmap.getPixel(px, py) },
             width = bitmap.width,
             height = bitmap.height,
+            onRead = { raw, dotProbe, resolved ->
+                MessageLog.i(TAG, formatDeckReadLogLine(raw, dotProbe, resolved))
+            },
         )
     }
 
