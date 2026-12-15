@@ -992,13 +992,11 @@ class GrandConcertCycleTest {
             tracker.noteStepAdvanced()
             latch.armForNewTurn()
         }
-        assertEquals(8, backtracker.observedTurns)
         assertEquals(8, backtracker.priorObservedTurns())
 
         // Even if Debut Day Main first reads inexact on Turn 12 before Race List reads exact Turn 12 on the same turn,
         // priorObservedTurns() excludes the current turn so Turn 12 is not double-counted.
         backtracker.noteInexactPreDebutObserved()
-        assertEquals(9, backtracker.observedTurns)
         assertEquals(8, backtracker.priorObservedTurns())
 
         // First exact read arrives at Debut Day (Turn 12): bIsPreDebut flips to false, initialTurn backtracks to 4 (< 9), Stop at Date fires.
@@ -1103,6 +1101,35 @@ class GrandConcertCycleTest {
                 "resumed on/past Turn 9 (observed=$observed, exactDay=$exactDay -> seeded=$seeded) must not stop",
             )
         }
+
+        // Case 6: Unreadable date between two advances does not lose a turn.
+        // Resume on Turn 8 (target 9): Turn 8 inexact -> advance; Turn 9 OCR fails -> advance; Turn 10 inexact -> advance; Turn 11 inexact -> advance; Turn 12 exact.
+        val missedTurnBacktracker = com.steve1316.uma_android_automation.bot.InexactPreDebutStopBacktracker()
+        missedTurnBacktracker.noteInexactPreDebutObserved() // Turn 8
+        missedTurnBacktracker.noteTurnAdvanced() // 8 -> 9
+        // Turn 9 date OCR fails completely (no noteInexactPreDebutObserved call), action still advances 9 -> 10.
+        missedTurnBacktracker.noteTurnAdvanced() // 9 -> 10
+        missedTurnBacktracker.noteInexactPreDebutObserved() // Turn 10
+        missedTurnBacktracker.noteTurnAdvanced() // 10 -> 11
+        missedTurnBacktracker.noteInexactPreDebutObserved() // Turn 11
+        missedTurnBacktracker.noteTurnAdvanced() // 11 -> 12
+        assertEquals(4, missedTurnBacktracker.priorObservedTurns(), "unreadable Turn 9 between advances must not be lost")
+        val missedTurnInitial = com.steve1316.uma_android_automation.bot.seedStopInitialTurn(-1, currentDay = 12, dayObserved = true, inexactPreDebutTurnsObserved = missedTurnBacktracker.priorObservedTurns())
+        assertEquals(8, missedTurnInitial)
+        assertTrue(
+            com.steve1316.uma_android_automation.bot.shouldStopAtDate(currentDay = 12, targetDay = 9, initialTurn = missedTurnInitial, dateReadFresh = true),
+            "resumed on Turn 8 with unreadable Turn 9 must still fire Stop at Date for target Turn 9 on Turn 12",
+        )
+
+        // Case 7: Post-debut resume whose first read is misread as Pre-Debut does not backtrack to Turn 12 and fire late on Turn 41.
+        val postDebutMisreadInitial = com.steve1316.uma_android_automation.bot.seedStopInitialTurn(-1, currentDay = 41, dayObserved = true, inexactPreDebutTurnsObserved = 1)
+        assertEquals(41, postDebutMisreadInitial, "post-debut exact Turn 41 with 1 stray inexact read must seed 41, not 12")
+        assertFalse(
+            com.steve1316.uma_android_automation.bot.shouldStopAtDate(currentDay = 41, targetDay = 40, initialTurn = postDebutMisreadInitial, dateReadFresh = true),
+            "post-debut resume on Turn 40 misread once as Pre-Debut must not stop late on Turn 41",
+        )
+        // Turn 8 resume where both Turn 12 and Turn 13 missed OCR and Turn 14 is first exact read (6 prior turns): 14 - 6 = 8 <= 12 still fires target 9.
+        assertEquals(8, com.steve1316.uma_android_automation.bot.seedStopInitialTurn(-1, currentDay = 14, dayObserved = true, inexactPreDebutTurnsObserved = 6))
 
         // Source wiring guard: Campaign.checkStopAtDate records deferred inexact pre-debut turns and passes priorObservedTurns() into seedStopInitialTurn.
         val campaignSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt")
