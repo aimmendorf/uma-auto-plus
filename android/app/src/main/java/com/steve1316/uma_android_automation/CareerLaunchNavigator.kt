@@ -9,6 +9,8 @@ import com.steve1316.automation_library.utils.BotService
 import com.steve1316.automation_library.utils.MessageLog
 import com.steve1316.automation_library.utils.MyAccessibilityService
 import com.steve1316.automation_library.utils.SettingsHelper
+import com.steve1316.uma_android_automation.bot.SkillListExitDialogRead
+import com.steve1316.uma_android_automation.bot.confirmValidatedSkillListExit
 import com.steve1316.uma_android_automation.bot.CareerFinalizeGate
 import com.steve1316.uma_android_automation.bot.ConnectionOutageBudget
 import com.steve1316.uma_android_automation.bot.OwnUiForeground
@@ -6092,28 +6094,36 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
      * navigator just pressed Back on a verified Skill List screen, so unconfirmed picks or unspent
      * SP never trap Back -> Confirm -> Cancel -> SkillList in an oscillation loop.
      */
-    private fun confirmSkillListExitDialogIfPresent(): Boolean {
-        if (!BotService.isRunning || StartModule.queueStopRequested) return false
-        val postBackBitmap = iu.getSourceBitmap()
-        val bannerUp = DialogUtils.check(iu, sourceBitmap = postBackBitmap)
-        val title =
-            if (bannerUp) {
-                try {
-                    DialogUtils.getTitle(iu, postBackBitmap, logOnMiss = false)
-                } catch (e: InterruptedException) {
-                    throw e
-                } catch (_: Exception) {
-                    null
-                }
-            } else {
-                null
-            }
-        val hasOk = bannerUp && ButtonOk.check(iu, sourceBitmap = postBackBitmap)
-        val hasCancel = bannerUp && ButtonCancel.check(iu, sourceBitmap = postBackBitmap)
-        if (!shouldConfirmSkillListExitDialog(bannerUp, title, hasOk, hasCancel)) return false
-        MessageLog.i(TAG, "[NAV] Skill List exit confirmation ('Confirm') appeared after Back; clicking OK to exit without buying skills.")
-        return ButtonOk.click(iu, sourceBitmap = postBackBitmap)
-    }
+    private fun confirmSkillListExitDialogIfPresent(): Boolean =
+        confirmValidatedSkillListExit(
+            isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
+            capture = { iu.getSourceBitmap() },
+            inspect = { postBackBitmap ->
+                val bannerUp = DialogUtils.check(iu, sourceBitmap = postBackBitmap)
+                val title =
+                    if (bannerUp) {
+                        try {
+                            DialogUtils.getTitle(iu, postBackBitmap, logOnMiss = false)
+                        } catch (e: InterruptedException) {
+                            throw e
+                        } catch (_: Exception) {
+                            null
+                        }
+                    } else {
+                        null
+                    }
+                SkillListExitDialogRead(
+                    bannerVisible = bannerUp,
+                    dialogTitle = title,
+                    hasOk = bannerUp && ButtonOk.check(iu, sourceBitmap = postBackBitmap),
+                    hasCancel = bannerUp && ButtonCancel.check(iu, sourceBitmap = postBackBitmap),
+                )
+            },
+            clickOk = { validatedBitmap ->
+                MessageLog.i(TAG, "[NAV] Skill List exit confirmation ('Confirm') appeared after Back; clicking OK to exit without buying skills.")
+                ButtonOk.click(iu, sourceBitmap = validatedBitmap)
+            },
+        )
 
     private fun handlePostRunResults(): TransitionResult {
         // Cold-start Trainee Select liveness: during the trainee-selection window a POST_RUN_RESULTS

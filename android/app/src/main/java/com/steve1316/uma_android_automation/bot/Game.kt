@@ -835,11 +835,36 @@ class Game(
             when (effectiveAction) {
                 ResumeSettleAction.CANCEL -> ButtonCancel.click(imageUtils)
                 ResumeSettleAction.BACK -> ButtonBack.click(imageUtils)
-                ResumeSettleAction.CONFIRM_DISCARD_EXIT -> ButtonOk.click(imageUtils)
+                ResumeSettleAction.CONFIRM_DISCARD_EXIT ->
+                    confirmValidatedSkillListExit(
+                        isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
+                        capture = { imageUtils.getSourceBitmap() },
+                        inspect = { freshBitmap ->
+                            val bannerUp = DialogUtils.check(imageUtils, sourceBitmap = freshBitmap)
+                            val title =
+                                if (bannerUp) {
+                                    try {
+                                        DialogUtils.getTitle(imageUtils, freshBitmap, logOnMiss = false)
+                                    } catch (e: InterruptedException) {
+                                        throw e
+                                    } catch (_: Exception) {
+                                        null
+                                    }
+                                } else {
+                                    null
+                                }
+                            SkillListExitDialogRead(
+                                bannerVisible = bannerUp,
+                                dialogTitle = title,
+                                hasOk = bannerUp && ButtonOk.check(imageUtils, sourceBitmap = freshBitmap),
+                                hasCancel = bannerUp && ButtonCancel.check(imageUtils, sourceBitmap = freshBitmap),
+                            )
+                        },
+                        clickOk = { validatedBitmap -> ButtonOk.click(imageUtils, sourceBitmap = validatedBitmap) },
+                    )
                 ResumeSettleAction.RESET_AND_BACK -> false
             }
-        val actionLabel = resumeSettleActionLabel(step.action, resetPressed)
-        if (pressed) MessageLog.i(TAG, "[INFO] Bot started on ${step.screen}. Pressed $actionLabel so the campaign decides again from the training menu.")
+        resumeSettlePressLog(step, resetPressed, pressed)?.let { MessageLog.i(TAG, it) }
         return pressed
     }
 

@@ -279,6 +279,102 @@ class ResumeSettleTest {
         fun `a press that lands on another screen with nothing to settle ends it`() {
             assertEquals(1 to listOf(ResumeSettleAction.BACK), settle(mutableListOf(raceList, ResumeScreen(dialogTitle = "Notices", cancel = true))))
         }
+
+        @Test
+        fun `replaced exit dialog such as Purchase Alarm Clock receives no OK tap during resume settle`() {
+            val screens =
+                mutableListOf(
+                    ResumeScreen(midCareerSkillList = true, back = true),
+                    ResumeScreen(dialogTitle = "Confirm", ok = true, cancel = true),
+                )
+            var okClicks = 0
+            val presses =
+                settleResumedCareer(
+                    readScreen = { screens.firstOrNull() ?: ResumeScreen() },
+                    press = { step ->
+                        if (step.action == ResumeSettleAction.CONFIRM_DISCARD_EXIT) {
+                            confirmValidatedSkillListExit(
+                                isStopped = { false },
+                                capture = { "alarm_clock_frame" },
+                                inspect = {
+                                    SkillListExitDialogRead(
+                                        bannerVisible = true,
+                                        dialogTitle = "Purchase Alarm Clock",
+                                        hasOk = true,
+                                        hasCancel = true,
+                                    )
+                                },
+                                clickOk = {
+                                    okClicks++
+                                    true
+                                },
+                            )
+                        } else {
+                            screens.removeAt(0)
+                            true
+                        }
+                    },
+                    settle = {},
+                    onTrainingMenu = { false },
+                )
+            assertEquals(1, presses, "only RESET_AND_BACK succeeds; replaced OK dialog must abort the press")
+            assertEquals(0, okClicks, "Purchase Alarm Clock replacing Confirm must never receive an OK tap")
+        }
+
+        @Test
+        fun `validated Skill List exit dialog passes the exact checked frame to OK and rejects missing banner or Cancel`() {
+            val validatedFrame = Any()
+            var clickedFrame: Any? = null
+            val clicked =
+                confirmValidatedSkillListExit(
+                    isStopped = { false },
+                    capture = { validatedFrame },
+                    inspect = {
+                        SkillListExitDialogRead(
+                            bannerVisible = true,
+                            dialogTitle = "Confirm",
+                            hasOk = true,
+                            hasCancel = true,
+                        )
+                    },
+                    clickOk = { frame ->
+                        clickedFrame = frame
+                        true
+                    },
+                )
+            assertTrue(clicked)
+            assertTrue(clickedFrame === validatedFrame, "clickOk must receive the exact capture that was validated")
+
+            for (invalid in listOf(
+                SkillListExitDialogRead(bannerVisible = false, dialogTitle = "Confirm", hasOk = true, hasCancel = true),
+                SkillListExitDialogRead(bannerVisible = true, dialogTitle = "Confirm", hasOk = true, hasCancel = false),
+                SkillListExitDialogRead(bannerVisible = true, dialogTitle = null, hasOk = true, hasCancel = true),
+            )) {
+                var invalidClicks = 0
+                assertFalse(
+                    confirmValidatedSkillListExit(
+                        isStopped = { false },
+                        capture = { Any() },
+                        inspect = { invalid },
+                        clickOk = {
+                            invalidClicks++
+                            true
+                        },
+                    ),
+                )
+                assertEquals(0, invalidClicks)
+            }
+        }
+
+        @Test
+        fun `resume settle press log still records Reset when Back fails`() {
+            val step = ResumeSettleStep(ResumeSettleAction.RESET_AND_BACK, "the mid-career Skill List")
+            val resetOnlyLog = resumeSettlePressLog(step, resetPressed = true, pressed = false)
+            assertTrue(resetOnlyLog != null && resetOnlyLog.contains("Pressed Reset") && resetOnlyLog.contains("Back was not pressed"))
+            assertTrue(resumeSettlePressLog(step, resetPressed = true, pressed = true)!!.contains("Pressed Reset then Back"))
+            assertTrue(resumeSettlePressLog(step, resetPressed = false, pressed = true)!!.contains("Pressed Back"))
+            assertNull(resumeSettlePressLog(step, resetPressed = false, pressed = false))
+        }
     }
 
     @Nested
@@ -380,9 +476,11 @@ class ResumeSettleTest {
             assertEquals(4, Regex("""\.click\(""").findAll(press).count())
             assertTrue(press.contains("ResumeSettleAction.CANCEL -> ButtonCancel.click(imageUtils)"))
             assertTrue(press.contains("ResumeSettleAction.BACK -> ButtonBack.click(imageUtils)"))
-            assertTrue(press.contains("ResumeSettleAction.CONFIRM_DISCARD_EXIT -> ButtonOk.click(imageUtils)"))
+            assertTrue(press.contains("ResumeSettleAction.CONFIRM_DISCARD_EXIT ->"))
+            assertTrue(press.contains("confirmValidatedSkillListExit(") && press.contains("ButtonOk.click(imageUtils, sourceBitmap = validatedBitmap)"))
+            assertFalse(press.contains("ButtonOk.click(imageUtils)"))
             assertTrue(press.contains("ResumeSettleAction.RESET_AND_BACK") && press.contains("ButtonReset.click(imageUtils)"))
-            assertTrue(press.contains("resumeSettleActionLabel(step.action, resetPressed)"))
+            assertTrue(press.contains("resumeSettlePressLog(step, resetPressed, pressed)"))
             assertFalse(press.contains("ButtonConfirm.click(") || press.contains("ButtonLearn.click("))
             assertTrue(!settleSource.contains(".click(") && !settleSource.contains("tap("), "the decision file never touches the screen")
         }
