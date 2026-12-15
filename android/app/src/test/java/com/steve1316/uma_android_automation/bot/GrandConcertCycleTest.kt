@@ -1152,10 +1152,58 @@ class GrandConcertCycleTest {
             "failed action on Turn 9 must not cause a false-positive Stop at Date for target Turn 9",
         )
 
-        val trainingSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Training.kt")
-        assertTrue(trainingSrc.contains("fun executeTraining(trainingSelected: StatName?): Boolean {"))
-        assertTrue(trainingSrc.contains("if (trainingButton.click(game.imageUtils, taps = 3)) {"))
-        assertTrue(trainingSrc.contains("val executed = executeTraining(trainingSelected)\n                if (executed) {"))
+        // Behavioural check: a training whose template matches but whose tap gesture is rejected
+        // returns false from dispatchComponentClick and executeTrainingClick, skips dialog handling
+        // and unmoved-energy reset, and never arms CareerStateTurnLatch or the pre-debut backtracker.
+        var handleDialogsCalled = false
+        var unmovedEnergyCleared = false
+        var firstTrainingCheck = true
+        val rejectedTapBacktracker = com.steve1316.uma_android_automation.bot.InexactPreDebutStopBacktracker()
+        val rejectedTapLatch = com.steve1316.uma_android_automation.bot.CareerStateTurnLatch { rejectedTapBacktracker.noteTurnAdvanced() }
+        rejectedTapBacktracker.noteInexactPreDebutObserved()
+        val turnAdvancedOnRejectedTap =
+            com.steve1316.uma_android_automation.bot.Training.executeTrainingClick(
+                clickButton = {
+                    com.steve1316.uma_android_automation.components.dispatchComponentClick(
+                        point = "matched_training_button",
+                        performTap = { false },
+                        afterTap = { handleDialogsCalled = true },
+                    )
+                },
+                onClicked = {
+                    firstTrainingCheck = false
+                    unmovedEnergyCleared = true
+                },
+            )
+        rejectedTapLatch.armForNewTurnIf(turnAdvancedOnRejectedTap)
+        assertFalse(turnAdvancedOnRejectedTap, "rejected tap gesture must return turnAdvanced = false")
+        assertFalse(handleDialogsCalled, "ButtonInterface.click must skip handleDialogs when tap fails")
+        assertTrue(firstTrainingCheck, "failed training tap must leave firstTrainingCheck intact")
+        assertFalse(unmovedEnergyCleared, "failed training tap must not clear unmoved energy recoveries")
+        assertEquals(0, rejectedTapBacktracker.priorObservedTurns(), "rejected training tap must not arm pre-debut turn tracking")
+
+        // When the tap gesture succeeds, both click and training execution advance and arm the latch.
+        val turnAdvancedOnAcceptedTap =
+            com.steve1316.uma_android_automation.bot.Training.executeTrainingClick(
+                clickButton = {
+                    com.steve1316.uma_android_automation.components.dispatchComponentClick(
+                        point = "matched_training_button",
+                        performTap = { true },
+                        afterTap = { handleDialogsCalled = true },
+                    )
+                },
+                onClicked = {
+                    firstTrainingCheck = false
+                    unmovedEnergyCleared = true
+                },
+            )
+        rejectedTapLatch.armForNewTurnIf(turnAdvancedOnAcceptedTap)
+        assertTrue(turnAdvancedOnAcceptedTap)
+        assertTrue(handleDialogsCalled)
+        assertFalse(firstTrainingCheck)
+        assertTrue(unmovedEnergyCleared)
+        assertEquals(1, rejectedTapBacktracker.priorObservedTurns())
+
         val campaignSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt")
         val recoverMoodBody = method(campaignSrc, "open fun recoverMood(")
         assertTrue(recoverMoodBody.contains("var recovered = false") && recoverMoodBody.contains("if (!clicked) {"))

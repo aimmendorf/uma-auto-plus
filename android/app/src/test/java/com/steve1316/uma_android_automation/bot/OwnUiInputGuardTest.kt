@@ -53,7 +53,7 @@ class OwnUiInputGuardTest {
             assertTrue(coordinate.indexOf("val live =") < coordinate.indexOf("live.tapCanonical("))
 
             val components = sourceFile("components/Components.kt").readText().replace("\r\n", "\n")
-            assertTrue(components.contains("OwnUiForeground.waitForGame()\n        MyAccessibilityService.getInstance().tapCanonical(x, y, imageName, taps = taps)"))
+            assertTrue(components.contains("OwnUiForeground.waitForGame()\n        val tapped = MyAccessibilityService.getInstance().tapCanonical(x, y, imageName, taps = taps)"))
         }
 
         @Test

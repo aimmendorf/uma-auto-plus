@@ -177,11 +177,27 @@ interface BaseComponentInterface {
      * @param imageName The template image name to use for tap location randomization.
      * @param taps The number of taps.
      */
-    fun tap(x: Double, y: Double, imageName: String? = null, taps: Int = 1) {
+    fun tap(x: Double, y: Double, imageName: String? = null, taps: Int = 1): Boolean {
         OwnUiForeground.waitForGame()
-        MyAccessibilityService.getInstance().tapCanonical(x, y, imageName, taps = taps)
+        val tapped = MyAccessibilityService.getInstance().tapCanonical(x, y, imageName, taps = taps)
         ProgressTracker.noteAction()
+        return tapped
     }
+}
+
+/**
+ * Dispatches a component click after template lookup, returning false and skipping [afterTap] when
+ * either lookup missed or the underlying tap gesture was rejected.
+ */
+internal fun <P> dispatchComponentClick(
+    point: P?,
+    performTap: (P) -> Boolean,
+    afterTap: () -> Unit = {},
+): Boolean {
+    if (point == null) return false
+    if (!performTap(point)) return false
+    afterTap()
+    return true
 }
 
 /**
@@ -373,12 +389,11 @@ interface ComponentInterface : BaseComponentInterface {
     override fun click(imageUtils: CustomImageUtils, region: IntArray?, sourceBitmap: Bitmap?, tries: Int, taps: Int, confidence: Double?): Boolean {
         val point =
             if (sourceBitmap == null) {
-                find(imageUtils = imageUtils, region = region ?: template.region, tries = tries, confidence = confidence ?: template.confidence).first ?: return false
+                find(imageUtils = imageUtils, region = region ?: template.region, tries = tries, confidence = confidence ?: template.confidence).first
             } else {
-                findImageWithBitmap(imageUtils = imageUtils, region = region, sourceBitmap = sourceBitmap, confidence = confidence ?: template.confidence) ?: return false
+                findImageWithBitmap(imageUtils = imageUtils, region = region, sourceBitmap = sourceBitmap, confidence = confidence ?: template.confidence)
             }
-        tap(point.x, point.y, template.path, taps = taps)
-        return true
+        return dispatchComponentClick(point, { point -> tap(point.x, point.y, template.path, taps = taps) })
     }
 }
 
@@ -408,21 +423,25 @@ interface ButtonInterface : ComponentInterface {
     ): Boolean {
         val point =
             if (sourceBitmap == null) {
-                find(imageUtils = imageUtils, region = region ?: template.region, tries = tries, confidence = confidence ?: template.confidence).first ?: return false
+                find(imageUtils = imageUtils, region = region ?: template.region, tries = tries, confidence = confidence ?: template.confidence).first
             } else {
-                findImageWithBitmap(imageUtils = imageUtils, region = region ?: template.region, sourceBitmap = sourceBitmap, confidence = confidence ?: template.confidence) ?: return false
+                findImageWithBitmap(imageUtils = imageUtils, region = region ?: template.region, sourceBitmap = sourceBitmap, confidence = confidence ?: template.confidence)
             }
-        tap(point.x, point.y, template.path, taps = taps)
-        if (handleDialogs != null) {
-            handleDialogs(
-                null,
-                mapOf<String, Any>(
-                    "bShouldWait" to true,
-                    "bShouldWaitForLoading" to bTriggersLoading,
-                ),
-            )
-        }
-        return true
+        return dispatchComponentClick(
+            point = point,
+            performTap = { point -> tap(point.x, point.y, template.path, taps = taps) },
+            afterTap = {
+                if (handleDialogs != null) {
+                    handleDialogs(
+                        null,
+                        mapOf<String, Any>(
+                            "bShouldWait" to true,
+                            "bShouldWaitForLoading" to bTriggersLoading,
+                        ),
+                    )
+                }
+            },
+        )
     }
 }
 
@@ -575,8 +594,7 @@ interface ComplexComponentInterface : BaseComponentInterface {
             return false
         }
 
-        tap(resultPoint.x, resultPoint.y, resultTemplate.path, taps = taps)
-        return true
+        return dispatchComponentClick(resultPoint, { tap(it.x, it.y, resultTemplate.path, taps = taps) })
     }
 }
 
