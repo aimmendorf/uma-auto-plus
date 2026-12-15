@@ -427,12 +427,14 @@ class AccessibilityRepairTest {
         fun `the run loop halts resumably after gameRecoveryFailed, before Stop Queue on Error`() {
             val start = source("$main/StartModule.kt")
             val unrecoverable = start.indexOf("ledger.haltEnd = SessionEnd.GAME_UNRECOVERABLE")
-            val halt = start.indexOf("ledger.haltEnd = SessionEnd.RUN_HALTED", start.indexOf("val accessibilityKey = accessibilityHaltKey"))
+            val halt = start.indexOf("ledger.haltEnd = SessionEnd.RUN_HALTED", start.indexOf("val accessibilityKey = effectiveAccessibilityHaltKey(accessibilityHaltKey, effectiveResult)"))
             val onError = start.indexOf("ledger.haltEnd = SessionEnd.STOP_ON_ERROR")
             assertTrue(unrecoverable in 0 until halt && halt < onError, "$unrecoverable $halt $onError")
             val block = start.substring(start.lastIndexOf("if (accessibilityKey != null) {", halt), start.indexOf("break", halt))
             assertTrue(block.contains("ledger.reasonKey = accessibilityKey"))
-            assertTrue(block.contains("queueHaltCareerInFlight = i > startFromRun || coldStartConfirmedCareer"))
+            assertTrue(block.contains("runLeftCareerInFlight(effectiveResult, enteredWithCareerInFlight)"))
+            assertTrue(block.contains("i > startFromRun ||"))
+            assertTrue(block.contains("coldStartConfirmedCareer"))
             val unrecoverableBlock = start.substring(start.lastIndexOf("if (gameRecoveryFailed) {", unrecoverable), start.indexOf("break", unrecoverable))
             assertTrue(unrecoverableBlock.contains("queueHaltCareerInFlight = i > startFromRun || coldStartConfirmedCareer"), "the GAME_UNRECOVERABLE site uses the same confirmed-career expression, not an unconditional true")
             assertTrue(start.contains("gameRecoveryFailed = false\n                accessibilityHaltKey = null"), "reset with the other session flags")
@@ -484,6 +486,61 @@ class AccessibilityRepairTest {
                 assertTrue(reset.indexOf(field) in 0 until reset.indexOf("for (attempt in 0 until MAX_DETECTION_ATTEMPTS)"), field)
             }
             assertTrue(game.contains("val gestureUtils: MyAccessibilityService get() = MyAccessibilityService.getInstance()"))
+        }
+
+        @Test
+        fun `queued in-flight navigation failure with A11Y_GRANT_MISSING skips retry and preserves reasonKey under both stopOnError settings`() {
+            val inFlightOscillation =
+                TaskResult.Error(
+                    TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED,
+                    "Alternating loop between POST_RUN_RESULTS and UNMATCHED_CONFIRM_DIALOG",
+                    reasonKey = A11Y_GRANT_MISSING,
+                    careerStarted = true,
+                )
+            val resolvedKey = com.steve1316.uma_android_automation.StartModule.effectiveAccessibilityHaltKey(null, inFlightOscillation)
+            assertEquals(A11Y_GRANT_MISSING, resolvedKey)
+            assertNull(
+                com.steve1316.uma_android_automation.StartModule.effectiveAccessibilityHaltKey(
+                    null,
+                    TaskResult.Error(TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED, "stuck", reasonKey = STUCK_ON_SCREEN, careerStarted = true),
+                ),
+            )
+            assertFalse(
+                com.steve1316.uma_android_automation.StartModule.decideRunRetry(
+                    resultCode = inFlightOscillation.code,
+                    enableRunQueue = true,
+                    miscMode = false,
+                    diagnostic = false,
+                    queueStopRequested = false,
+                    skipRequested = false,
+                    botRunning = true,
+                    gameRecoveryFailed = false,
+                    accessibilityHalt = resolvedKey != null,
+                    loadingStalled = false,
+                    retriesLeft = 1,
+                ),
+                "an accessibility halt carried in TaskResult.Error must skip the run retry",
+            )
+            for (stopOnError in listOf(true, false)) {
+                val ledger = com.steve1316.uma_android_automation.SessionLedger("s1", 1_000L, "1.10.2", 42)
+                ledger.queueEnabled = true
+                ledger.totalRuns = 3
+                ledger.startFromRun = 1
+                ledger.haltEnd = com.steve1316.uma_android_automation.SessionEnd.RUN_HALTED
+                ledger.reasonKey = resolvedKey!!
+                ledger.haltRun = 1
+                ledger.haltCareerInFlight =
+                    com.steve1316.uma_android_automation.StartModule.runLeftCareerInFlight(inFlightOscillation, enteredWithCareerInFlight = false)
+                assertTrue(ledger.haltCareerInFlight, "stopOnError=$stopOnError: in-flight career must stay marked in flight")
+                val verdict =
+                    com.steve1316.uma_android_automation.classifySessionEnd(
+                        ledger.facts(stopRequested = false, stopByBot = false, serviceRunning = true, queueStateActive = true),
+                    )
+                val json = ledger.report(verdict, endedAt = 10_000L).toJson()
+                assertEquals(com.steve1316.uma_android_automation.SessionEnd.RUN_HALTED.name, json.getString("kind"), "stopOnError=$stopOnError")
+                assertEquals(A11Y_GRANT_MISSING, json.getString("reasonKey"), "stopOnError=$stopOnError")
+                assertTrue(json.getBoolean("careerInFlight"), "stopOnError=$stopOnError")
+            }
         }
     }
 

@@ -40,7 +40,11 @@ import com.steve1316.automation_library.utils.MyAccessibilityService
 import com.steve1316.automation_library.utils.NotificationUtils
 import com.steve1316.automation_library.utils.SettingsHelper
 import com.steve1316.automation_library.utils.StopServiceReceiver
+import com.steve1316.uma_android_automation.bot.A11Y_GRANT_MISSING
+import com.steve1316.uma_android_automation.bot.A11Y_INPUT_DEAD
+import com.steve1316.uma_android_automation.bot.A11Y_TAPS_STOPPED
 import com.steve1316.uma_android_automation.bot.CAREER_END_KEY_SETTING
+import com.steve1316.uma_android_automation.bot.TAPS_HAD_NO_EFFECT
 import com.steve1316.uma_android_automation.bot.CareerEndKey
 import com.steve1316.uma_android_automation.bot.CareerFinalizeGate
 import com.steve1316.uma_android_automation.bot.ConnectionLostException
@@ -764,6 +768,17 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
          */
         fun retryCareerInFlight(runReEntersCareer: Boolean, firstAttemptCareerStarted: Boolean): Boolean =
             runReEntersCareer || firstAttemptCareerStarted
+
+        private val ACCESSIBILITY_HALT_REASON_KEYS: Set<String> =
+            setOf(A11Y_GRANT_MISSING, A11Y_INPUT_DEAD, A11Y_TAPS_STOPPED, TAPS_HAD_NO_EFFECT)
+
+        /**
+         * Returns the active accessibility halt reason for [result], preserving an accessibility
+         * reasonKey carried by navigation (such as A11Y_GRANT_MISSING after refused repair) even
+         * when [haltKey] was not set directly.
+         */
+        internal fun effectiveAccessibilityHaltKey(haltKey: String?, result: TaskResult): String? =
+            haltKey ?: (result as? TaskResult.Error)?.reasonKey?.takeIf { it in ACCESSIBILITY_HALT_REASON_KEYS }
 
         /**
          * True when an ended run leaves an unfinished career in the game's slot.
@@ -3688,7 +3703,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                             skipRequested = queueSkipRequested,
                             botRunning = BotService.isRunning,
                             gameRecoveryFailed = gameRecoveryFailed,
-                            accessibilityHalt = accessibilityHaltKey != null,
+                            accessibilityHalt = effectiveAccessibilityHaltKey(accessibilityHaltKey, result) != null,
                             loadingStalled = gameLoadingStalled,
                             retriesLeft = runRetriesLeft,
                         )
@@ -3938,7 +3953,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                                 queueHaltCareerInFlight = i > startFromRun || coldStartConfirmedCareer
                                 break
                             }
-                            val accessibilityKey = accessibilityHaltKey
+                            val accessibilityKey = effectiveAccessibilityHaltKey(accessibilityHaltKey, effectiveResult)
                             if (accessibilityKey != null) {
                                 // The repair could not help, so the next run would fail the same way: pause regardless of
                                 // stopOnError, keeping the saved queue.
@@ -3948,7 +3963,10 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                                 ledger.reasonKey = accessibilityKey
                                 queueHaltResultCode = effectiveResult.code.name
                                 queueHaltRun = i
-                                queueHaltCareerInFlight = i > startFromRun || coldStartConfirmedCareer
+                                queueHaltCareerInFlight =
+                                    runLeftCareerInFlight(effectiveResult, enteredWithCareerInFlight) ||
+                                        i > startFromRun ||
+                                        coldStartConfirmedCareer
                                 break
                             }
                             if (gameLoadingStalled) {

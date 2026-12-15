@@ -233,7 +233,7 @@ class RunRetryAndResumeTest {
                 "skipRequested = queueSkipRequested",
                 "botRunning = BotService.isRunning",
                 "gameRecoveryFailed = gameRecoveryFailed",
-                "accessibilityHalt = accessibilityHaltKey != null",
+                "accessibilityHalt = effectiveAccessibilityHaltKey(accessibilityHaltKey, result) != null",
                 "loadingStalled = gameLoadingStalled",
                 "retriesLeft = runRetriesLeft",
             )) {
