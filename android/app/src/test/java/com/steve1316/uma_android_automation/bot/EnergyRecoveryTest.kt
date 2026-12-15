@@ -197,6 +197,15 @@ class EnergyRecoveryTest {
         }
 
         @Test
+        fun `an untapped recovery whose turn change is unconfirmed returns false so it never counts as a turn advance`() {
+            val screen = Screen(outingStarts = false, restFound = false, turnMoves = null)
+            val unmoved = UnmovedEnergyRecoveries()
+            assertFalse(screen.recover(12, unmoved), "neither outing nor Rest was tapped and move was unconfirmed")
+            assertEquals(listOf("outing", "rest", "turnMoved"), screen.calls)
+            assertEquals(1, unmoved.on(12))
+        }
+
+        @Test
         fun `a new date starts the count again`() {
             val screen = Screen(turnMoves = false)
             val unmoved = UnmovedEnergyRecoveries()

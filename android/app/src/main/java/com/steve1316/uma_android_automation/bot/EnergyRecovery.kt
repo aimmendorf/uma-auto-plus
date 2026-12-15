@@ -96,7 +96,7 @@ internal fun recoverEnergyAndConfirmTurn(
     if (recordUnmoved(provenUnmoved = moved == false)) return false
     val what = if (moved == false) "left turn $day unchanged" else "on turn $day could not be confirmed (a dialog, a transition or an unreadable screen)"
     warn("Energy recovery $what. The next try goes straight to Rest.")
-    return moved == null
+    return tapped && moved == null
 }
 
 /** Bounded retry cap per dialog layer when backing out of Choose Recreation Partner -> Recreation. */

@@ -3837,9 +3837,11 @@ abstract class Campaign(game: Game) : Task(game) {
 
             // Check if a date is available.
             val dateAvailable = !recreationDateCompleted && !recreationAttemptFailedThisTurn && IconRecreationDate.check(game.imageUtils, sourceBitmap = sourceBitmap)
+            var recovered = false
             // With an active dating schedule the chain is the scheduler's: recover on the trainee instead of consuming a scheduled outing.
             if (dateAvailable && handleRecreationDate(recoverMoodIfCompleted = true, doDateRecreation = !isScheduleActive())) {
                 MessageLog.v(TAG, "[MOOD] Successfully recovered mood via recreation date.")
+                recovered = true
             } else if (!dateAvailable || recreationAttemptFailedThisTurn) {
                 // Otherwise, recover mood as normal (also after a date that could not start, so this pass still recovers).
                 // Note that if a date was already completed, the Recreation popup will still show so it will require an additional step to recover mood.
@@ -3857,33 +3859,40 @@ abstract class Campaign(game: Game) : Task(game) {
                     } else {
                         sourceBitmap
                     }
-                if (recreationButtons.none { it.click(game.imageUtils, sourceBitmap = recreationBitmap) }) {
-                    ButtonRestAndRecreation.click(game.imageUtils, sourceBitmap = recreationBitmap)
-                }
-
-                // Tap OK for the possibility of a scheduled race warning popup.
-                game.wait(game.dialogWaitDelay)
-                if (ButtonOk.click(game.imageUtils, region = game.imageUtils.regionMiddle)) {
-                    game.waitForLoading()
-                }
-
-                // The Recreation popup is now open so an additional step is required to recover mood.
-                if (LabelRecreationUmamusume.click(game.imageUtils)) {
-                    val dateState = if (recreationAttemptFailedThisTurn) "could not be started this turn" else "is already completed"
-                    MessageLog.v(TAG, "[MOOD] Recreation date $dateState. Recovering mood with the Umamusume now...")
-                    game.waitForLoading()
+                val clicked =
+                    if (recreationButtons.none { it.click(game.imageUtils, sourceBitmap = recreationBitmap) }) {
+                        ButtonRestAndRecreation.click(game.imageUtils, sourceBitmap = recreationBitmap)
+                    } else {
+                        true
+                    }
+                if (!clicked) {
+                    MessageLog.w(TAG, "[MOOD] Could not click Recreation button; turn did not advance.")
                 } else {
-                    // Otherwise, dismiss the popup that says to confirm recreation if the user has not set it to skip the confirmation in their in-game settings.
-                    ButtonOk.click(game.imageUtils, region = game.imageUtils.regionMiddle)
-                    game.waitForLoading()
-                }
-                if (ButtonRestAndRecreation.check(game.imageUtils, sourceBitmap = sourceBitmap)) {
-                    MessageLog.v(TAG, "[MOOD] Successfully recovered mood via Summer rest.")
-                } else {
-                    MessageLog.v(TAG, "[MOOD] Successfully recovered mood.")
+                    // Tap OK for the possibility of a scheduled race warning popup.
+                    game.wait(game.dialogWaitDelay)
+                    if (ButtonOk.click(game.imageUtils, region = game.imageUtils.regionMiddle)) {
+                        game.waitForLoading()
+                    }
+
+                    // The Recreation popup is now open so an additional step is required to recover mood.
+                    if (LabelRecreationUmamusume.click(game.imageUtils)) {
+                        val dateState = if (recreationAttemptFailedThisTurn) "could not be started this turn" else "is already completed"
+                        MessageLog.v(TAG, "[MOOD] Recreation date $dateState. Recovering mood with the Umamusume now...")
+                        game.waitForLoading()
+                    } else {
+                        // Otherwise, dismiss the popup that says to confirm recreation if the user has not set it to skip the confirmation in their in-game settings.
+                        ButtonOk.click(game.imageUtils, region = game.imageUtils.regionMiddle)
+                        game.waitForLoading()
+                    }
+                    if (ButtonRestAndRecreation.check(game.imageUtils, sourceBitmap = sourceBitmap)) {
+                        MessageLog.v(TAG, "[MOOD] Successfully recovered mood via Summer rest.")
+                    } else {
+                        MessageLog.v(TAG, "[MOOD] Successfully recovered mood.")
+                    }
+                    recovered = true
                 }
             }
-            true
+            recovered
         } else {
             MessageLog.i(TAG, "[MOOD] Current mood is good enough or its the Summer event. Moving on...")
             false

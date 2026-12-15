@@ -1172,8 +1172,39 @@ class GrandConcertCycleTest {
         // Turn 8 resume where both Turn 12 and Turn 13 missed OCR and Turn 14 is first exact read (6 prior turns): 14 - 6 = 8 <= 12 still fires target 9.
         assertEquals(8, com.steve1316.uma_android_automation.bot.seedStopInitialTurn(-1, currentDay = 14, dayObserved = true, inexactPreDebutTurnsObserved = 6))
 
-        // Source wiring guard: Campaign.checkStopAtDate records deferred inexact pre-debut turns and passes priorObservedTurns() into seedStopInitialTurn.
+        // Case 8: Failed action (training button miss, failed mood click, untapped unconfirmed energy recovery)
+        // does not arm CareerStateTurnLatch or inflate priorObservedTurns on Turn 9 (target 9).
+        val failedActionBacktracker = com.steve1316.uma_android_automation.bot.InexactPreDebutStopBacktracker()
+        val failedActionLatch = com.steve1316.uma_android_automation.bot.CareerStateTurnLatch { failedActionBacktracker.noteTurnAdvanced() }
+        failedActionBacktracker.noteInexactPreDebutObserved() // Turn 9
+        failedActionLatch.armForNewTurnIf(false) // Failed training tap must not arm!
+        failedActionBacktracker.noteInexactPreDebutObserved() // Same Turn 9 re-read
+        // Now Turn 9, 10, 11 each genuinely advance once.
+        failedActionLatch.armForNewTurnIf(true) // 9 -> 10
+        failedActionBacktracker.noteInexactPreDebutObserved() // Turn 10
+        failedActionLatch.armForNewTurnIf(true) // 10 -> 11
+        failedActionBacktracker.noteInexactPreDebutObserved() // Turn 11
+        failedActionLatch.armForNewTurnIf(true) // 11 -> 12
+        assertEquals(3, failedActionBacktracker.priorObservedTurns(), "failed action on Turn 9 must not inflate priorObservedTurns")
+        val turn9AfterFailedTap = com.steve1316.uma_android_automation.bot.seedStopInitialTurn(-1, 12, true, failedActionBacktracker.priorObservedTurns())
+        assertEquals(9, turn9AfterFailedTap)
+        assertFalse(
+            com.steve1316.uma_android_automation.bot.shouldStopAtDate(currentDay = 12, targetDay = 9, initialTurn = turn9AfterFailedTap, dateReadFresh = true),
+            "failed action on Turn 9 must not cause a false-positive Stop at Date for target Turn 9",
+        )
+
+        val trainingSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Training.kt")
+        assertTrue(trainingSrc.contains("fun executeTraining(trainingSelected: StatName?): Boolean {"))
+        assertTrue(trainingSrc.contains("if (trainingButton.click(game.imageUtils, taps = 3)) {"))
+        assertTrue(trainingSrc.contains("val executed = executeTraining(trainingSelected)\n                if (executed) {"))
         val campaignSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt")
+        val recoverMoodBody = method(campaignSrc, "open fun recoverMood(")
+        assertTrue(recoverMoodBody.contains("var recovered = false") && recoverMoodBody.contains("if (!clicked) {"))
+        val trackblazerSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/Trackblazer.kt")
+        assertTrue(trackblazerSrc.contains("if (training.executeTraining(trainingSelected)) {"))
+        assertTrue(trackblazerSrc.contains("advanced = recoverMood()"))
+
+        // Source wiring guard: Campaign.checkStopAtDate records deferred inexact pre-debut turns and passes priorObservedTurns() into seedStopInitialTurn.
         val checkBody = method(campaignSrc, "open fun checkStopAtDate(")
         assertTrue(checkBody.contains("inexactPreDebutStopBacktracker.noteInexactPreDebutObserved()"))
         assertTrue(checkBody.contains("inexactPreDebutStopBacktracker.priorObservedTurns()"))
