@@ -1290,6 +1290,16 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             hasCancel: Boolean,
         ): Boolean = bannerVisible && hasOk && hasCancel && dialogTitle.equals("Confirm", ignoreCase = true)
 
+        internal fun shouldRefusePostRunSkillList(
+            finalizeToHomeMode: Boolean,
+            followsFinishedCareer: Boolean,
+        ): Boolean = finalizeToHomeMode && !followsFinishedCareer
+
+        internal fun shouldAbortSkillListExitAfterReset(
+            botRunning: Boolean,
+            queueStopRequested: Boolean,
+        ): Boolean = !botRunning || queueStopRequested
+
         internal fun formatDeckReadLogLine(
             raw: String,
             dotProbe: SupportDeckTypeProbe.DeckDotProbeResult,
@@ -6452,7 +6462,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         MessageLog.i(TAG, "[NAV] Mid-career Skill List detected; resetting pending picks and backing out to the training menu.")
         if (ButtonReset.click(iu, sourceBitmap = bitmap)) {
             waitSafe(0.5)
-            if (!BotService.isRunning || StartModule.queueStopRequested) {
+            if (shouldAbortSkillListExitAfterReset(BotService.isRunning, StartModule.queueStopRequested)) {
                 return TransitionResult.Continue
             }
         }
@@ -6555,9 +6565,21 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         // green Confirm button (which does nothing when no skills are selected). Detect the
         // SkillList screen via its unique Full Stats button and back out instead.
         if (ButtonSkillListFullStats.check(iu, sourceBitmap = bitmap)) {
+            if (shouldRefusePostRunSkillList(finalizeToHomeMode, followsFinishedCareer)) {
+                return TransitionResult.Failed(
+                    reason = "Finalize-to-Home saw a Skill List screen during misc recovery; refusing to reset or exit a career skill list.",
+                    transition = "POST_RUN_RESULTS -> HOME_SCREEN (refused Skill List in misc recovery)",
+                    isRecoverable = true,
+                    recommendedAction = "Return to the Home screen before running Daily Races or Team Trials.",
+                    reasonKey = STUCK_ON_SCREEN,
+                )
+            }
             MessageLog.w(TAG, "[NAV] SkillList screen detected during POST_RUN_RESULTS. Resetting pending picks and backing out via ButtonBack.")
             if (ButtonReset.click(iu, sourceBitmap = bitmap)) {
                 waitSafe(0.5)
+                if (shouldAbortSkillListExitAfterReset(BotService.isRunning, StartModule.queueStopRequested)) {
+                    return TransitionResult.Continue
+                }
             }
             if (ButtonBack.click(iu)) {
                 lastPostRunLabel = "skill_list_back"
@@ -6566,7 +6588,9 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 waitSafe(0.5)
                 return TransitionResult.Continue
             }
-            MessageLog.w(TAG, "[NAV] ButtonBack click failed on SkillList screen. Falling through to standard post-run handling.")
+            MessageLog.w(TAG, "[NAV] ButtonBack click failed on SkillList screen; re-detecting without pressing Confirm on a stale capture.")
+            waitSafe(1.0)
+            return TransitionResult.Continue
         }
 
         // Finalization guard: the career summary screen sometimes lands here instead of

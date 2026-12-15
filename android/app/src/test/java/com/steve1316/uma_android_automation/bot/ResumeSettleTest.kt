@@ -737,6 +737,51 @@ class ResumeSettleTest {
                 postRun.indexOf("confirmSkillListExitDialogIfPresent()", backIdx) > backIdx,
                 "handlePostRunResults must confirm the Skill List exit dialog immediately after Back if it appears",
             )
+            // Misc-task recovery (finalizeToHomeMode && !followsFinishedCareer) refuses any Full Stats Skill List
+            // without clicking Reset; a stop during the post-Reset wait aborts before Back; a failed Back returns
+            // TransitionResult.Continue instead of falling through onto the stale bitmap to click ButtonConfirm.
+            assertTrue(
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.shouldRefusePostRunSkillList(
+                    finalizeToHomeMode = true,
+                    followsFinishedCareer = false,
+                ),
+            )
+            assertFalse(
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.shouldRefusePostRunSkillList(
+                    finalizeToHomeMode = true,
+                    followsFinishedCareer = true,
+                ),
+            )
+            assertTrue(
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.shouldAbortSkillListExitAfterReset(
+                    botRunning = true,
+                    queueStopRequested = true,
+                ),
+            )
+            assertTrue(
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.shouldAbortSkillListExitAfterReset(
+                    botRunning = false,
+                    queueStopRequested = false,
+                ),
+            )
+            assertFalse(
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.shouldAbortSkillListExitAfterReset(
+                    botRunning = true,
+                    queueStopRequested = false,
+                ),
+            )
+            val skillListBlock = postRun.substring(skillListIdx, postRun.indexOf("if (ButtonCompleteCareer.check(", skillListIdx))
+            val refuseIdx = skillListBlock.indexOf("shouldRefusePostRunSkillList(finalizeToHomeMode, followsFinishedCareer)")
+            val resetInBlock = skillListBlock.indexOf("ButtonReset.click(")
+            val stopInBlock = skillListBlock.indexOf("shouldAbortSkillListExitAfterReset(BotService.isRunning, StartModule.queueStopRequested)")
+            val backInBlock = skillListBlock.indexOf("ButtonBack.click(")
+            assertTrue(refuseIdx in 0 until resetInBlock, "misc-task refusal must precede ButtonReset.click")
+            assertTrue(stopInBlock in resetInBlock until backInBlock, "stop check after Reset wait must precede ButtonBack.click")
+            assertTrue(
+                skillListBlock.contains("re-detecting without pressing Confirm on a stale capture") &&
+                    skillListBlock.substringAfter("re-detecting without pressing Confirm on a stale capture").contains("return TransitionResult.Continue"),
+                "failed Back after Reset must return Continue rather than falling through to ButtonConfirm on a stale bitmap",
+            )
             assertTrue(
                 com.steve1316.uma_android_automation.CareerLaunchNavigator.shouldConfirmSkillListExitDialog(
                     bannerVisible = true,
