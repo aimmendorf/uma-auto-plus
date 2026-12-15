@@ -12,6 +12,7 @@ Every other fixture PNG is a negative.
 | borrow_picker_duplicate_support.png | The Borrow Card picker with red "Duplicate Support" tags on its rows. |
 | deck2_speed4_stamina2.png | The career-start Support Formation on Deck 2 with 3 Speed + 2 Stamina + borrowed Speed (legend reads Speed x4, Stamina x2). Top HUD band (`y = 0..225`) masked solid black to remove Team Rank badge, account number, TP/RP, money, Carats, and Menu; pixels below `y = 225` are unmodified from the live capture. |
 | deck1_renamed_masked.png | The career-start Support Formation on Deck 1 custom-renamed `"fan farmin"` (3 Speed + 2 Power, empty Friends slot, active green page dot 1 of 10). Top HUD band (`y = 0..225`) masked solid black to remove Team Rank badge, account number, TP/RP, money, Carats, and Menu; pixels below `y = 225` are unmodified from the live capture. |
+| deck7_tall_20x9_masked.png | A tall 20:9 phone capture (1080x2316) of the career-start Support Formation on Deck 7 (4 Speed + 1 Power, empty Friends slot, active green page dot 7 of 10, Start Career visible). Top HUD band (`y = 0..315`) masked solid black to remove Team Rank badge, account number, notification overlay, TP/RP, money, Carats, and Menu; pixels below `y = 315` are unmodified from the live capture. |
 
 ## Source and colour
 
@@ -30,3 +31,9 @@ about an empty deck slot.
 custom-renamed Deck 1 (`"fan farmin"`) where label OCR cannot match `Deck N` and pins the
 fail-closed 10-dot page-indicator fallback in `utils/SupportDeckTypeProbe.kt` and
 `SupportDeckSelector.kt`.
+
+`deck7_tall_20x9_masked.png` is a 1080x2316 RGBA capture masked over `y = 0..315`
+(`sha256: b8487a15306ac4a2e395888f9d04eaddcb8c4ed0cd186794483f8c63640a875a`). It documents a
+real 20:9 phone Support Formation screen whose centered panel shifts vertically by the display
+cutout inset and pins tall-screen formation gating, page-dot reading, and type-count reading in
+`utils/SupportDeckTypeProbe.kt`.

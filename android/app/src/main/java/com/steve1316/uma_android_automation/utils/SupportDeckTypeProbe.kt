@@ -93,16 +93,27 @@ object SupportDeckTypeProbe {
     private fun mapX(x1080: Int, width: Int): Int =
         (x1080 * width / 1080.0).roundToInt().coerceIn(0, (width - 1).coerceAtLeast(0))
 
-    private fun mapY(y1920: Int, width: Int, height: Int): Int =
-        gameY(y1920.toDouble(), ScreenBand.MIDDLE, width, height).roundToInt().coerceIn(0, (height - 1).coerceAtLeast(0))
+    private fun mapY(y1920: Int, width: Int, height: Int, offsetY1080: Double? = null): Int =
+        if (offsetY1080 != null) {
+            ((y1920 + offsetY1080) * (width / 1080.0)).roundToInt().coerceIn(0, (height - 1).coerceAtLeast(0))
+        } else {
+            gameY(y1920.toDouble(), ScreenBand.MIDDLE, width, height).roundToInt().coerceIn(0, (height - 1).coerceAtLeast(0))
+        }
 
-    private fun patchMeanRgb(sampler: SparkPixelSampler, cx1080: Int, cy1080: Int, width: Int, height: Int): Triple<Int, Int, Int> {
+    private fun patchMeanRgb(
+        sampler: SparkPixelSampler,
+        cx1080: Int,
+        cy1080: Int,
+        width: Int,
+        height: Int,
+        offsetY1080: Double? = null,
+    ): Triple<Int, Int, Int> {
         var rSum = 0
         var gSum = 0
         var bSum = 0
         var count = 0
         for (dy in -4..4 step 2) {
-            val py = mapY(cy1080 + dy, width, height)
+            val py = mapY(cy1080 + dy, width, height, offsetY1080)
             for (dx in -4..4 step 2) {
                 val px = mapX(cx1080 + dx, width)
                 val argb = sampler.argb(px, py)
@@ -115,33 +126,35 @@ object SupportDeckTypeProbe {
         return Triple(rSum / count, gSum / count, bSum / count)
     }
 
-    /**
-     * True only on the 6-slot career-start Support Formation screen. Requires the green Deck header,
-     * the pink Friends bar under slot 6 (absent on 5-card deck-editor screens), the white Reset
-     * button, the green Auto-Fill button, and the white legend strip flanks.
-     */
-    fun isSixSlotSupportFormation(sampler: SparkPixelSampler, width: Int, height: Int): Boolean {
-        if (width < 360 || height < 640) return false
-        val (dhR, dhG, dhB) = patchMeanRgb(sampler, DECK_HEADER_X, DECK_HEADER_Y, width, height)
-        if (!(dhG >= 170 && dhG - dhR >= 80 && dhG - dhB >= 80)) return false
+    private fun isDeckHeaderGreen(r: Int, g: Int, b: Int): Boolean =
+        g >= 170 && g - r >= 80 && g - b >= 80
 
-        val (flR, flG, flB) = patchMeanRgb(sampler, FRIENDS_BAR_LEFT_X, FRIENDS_BAR_Y, width, height)
-        val (frR, frG, frB) = patchMeanRgb(sampler, FRIENDS_BAR_RIGHT_X, FRIENDS_BAR_Y, width, height)
+    private fun isSixSlotSupportFormationAt(
+        sampler: SparkPixelSampler,
+        width: Int,
+        height: Int,
+        offsetY1080: Double?,
+    ): Boolean {
+        val (dhR, dhG, dhB) = patchMeanRgb(sampler, DECK_HEADER_X, DECK_HEADER_Y, width, height, offsetY1080)
+        if (!isDeckHeaderGreen(dhR, dhG, dhB)) return false
+
+        val (flR, flG, flB) = patchMeanRgb(sampler, FRIENDS_BAR_LEFT_X, FRIENDS_BAR_Y, width, height, offsetY1080)
+        val (frR, frG, frB) = patchMeanRgb(sampler, FRIENDS_BAR_RIGHT_X, FRIENDS_BAR_Y, width, height, offsetY1080)
         val leftPink = flR >= 220 && flB >= 120 && flR - flG >= 100 && flB - flG >= 25
         val rightPink = frR >= 220 && frB >= 120 && frR - frG >= 100 && frB - frG >= 25
         if (!leftPink || !rightPink) return false
 
-        val (rstR, rstG, rstB) = patchMeanRgb(sampler, RESET_BTN_X, ACTION_BTN_Y, width, height)
+        val (rstR, rstG, rstB) = patchMeanRgb(sampler, RESET_BTN_X, ACTION_BTN_Y, width, height, offsetY1080)
         if (!(minOf(rstR, rstG, rstB) >= 215 && maxOf(rstR, rstG, rstB) - minOf(rstR, rstG, rstB) <= 25)) return false
 
-        val (afR, afG, afB) = patchMeanRgb(sampler, AUTO_FILL_BTN_X, ACTION_BTN_Y, width, height)
+        val (afR, afG, afB) = patchMeanRgb(sampler, AUTO_FILL_BTN_X, ACTION_BTN_Y, width, height, offsetY1080)
         if (!(afG >= 170 && afG - afR >= 40 && afG - afB >= 120)) return false
 
         var whiteCols = 0
         for (i in 0 until LEGEND_COUNT) {
             val cx = mapX(FIRST_LEGEND_X + i * LEGEND_PITCH_X, width)
-            if (isPanelWhite(sampler.argb(cx, mapY(LEGEND_BG_TOP_Y, width, height))) &&
-                isPanelWhite(sampler.argb(cx, mapY(LEGEND_BG_BOTTOM_Y, width, height)))
+            if (isPanelWhite(sampler.argb(cx, mapY(LEGEND_BG_TOP_Y, width, height, offsetY1080))) &&
+                isPanelWhite(sampler.argb(cx, mapY(LEGEND_BG_BOTTOM_Y, width, height, offsetY1080)))
             ) {
                 whiteCols++
             }
@@ -150,18 +163,95 @@ object SupportDeckTypeProbe {
     }
 
     /**
-     * Detects which of the 7 legend icons (Speed, Stamina, Power, Guts, Wit, Friend, Group) are
-     * active (count >= 1) vs muted (count == 0). Returns null when the screen is not a 6-slot
-     * Support Formation screen or no legend icon reads active.
+     * Resolves whether the frame passes the 6-slot Support Formation chrome gate and its canonical
+     * 1080-wide vertical offset. On 16:9 and shorter screens (`refHeight <= 1921`), only the exact
+     * default mapping is checked so off-formation 16:9 frames undergo no search. On taller screens
+     * (19.5:9 / 20:9 / 21:9 at any width), the panel stays at uniform width scale shifted vertically
+     * by `(topInset + extra) / 2` in canonical 1080-wide pixels; we anchor first on a 36..84 px
+     * green Deck header band inside the valid cutout window (giving sub-pixel centering even when
+     * `screenTopInset` is 0 or slightly differs from the game's window inset) and require all five
+     * chrome checks to pass together, falling back to the direct `(screenTopInset + extra) / 2`
+     * offset if no header run matched.
      */
-    fun readActiveLegend(sampler: SparkPixelSampler, width: Int, height: Int): BooleanArray? {
-        if (!isSixSlotSupportFormation(sampler, width, height)) return null
+    private fun resolveFormationOffsetY1080(sampler: SparkPixelSampler, width: Int, height: Int): Pair<Boolean, Double?> {
+        if (width < 360 || height < 640) return false to null
+        val scale = width / 1080.0
+        val refHeight = height / scale
+        if (refHeight <= 1921.0) {
+            return isSixSlotSupportFormationAt(sampler, width, height, offsetY1080 = null) to null
+        }
+
+        val extra = refHeight - 1920.0
+        val x = mapX(DECK_HEADER_X, width)
+        // Include >= 40 px margin beyond the 30 px header half-height on both ends so neither inset=0
+        // nor large cutouts (up to 240 canonical px) clip the 60 px green Deck header bar.
+        val minY1080 = (DECK_HEADER_Y + extra / 2.0 - 40.0).roundToInt().coerceAtLeast(0)
+        val maxY1080 = (DECK_HEADER_Y + (extra + 240.0) / 2.0 + 40.0).roundToInt().coerceAtMost(refHeight.roundToInt() - 1)
+        var runStart = -1
+        var runEnd = -1
+        for (y1080 in minY1080..maxY1080) {
+            val py = (y1080 * scale).roundToInt().coerceIn(0, height - 1)
+            val argb = sampler.argb(x, py)
+            val r = (argb shr 16) and 0xFF
+            val g = (argb shr 8) and 0xFF
+            val b = argb and 0xFF
+            if (isDeckHeaderGreen(r, g, b)) {
+                if (runStart < 0) {
+                    runStart = y1080
+                    runEnd = y1080
+                } else if (y1080 <= runEnd + 2) {
+                    runEnd = y1080
+                } else {
+                    val runHeight = runEnd - runStart + 1
+                    if (runHeight in 36..84) {
+                        val candidateOffset = (runStart + runEnd) / 2.0 - DECK_HEADER_Y
+                        if (isSixSlotSupportFormationAt(sampler, width, height, candidateOffset)) {
+                            return true to candidateOffset
+                        }
+                    }
+                    runStart = y1080
+                    runEnd = y1080
+                }
+            }
+        }
+        if (runStart >= 0) {
+            val runHeight = runEnd - runStart + 1
+            if (runHeight in 36..84) {
+                val candidateOffset = (runStart + runEnd) / 2.0 - DECK_HEADER_Y
+                if (isSixSlotSupportFormationAt(sampler, width, height, candidateOffset)) {
+                    return true to candidateOffset
+                }
+            }
+        }
+
+        // screenTopInset is already stored in canonical 1080-wide pixels (see ScreenBands.rememberScreenTopInset).
+        val baseOffset = (screenTopInset.toDouble() + extra) / 2.0
+        if (isSixSlotSupportFormationAt(sampler, width, height, baseOffset)) {
+            return true to baseOffset
+        }
+        return false to null
+    }
+
+    /**
+     * True only on the 6-slot career-start Support Formation screen. Requires the green Deck header,
+     * the pink Friends bar under slot 6 (absent on 5-card deck-editor screens), the white Reset
+     * button, the green Auto-Fill button, and the white legend strip flanks.
+     */
+    fun isSixSlotSupportFormation(sampler: SparkPixelSampler, width: Int, height: Int): Boolean =
+        resolveFormationOffsetY1080(sampler, width, height).first
+
+    private fun readActiveLegendAt(
+        sampler: SparkPixelSampler,
+        width: Int,
+        height: Int,
+        offsetY1080: Double?,
+    ): BooleanArray? {
         val active = BooleanArray(LEGEND_COUNT)
         for (i in 0 until LEGEND_COUNT) {
             val cx1080 = FIRST_LEGEND_X + i * LEGEND_PITCH_X
             var brightSatPixels = 0
             for (dy in -20..20 step 4) {
-                val py = mapY(LEGEND_Y + dy, width, height)
+                val py = mapY(LEGEND_Y + dy, width, height, offsetY1080)
                 for (dx in -20..20 step 4) {
                     val px = mapX(cx1080 + dx, width)
                     val argb = sampler.argb(px, py)
@@ -180,15 +270,31 @@ object SupportDeckTypeProbe {
         return if (active.any { it }) active else null
     }
 
-    /** Classifies the top-right type badge of support card slot [slotIndex] (0..5, left-to-right, top-to-bottom). */
-    fun classifyCardSlot(sampler: SparkPixelSampler, width: Int, height: Int, slotIndex: Int): CardSlotType {
+    /**
+     * Detects which of the 7 legend icons (Speed, Stamina, Power, Guts, Wit, Friend, Group) are
+     * active (count >= 1) vs muted (count == 0). Returns null when the screen is not a 6-slot
+     * Support Formation screen or no legend icon reads active.
+     */
+    fun readActiveLegend(sampler: SparkPixelSampler, width: Int, height: Int): BooleanArray? {
+        val (matched, offsetY1080) = resolveFormationOffsetY1080(sampler, width, height)
+        if (!matched) return null
+        return readActiveLegendAt(sampler, width, height, offsetY1080)
+    }
+
+    private fun classifyCardSlotAt(
+        sampler: SparkPixelSampler,
+        width: Int,
+        height: Int,
+        slotIndex: Int,
+        offsetY1080: Double?,
+    ): CardSlotType {
         if (slotIndex !in 0..5 || width < 360 || height < 640) return CardSlotType.EMPTY_OR_UNKNOWN
         val cx1080 = FIRST_SLOT_BADGE_X + SLOT_COL_PITCH * (slotIndex % 3)
         val cy1080 = FIRST_SLOT_BADGE_Y + SLOT_ROW_PITCH * (slotIndex / 3)
         val votes = IntArray(6)
         var totalSat = 0
         for (dy in -16..16 step 4) {
-            val py = mapY(cy1080 + dy, width, height)
+            val py = mapY(cy1080 + dy, width, height, offsetY1080)
             for (dx in -16..16 step 4) {
                 val px = mapX(cx1080 + dx, width)
                 val argb = sampler.argb(px, py)
@@ -225,13 +331,21 @@ object SupportDeckTypeProbe {
         }
     }
 
+    /** Classifies the top-right type badge of support card slot [slotIndex] (0..5, left-to-right, top-to-bottom). */
+    fun classifyCardSlot(sampler: SparkPixelSampler, width: Int, height: Int, slotIndex: Int): CardSlotType {
+        val (matched, offsetY1080) = resolveFormationOffsetY1080(sampler, width, height)
+        return classifyCardSlotAt(sampler, width, height, slotIndex, if (matched) offsetY1080 else null)
+    }
+
     /**
      * Reads the active legend and all 6 card slots on a verified 6-slot Support Formation screen,
      * cross-checking all 7 types against the legend row. Returns null on non-formation screens or
      * whenever any slot count contradicts its active/muted legend icon.
      */
     fun readDeck(sampler: SparkPixelSampler, width: Int, height: Int): PixelDeckTypeRead? {
-        val activeLegend = readActiveLegend(sampler, width, height) ?: return null
+        val (matched, offsetY1080) = resolveFormationOffsetY1080(sampler, width, height)
+        if (!matched) return null
+        val activeLegend = readActiveLegendAt(sampler, width, height, offsetY1080) ?: return null
         var speed = 0
         var stamina = 0
         var powerOrFriend = 0
@@ -239,7 +353,7 @@ object SupportDeckTypeProbe {
         var wit = 0
         var group = 0
         for (slot in 0 until 6) {
-            when (classifyCardSlot(sampler, width, height, slot)) {
+            when (classifyCardSlotAt(sampler, width, height, slot, offsetY1080)) {
                 CardSlotType.SPEED -> speed++
                 CardSlotType.STAMINA -> stamina++
                 CardSlotType.POWER_OR_FRIEND -> powerOrFriend++
@@ -311,13 +425,20 @@ object SupportDeckTypeProbe {
         return ocrCounts.copyOf()
     }
 
-    private fun dotPatchMeanRgb(sampler: SparkPixelSampler, cx1080: Int, cy1080: Int, width: Int, height: Int): Triple<Int, Int, Int> {
+    private fun dotPatchMeanRgb(
+        sampler: SparkPixelSampler,
+        cx1080: Int,
+        cy1080: Int,
+        width: Int,
+        height: Int,
+        offsetY1080: Double?,
+    ): Triple<Int, Int, Int> {
         var rSum = 0
         var gSum = 0
         var bSum = 0
         var count = 0
         for (dy in -2..2 step 2) {
-            val py = mapY(cy1080 + dy, width, height)
+            val py = mapY(cy1080 + dy, width, height, offsetY1080)
             for (dx in -2..2 step 2) {
                 val px = mapX(cx1080 + dx, width)
                 val argb = sampler.argb(px, py)
@@ -351,12 +472,13 @@ object SupportDeckTypeProbe {
      * bar instead of collapsing all three into null.
      */
     fun probeActiveDeckDot(sampler: SparkPixelSampler, width: Int, height: Int): DeckDotProbeResult {
-        if (!isSixSlotSupportFormation(sampler, width, height)) return DeckDotProbeResult.NotSupportFormation
+        val (matched, offsetY1080) = resolveFormationOffsetY1080(sampler, width, height)
+        if (!matched) return DeckDotProbeResult.NotSupportFormation
         val activeSlots = mutableSetOf<Int>()
         val inactiveSlots = mutableSetOf<Int>()
         var unclassified = 0
         for (i in 0 until PAGE_DOT_COUNT) {
-            val (r, g, b) = dotPatchMeanRgb(sampler, FIRST_PAGE_DOT_X + i * PAGE_DOT_PITCH_X, PAGE_DOT_Y, width, height)
+            val (r, g, b) = dotPatchMeanRgb(sampler, FIRST_PAGE_DOT_X + i * PAGE_DOT_PITCH_X, PAGE_DOT_Y, width, height, offsetY1080)
             val isActiveGreen = g >= 180 && r in 100..205 && b <= 80 && g - r >= 35 && g - b >= 120
             val isInactiveBrown = r in 80..170 && g in 35..110 && b <= 70 && r - g >= 30 && g - b >= 15
             when {

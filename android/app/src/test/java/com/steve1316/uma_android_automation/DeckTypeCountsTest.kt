@@ -114,6 +114,7 @@ class DeckTypeCountsTest {
                 "traineeindeck/trainee_in_deck_slot2.png" to intArrayOf(4, 0, 1, 0, 1),
                 "traineeindeck/trainee_in_deck_slot4.png" to intArrayOf(5, 0, 1, 0, 0),
                 "traineeindeck/trainee_in_deck_before_borrow.png" to intArrayOf(4, 0, 1, 0, 0),
+                "traineeindeck/deck7_tall_20x9_masked.png" to intArrayOf(4, 0, 1, 0, 0),
             )
         for ((path, want) in expected) {
             val img = loadFixture(path)
