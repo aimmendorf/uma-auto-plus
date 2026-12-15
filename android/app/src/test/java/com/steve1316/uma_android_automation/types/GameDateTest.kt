@@ -533,6 +533,7 @@ class GameDateTest {
                 val live = GameDate(day = 1)
                 assertTrue(live.applyParsedDay(parsed.day, exact = parsed.lastUpdateDayExact))
                 assertEquals(expectedTurn, live.day.takeIf { live.lastUpdateDayExact })
+                assertEquals(expectedTurn < 12, live.bIsPreDebut, "exact turn $expectedTurn pre-debut flag")
 
                 val stopAtLabel = if (expectedTurn == 12) "Junior Year Late Jun" else "Junior Year Early Mar"
                 val msg =
@@ -555,11 +556,13 @@ class GameDateTest {
                 val parsed = GameDate.parsePreDebutDate(failedRemaining)
                 assertEquals(12, parsed.day, "remainingTurns=$failedRemaining")
                 assertFalse(parsed.lastUpdateDayExact, "remainingTurns=$failedRemaining must not be marked exact")
+                assertTrue(parsed.bIsPreDebut, "inexact pre-debut fallback day 12 must keep bIsPreDebut=true")
 
                 val live = GameDate(day = 1)
                 assertTrue(live.applyParsedDay(parsed.day, exact = parsed.lastUpdateDayExact))
                 assertEquals(12, live.day)
                 assertNull(live.day.takeIf { live.lastUpdateDayExact })
+                assertTrue(live.bIsPreDebut, "applyParsedDay(12, exact=false) must keep bIsPreDebut=true so maiden-race checks do not run during pre-debut")
                 assertTrue(
                     com.steve1316.uma_android_automation.bot.shouldStopAtDate(
                         currentDay = live.day,

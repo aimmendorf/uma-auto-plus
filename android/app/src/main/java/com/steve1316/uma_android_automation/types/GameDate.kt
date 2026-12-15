@@ -232,8 +232,11 @@ class GameDate {
          */
         internal fun parsePreDebutDate(remainingTurns: Int): GameDate {
             if (remainingTurns < 0) {
-                // Failed read (-1, including Grand Concert pre-debut): keep day 12 for stop logic without claiming an exact Turn 12 read.
-                return GameDate(DateYear.JUNIOR, DateMonth.JUNE, DatePhase.LATE).apply { lastUpdateDayExact = false }
+                // Failed read (-1, including Grand Concert pre-debut): keep day 12 for stop logic without claiming an exact Turn 12 read or leaving pre-debut.
+                return GameDate(DateYear.JUNIOR, DateMonth.JUNE, DatePhase.LATE).apply {
+                    lastUpdateDayExact = false
+                    bIsPreDebut = true
+                }
             }
             if (remainingTurns == 0) {
                 // Genuine Race Day read on the debut turn (Junior Year Late June, Turn 12).
@@ -614,6 +617,9 @@ class GameDate {
         }
         updateDay(parsedDay)
         this.lastUpdateDayExact = exact
+        if (!exact && parsedDay <= 12) {
+            this.bIsPreDebut = true
+        }
         return true
     }
 

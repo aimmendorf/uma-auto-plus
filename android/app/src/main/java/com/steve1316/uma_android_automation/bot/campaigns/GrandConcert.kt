@@ -1113,7 +1113,11 @@ class GrandConcert(game: Game) : Campaign(game) {
         val superChanged = super.updateDate(isOnMainScreen)
         val changed = preDebutTracker.onDateRead(date, prevDay, prevObserved, superChanged)
         if (preDebutTracker.active && changed) {
-            MessageLog.i(TAG, "[GRAND_CONCERT] [PRE_DEBUT] Pre-debut date read has no turn counter; tracking internal $date.")
+            if (preDebutTracker.isFreshTrackedTurn()) {
+                MessageLog.i(TAG, "[GRAND_CONCERT] [PRE_DEBUT] Pre-debut date read has no turn counter; tracking internal $date.")
+            } else {
+                MessageLog.i(TAG, "[GRAND_CONCERT] [PRE_DEBUT] Resumed pre-debut date read has no turn counter; staying in pre-debut until an exact date read.")
+            }
         }
         if (date.lastUpdateSucceeded) {
             cycle.noteDateRead()
