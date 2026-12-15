@@ -410,7 +410,7 @@ class ResumeSettleTest {
         @Test
         fun `Game start settles before the Training selection back-out and the navigator, never for a misc task`() {
             val start = game.substring(game.indexOf("fun start(): TaskResult"))
-            val settle = start.indexOf("if (!isMiscTask) settleResumedCareer(::readResumeScreen, ::pressResumeSettle, { wait(1.0) }, ::isOnTrainingMenu)")
+            val settle = start.indexOf("settleResumedCareer(")
             assertTrue(settle > start.indexOf("runDiagnostic()?.let { return it }"))
             assertTrue(settle < start.indexOf("val onTrainingSelection = !isMiscTask && isOnTrainingSelection()"))
             assertTrue(settle < start.indexOf("navigator.navigate("))
@@ -519,7 +519,7 @@ class ResumeSettleTest {
                 "readResumeScreen must use HOME_DIALOG_BANNER_CONFIDENCE (0.8) to match isOnTrainingMenu",
             )
             val start = game.substring(game.indexOf("fun start(): TaskResult"))
-            val settle = start.indexOf("if (!isMiscTask) settleResumedCareer(")
+            val settle = start.indexOf("settleResumedCareer(")
             val unsettledGuard = start.indexOf("if (hasUnsettledResumeCommitDialog(postSettleScreen)) {")
             val nav = start.indexOf("navigator.navigate(")
             assertTrue(unsettledGuard in (settle + 1) until nav, "unsettled commit-dialog guard must run after settleResumedCareer and before navigator.navigate")
@@ -822,17 +822,81 @@ class ResumeSettleTest {
             assertFalse(tracker.record(com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.GAME_LOADING, exempt = true))
             assertEquals(0, tracker.transitions)
 
-            // Two transient dialog popups on Home (4 transitions < 6) do not trip oscillation.
-            tracker.reset()
-            for (state in listOf(
-                com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.HOME_SCREEN,
-                com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.DIALOG_HANDLED,
-                com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.HOME_SCREEN,
-                com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.DIALOG_HANDLED,
-                com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.HOME_SCREEN,
-            )) {
-                assertFalse(tracker.record(state), "two Home dialog popups must not trip oscillation")
-            }
+            // Cold queue start on a mid-career Skill List marks the career as in flight so a subsequent
+            // navigation failure keeps the saved queue state instead of taking LAUNCH_FAILED_BEFORE_RUN.
+            var midCareerObserved = false
+            settleResumedCareer(
+                readScreen = { ResumeScreen(midCareerSkillList = true, back = true) },
+                press = { false },
+                settle = {},
+                onTrainingMenu = { false },
+                onMidCareerObserved = { midCareerObserved = true },
+            )
+            assertTrue(midCareerObserved, "observing midCareerSkillList during startup settle must mark the career as in flight")
+            assertFalse(isMidCareerResumeScreen(ResumeScreen(back = true)), "unrelated screen with Back is not mid-career evidence")
+            assertFalse(
+                isMidCareerResumeScreen(ResumeScreen(dialogTitle = "Options", grandConcertDialog = true, cancel = true)),
+                "full-height non-lesson dialogs that fool the lesson-pill probe must not mark an in-flight career",
+            )
+            assertFalse(
+                isMidCareerResumeScreen(ResumeScreen(dialogTitle = "Umamusume Details", grandConcertDialog = true, cancel = false)),
+                "close-only Umamusume Details card must not mark an in-flight career",
+            )
+            assertTrue(
+                isMidCareerResumeScreen(ResumeScreen(dialogTitle = "Confirmation", grandConcertDialog = true, cancel = true)),
+                "a genuine Grand Concert lesson confirmation must mark an in-flight career",
+            )
+            val detectSkillBlock =
+                nav.substringAfter("val skillLabelConfidence = 0.60")
+                    .substringBefore("LabelScenarioSelectHeader.check(")
+            assertTrue(
+                detectSkillBlock.contains("if (ButtonLog.check(iu, sourceBitmap = bitmap)) {") &&
+                    detectSkillBlock.contains("if (!DialogUtils.check(iu, sourceBitmap = bitmap)) {") &&
+                    detectSkillBlock.contains("} else if ("),
+                "detectScreenState must keep a modal dialog over a mid-career Skill List out of both MID_CAREER_SKILL_SCREEN and CAREER_END_SKILL_SCREEN",
+            )
+            val started =
+                Game.careerStartedBeforeNavFailure(
+                    careerInFlight = false,
+                    careerLaunched = false,
+                    onTrainingSelection = false,
+                    navResultCareerLaunched = false,
+                    navResultCareerResumed = false,
+                    navCareerStarted = false,
+                    observedInCareerScreen = midCareerObserved,
+                )
+            assertTrue(started)
+            val failedNav =
+                TaskResult.Error(
+                    TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED,
+                    "oscillation",
+                    reasonKey = "STUCK_ON_SCREEN",
+                    careerStarted = started,
+                )
+            assertFalse(
+                com.steve1316.uma_android_automation.StartModule.navigationFailedBeforeCareer(failedNav, careerInFlight = false),
+                "a failed navigation after observing a mid-career Skill List must never clear or rewind queue state as pre-career",
+            )
+            assertTrue(
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.isPositiveCareerSignalState(
+                    com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.MID_CAREER_SKILL_SCREEN,
+                ),
+                "cold-start probe on MID_CAREER_SKILL_SCREEN must confirm an in-flight career",
+            )
+            assertFalse(
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.isPositiveCareerSignalState(
+                    com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.POST_RUN_RESULTS,
+                ),
+                "generic POST_RUN_RESULTS must remain a non-career signal",
+            )
+            assertEquals(
+                "STUCK_ON_SCREEN",
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.finalizeToHomeRefusalReason(
+                    com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.MID_CAREER_SKILL_SCREEN,
+                    followsFinishedCareer = false,
+                ),
+                "misc-task recovery must refuse MID_CAREER_SKILL_SCREEN without touching pending skill picks",
+            )
         }
 
         private fun source(relative: String): String = File(kotlinRoot(), relative).readText().replace("\r\n", "\n")

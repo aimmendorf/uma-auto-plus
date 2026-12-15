@@ -160,6 +160,7 @@ class CareerNotFinishedTest {
                     CareerLaunchNavigator.LaunchScreenState.ACTIVE_TRAINING_MENU,
                     CareerLaunchNavigator.LaunchScreenState.CONTINUE_CAREER_DIALOG,
                     CareerLaunchNavigator.LaunchScreenState.TRAINING_SELECTION_SCREEN,
+                    CareerLaunchNavigator.LaunchScreenState.MID_CAREER_SKILL_SCREEN,
                 )
             val careerEndStates =
                 setOf(

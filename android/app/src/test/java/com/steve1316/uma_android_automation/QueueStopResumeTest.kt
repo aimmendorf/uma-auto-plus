@@ -691,6 +691,7 @@ class QueueStopResumeTest {
                         "                                navResultCareerLaunched = navResult.careerLaunched,\n" +
                         "                                navResultCareerResumed = navResult.careerResumed,\n" +
                         "                                navCareerStarted = navCareerStarted,\n" +
+                        "                                observedInCareerScreen = observedInCareerScreen,\n" +
                         "                            ),",
                 ),
                 "Game.start must record whether a career had already started or launched before navigation failed",
@@ -1188,12 +1189,13 @@ class QueueStopResumeTest {
             assertTrue(Game.navigatorCareerInFlight(careerInFlight = false, careerLaunched = true, onTrainingSelection = false))
             assertTrue(Game.navigatorCareerInFlight(careerInFlight = true, careerLaunched = false, onTrainingSelection = false))
             assertTrue(Game.navigatorCareerInFlight(careerInFlight = false, careerLaunched = false, onTrainingSelection = true))
+            assertTrue(Game.navigatorCareerInFlight(careerInFlight = false, careerLaunched = false, onTrainingSelection = false, observedInCareerScreen = true))
             assertFalse(Game.navigatorCareerInFlight(careerInFlight = false, careerLaunched = false, onTrainingSelection = false))
 
             val startBody = body(game, "fun start(): TaskResult {")
             assertTrue(
-                startBody.contains("careerInFlight = navigatorCareerInFlight(careerInFlight, careerLaunched, onTrainingSelection)"),
-                "Game.start must pass careerLaunched into CareerLaunchNavigator.navigate",
+                startBody.contains("careerInFlight = navigatorCareerInFlight(careerInFlight, careerLaunched, onTrainingSelection, observedInCareerScreen)"),
+                "Game.start must pass careerLaunched and observedInCareerScreen into CareerLaunchNavigator.navigate",
             )
         }
 

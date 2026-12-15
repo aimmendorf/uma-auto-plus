@@ -545,6 +545,7 @@ class RunRetryAndResumeTest {
                 listOf(
                     CareerLaunchNavigator.LaunchScreenState.ACTIVE_TRAINING_MENU,
                     CareerLaunchNavigator.LaunchScreenState.TRAINING_SELECTION_SCREEN,
+                    CareerLaunchNavigator.LaunchScreenState.MID_CAREER_SKILL_SCREEN,
                     CareerLaunchNavigator.LaunchScreenState.CAREER_SUMMARY,
                     CareerLaunchNavigator.LaunchScreenState.CAREER_END_SKILL_SCREEN,
                     CareerLaunchNavigator.LaunchScreenState.COMPLETE_CAREER_CONFIRMATION,

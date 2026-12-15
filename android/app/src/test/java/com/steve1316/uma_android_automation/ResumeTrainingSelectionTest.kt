@@ -113,7 +113,7 @@ class ResumeTrainingSelectionTest {
 
         @Test
         fun `a failed back-out still keeps the navigator off the pill`() {
-            assertTrue(game.contains("careerInFlight = navigatorCareerInFlight(careerInFlight, careerLaunched, onTrainingSelection),"))
+            assertTrue(game.contains("careerInFlight = navigatorCareerInFlight(careerInFlight, careerLaunched, onTrainingSelection, observedInCareerScreen),"))
             assertTrue(game.contains("    val careerInFlight: Boolean = false,\n    careerLaunched: Boolean = false,\n"), "every other Game keeps the launch routing")
         }
 
