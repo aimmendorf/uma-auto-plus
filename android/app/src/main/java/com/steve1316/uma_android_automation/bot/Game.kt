@@ -1362,16 +1362,15 @@ class Game(
         var observedInCareerScreen = false
         val onTrainingSelection =
             try {
-                if (!isMiscTask) {
-                    settleResumedCareer(
+                observedInCareerScreen =
+                    runStartupResumeSettle(
+                        isMiscTask = isMiscTask,
                         readScreen = ::readResumeScreen,
                         press = ::pressResumeSettle,
                         settle = { wait(1.0) },
                         onTrainingMenu = ::isOnTrainingMenu,
-                        onMidCareerObserved = { observedInCareerScreen = true },
+                        markCareerStarted = { careerStartedInRun = true },
                     )
-                }
-                if (observedInCareerScreen) careerStartedInRun = true
                 val onTrainingSelection = !isMiscTask && isOnTrainingSelection()
                 if (onTrainingSelection) careerStartedInRun = true
                 if (onTrainingSelection && backOutOfTrainingSelection(::isOnTrainingSelection, { ButtonBack.click(imageUtils) }, { wait(1.0) }, ::isOnTrainingMenu)) {

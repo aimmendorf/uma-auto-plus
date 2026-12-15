@@ -7,6 +7,7 @@ import com.steve1316.uma_android_automation.utils.grandConcertLessonListPresent
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Nested
@@ -375,6 +376,79 @@ class ResumeSettleTest {
             assertTrue(resumeSettlePressLog(step, resetPressed = false, pressed = true)!!.contains("Pressed Back"))
             assertNull(resumeSettlePressLog(step, resetPressed = false, pressed = false))
         }
+
+        @Test
+        fun `startup settle marks career started immediately before a press or wait throws so queue state stays intact`() {
+            var careerStartedOnPressThrow = false
+            assertThrows(IllegalStateException::class.java) {
+                runStartupResumeSettle(
+                    isMiscTask = false,
+                    readScreen = { ResumeScreen(midCareerSkillList = true, back = true) },
+                    press = { throw IllegalStateException("press failed mid-settle") },
+                    settle = {},
+                    onTrainingMenu = { false },
+                    markCareerStarted = { careerStartedOnPressThrow = true },
+                )
+            }
+            assertTrue(careerStartedOnPressThrow, "careerStarted must be set before press throws")
+
+            val retryInFlight =
+                com.steve1316.uma_android_automation.StartModule.retryCareerInFlight(
+                    runReEntersCareer = false,
+                    firstAttemptCareerStarted = careerStartedOnPressThrow,
+                )
+            assertTrue(retryInFlight, "retry after mid-settle throw must stay in career-in-flight mode")
+            val failedRetryNav =
+                TaskResult.Error(
+                    TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED,
+                    "retry nav failed",
+                    reasonKey = "STUCK_ON_SCREEN",
+                    careerStarted = false,
+                )
+            assertFalse(
+                com.steve1316.uma_android_automation.StartModule.navigationFailedBeforeCareer(failedRetryNav, careerInFlight = retryInFlight),
+                "queue state must be kept rather than cleared or rewound after career evidence before throw",
+            )
+
+            var careerStartedOnSettleThrow = false
+            assertThrows(RuntimeException::class.java) {
+                runStartupResumeSettle(
+                    isMiscTask = false,
+                    readScreen = { ResumeScreen(dialogTitle = "Rest", cancel = true) },
+                    press = { true },
+                    settle = { throw RuntimeException("connection lost during settle wait") },
+                    onTrainingMenu = { false },
+                    markCareerStarted = { careerStartedOnSettleThrow = true },
+                )
+            }
+            assertTrue(careerStartedOnSettleThrow, "careerStarted must be set before settle wait throws")
+        }
+
+        @Test
+        fun `startup settle skips screen reads and presses completely for misc tasks`() {
+            var reads = 0
+            var presses = 0
+            var marked = false
+            val observed =
+                runStartupResumeSettle(
+                    isMiscTask = true,
+                    readScreen = {
+                        reads++
+                        ResumeScreen(midCareerSkillList = true, back = true)
+                    },
+                    press = {
+                        presses++
+                        true
+                    },
+                    settle = {},
+                    onTrainingMenu = { false },
+                    markCareerStarted = { marked = true },
+                )
+            assertFalse(observed)
+            assertEquals(0, reads, "misc tasks must never read resume settle screens")
+            assertEquals(0, presses, "misc tasks must never press resume settle buttons")
+            assertFalse(marked, "misc tasks must never mark a career started")
+        }
     }
 
     @Nested
@@ -463,11 +537,13 @@ class ResumeSettleTest {
         @Test
         fun `Game start settles before the Training selection back-out and the navigator, never for a misc task`() {
             val start = game.substring(game.indexOf("fun start(): TaskResult"))
-            val settle = start.indexOf("settleResumedCareer(")
+            val settle = start.indexOf("runStartupResumeSettle(")
             assertTrue(settle > start.indexOf("runDiagnostic()?.let { return it }"))
             assertTrue(settle < start.indexOf("val onTrainingSelection = !isMiscTask && isOnTrainingSelection()"))
             assertTrue(settle < start.indexOf("navigator.navigate("))
-            assertEquals(3, Regex(Regex.escape("settleResumedCareer(")).findAll(game + settleSource).count(), "its definition, pre-navigation settle, and post-Resume settle")
+            assertTrue(start.contains("isMiscTask = isMiscTask,"))
+            assertTrue(start.contains("markCareerStarted = { careerStartedInRun = true },"))
+            assertEquals(3, Regex(Regex.escape("settleResumedCareer(")).findAll(game + settleSource).count(), "its definition, startup settle, and post-Resume settle")
         }
 
         @Test
@@ -615,7 +691,7 @@ class ResumeSettleTest {
 
             // Direct startup settles before navigation and stops if a turn-committing confirmation stayed open.
             val start = game.substring(game.indexOf("fun start(): TaskResult"))
-            val settle = start.indexOf("settleResumedCareer(")
+            val settle = start.indexOf("runStartupResumeSettle(")
             val unsettledGuard = start.indexOf("if (hasUnsettledResumeCommitDialog(postSettleScreen)) {")
             val nav = start.indexOf("navigator.navigate(")
             assertTrue(unsettledGuard in (settle + 1) until nav, "unsettled commit-dialog guard must run after settleResumedCareer and before navigator.navigate")

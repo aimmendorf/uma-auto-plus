@@ -113,6 +113,35 @@ internal fun settleResumedCareer(
     return presses
 }
 
+/**
+ * Startup settle pass used by [Game.start]. Skips misc tasks completely so Daily Races and Team
+ * Trials never read or tap career settle dialogs. Marks the career in flight via
+ * [markCareerStarted] immediately when any in-career screen is observed, before any press or wait
+ * can throw.
+ */
+internal fun runStartupResumeSettle(
+    isMiscTask: Boolean,
+    readScreen: () -> ResumeScreen,
+    press: (ResumeSettleStep) -> Boolean,
+    settle: () -> Unit,
+    onTrainingMenu: () -> Boolean,
+    markCareerStarted: () -> Unit,
+): Boolean {
+    if (isMiscTask) return false
+    var observed = false
+    settleResumedCareer(
+        readScreen = readScreen,
+        press = press,
+        settle = settle,
+        onTrainingMenu = onTrainingMenu,
+        onMidCareerObserved = {
+            observed = true
+            markCareerStarted()
+        },
+    )
+    return observed
+}
+
 /** Result of validating the Skill List exit dialog ("Confirm", OK + Cancel) on a single capture. */
 internal data class SkillListExitDialogRead(
     val bannerVisible: Boolean,
