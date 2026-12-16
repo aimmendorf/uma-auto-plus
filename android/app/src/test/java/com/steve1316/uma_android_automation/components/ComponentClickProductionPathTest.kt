@@ -1,0 +1,539 @@
+package com.steve1316.uma_android_automation.components
+
+import android.graphics.Bitmap
+import com.steve1316.uma_android_automation.CareerLaunchNavigator
+import com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState
+import com.steve1316.uma_android_automation.CareerLaunchNavigator.PostRunSkillListAction
+import com.steve1316.uma_android_automation.CareerLaunchNavigator.TransitionResult
+import com.steve1316.uma_android_automation.bot.DialogHandlerResult
+import com.steve1316.uma_android_automation.bot.OwnUiForeground
+import com.steve1316.uma_android_automation.bot.ResumeScreen
+import com.steve1316.uma_android_automation.bot.ResumeSettleAction
+import com.steve1316.uma_android_automation.bot.ResumeSettleStep
+import com.steve1316.uma_android_automation.bot.STUCK_ON_SCREEN
+import com.steve1316.uma_android_automation.bot.SkillListExitConfirmResult
+import com.steve1316.uma_android_automation.bot.Training
+import com.steve1316.uma_android_automation.bot.completeFallbackTraineeRecreation
+import com.steve1316.uma_android_automation.bot.completeMoodRecreationStep
+import com.steve1316.uma_android_automation.bot.executeResumeSettlePress
+import com.steve1316.uma_android_automation.bot.isMidCareerResumeScreen
+import com.steve1316.uma_android_automation.bot.runStartupResumeSettle
+import com.steve1316.uma_android_automation.types.StatName
+import com.steve1316.uma_android_automation.types.cancelAndExitSkillList
+import com.steve1316.uma_android_automation.utils.CustomImageUtils
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.opencv.core.Point
+import java.io.File
+
+class ComponentClickProductionPathTest {
+    private val unsafeType = Class.forName("sun.misc.Unsafe")
+    private val unsafe = unsafeType.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+
+    private fun <T> allocate(type: Class<T>): T =
+        type.cast(unsafeType.getMethod("allocateInstance", Class::class.java).invoke(unsafe, type))!!
+
+    private fun mainSource(relativePath: String): String {
+        val candidates =
+            listOf(
+                File("src/main/java/com/steve1316/uma_android_automation/$relativePath"),
+                File("android/app/src/main/java/com/steve1316/uma_android_automation/$relativePath"),
+            )
+        val file = candidates.firstOrNull { it.exists() } ?: error("Source file not found: $relativePath")
+        return file.readText().replace("\r\n", "\n")
+    }
+
+    private fun methodBody(source: String, signature: String): String {
+        val start = source.indexOf(signature)
+        assertTrue(start >= 0, "Expected signature not found: $signature")
+        val next = source.indexOf("\n    private fun ", start + signature.length)
+            .let { a ->
+                val b = source.indexOf("\n    fun ", start + signature.length)
+                val c = source.indexOf("\n    open fun ", start + signature.length)
+                listOf(a, b, c).filter { it > start }.minOrNull() ?: source.length
+            }
+        return source.substring(start, next)
+    }
+
+    @Test
+    fun `ComponentInterface click returns false when tap is rejected and true when tap succeeds`() {
+        val imageUtils = allocate(CustomImageUtils::class.java)
+        val bitmap = allocate(Bitmap::class.java)
+        var tapResult = false
+        var tapCalls = 0
+        var lookupPoint: Point? = Point(120.0, 240.0)
+
+        val component =
+            object : ComponentInterface {
+                override val template: Template = Template("components/test")
+
+                override fun find(imageUtils: CustomImageUtils, region: IntArray?, tries: Int, confidence: Double?): Pair<Point?, Bitmap> =
+                    Pair(lookupPoint, bitmap)
+
+                override fun findImageWithBitmap(imageUtils: CustomImageUtils, sourceBitmap: Bitmap, region: IntArray?, confidence: Double?): Point? =
+                    lookupPoint
+
+                override fun tap(x: Double, y: Double, imageName: String?, taps: Int): Boolean {
+                    tapCalls++
+                    return tapResult
+                }
+            }
+
+        assertFalse(component.click(imageUtils), "rejected tap on live find must return false")
+        assertFalse(component.click(imageUtils, sourceBitmap = bitmap), "rejected tap on bitmap find must return false")
+        assertEquals(2, tapCalls)
+
+        tapResult = true
+        assertTrue(component.click(imageUtils), "accepted tap on live find must return true")
+        assertTrue(component.click(imageUtils, sourceBitmap = bitmap), "accepted tap on bitmap find must return true")
+        assertEquals(4, tapCalls)
+
+        lookupPoint = null
+        assertFalse(component.click(imageUtils), "missed lookup must return false without tapping")
+        assertEquals(4, tapCalls)
+    }
+
+    @Test
+    fun `ButtonInterface click returns false and skips handleDialogs when tap is rejected`() {
+        val imageUtils = allocate(CustomImageUtils::class.java)
+        val bitmap = allocate(Bitmap::class.java)
+        var tapResult = false
+        var tapCalls = 0
+        var handleDialogsCalls = 0
+        var lastArgs: Map<String, Any>? = null
+
+        val button =
+            object : ButtonInterface {
+                override val template: Template = Template("components/test_button")
+
+                override fun find(imageUtils: CustomImageUtils, region: IntArray?, tries: Int, confidence: Double?): Pair<Point?, Bitmap> =
+                    Pair(Point(300.0, 400.0), bitmap)
+
+                override fun findImageWithBitmap(imageUtils: CustomImageUtils, sourceBitmap: Bitmap, region: IntArray?, confidence: Double?): Point? =
+                    Point(300.0, 400.0)
+
+                override fun tap(x: Double, y: Double, imageName: String?, taps: Int): Boolean {
+                    tapCalls++
+                    return tapResult
+                }
+            }
+
+        val dialogCallback: (DialogInterface?, Map<String, Any>) -> DialogHandlerResult = { _, args ->
+            handleDialogsCalls++
+            lastArgs = args
+            DialogHandlerResult.NoDialogDetected
+        }
+
+        assertFalse(
+            button.click(imageUtils, handleDialogs = dialogCallback, bTriggersLoading = true),
+            "rejected button tap must return false",
+        )
+        assertFalse(
+            button.click(imageUtils, sourceBitmap = bitmap, handleDialogs = dialogCallback, bTriggersLoading = true),
+            "rejected bitmap button tap must return false",
+        )
+        assertEquals(2, tapCalls)
+        assertEquals(0, handleDialogsCalls, "handleDialogs must not run when the button tap was rejected")
+
+        tapResult = true
+        assertTrue(
+            button.click(imageUtils, handleDialogs = dialogCallback, bTriggersLoading = true),
+            "accepted button tap must return true",
+        )
+        assertEquals(3, tapCalls)
+        assertEquals(1, handleDialogsCalls)
+        assertEquals(true, lastArgs?.get("bShouldWait"))
+        assertEquals(true, lastArgs?.get("bShouldWaitForLoading"))
+    }
+
+    @Test
+    fun `ComponentInterface clickValidated taps only on validated frame and aborts on stop or own UI`() {
+        val imageUtils = allocate(CustomImageUtils::class.java)
+        val validatedBitmap = allocate(Bitmap::class.java)
+        var capturedBitmap: Bitmap? = null
+        var lookupCount = 0
+        var dispatchedTapCount = 0
+        var dispatchedTapResult = true
+        var stopped = false
+        var onLookupHook: () -> Unit = {}
+
+        val component =
+            object : ComponentInterface {
+                override val template: Template = Template("components/ok")
+
+                override fun find(imageUtils: CustomImageUtils, region: IntArray?, tries: Int, confidence: Double?): Pair<Point?, Bitmap> =
+                    throw AssertionError("clickValidated must never recapture via find()")
+
+                override fun findImageWithBitmap(imageUtils: CustomImageUtils, sourceBitmap: Bitmap, region: IntArray?, confidence: Double?): Point? {
+                    lookupCount++
+                    capturedBitmap = sourceBitmap
+                    onLookupHook()
+                    return Point(540.0, 1200.0)
+                }
+
+                override fun tap(x: Double, y: Double, imageName: String?, taps: Int): Boolean =
+                    throw AssertionError("clickValidated must dispatch via non-waiting tapDispatched()")
+
+                override fun tapDispatched(x: Double, y: Double, imageName: String?, taps: Int): Boolean {
+                    dispatchedTapCount++
+                    return dispatchedTapResult
+                }
+            }
+
+        val previousOwnUi = OwnUiForeground.resumed
+        try {
+            OwnUiForeground.resumed = false
+            assertTrue(component.clickValidated(imageUtils, sourceBitmap = validatedBitmap, isStopped = { stopped }))
+            assertSame(validatedBitmap, capturedBitmap, "lookup must use the exact validated bitmap")
+            assertEquals(1, lookupCount)
+            assertEquals(1, dispatchedTapCount)
+
+            dispatchedTapResult = false
+            assertFalse(component.clickValidated(imageUtils, sourceBitmap = validatedBitmap, isStopped = { stopped }))
+            assertEquals(2, dispatchedTapCount)
+
+            dispatchedTapResult = true
+            stopped = true
+            assertFalse(component.clickValidated(imageUtils, sourceBitmap = validatedBitmap, isStopped = { stopped }))
+            assertEquals(2, lookupCount, "stop before lookup must skip template lookup")
+            assertEquals(2, dispatchedTapCount, "stop before lookup must not tap")
+
+            stopped = false
+            onLookupHook = { stopped = true }
+            assertFalse(component.clickValidated(imageUtils, sourceBitmap = validatedBitmap, isStopped = { stopped }))
+            assertEquals(3, lookupCount)
+            assertEquals(2, dispatchedTapCount, "stop raised during lookup must abort with zero tap")
+
+            stopped = false
+            onLookupHook = { OwnUiForeground.resumed = true }
+            assertFalse(component.clickValidated(imageUtils, sourceBitmap = validatedBitmap, isStopped = { stopped }))
+            assertEquals(4, lookupCount)
+            assertEquals(2, dispatchedTapCount, "own UI appearing during lookup must abort with zero tap")
+
+            onLookupHook = {}
+            OwnUiForeground.resumed = true
+            assertFalse(component.clickValidated(imageUtils, sourceBitmap = validatedBitmap, isStopped = { stopped }))
+            assertEquals(4, lookupCount, "own UI already in front must skip lookup")
+            assertEquals(2, dispatchedTapCount, "own UI already in front must not tap")
+        } finally {
+            OwnUiForeground.resumed = previousOwnUi
+        }
+    }
+
+    @Test
+    fun `navigator, startup settle, and dialog handler wire Skill List exit OK through clickValidated on the validated frame`() {
+        val navigator = mainSource("CareerLaunchNavigator.kt")
+        val confirmNav = methodBody(navigator, "    private fun confirmSkillListExitDialogIfPresent(): SkillListExitConfirmResult =")
+        assertTrue(confirmNav.contains("confirmValidatedSkillListExitResult("))
+        assertTrue(confirmNav.contains("ButtonOk.clickValidated("))
+        assertTrue(confirmNav.contains("sourceBitmap = validatedBitmap"))
+        assertFalse(confirmNav.contains("ButtonOk.click("))
+
+        val game = mainSource("bot/Game.kt")
+        val settlePress = methodBody(game, "    private fun pressResumeSettle(step: ResumeSettleStep): Boolean =")
+        assertTrue(settlePress.contains("confirmValidatedSkillListExit("))
+        assertTrue(settlePress.contains("ButtonOk.clickValidated("))
+        assertTrue(settlePress.contains("sourceBitmap = validatedBitmap"))
+        assertFalse(settlePress.contains("ButtonOk.click("))
+
+        val dialogHandler = mainSource("bot/DialogHandler.kt")
+        val exitStart = dialogHandler.indexOf("\"skill_list_confirm_exit\" -> {")
+        assertTrue(exitStart >= 0)
+        val exitEnd = dialogHandler.indexOf("\"skills_learned\" -> {", exitStart)
+        val exitBranch = dialogHandler.substring(exitStart, exitEnd)
+        assertTrue(exitBranch.contains("confirmValidatedSkillListExit("))
+        assertTrue(exitBranch.contains("ButtonOk.clickValidated("))
+        assertTrue(exitBranch.contains("sourceBitmap = validatedBitmap"))
+        assertFalse(exitBranch.contains("dialog.ok("))
+    }
+
+    @Test
+    fun `Training executeTraining and forced Finale Wit wire click failure into turnAdvanced false`() {
+        var committed = 0
+        var failedCalls = 0
+        val failedExecution =
+            Training.executeTrainingWithWarningDismissal(
+                clickButton = { false },
+                waitForWarningDialog = { throw AssertionError("should not wait when click failed") },
+                checkStopBeforeWarning = {},
+                warningOkVisible = { false },
+                clickWarningOk = { false },
+                waitForLoading = {},
+                onCommitted = { committed++ },
+                onFailed = { failedCalls++ },
+            )
+        assertFalse(failedExecution)
+        assertEquals(0, committed)
+        assertEquals(1, failedCalls)
+
+        var finalizeSideEffect = 0
+        val outcome =
+            Training.finalizeTrainingExecution(
+                trainingSelected = StatName.SPEED,
+                execute = { failedExecution },
+                onExecuted = { finalizeSideEffect++ },
+            )
+        assertFalse(outcome.turnAdvanced)
+        assertEquals(null, outcome.selectedTraining)
+        assertEquals(0, finalizeSideEffect)
+
+        var forcedWitAdvanced = false
+        val forcedClicked =
+            Training.executeTrainingClick(
+                clickButton = { false },
+                onClicked = { forcedWitAdvanced = true },
+            )
+        assertFalse(forcedClicked)
+        assertFalse(forcedWitAdvanced)
+        assertSame(ButtonTrainingWit, Training.forcedFinaleWitButton("URA Finale"))
+        assertSame(ButtonTrainingWitGrandConcert, Training.forcedFinaleWitButton("Grand Concert"))
+
+        val trainingSource = mainSource("bot/Training.kt")
+        val executeBody = methodBody(trainingSource, "    fun executeTraining(trainingSelected: StatName?): Boolean {")
+        assertTrue(executeBody.contains("executeTrainingWithWarningDismissal("))
+        assertTrue(executeBody.contains("clickButton = { trainingButton.click(game.imageUtils, taps = 3) }"))
+
+        val handleBody = methodBody(trainingSource, "    fun handleTrainingWithOutcome(forceStat: StatName? = null): TrainingActionOutcome {")
+        assertTrue(handleBody.contains("finalizeTrainingExecution("))
+        assertTrue(handleBody.contains("execute = { executeTraining(trainingSelected) }"))
+        assertTrue(handleBody.contains("if (executionOutcome.turnAdvanced)"))
+        assertTrue(handleBody.contains("executeTrainingClick("))
+        assertTrue(handleBody.contains("clickButton = { forcedFinaleWitButton(game.scenario).click(game.imageUtils, taps = 3) }"))
+    }
+
+    @Test
+    fun `Campaign recoverMood wires picker, dialog, and Main screen checks into completeMoodRecreationStep`() {
+        assertFalse(
+            completeMoodRecreationStep(
+                clickTraineeRow = { true },
+                clickConfirmOk = { true },
+                waitForLoading = {},
+                traineeRowStillOpen = { true },
+                dialogStillOpen = { false },
+                stillOnMainScreen = { false },
+            ),
+            "picker remaining open after trainee-row tap must return false",
+        )
+        assertFalse(
+            completeMoodRecreationStep(
+                clickTraineeRow = { false },
+                clickConfirmOk = { true },
+                waitForLoading = {},
+                traineeRowStillOpen = { false },
+                dialogStillOpen = { true },
+                stillOnMainScreen = { false },
+            ),
+            "confirmation dialog remaining open after OK tap must return false",
+        )
+        assertFalse(
+            completeMoodRecreationStep(
+                clickTraineeRow = { true },
+                clickConfirmOk = { false },
+                waitForLoading = {},
+                traineeRowStillOpen = { false },
+                dialogStillOpen = { false },
+                stillOnMainScreen = { true },
+            ),
+            "remaining on Main screen after trainee-row tap must return false",
+        )
+        assertTrue(
+            completeMoodRecreationStep(
+                clickTraineeRow = { true },
+                clickConfirmOk = { false },
+                waitForLoading = {},
+                traineeRowStillOpen = { false },
+                dialogStillOpen = { false },
+                stillOnMainScreen = { false },
+            ),
+        )
+        assertFalse(
+            completeFallbackTraineeRecreation(
+                clickTraineeRow = { true },
+                waitForLoading = {},
+                traineeRowStillOpen = { false },
+                clickCancel = { true },
+                dialogStillOpen = { true },
+                stillOnMainScreen = { false },
+            ),
+            "fallback trainee recreation with dialog still open must return false",
+        )
+
+        val campaignSource = mainSource("bot/Campaign.kt")
+        val recoverMoodBody = methodBody(campaignSource, "    open fun recoverMood(sourceBitmap: Bitmap? = null, targetMood: Mood = Mood.GOOD): Boolean {")
+        assertTrue(recoverMoodBody.contains("completeMoodRecreationStep("))
+        assertTrue(recoverMoodBody.contains("traineeRowStillOpen = { LabelRecreationUmamusume.check(game.imageUtils) }"))
+        assertTrue(recoverMoodBody.contains("dialogStillOpen = { DialogUtils.check(game.imageUtils) }"))
+        assertTrue(recoverMoodBody.contains("stillOnMainScreen = { checkMainScreen() }"))
+
+        val dateBody = methodBody(campaignSource, "    open fun handleRecreationDate(")
+        assertTrue(dateBody.contains("completeFallbackTraineeRecreation("))
+        assertTrue(dateBody.contains("dialogStillOpen = { DialogUtils.check(game.imageUtils) }"))
+        assertTrue(dateBody.contains("stillOnMainScreen = { checkMainScreen() }"))
+    }
+
+    @Test
+    fun `mid-career Skill List exit paths check live stop before Reset, Back, and Confirm OK`() {
+        val navEvents = mutableListOf<String>()
+        var stopped = true
+        assertFalse(
+            CareerLaunchNavigator.executeSkillListExit(
+                isStopped = { stopped },
+                clickReset = { navEvents += "reset"; true },
+                waitAfterReset = { navEvents += "waitReset" },
+                clickBack = { navEvents += "back"; true },
+                waitAfterBack = { navEvents += "waitBack" },
+                confirmExitDialog = { navEvents += "confirm"; SkillListExitConfirmResult.CONFIRMED },
+                waitAfterConfirm = { navEvents += "waitConfirm" },
+            ),
+        )
+        assertEquals(emptyList<String>(), navEvents, "navigator exit must not tap Reset or Back when already stopped")
+
+        stopped = false
+        val settleEvents = mutableListOf<String>()
+        assertFalse(
+            executeResumeSettlePress(
+                step = ResumeSettleStep(ResumeSettleAction.RESET_AND_BACK, "the mid-career Skill List"),
+                isStopped = { stopped },
+                clickCancel = { settleEvents += "cancel"; true },
+                clickReset = { settleEvents += "reset"; stopped = true; false },
+                waitAfterReset = { settleEvents += "waitReset" },
+                clickBack = { settleEvents += "back"; true },
+                confirmDiscardExit = { settleEvents += "confirm"; true },
+            ),
+        )
+        assertEquals(listOf("reset"), settleEvents, "resume settle must stop before Back even when Reset returned false")
+
+        stopped = false
+        val cancelEvents = mutableListOf<String>()
+        assertFalse(
+            cancelAndExitSkillList(
+                clickReset = { cancelEvents += "reset"; stopped = true; true },
+                clickBack = { cancelEvents += "back"; true },
+                drainDialogs = { cancelEvents += "drain" },
+                waitAfterReset = { cancelEvents += "waitReset" },
+                waitAfterBack = { cancelEvents += "waitBack" },
+                waitSettle = { cancelEvents += "waitSettle" },
+                isStillOnSkillList = { true },
+                isStopped = { stopped },
+            ),
+        )
+        assertEquals(listOf("reset"), cancelEvents, "SkillList cancelAndExit must stop before Back when stopped after Reset")
+
+        val navigator = mainSource("CareerLaunchNavigator.kt")
+        val midCareerBody = methodBody(navigator, "    private fun handleMidCareerSkillScreen(): TransitionResult =")
+        assertTrue(midCareerBody.contains("executeSkillListExit("))
+        assertTrue(midCareerBody.contains("shouldAbortSkillListExitAfterReset(BotService.isRunning, StartModule.queueStopRequested)"))
+
+        val postRunBody = methodBody(navigator, "    private fun handlePostRunResults(): TransitionResult {")
+        assertTrue(postRunBody.contains("executeSkillListExit("))
+        assertTrue(postRunBody.contains("shouldAbortSkillListExitAfterReset(BotService.isRunning, StartModule.queueStopRequested)"))
+
+        val game = mainSource("bot/Game.kt")
+        val pressBody = methodBody(game, "    private fun pressResumeSettle(step: ResumeSettleStep): Boolean =")
+        assertTrue(pressBody.contains("executeResumeSettlePress("))
+        assertTrue(pressBody.contains("isStopped = { !BotService.isRunning || StartModule.queueStopRequested }"))
+
+        val skillList = mainSource("types/SkillList.kt")
+        val cancelBody = methodBody(skillList, "    fun cancelAndExit(): Boolean {")
+        assertTrue(cancelBody.contains("cancelAndExitSkillList("))
+        assertTrue(cancelBody.contains("isStopped = { !BotService.isRunning || StartModule.queueStopRequested }"))
+    }
+
+    @Test
+    fun `startup settle marks career started before press can throw and gates mid-career resume evidence`() {
+        var careerMarked = false
+        assertThrows(InterruptedException::class.java) {
+            runStartupResumeSettle(
+                isMiscTask = false,
+                readScreen = { ResumeScreen(midCareerSkillList = true, back = true) },
+                press = {
+                    assertTrue(careerMarked, "careerStartedInRun must be marked before press can throw")
+                    throw InterruptedException("stop during settle")
+                },
+                settle = {},
+                onTrainingMenu = { false },
+                markCareerStarted = { careerMarked = true },
+            )
+        }
+        assertTrue(careerMarked)
+
+        assertTrue(isMidCareerResumeScreen(ResumeScreen(dialogTitle = "Purchase Alarm Clock", cancel = true)))
+        assertTrue(isMidCareerResumeScreen(ResumeScreen(dialogTitle = "Race Details", raceList = true, cancel = true)))
+        assertFalse(isMidCareerResumeScreen(ResumeScreen(dialogTitle = "Race Details", raceList = false, cancel = true)))
+        assertFalse(isMidCareerResumeScreen(ResumeScreen(dialogTitle = "Options", cancel = true)))
+        assertFalse(isMidCareerResumeScreen(ResumeScreen(back = true, cancel = true)))
+
+        val game = mainSource("bot/Game.kt")
+        val readBody = methodBody(game, "    private fun readResumeScreen(): ResumeScreen {")
+        assertTrue(readBody.contains("ButtonSkillListFullStats.check(imageUtils, sourceBitmap = bitmap) &&"))
+        assertTrue(readBody.contains("ButtonLog.check(imageUtils, sourceBitmap = bitmap)"))
+
+        val startBody = methodBody(game, "    fun start(")
+        assertTrue(startBody.contains("runStartupResumeSettle("))
+        assertTrue(startBody.contains("markCareerStarted = { careerStartedInRun = true }"))
+    }
+
+    @Test
+    fun `between-run navigation halts CAREER_NOT_FINISHED on mid-career Skill List without tapping Reset or Back`() {
+        assertEquals(
+            "CAREER_NOT_FINISHED",
+            CareerLaunchNavigator.finalizeToHomeRefusalReason(LaunchScreenState.MID_CAREER_SKILL_SCREEN, followsFinishedCareer = true),
+        )
+        assertEquals(
+            STUCK_ON_SCREEN,
+            CareerLaunchNavigator.finalizeToHomeRefusalReason(LaunchScreenState.MID_CAREER_SKILL_SCREEN, followsFinishedCareer = false),
+        )
+
+        var halted = false
+        var exited = false
+        val expectedHalt =
+            TransitionResult.Failed(
+                reason = "career still in progress",
+                transition = "MID_CAREER_SKILL_SCREEN -> halt",
+                reasonKey = "CAREER_NOT_FINISHED",
+            )
+        val stepResult =
+            CareerLaunchNavigator.stepMidCareerSkillScreen(
+                followsFinishedCareer = true,
+                newCareerLaunched = false,
+                onCareerNotFinished = {
+                    halted = true
+                    expectedHalt
+                },
+                onCareerResumedInFlight = { throw AssertionError("must not resume unfinished career") },
+                exitSkillList = {
+                    exited = true
+                    TransitionResult.Continue
+                },
+            )
+        assertEquals(expectedHalt, stepResult)
+        assertTrue(halted)
+        assertFalse(exited)
+
+        assertEquals(
+            PostRunSkillListAction.CAREER_NOT_FINISHED,
+            CareerLaunchNavigator.classifyPostRunSkillList(
+                finalizeToHomeMode = false,
+                followsFinishedCareer = true,
+                hasLog = true,
+            ),
+        )
+
+        val navigator = mainSource("CareerLaunchNavigator.kt")
+        val handleStateBody = methodBody(navigator, "    private fun handleState(")
+        assertTrue(handleStateBody.contains("finalizeToHomeRefusalReason(state, followsFinishedCareer)"))
+        assertTrue(handleStateBody.contains("careerNotFinished("))
+
+        val midCareerBody = methodBody(navigator, "    private fun handleMidCareerSkillScreen(): TransitionResult =")
+        assertTrue(midCareerBody.contains("stepMidCareerSkillScreen("))
+        assertTrue(midCareerBody.contains("onCareerNotFinished = { careerNotFinished("))
+
+        val postRunBody = methodBody(navigator, "    private fun handlePostRunResults(): TransitionResult {")
+        assertTrue(postRunBody.contains("PostRunSkillListAction.CAREER_NOT_FINISHED ->"))
+        assertTrue(postRunBody.contains("return careerNotFinished("))
+    }
+}
