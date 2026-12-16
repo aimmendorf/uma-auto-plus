@@ -772,6 +772,119 @@ class EnergyRecoveryTest {
         }
 
         @Test
+        fun `dialog recovery reconciliation requires visual dialog banner closed and survives timeout or unhandled dialog without double-firing`() {
+            // 1. Dispatch confirmed rest, then OCR fails while dialog banner is still visible -> no premature advance.
+            val ocrPending = PendingRecoveryDialog()
+            val ocrReconciled = mutableListOf<String>()
+            var bannerVisible = true
+            var ocrCall = 0
+            runHandleAllDialogsLoop(
+                timeoutMs = 5000,
+                handleOne = {
+                    if (ocrCall++ == 0) {
+                        DialogHandlerResult.Handled(com.steve1316.uma_android_automation.components.DialogRest)
+                    } else {
+                        DialogHandlerResult.NoDialogDetected
+                    }
+                },
+                consumeConfirmedRecoveryDialogName = { if (ocrCall == 1) "rest" else null },
+                isDialogBannerVisible = { bannerVisible },
+                pendingState = ocrPending,
+                onRecoveryDialogCompletedTurn = { ocrReconciled.add(it) },
+            )
+            assertTrue(ocrReconciled.isEmpty(), "OCR miss while dialog banner is still visible must not advance the turn")
+            assertEquals("rest", ocrPending.name)
+
+            // Once the banner actually clears, reconciliation fires exactly once and clears pending state.
+            bannerVisible = false
+            runHandleAllDialogsLoop(
+                timeoutMs = 5000,
+                handleOne = { DialogHandlerResult.NoDialogDetected },
+                consumeConfirmedRecoveryDialogName = { null },
+                isDialogBannerVisible = { bannerVisible },
+                pendingState = ocrPending,
+                onRecoveryDialogCompletedTurn = { ocrReconciled.add(it) },
+            )
+            runHandleAllDialogsLoop(
+                timeoutMs = 5000,
+                handleOne = { DialogHandlerResult.NoDialogDetected },
+                consumeConfirmedRecoveryDialogName = { null },
+                isDialogBannerVisible = { bannerVisible },
+                pendingState = ocrPending,
+                onRecoveryDialogCompletedTurn = { ocrReconciled.add(it) },
+            )
+            assertEquals(listOf("rest"), ocrReconciled, "reconciliation must fire once after banner clears and never double-fire")
+            assertEquals(null, ocrPending.name)
+
+            // 2. Real confirmation survives a dialog loop timeout and reconciles on the next clean exit.
+            val timeoutPending = PendingRecoveryDialog()
+            val timeoutReconciled = mutableListOf<String>()
+            var clock = 0L
+            runHandleAllDialogsLoop(
+                timeoutMs = 100,
+                nowMs = { clock },
+                handleOne = {
+                    clock += 200L
+                    DialogHandlerResult.Handled(com.steve1316.uma_android_automation.components.DialogRest)
+                },
+                consumeConfirmedRecoveryDialogName = { "rest" },
+                isDialogBannerVisible = { false },
+                pendingState = timeoutPending,
+                onRecoveryDialogCompletedTurn = { timeoutReconciled.add(it) },
+            )
+            assertTrue(timeoutReconciled.isEmpty(), "timeout itself must not reconcile before seeing no dialog")
+            assertEquals("rest", timeoutPending.name)
+
+            runHandleAllDialogsLoop(
+                timeoutMs = 5000,
+                handleOne = { DialogHandlerResult.NoDialogDetected },
+                consumeConfirmedRecoveryDialogName = { null },
+                isDialogBannerVisible = { false },
+                pendingState = timeoutPending,
+                onRecoveryDialogCompletedTurn = { timeoutReconciled.add(it) },
+            )
+            assertEquals(listOf("rest"), timeoutReconciled, "genuine confirmation must survive a loop timeout")
+
+            // 3. Real confirmation survives an unhandled dialog exception and a fading-dialog failed retry tap.
+            val unhandledPending = PendingRecoveryDialog()
+            val unhandledReconciled = mutableListOf<String>()
+            var unhandledStep = 0
+            try {
+                runHandleAllDialogsLoop(
+                    timeoutMs = 5000,
+                    handleOne = {
+                        when (unhandledStep++) {
+                            0 -> DialogHandlerResult.Handled(com.steve1316.uma_android_automation.components.DialogRest)
+                            1 -> DialogHandlerResult.Handled(com.steve1316.uma_android_automation.components.DialogRest)
+                            else -> DialogHandlerResult.Unhandled(com.steve1316.uma_android_automation.components.DialogConnectionError)
+                        }
+                    },
+                    consumeConfirmedRecoveryDialogName = { if (unhandledStep == 1) "rest" else null },
+                    isDialogBannerVisible = { false },
+                    pendingState = unhandledPending,
+                    onRecoveryDialogCompletedTurn = { unhandledReconciled.add(it) },
+                )
+                assertTrue(false, "expected IllegalStateException for unhandled dialog")
+            } catch (_: IllegalStateException) {
+                // Expected.
+            }
+            assertEquals("rest", unhandledPending.name, "failed retry tap and unhandled dialog must keep pending confirmation")
+            runHandleAllDialogsLoop(
+                timeoutMs = 5000,
+                handleOne = { DialogHandlerResult.NoDialogDetected },
+                consumeConfirmedRecoveryDialogName = { null },
+                isDialogBannerVisible = { false },
+                pendingState = unhandledPending,
+                onRecoveryDialogCompletedTurn = { unhandledReconciled.add(it) },
+            )
+            assertEquals(listOf("rest"), unhandledReconciled)
+
+            val taskSrc = sourceFile("bot/Task.kt").readText().replace("\r\n", "\n")
+            assertTrue(taskSrc.contains("isDialogBannerVisible = { DialogUtils.check(game.imageUtils) }"))
+            assertTrue(taskSrc.contains("pendingState = pendingRecoveryDialog"))
+        }
+
+        @Test
         fun `dismissPartnerDialog taps Cancel only once when the first Cancel already returns to the Main screen`() {
             var dialogDepth = 1
             var cancels = 0
