@@ -50,6 +50,37 @@ internal fun trainingButtonsFor(grandConcert: Boolean): Map<StatName, ComponentI
  * @return True once [target] shows. False after the one tap when it does not show in time, and false without tapping
  *   when the screen never shows a readable tab.
  */
+/** True when any stop or skip signal has been raised (overlay Stop, app Stop, queue Skip, or thread interrupt). */
+internal fun isTrainingStopRequested(
+    botRunning: Boolean,
+    queueStopRequested: Boolean,
+    queueSkipRequested: Boolean,
+    threadInterrupted: Boolean,
+): Boolean = !botRunning || queueStopRequested || queueSkipRequested || threadInterrupted
+
+/** Throws [InterruptedException] immediately if [isStopped] reports a stop or skip request. */
+internal fun checkTrainingNotStopped(isStopped: () -> Boolean) {
+    if (isStopped()) throw InterruptedException("Bot stopped during training.")
+}
+
+/**
+ * Iterates [stats] through [scanOne], unwinding via [InterruptedException] before any stat step
+ * if [isStopped] turns true so a Stop request is honoured within one scan step with zero
+ * subsequent facility taps.
+ */
+internal fun runTrainingFacilityScan(
+    stats: Iterable<StatName>,
+    isStopped: () -> Boolean,
+    scanOne: (StatName) -> Boolean,
+) {
+    checkTrainingNotStopped(isStopped)
+    for (stat in stats) {
+        checkTrainingNotStopped(isStopped)
+        if (!scanOne(stat)) return
+    }
+    checkTrainingNotStopped(isStopped)
+}
+
 internal fun switchTrainingTab(
     target: StatName,
     activeTab: () -> StatName?,
@@ -58,11 +89,15 @@ internal fun switchTrainingTab(
     nowMs: () -> Long,
     pause: () -> Unit,
     warn: (String) -> Unit,
+    isStopped: () -> Boolean = { false },
 ): Boolean {
+    checkTrainingNotStopped(isStopped)
     val deadline = nowMs() + TRAINING_TAB_SETTLE_MS
     var before = activeTab()
     while (before == null && nowMs() < deadline) {
+        checkTrainingNotStopped(isStopped)
         pause()
+        checkTrainingNotStopped(isStopped)
         before = activeTab()
     }
     if (before == target) return true
@@ -74,9 +109,13 @@ internal fun switchTrainingTab(
     var looks = 0
     var tapped = false
     while (!tapped && looks < TRAINING_BUTTON_LOOKS) {
+        checkTrainingNotStopped(isStopped)
         looks++
         tapped = tap()
-        if (!tapped) pause()
+        if (!tapped) {
+            checkTrainingNotStopped(isStopped)
+            pause()
+        }
     }
     if (!tapped) {
         warn("The $target button was not found, so nothing was tapped.")
@@ -85,9 +124,11 @@ internal fun switchTrainingTab(
 
     val settled = nowMs() + TRAINING_TAB_SETTLE_MS
     while (nowMs() < settled) {
+        checkTrainingNotStopped(isStopped)
         if (targetHeaderShown()) return true
         pause()
     }
+    checkTrainingNotStopped(isStopped)
     if (targetHeaderShown() || activeTab() == target) return true
     warn("$target did not show after its tap; it is not tapped again, since the tap may still select it.")
     return false

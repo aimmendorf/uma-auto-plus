@@ -6,6 +6,7 @@ import com.steve1316.automation_library.utils.BotService
 import com.steve1316.automation_library.utils.MessageLog
 import com.steve1316.automation_library.utils.SettingsHelper
 import com.steve1316.uma_android_automation.MainActivity
+import com.steve1316.uma_android_automation.StartModule
 import com.steve1316.uma_android_automation.bot.Campaign
 import com.steve1316.uma_android_automation.components.ButtonBack
 import com.steve1316.uma_android_automation.components.ButtonOk
@@ -1770,9 +1771,20 @@ class Training(private val game: Game, private val campaign: Campaign) {
          * @param timeoutMs The max time (in milliseconds) for the operation to run before it times out.
          * @return On success, the [StatName] of the active stat. On error or timeout, null is returned.
          */
+        fun trainingStopRequested(): Boolean =
+            isTrainingStopRequested(
+                botRunning = BotService.isRunning,
+                queueStopRequested = StartModule.queueStopRequested,
+                queueSkipRequested = StartModule.queueSkipRequested,
+                threadInterrupted = Thread.currentThread().isInterrupted,
+            )
+
+        fun throwIfStopped() = checkTrainingNotStopped(::trainingStopRequested)
+
         fun getActiveStat(timeoutMs: Int = 5000): StatName? {
             val startTime = System.currentTimeMillis()
             while (System.currentTimeMillis() - startTime < timeoutMs) {
+                throwIfStopped()
                 activeStatIn(game.imageUtils.getSourceBitmap())?.let { return it }
             }
 
@@ -1788,6 +1800,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
          * @return Whether we successfully navigated to the specified training page.
          */
         fun goToStat(statName: StatName, timeoutMs: Int = 5000): Boolean {
+            throwIfStopped()
             val startTime = System.currentTimeMillis()
 
             // KeyError indicates programmer error.
@@ -1812,6 +1825,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
                         nowMs = { System.currentTimeMillis() },
                         pause = { game.wait(0.1, skipWaitingForLoading = true) },
                         warn = { MessageLog.w(TAG, "[WARN] goToStat:: $it") },
+                        isStopped = ::trainingStopRequested,
                     )
                 if (!switched) MessageLog.w(TAG, "[WARN] goToStat:: Failed to go to $statName on training screen.")
                 return switched
@@ -1832,6 +1846,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
             }
 
             // Now click on the desired stat button.
+            throwIfStopped()
             button.click(game.imageUtils)
 
             // Now wait for the header to be detected.
@@ -1839,6 +1854,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
             // at least one check for the header before we time out since it doesn't
             // take hardly any time to check just once.
             do {
+                throwIfStopped()
                 if (header.check(game.imageUtils)) {
                     return true
                 }
@@ -1856,6 +1872,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
          * @return The retried failure chance, or -1 if recovery or retry failed.
          */
         fun recoverAndRetryFailureChance(): Int {
+            throwIfStopped()
             // Back out to the Main screen.
             ButtonBack.click(game.imageUtils)
             game.wait(1.0)
@@ -1872,6 +1889,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
                 )
             }
 
+            throwIfStopped()
             if (!campaign.checkMainScreen()) {
                 // Save the failure-state screen to identify where the bot was stuck; the filename mirrors CareerLaunchNavigator's nav_failure_*.png.
                 val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
@@ -1892,6 +1910,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
             }
 
             // Re-enter the Training screen.
+            throwIfStopped()
             if (!ButtonTraining.click(game.imageUtils)) {
                 MessageLog.w(TAG, "[WARN] recoverAndRetryFailureChance:: Could not click Training button to re-enter Training screen.")
                 return -1
@@ -1899,11 +1918,13 @@ class Training(private val game: Game, private val campaign: Campaign) {
             game.wait(0.5)
 
             // Re-establish SPEED as the active stat.
+            throwIfStopped()
             if (!goToStat(StatName.SPEED)) {
                 MessageLog.w(TAG, "[WARN] recoverAndRetryFailureChance:: goToStat(SPEED) failed after re-entering Training screen.")
                 return -1
             }
 
+            throwIfStopped()
             val retried = game.imageUtils.findTrainingFailureChance(tries = 3, region = failureBubbleColumn(StatName.SPEED, CanonicalScreen.width, CanonicalScreen.height))
             if (retried == -1) {
                 MessageLog.w(TAG, "[WARN] recoverAndRetryFailureChance:: Retry of findTrainingFailureChance still returned -1.")
@@ -1913,6 +1934,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
             return retried
         }
 
+        throwIfStopped()
         // If not doing single training and speed training isn't active, make it active.
         if (!singleTraining && !goToStat(StatName.SPEED)) {
             MessageLog.w(TAG, "[WARN] analyzeTrainings:: Skipping training due to not being able to confirm whether the bot is at the training screen.")
@@ -1964,17 +1986,18 @@ class Training(private val game: Game, private val campaign: Campaign) {
         // selectBestTrainingWithHintPriority() then prefers a surviving hinted one.
 
         // Now analyze each stat.
-        for (statName in StatName.entries) {
+        var scanAborted = false
+        runTrainingFacilityScan(StatName.entries, ::trainingStopRequested) { statName ->
             if (!test && statName in blacklist) {
                 MessageLog.i(TAG, "[TRAINING] Skipping $statName training due to being blacklisted.")
-                continue
+                return@runTrainingFacilityScan true
             }
 
             // Keep iterating until the current training is found.
             if (singleTraining) {
                 val iconTrainingHeader = iconTrainingHeaders[statName]!!
                 if (!iconTrainingHeader.check(game.imageUtils)) {
-                    continue
+                    return@runTrainingFacilityScan true
                 }
                 MessageLog.i(TAG, "[TRAINING] The $statName training is currently selected on the screen.")
             }
@@ -1982,14 +2005,15 @@ class Training(private val game: Game, private val campaign: Campaign) {
             // Only go to a different stat if we aren't doing single training.
             if (!singleTraining && !goToStat(statName)) {
                 MessageLog.e(TAG, "[ERROR] analyzeTrainings:: Failed to click training button for $statName. Aborting training...")
-                return
+                scanAborted = true
+                return@runTrainingFacilityScan false
             }
 
             // Check if the currently selected training is restricted.
             if (LabelTrainingCannotPerform.check(game.imageUtils)) {
                 MessageLog.i(TAG, "[TRAINING] The currently selected $statName training is restricted and cannot be performed.")
                 restrictedTrainingNames.add(statName)
-                continue
+                return@runTrainingFacilityScan true
             }
 
             // Get bitmaps and locations before starting threads to make them safe for parallel processing.
@@ -2007,6 +2031,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
                     nowMs = { System.currentTimeMillis() },
                     pause = { game.wait(0.1, skipWaitingForLoading = true) },
                     settle = { game.wait(FAILURE_BUBBLE_SETTLE_S, skipWaitingForLoading = true) },
+                    isStopped = ::trainingStopRequested,
                 )
             val settleMs = System.currentTimeMillis() - settleStart
             // [GC_TELEMETRY] Dev-only, debug-gated: persist this facility's analysis frame so the "+N" gain reads can be measured offline.
@@ -2063,9 +2088,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
             }
 
             // Check if bot is still running before starting parallel threads.
-            if (!BotService.isRunning) {
-                return
-            }
+            throwIfStopped()
 
             // Thread 1: Determine stat gains.
             Thread {
@@ -2207,13 +2230,14 @@ class Training(private val game: Game, private val campaign: Campaign) {
                 // For singleTraining, wait here and process immediately.
                 try {
                     latch.await(3, TimeUnit.SECONDS)
-                } catch (_: InterruptedException) {
-                    Log.e(TAG, "[ERROR] analyzeTrainings:: Parallel training analysis timed out.")
+                } catch (e: InterruptedException) {
+                    throw e
                 } finally {
                     val elapsedTime = System.currentTimeMillis() - startTime
                     Log.d(TAG, "[DEBUG] analyzeTrainings:: Total time for $statName training analysis: ${elapsedTime}ms")
                     MessageLog.i(TAG, "[TRAINING] All 5 stat regions processed for $statName training. Results: ${result.statGains.toSortedMap(compareBy { it.ordinal })}")
                 }
+                throwIfStopped()
 
                 applyContextualStatGainBoost(result)
                 MessageLog.i(TAG, "[TRAINING] Contextually boosted results: ${result.statGains.toSortedMap(compareBy { it.ordinal })}")
@@ -2230,7 +2254,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
                 if (result.failureChance == -1) {
                     MessageLog.w(TAG, "[TRAINING] Skipping $statName training: unreadable failure chance.")
                     skippedTrainingMap[statName] = result.toSkippedOption(SKIP_UNREADABLE_FAILURE_CHANCE)
-                    continue
+                    return@runTrainingFacilityScan true
                 }
 
                 // For Risky Training, filter out trainings that exceed the effective failure chance threshold or do not meet the minimum main stat gain threshold.
@@ -2240,7 +2264,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
                         TAG,
                         "[TRAINING] Skipping $statName training due to failure chance (${result.failureChance}%) exceeding the effective failure chance threshold ($effectiveFailureChance%).",
                     )
-                    continue
+                    return@runTrainingFacilityScan true
                 }
 
                 if (!test && ignoreFailureChance && result.failureChance > effectiveFailureChance && mainStatGain < 30) {
@@ -2248,11 +2272,11 @@ class Training(private val game: Game, private val campaign: Campaign) {
                         TAG,
                         "[TRAINING] Skipping $statName training with Good-Luck Charm because main stat gain ($mainStatGain) is less than 30 and failure chance (${result.failureChance}%) is risky.",
                     )
-                    continue
+                    return@runTrainingFacilityScan true
                 }
                 if (!test && enableRiskyTraining && mainStatGain < riskyTrainingMinStatGain) {
                     MessageLog.i(TAG, "[TRAINING] Skipping $statName training due to main stat gain ($mainStatGain) not meeting minimum threshold ($riskyTrainingMinStatGain).")
-                    continue
+                    return@runTrainingFacilityScan true
                 }
 
                 val newTraining =
@@ -2270,12 +2294,14 @@ class Training(private val game: Game, private val campaign: Campaign) {
                         performanceGains = result.performanceGains,
                     )
                 trainingMap[result.name] = newTraining
-                break
+                return@runTrainingFacilityScan false
             } else {
                 // For parallel processing, store result for later processing.
                 analysisResults.add(result)
+                return@runTrainingFacilityScan true
             }
         }
+        if (scanAborted) return
 
         // For parallel processing, wait for all analyses and process results.
         if (!singleTraining && analysisResults.isNotEmpty()) {
@@ -2285,7 +2311,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
                     Thread {
                         try {
                             // Check if bot is still running before waiting.
-                            if (!BotService.isRunning) {
+                            if (trainingStopRequested()) {
                                 return@Thread
                             }
                             result.latch.await(10, TimeUnit.SECONDS)
@@ -2302,11 +2328,9 @@ class Training(private val game: Game, private val campaign: Campaign) {
             // Start all wait threads concurrently.
             waitThreads.forEach { it.start() }
             // Join all wait threads to ensure completion.
-            if (BotService.isRunning) {
-                waitThreads.forEach { it.join() }
-            } else {
-                return
-            }
+            throwIfStopped()
+            waitThreads.forEach { it.join() }
+            throwIfStopped()
 
             // Apply secondary stat gain boosts based on context for all results before caching.
             for (result in analysisResults) {
@@ -3176,6 +3200,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
         var advanced = false
 
         // Enter the Training screen.
+        checkTrainingNotStopped { isTrainingStopRequested(BotService.isRunning, StartModule.queueStopRequested, StartModule.queueSkipRequested, Thread.currentThread().isInterrupted) }
         if (ButtonTraining.click(game.imageUtils)) {
             // Upon going to the training screen, there is a short animation
             // on the training header icon. We need to make sure this is finished
@@ -3183,6 +3208,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
             game.wait(0.5)
             // Acquire the percentages and stat gains for each training.
             analyzeTrainings()
+            checkTrainingNotStopped { isTrainingStopRequested(BotService.isRunning, StartModule.queueStopRequested, StartModule.queueSkipRequested, Thread.currentThread().isInterrupted) }
             trainingSelected =
                 if (forceStat != null) {
                     MessageLog.i(TAG, "[TRAINING] forceStat override active — selecting $forceStat without running recommendTraining.")
@@ -3205,6 +3231,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
                         MessageLog.v(TAG, "[TRAINING] There is not enough energy for training to be done but the setting to train Wit during the Finale is enabled. Forcing Wit training...")
                     }
                     // Directly attempt to tap Wit training.
+                    checkTrainingNotStopped { isTrainingStopRequested(BotService.isRunning, StartModule.queueStopRequested, StartModule.queueSkipRequested, Thread.currentThread().isInterrupted) }
                     val forcedWitClicked =
                         executeTrainingClick(
                             clickButton = { ButtonTrainingWit.click(game.imageUtils, taps = 3) },
@@ -3233,6 +3260,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
                         )
                     if (!forcedWitClicked) {
                         MessageLog.w(TAG, "[WARN] handleTraining:: Could not find Wit training button. Falling back to recovering energy...")
+                        checkTrainingNotStopped { isTrainingStopRequested(BotService.isRunning, StartModule.queueStopRequested, StartModule.queueSkipRequested, Thread.currentThread().isInterrupted) }
                         ButtonBack.click(game.imageUtils)
                         game.wait(1.0)
                         if (campaign.checkMainScreen()) {
@@ -3244,6 +3272,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
                     }
                 } else {
                     MessageLog.v(TAG, "[TRAINING] Backing out of Training and returning on the Main screen.")
+                    checkTrainingNotStopped { isTrainingStopRequested(BotService.isRunning, StartModule.queueStopRequested, StartModule.queueSkipRequested, Thread.currentThread().isInterrupted) }
                     ButtonBack.click(game.imageUtils)
                     game.wait(1.0)
 
@@ -3370,6 +3399,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
 
             // These values are hardcoded and exhaustive. A KeyError would be a programmer error.
             val trainingButton: ComponentInterface = trainingButtons[trainingSelected]!!
+            checkTrainingNotStopped { isTrainingStopRequested(BotService.isRunning, StartModule.queueStopRequested, StartModule.queueSkipRequested, Thread.currentThread().isInterrupted) }
             executed =
                 executeTrainingClick(
                     clickButton = { trainingButton.click(game.imageUtils, taps = 3) },
@@ -3377,6 +3407,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
                         game.wait(game.dialogWaitDelay)
 
                         // Dismiss any popup warning about a scheduled race.
+                        checkTrainingNotStopped { isTrainingStopRequested(BotService.isRunning, StartModule.queueStopRequested, StartModule.queueSkipRequested, Thread.currentThread().isInterrupted) }
                         ButtonOk.click(game.imageUtils, region = game.imageUtils.regionMiddle)
                         game.waitForLoading()
 

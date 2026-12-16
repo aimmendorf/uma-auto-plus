@@ -14,6 +14,7 @@ import com.steve1316.uma_android_automation.components.ComponentInterface
 import com.steve1316.uma_android_automation.types.StatName
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -237,5 +238,132 @@ class TrainingTabSwitchTest {
                 assertTrue(switched, "$scenario $target")
             }
         }
+    }
+
+    @Test
+    fun `switchTrainingTab throws InterruptedException without tapping when stop arrives before or during activeTab`() {
+        var stopped = true
+        val screenBefore = FakeTrainingScreen(active = StatName.SPEED)
+        assertThrows(InterruptedException::class.java) {
+            switchTrainingTab(
+                target = StatName.STAMINA,
+                activeTab = screenBefore::activeTab,
+                targetHeaderShown = { screenBefore.headerShown(StatName.STAMINA) },
+                tap = { screenBefore.tap(StatName.STAMINA) },
+                nowMs = { screenBefore.now },
+                pause = screenBefore::pause,
+                warn = {},
+                isStopped = { stopped },
+            )
+        }
+        assertEquals(0, screenBefore.taps, "no tap may fire when stop was already raised")
+
+        // Stop raised while reading activeTab, right before the tap step.
+        stopped = false
+        val screenDuringRead = FakeTrainingScreen(active = StatName.SPEED)
+        assertThrows(InterruptedException::class.java) {
+            switchTrainingTab(
+                target = StatName.POWER,
+                activeTab = {
+                    val tab = screenDuringRead.activeTab()
+                    stopped = true
+                    tab
+                },
+                targetHeaderShown = { screenDuringRead.headerShown(StatName.POWER) },
+                tap = { screenDuringRead.tap(StatName.POWER) },
+                nowMs = { screenDuringRead.now },
+                pause = screenDuringRead::pause,
+                warn = {},
+                isStopped = { stopped },
+            )
+        }
+        assertEquals(0, screenDuringRead.taps, "stop raised during activeTab must abort before tapping")
+
+        // Stop raised while waiting for the new header after tapping.
+        stopped = false
+        var waitPauses = 0
+        val screenDuringWait = FakeTrainingScreen(active = StatName.SPEED, headerLagMs = 500L)
+        assertThrows(InterruptedException::class.java) {
+            switchTrainingTab(
+                target = StatName.GUTS,
+                activeTab = screenDuringWait::activeTab,
+                targetHeaderShown = { screenDuringWait.headerShown(StatName.GUTS) },
+                tap = {
+                    val ok = screenDuringWait.tap(StatName.GUTS)
+                    stopped = true
+                    ok
+                },
+                nowMs = { screenDuringWait.now },
+                pause = {
+                    waitPauses++
+                    screenDuringWait.pause()
+                },
+                warn = {},
+                isStopped = { stopped },
+            )
+        }
+        assertEquals(1, screenDuringWait.taps)
+        assertEquals(0, waitPauses, "stop raised right after tap must unwind immediately without waiting")
+    }
+
+    @Test
+    fun `runTrainingFacilityScan honours stop within one scan step with zero taps after stop`() {
+        var botRunning = true
+        var queueStopRequested = false
+        var tapsAfterStop = 0
+        val scanned = mutableListOf<StatName>()
+        val screen = FakeTrainingScreen(active = StatName.SPEED)
+
+        assertThrows(InterruptedException::class.java) {
+            runTrainingFacilityScan(
+                stats = StatName.entries,
+                isStopped = {
+                    isTrainingStopRequested(
+                        botRunning = botRunning,
+                        queueStopRequested = queueStopRequested,
+                        queueSkipRequested = false,
+                        threadInterrupted = false,
+                    )
+                },
+            ) { stat ->
+                switchTrainingTab(
+                    target = stat,
+                    activeTab = screen::activeTab,
+                    targetHeaderShown = { screen.headerShown(stat) },
+                    tap = {
+                        if (!botRunning || queueStopRequested) tapsAfterStop++
+                        screen.tap(stat)
+                    },
+                    nowMs = { screen.now },
+                    pause = screen::pause,
+                    warn = {},
+                    isStopped = { !botRunning || queueStopRequested },
+                )
+                scanned += stat
+                if (stat == StatName.STAMINA) {
+                    // Overlay Stop lands while STAMINA is finishing its scan.
+                    botRunning = false
+                }
+                true
+            }
+        }
+        assertEquals(listOf(StatName.SPEED, StatName.STAMINA), scanned, "POWER, GUTS, and WIT must never be scanned after Stop")
+        assertEquals(0, tapsAfterStop, "no facility tap may happen after Stop")
+
+        // App-side Stop raised during the final stat still throws before caller can run post-scan Back or Wit taps.
+        botRunning = true
+        queueStopRequested = false
+        var postScanTap = false
+        assertThrows(InterruptedException::class.java) {
+            runTrainingFacilityScan(
+                stats = listOf(StatName.WIT),
+                isStopped = { isTrainingStopRequested(botRunning, queueStopRequested, false, false) },
+            ) {
+                queueStopRequested = true
+                true
+            }
+            postScanTap = true
+        }
+        assertFalse(postScanTap, "stop during the last stat must unwind before any post-scan tap")
     }
 }
