@@ -1656,6 +1656,49 @@ class GrandConcertCycleTest {
         )
     }
 
+    @Test
+    fun `partner date scroll stops after first row tap and Event Progress verifies dialog closure and Main screen exit`() {
+        // Partner tap with another dialog open (even when partner name OCR missed) must return false.
+        assertFalse(
+            com.steve1316.uma_android_automation.bot.completePartnerDateTap(
+                tapRow = { true },
+                waitForLoading = {},
+                partnerDialogStillOpen = { false },
+                stillOnMainScreen = { false },
+                dialogStillOpen = { true },
+            ),
+            "partner tap leaving another dialog banner open must return false",
+        )
+
+        // Event Progress outing requires both dialog banner closed and Main screen left.
+        assertFalse(
+            com.steve1316.uma_android_automation.bot.shouldCountEventProgressDateOuting(
+                dialogStillOpen = { true },
+                stillOnMainScreen = { false },
+            ),
+        )
+        assertFalse(
+            com.steve1316.uma_android_automation.bot.shouldCountEventProgressDateOuting(
+                dialogStillOpen = { false },
+                stillOnMainScreen = { true },
+            ),
+        )
+        assertTrue(
+            com.steve1316.uma_android_automation.bot.shouldCountEventProgressDateOuting(
+                dialogStillOpen = { false },
+                stillOnMainScreen = { false },
+            ),
+        )
+
+        val campaignSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt")
+        val dateBody = method(campaignSrc, "    open fun handleRecreationDate(")
+        assertTrue(dateBody.contains("dialogStillOpen = { DialogUtils.check(game.imageUtils) }"))
+        val onEntryEnd = dateBody.substringAfter("val startedPartnerDate =").substringBefore("if (bResult && dateRowTapped)")
+        assertFalse(onEntryEnd.contains("\n                                        startedPartnerDate\n"), "onEntry must stop ScrollList after one row tap attempt")
+        assertTrue(onEntryEnd.contains("\n                                        true\n"), "onEntry must return true after the first row tap attempt")
+        assertTrue(dateBody.contains("shouldCountEventProgressDateOuting("))
+    }
+
     /** One declaration: up to the blank line that follows it. */
     private fun declaration(source: String, signature: String): String {
         val start = source.indexOf(signature)

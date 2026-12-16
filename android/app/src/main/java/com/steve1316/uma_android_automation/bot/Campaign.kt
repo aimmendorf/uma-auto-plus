@@ -1152,11 +1152,17 @@ internal fun completePartnerDateTap(
     waitForLoading: () -> Unit,
     partnerDialogStillOpen: () -> Boolean,
     stillOnMainScreen: () -> Boolean,
+    dialogStillOpen: () -> Boolean = { false },
 ): Boolean {
     if (!tapRow()) return false
     waitForLoading()
-    return !partnerDialogStillOpen() && !stillOnMainScreen()
+    return !partnerDialogStillOpen() && !dialogStillOpen() && !stillOnMainScreen()
 }
+
+internal fun shouldCountEventProgressDateOuting(
+    dialogStillOpen: () -> Boolean,
+    stillOnMainScreen: () -> Boolean,
+): Boolean = !dialogStillOpen() && !stillOnMainScreen()
 
 /**
  * Stops before the finals when a fresh date read shows the run reached turn 72 (or reached a Finale
@@ -4149,11 +4155,13 @@ abstract class Campaign(game: Game) : Task(game) {
                                                         LabelRecreationUmamusume.check(game.imageUtils)
                                                 },
                                                 stillOnMainScreen = { checkMainScreen() },
+                                                dialogStillOpen = { DialogUtils.check(game.imageUtils) },
                                             )
                                         if (startedPartnerDate) {
                                             dateRowTapped = true
                                         }
-                                        startedPartnerDate
+                                        // Stop iterating after the first row tap attempt so ScrollList never taps a second entry from the pre-tap capture.
+                                        true
                                     },
                                 )
 
@@ -4195,10 +4203,19 @@ abstract class Campaign(game: Game) : Task(game) {
                             ButtonCancel.click(game.imageUtils)
                             false
                         }
-                    } else {
+                    } else if (
+                        shouldCountEventProgressDateOuting(
+                            dialogStillOpen = { DialogUtils.check(game.imageUtils) },
+                            stillOnMainScreen = { checkMainScreen() },
+                        )
+                    ) {
                         recreationOutingsStarted++
                         MessageLog.v(TAG, "[RECREATION_DATE] Recreation date can be done.")
                         true
+                    } else {
+                        MessageLog.w(TAG, "[RECREATION_DATE] Event Progress tap did not close dialogs and leave Main screen; not counting outing.")
+                        recreationAttemptFailedThisTurn = true
+                        false
                     }
                 } else {
                     MessageLog.e(TAG, "[ERROR] handleRecreationDate:: Failed to find a way to start the recreation date. Backing out.")
