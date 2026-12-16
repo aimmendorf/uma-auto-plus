@@ -286,6 +286,48 @@ class UnknownScreenRecoveryTest {
             assertEquals(2, literalTaps.findAll(racing).count())
             assertEquals(1, literalTaps.findAll(unityCup).count())
         }
+
+        @Test
+        fun `waitForGameForeground re-checks stop after refocus sleep so no tap fires after stop`() {
+            var ownUi = true
+            var stop = false
+            var refocusRan = false
+            org.junit.jupiter.api.Assertions.assertThrows(InterruptedException::class.java) {
+                waitForGameForeground(
+                    ownUiInFront = { ownUi },
+                    stopRequested = { stop },
+                    step = { ownUi = false },
+                    refocusWait = {
+                        refocusRan = true
+                        stop = true
+                    },
+                )
+            }
+            assertTrue(refocusRan, "stop arrived during the post-pause refocus sleep")
+
+            // When no stop arrives during refocus, waitForGameForeground returns true (it held).
+            ownUi = true
+            stop = false
+            assertTrue(
+                waitForGameForeground(
+                    ownUiInFront = { ownUi },
+                    stopRequested = { stop },
+                    step = { ownUi = false },
+                    refocusWait = {},
+                ),
+            )
+            // When the game is already in front, it returns false without sleeping.
+            var slept = false
+            assertFalse(
+                waitForGameForeground(
+                    ownUiInFront = { false },
+                    stopRequested = { false },
+                    step = { slept = true },
+                    refocusWait = { slept = true },
+                ),
+            )
+            assertFalse(slept)
+        }
     }
 
     @Nested

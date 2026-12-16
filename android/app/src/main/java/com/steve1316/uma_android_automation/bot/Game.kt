@@ -860,7 +860,13 @@ class Game(
                                 hasCancel = bannerUp && ButtonCancel.check(imageUtils, sourceBitmap = freshBitmap),
                             )
                         },
-                        clickOk = { validatedBitmap -> ButtonOk.click(imageUtils, sourceBitmap = validatedBitmap) },
+                        clickOk = { validatedBitmap ->
+                            ButtonOk.clickValidated(
+                                imageUtils = imageUtils,
+                                sourceBitmap = validatedBitmap,
+                                isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
+                            )
+                        },
                     )
                 ResumeSettleAction.RESET_AND_BACK -> false
             }

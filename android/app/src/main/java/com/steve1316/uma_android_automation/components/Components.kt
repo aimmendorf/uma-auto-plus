@@ -201,6 +201,26 @@ internal fun <P> dispatchComponentClick(
 }
 
 /**
+ * Dispatches a click against a pre-validated frame only if [findPoint] succeeds, no stop arrived
+ * during template lookup, and game foreground was never lost (so a replacement dialog cannot
+ * receive stale coordinates).
+ */
+internal fun <P> dispatchValidatedComponentClick(
+    isStopped: () -> Boolean,
+    ownUiInFront: () -> Boolean,
+    waitForGame: () -> Boolean,
+    findPoint: () -> P?,
+    performTap: (P) -> Boolean,
+): Boolean {
+    if (isStopped() || ownUiInFront()) return false
+    val point = findPoint() ?: return false
+    if (isStopped() || ownUiInFront()) return false
+    if (waitForGame()) return false
+    if (isStopped()) return false
+    return performTap(point)
+}
+
+/**
  * This is an interface for the most common components seen throughout the game.
  *
  * These components are simple and only ever have a single design so they only require a single template image to find.
@@ -395,6 +415,33 @@ interface ComponentInterface : BaseComponentInterface {
             }
         return dispatchComponentClick(point, { point -> tap(point.x, point.y, template.path, taps = taps) })
     }
+
+    /**
+     * Clicks a component located on a pre-validated [sourceBitmap], aborting with zero gesture if
+     * [isStopped] triggers during lookup or if [OwnUiForeground] held (indicating the screen may
+     * have changed since [sourceBitmap] was captured).
+     */
+    fun clickValidated(
+        imageUtils: CustomImageUtils,
+        sourceBitmap: Bitmap,
+        isStopped: () -> Boolean,
+        region: IntArray? = null,
+        taps: Int = 1,
+        confidence: Double? = null,
+    ): Boolean =
+        dispatchValidatedComponentClick(
+            isStopped = isStopped,
+            ownUiInFront = { OwnUiForeground.resumed },
+            waitForGame = { OwnUiForeground.waitForGame() },
+            findPoint = {
+                findImageWithBitmap(imageUtils = imageUtils, region = region, sourceBitmap = sourceBitmap, confidence = confidence ?: template.confidence)
+            },
+            performTap = { point ->
+                val tapped = MyAccessibilityService.getInstance().tapCanonical(point.x, point.y, template.path, taps = taps)
+                if (tapped) ProgressTracker.noteAction()
+                tapped
+            },
+        )
 }
 
 interface ButtonInterface : ComponentInterface {

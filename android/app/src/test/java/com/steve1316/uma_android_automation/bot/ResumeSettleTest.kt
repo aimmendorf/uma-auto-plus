@@ -657,11 +657,12 @@ class ResumeSettleTest {
         @Test
         fun `the settle presses only Cancel, Back, Reset, or gated Skill List exit OK`() {
             val press = game.substringAfter("private fun pressResumeSettle(step: ResumeSettleStep): Boolean {").substringBefore("\n    }\n")
-            assertEquals(4, Regex("""\.click\(""").findAll(press).count())
+            assertEquals(3, Regex("""\.click\(""").findAll(press).count())
+            assertEquals(1, Regex("""\.clickValidated\(""").findAll(press).count())
             assertTrue(press.contains("ResumeSettleAction.CANCEL -> ButtonCancel.click(imageUtils)"))
             assertTrue(press.contains("ResumeSettleAction.BACK -> ButtonBack.click(imageUtils)"))
             assertTrue(press.contains("ResumeSettleAction.CONFIRM_DISCARD_EXIT ->"))
-            assertTrue(press.contains("confirmValidatedSkillListExit(") && press.contains("ButtonOk.click(imageUtils, sourceBitmap = validatedBitmap)"))
+            assertTrue(press.contains("confirmValidatedSkillListExit(") && press.contains("ButtonOk.clickValidated("))
             assertFalse(press.contains("ButtonOk.click(imageUtils)"))
             assertTrue(press.contains("ResumeSettleAction.RESET_AND_BACK") && press.contains("ButtonReset.click(imageUtils)"))
             assertTrue(press.contains("resumeSettlePressLog(step, resetPressed, pressed)"))
@@ -1226,6 +1227,72 @@ class ResumeSettleTest {
             val exitIdx = block.indexOf("executeSkillListExit(")
             assertTrue(classifyIdx in 0 until exitIdx, "classifyPostRunSkillList must gate executeSkillListExit")
             assertTrue(blockFailureIdx in classifyIdx until exitIdx, "lingering post-career Skill List exit must honour finalizeBlockFailure before tapping Reset/Back")
+        }
+
+        @Test
+        fun `validated OK click aborts with zero gesture when stop or foreground hold occurs during template lookup`() {
+            // 1. Stop arrives during OK template lookup -> dispatchValidatedComponentClick aborts without tapping.
+            var stopDuringLookup = false
+            var tappedOnStop = false
+            val resStop =
+                com.steve1316.uma_android_automation.components.dispatchValidatedComponentClick(
+                    isStopped = { stopDuringLookup },
+                    ownUiInFront = { false },
+                    waitForGame = { false },
+                    findPoint = {
+                        stopDuringLookup = true
+                        "ok_point"
+                    },
+                    performTap = {
+                        tappedOnStop = true
+                        true
+                    },
+                )
+            assertFalse(resStop)
+            assertFalse(tappedOnStop, "stop arriving during template lookup must prevent any gesture")
+
+            // 2. Foreground hold occurs during/after template lookup (dialog could have swapped to Purchase Alarm Clock) -> abort without tapping stale coordinates.
+            var tappedOnSwap = false
+            val resSwap =
+                com.steve1316.uma_android_automation.components.dispatchValidatedComponentClick(
+                    isStopped = { false },
+                    ownUiInFront = { false },
+                    waitForGame = { true },
+                    findPoint = { "ok_point" },
+                    performTap = {
+                        tappedOnSwap = true
+                        true
+                    },
+                )
+            assertFalse(resSwap)
+            assertFalse(tappedOnSwap, "foreground wait after validated capture must invalidate stale OK coordinates")
+
+            // 3. confirmValidatedSkillListExit also aborts if OwnUiForeground flips true during dialog inspection.
+            var ownUi = false
+            var okClicked = false
+            val exitRes =
+                confirmValidatedSkillListExitResult(
+                    isStopped = { false },
+                    capture = { "frame" },
+                    inspect = {
+                        ownUi = true
+                        SkillListExitDialogRead(bannerVisible = true, dialogTitle = "Confirm", hasOk = true, hasCancel = true)
+                    },
+                    clickOk = {
+                        okClicked = true
+                        true
+                    },
+                    ownUiInFront = { ownUi },
+                    waitForGame = { false },
+                )
+            assertEquals(SkillListExitConfirmResult.FAILED_OR_STOPPED, exitRes)
+            assertFalse(okClicked, "foreground interruption during dialog inspect must abort before OK")
+
+            val nav = source("CareerLaunchNavigator.kt")
+            assertTrue(
+                nav.substringAfter("private fun confirmSkillListExitDialogIfPresent()").substringBefore("private fun handlePostRunResults()").contains("ButtonOk.clickValidated("),
+                "navigator Skill List exit OK must use clickValidated",
+            )
         }
 
         private fun source(relative: String): String = File(kotlinRoot(), relative).readText().replace("\r\n", "\n")

@@ -158,24 +158,53 @@ internal data class SkillListExitDialogRead(
         get() = bannerVisible && dialogTitle.equals("Confirm", ignoreCase = true) && hasOk && hasCancel
 }
 
+/** Outcome of validating and confirming the Skill List exit dialog ("Confirm", OK + Cancel). */
+internal enum class SkillListExitConfirmResult {
+    NO_DIALOG,
+    CONFIRMED,
+    FAILED_OR_STOPPED,
+}
+
 /**
  * Captures a fresh frame, validates that the exact frame is the Skill List exit confirmation
  * ("Confirm" with OK and Cancel), and passes that same frame to [clickOk]. Re-checks
- * [isStopped] before capture, after capture, and right before tapping so a stop or a replaced
- * dialog (such as Purchase Alarm Clock) can never receive an unvalidated OK tap.
+ * [isStopped] and [ownUiInFront] before capture, after capture, and right before tapping so a stop
+ * or foreground interruption (which can swap in Purchase Alarm Clock) can never receive a stale OK tap.
  */
 internal fun <T> confirmValidatedSkillListExit(
     isStopped: () -> Boolean,
     capture: () -> T,
     inspect: (T) -> SkillListExitDialogRead,
     clickOk: (T) -> Boolean,
-): Boolean {
-    if (isStopped()) return false
+    ownUiInFront: () -> Boolean = { OwnUiForeground.resumed },
+    waitForGame: () -> Boolean = { OwnUiForeground.waitForGame() },
+): Boolean =
+    confirmValidatedSkillListExitResult(
+        isStopped = isStopped,
+        capture = capture,
+        inspect = inspect,
+        clickOk = clickOk,
+        ownUiInFront = ownUiInFront,
+        waitForGame = waitForGame,
+    ) == SkillListExitConfirmResult.CONFIRMED
+
+internal fun <T> confirmValidatedSkillListExitResult(
+    isStopped: () -> Boolean,
+    capture: () -> T,
+    inspect: (T) -> SkillListExitDialogRead,
+    clickOk: (T) -> Boolean,
+    ownUiInFront: () -> Boolean = { OwnUiForeground.resumed },
+    waitForGame: () -> Boolean = { OwnUiForeground.waitForGame() },
+): SkillListExitConfirmResult {
+    if (isStopped()) return SkillListExitConfirmResult.FAILED_OR_STOPPED
+    waitForGame()
+    if (isStopped() || ownUiInFront()) return SkillListExitConfirmResult.FAILED_OR_STOPPED
     val frame = capture()
-    if (isStopped()) return false
+    if (isStopped() || ownUiInFront()) return SkillListExitConfirmResult.FAILED_OR_STOPPED
     val read = inspect(frame)
-    if (!read.isConfirmedExitDialog || isStopped()) return false
-    return clickOk(frame)
+    if (isStopped() || ownUiInFront()) return SkillListExitConfirmResult.FAILED_OR_STOPPED
+    if (!read.isConfirmedExitDialog) return SkillListExitConfirmResult.NO_DIALOG
+    return if (clickOk(frame)) SkillListExitConfirmResult.CONFIRMED else SkillListExitConfirmResult.FAILED_OR_STOPPED
 }
 
 /** Formats the settle press log truthfully, avoiding "Reset then Back" when Reset was not found. */
