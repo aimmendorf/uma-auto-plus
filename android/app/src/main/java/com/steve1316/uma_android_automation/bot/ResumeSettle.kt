@@ -179,6 +179,7 @@ internal fun <T> confirmValidatedSkillListExit(
     clickOk: (T) -> Boolean,
     ownUiInFront: () -> Boolean = { OwnUiForeground.resumed },
     waitForGame: () -> Boolean = { OwnUiForeground.waitForGame() },
+    foregroundGeneration: () -> Long = { OwnUiForeground.generation() },
 ): Boolean =
     confirmValidatedSkillListExitResult(
         isStopped = isStopped,
@@ -187,6 +188,7 @@ internal fun <T> confirmValidatedSkillListExit(
         clickOk = clickOk,
         ownUiInFront = ownUiInFront,
         waitForGame = waitForGame,
+        foregroundGeneration = foregroundGeneration,
     ) == SkillListExitConfirmResult.CONFIRMED
 
 internal fun <T> confirmValidatedSkillListExitResult(
@@ -196,14 +198,16 @@ internal fun <T> confirmValidatedSkillListExitResult(
     clickOk: (T) -> Boolean,
     ownUiInFront: () -> Boolean = { OwnUiForeground.resumed },
     waitForGame: () -> Boolean = { OwnUiForeground.waitForGame() },
+    foregroundGeneration: () -> Long = { OwnUiForeground.generation() },
 ): SkillListExitConfirmResult {
     if (isStopped()) return SkillListExitConfirmResult.FAILED_OR_STOPPED
     waitForGame()
-    if (isStopped() || ownUiInFront()) return SkillListExitConfirmResult.FAILED_OR_STOPPED
+    val startGen = foregroundGeneration()
+    if (isStopped() || ownUiInFront() || foregroundGeneration() != startGen) return SkillListExitConfirmResult.FAILED_OR_STOPPED
     val frame = capture()
-    if (isStopped() || ownUiInFront()) return SkillListExitConfirmResult.FAILED_OR_STOPPED
+    if (isStopped() || ownUiInFront() || foregroundGeneration() != startGen) return SkillListExitConfirmResult.FAILED_OR_STOPPED
     val read = inspect(frame)
-    if (isStopped() || ownUiInFront()) return SkillListExitConfirmResult.FAILED_OR_STOPPED
+    if (isStopped() || ownUiInFront() || foregroundGeneration() != startGen) return SkillListExitConfirmResult.FAILED_OR_STOPPED
     if (!read.isConfirmedExitDialog) return SkillListExitConfirmResult.NO_DIALOG
     return if (clickOk(frame)) SkillListExitConfirmResult.CONFIRMED else SkillListExitConfirmResult.FAILED_OR_STOPPED
 }
@@ -236,14 +240,16 @@ internal fun <T> confirmValidatedSkillListLearn(
     clickLearn: (T) -> Boolean,
     ownUiInFront: () -> Boolean = { OwnUiForeground.resumed },
     waitForGame: () -> Boolean = { OwnUiForeground.waitForGame() },
+    foregroundGeneration: () -> Long = { OwnUiForeground.generation() },
 ): Boolean {
     if (isStopped()) return false
     waitForGame()
-    if (isStopped() || ownUiInFront()) return false
+    val startGen = foregroundGeneration()
+    if (isStopped() || ownUiInFront() || foregroundGeneration() != startGen) return false
     val frame = capture()
-    if (isStopped() || ownUiInFront()) return false
+    if (isStopped() || ownUiInFront() || foregroundGeneration() != startGen) return false
     val read = inspect(frame)
-    if (isStopped() || ownUiInFront()) return false
+    if (isStopped() || ownUiInFront() || foregroundGeneration() != startGen) return false
     if (!read.isConfirmedLearnDialog) return false
     return clickLearn(frame)
 }

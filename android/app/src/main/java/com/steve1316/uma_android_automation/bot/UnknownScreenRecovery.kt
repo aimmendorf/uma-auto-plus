@@ -4,6 +4,7 @@ import com.steve1316.automation_library.utils.BotService
 import com.steve1316.automation_library.utils.MessageLog
 import com.steve1316.uma_android_automation.MainActivity
 import com.steve1316.uma_android_automation.StartModule
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Pure decisions for the unknown-screen ladder's game-relaunch rung. A relaunch once killed a live game
@@ -49,8 +50,19 @@ internal fun allowUnknownScreenGenericOk(
  * it cannot stay true over the game.
  */
 internal object OwnUiForeground {
+    private val transitionCount = AtomicLong(0L)
+
     @Volatile
     var resumed: Boolean = false
+        set(value) {
+            if (field != value) {
+                transitionCount.incrementAndGet()
+            }
+            field = value
+        }
+
+    /** Monotonic counter incremented on every foreground/background transition of our own UI. */
+    fun generation(): Long = transitionCount.get()
 
     private val TAG: String = "[${MainActivity.loggerTag}]OwnUiForeground"
 

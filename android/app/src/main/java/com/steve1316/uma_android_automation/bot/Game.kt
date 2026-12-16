@@ -834,9 +834,13 @@ class Game(
             waitAfterReset = { wait(0.5) },
             clickBack = { ButtonBack.click(imageUtils) },
             confirmDiscardExit = {
+                var captureGen = 0L
                 confirmValidatedSkillListExit(
                     isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
-                    capture = { imageUtils.getSourceBitmap() },
+                    capture = {
+                        captureGen = OwnUiForeground.generation()
+                        imageUtils.getSourceBitmap()
+                    },
                     inspect = { freshBitmap ->
                         val bannerUp = DialogUtils.check(imageUtils, sourceBitmap = freshBitmap)
                         val title =
@@ -863,6 +867,7 @@ class Game(
                             imageUtils = imageUtils,
                             sourceBitmap = validatedBitmap,
                             isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
+                            expectedGeneration = captureGen,
                         )
                     },
                 )

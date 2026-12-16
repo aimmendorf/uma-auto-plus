@@ -214,10 +214,36 @@ class ComponentClickProductionPathTest {
             assertEquals(4, lookupCount)
             assertEquals(2, dispatchedTapCount, "own UI appearing during lookup must abort with zero tap")
 
+            // Own UI entering AND leaving during template lookup (resumed returns to false) must still abort via generation mismatch.
+            OwnUiForeground.resumed = false
+            onLookupHook = {
+                OwnUiForeground.resumed = true
+                OwnUiForeground.resumed = false
+            }
+            assertFalse(component.clickValidated(imageUtils, sourceBitmap = validatedBitmap, isStopped = { stopped }))
+            assertEquals(5, lookupCount)
+            assertEquals(2, dispatchedTapCount, "own UI entering and leaving during lookup must abort with zero tap")
+
+            // Generation mismatch between frame capture and clickValidated entry must abort before lookup.
+            val staleGen = OwnUiForeground.generation()
+            OwnUiForeground.resumed = true
+            OwnUiForeground.resumed = false
+            onLookupHook = {}
+            assertFalse(
+                component.clickValidated(
+                    imageUtils,
+                    sourceBitmap = validatedBitmap,
+                    isStopped = { stopped },
+                    expectedGeneration = staleGen,
+                ),
+            )
+            assertEquals(5, lookupCount, "stale capture generation must abort before lookup")
+            assertEquals(2, dispatchedTapCount, "stale capture generation must not tap")
+
             onLookupHook = {}
             OwnUiForeground.resumed = true
             assertFalse(component.clickValidated(imageUtils, sourceBitmap = validatedBitmap, isStopped = { stopped }))
-            assertEquals(4, lookupCount, "own UI already in front must skip lookup")
+            assertEquals(5, lookupCount, "own UI already in front must skip lookup")
             assertEquals(2, dispatchedTapCount, "own UI already in front must not tap")
         } finally {
             OwnUiForeground.resumed = previousOwnUi
@@ -227,7 +253,7 @@ class ComponentClickProductionPathTest {
     @Test
     fun `navigator, startup settle, and dialog handler wire Skill List exit OK through clickValidated on the validated frame`() {
         val navigator = mainSource("CareerLaunchNavigator.kt")
-        val confirmNav = methodBody(navigator, "    private fun confirmSkillListExitDialogIfPresent(): SkillListExitConfirmResult =")
+        val confirmNav = methodBody(navigator, "    private fun confirmSkillListExitDialogIfPresent(): SkillListExitConfirmResult {")
         assertTrue(confirmNav.contains("confirmValidatedSkillListExitResult("))
         assertTrue(confirmNav.contains("ButtonOk.clickValidated("))
         assertTrue(confirmNav.contains("sourceBitmap = validatedBitmap"))
