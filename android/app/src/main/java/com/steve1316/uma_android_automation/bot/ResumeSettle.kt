@@ -218,7 +218,9 @@ internal fun <T> confirmValidatedSkillListExitResult(
     if (isStopped() || ownUiInFront() || foregroundGeneration() != startGen) return SkillListExitConfirmResult.FAILED_OR_STOPPED
     val read = inspect(frame)
     if (isStopped() || ownUiInFront() || foregroundGeneration() != startGen) return SkillListExitConfirmResult.FAILED_OR_STOPPED
-    if (!read.isConfirmedExitDialog) return SkillListExitConfirmResult.NO_DIALOG
+    if (!read.isConfirmedExitDialog) {
+        return if (read.bannerVisible) SkillListExitConfirmResult.FAILED_OR_STOPPED else SkillListExitConfirmResult.NO_DIALOG
+    }
     return if (clickOk(frame)) SkillListExitConfirmResult.CONFIRMED else SkillListExitConfirmResult.FAILED_OR_STOPPED
 }
 

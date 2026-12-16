@@ -231,17 +231,14 @@ class BetweenRunDialogsTest {
         @Test
         fun `Purchase Alarm Clock inside navigation is career evidence and never taps OK to buy`() {
             assertEquals(BetweenRunDialog.PURCHASE_ALARM_CLOCK, BetweenRunDialog.forTitle("Purchase Alarm Clock"))
-            for (allowBuy in listOf(false, true)) {
-                val step =
-                    planBetweenRunDialog(
-                        BetweenRunDialog.PURCHASE_ALARM_CLOCK,
-                        nothing,
-                        StartModule.NAV_DEADLINE_MS,
-                        allowAlarmClockPurchase = allowBuy,
-                    )
-                assertEquals(BetweenRunDialogStep.CancelPurchaseAlarmClock, step, "allowAlarmClockPurchase=$allowBuy must never produce an OK purchase tap in between-run navigation")
-                assertEquals(listOf(ButtonCancel), step.taps)
-            }
+            val step =
+                planBetweenRunDialog(
+                    BetweenRunDialog.PURCHASE_ALARM_CLOCK,
+                    nothing,
+                    StartModule.NAV_DEADLINE_MS,
+                )
+            assertEquals(BetweenRunDialogStep.CancelPurchaseAlarmClock, step, "Purchase Alarm Clock must never produce an OK purchase tap in between-run navigation")
+            assertEquals(listOf(ButtonCancel), step.taps)
 
             assertTrue(
                 CareerLaunchNavigator.isPositiveCareerSignalState(CareerLaunchNavigator.LaunchScreenState.PURCHASE_ALARM_CLOCK_DIALOG),
@@ -319,18 +316,15 @@ class BetweenRunDialogsTest {
                 BetweenRunDialog.PURCHASE_DAILY_RACE_TICKET,
                 readBetweenRunDialog(careerLaunchInitiated = false, bannerUp = { true }, title = { DialogPurchaseDailyRaceTicket.title }),
             )
-            for (allowAlarmClock in listOf(false, true)) {
-                val step =
-                    planBetweenRunDialog(
-                        BetweenRunDialog.PURCHASE_DAILY_RACE_TICKET,
-                        nothing,
-                        StartModule.NAV_DEADLINE_MS,
-                        allowAlarmClockPurchase = allowAlarmClock,
-                    )
-                assertEquals(BetweenRunDialogStep.CancelPurchaseDailyRaceTicket, step)
-                assertEquals(listOf(ButtonCancel), step.taps)
-                assertFalse(ButtonOk in step.taps, "Purchase Daily Race Ticket must never tap OK")
-            }
+            val step =
+                planBetweenRunDialog(
+                    BetweenRunDialog.PURCHASE_DAILY_RACE_TICKET,
+                    nothing,
+                    StartModule.NAV_DEADLINE_MS,
+                )
+            assertEquals(BetweenRunDialogStep.CancelPurchaseDailyRaceTicket, step)
+            assertEquals(listOf(ButtonCancel), step.taps)
+            assertFalse(ButtonOk in step.taps, "Purchase Daily Race Ticket must never tap OK")
             val detect = body(navigator, "private fun detectScreenState(")
             val dialogIdx = detect.indexOf("readBetweenRunDialog(")
             val okIdx = detect.indexOf("val hasOk = ButtonOk.check(")

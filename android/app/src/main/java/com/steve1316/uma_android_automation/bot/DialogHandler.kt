@@ -534,42 +534,46 @@ open class DialogHandler(val game: Game) {
 
             "skill_list_confirm_exit" -> {
                 var exitCaptureGen = 0L
-                confirmValidatedSkillListExit(
-                    isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
-                    capture = {
-                        exitCaptureGen = OwnUiForeground.generation()
-                        game.imageUtils.getSourceBitmap()
-                    },
-                    inspect = { freshBitmap ->
-                        val bannerUp = DialogUtils.check(game.imageUtils, sourceBitmap = freshBitmap)
-                        val title =
-                            if (bannerUp) {
-                                try {
-                                    DialogUtils.getTitle(game.imageUtils, freshBitmap, logOnMiss = false)
-                                } catch (e: InterruptedException) {
-                                    throw e
-                                } catch (_: Exception) {
+                val confirmed =
+                    confirmValidatedSkillListExit(
+                        isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
+                        capture = {
+                            exitCaptureGen = OwnUiForeground.generation()
+                            game.imageUtils.getSourceBitmap()
+                        },
+                        inspect = { freshBitmap ->
+                            val bannerUp = DialogUtils.check(game.imageUtils, sourceBitmap = freshBitmap)
+                            val title =
+                                if (bannerUp) {
+                                    try {
+                                        DialogUtils.getTitle(game.imageUtils, freshBitmap, logOnMiss = false)
+                                    } catch (e: InterruptedException) {
+                                        throw e
+                                    } catch (_: Exception) {
+                                        null
+                                    }
+                                } else {
                                     null
                                 }
-                            } else {
-                                null
-                            }
-                        SkillListExitDialogRead(
-                            bannerVisible = bannerUp,
-                            dialogTitle = title,
-                            hasOk = bannerUp && ButtonOk.check(game.imageUtils, sourceBitmap = freshBitmap),
-                            hasCancel = bannerUp && ButtonCancel.check(game.imageUtils, sourceBitmap = freshBitmap),
-                        )
-                    },
-                    clickOk = { validatedBitmap ->
-                        ButtonOk.clickValidated(
-                            imageUtils = game.imageUtils,
-                            sourceBitmap = validatedBitmap,
-                            isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
-                            expectedGeneration = exitCaptureGen,
-                        )
-                    },
-                )
+                            SkillListExitDialogRead(
+                                bannerVisible = bannerUp,
+                                dialogTitle = title,
+                                hasOk = bannerUp && ButtonOk.check(game.imageUtils, sourceBitmap = freshBitmap),
+                                hasCancel = bannerUp && ButtonCancel.check(game.imageUtils, sourceBitmap = freshBitmap),
+                            )
+                        },
+                        clickOk = { validatedBitmap ->
+                            ButtonOk.clickValidated(
+                                imageUtils = game.imageUtils,
+                                sourceBitmap = validatedBitmap,
+                                isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
+                                expectedGeneration = exitCaptureGen,
+                            )
+                        },
+                    )
+                if (!confirmed) {
+                    return DialogHandlerResult.Unhandled(dialog)
+                }
             }
 
             "skills_learned" -> {

@@ -1526,6 +1526,62 @@ class ResumeSettleTest {
         }
 
         @Test
+        fun `DialogHandler returns Unhandled on failed skill list exit confirmation and visible unreadable banner is not NO_DIALOG`() {
+            // Visible banner with unreadable title or mismatched controls must return FAILED_OR_STOPPED, never NO_DIALOG.
+            var okClicks = 0
+            val unreadableBanner =
+                confirmValidatedSkillListExitResult(
+                    isStopped = { false },
+                    capture = { "frame" },
+                    inspect = { SkillListExitDialogRead(bannerVisible = true, dialogTitle = null, hasOk = true, hasCancel = true) },
+                    clickOk = {
+                        okClicks++
+                        true
+                    },
+                    ownUiInFront = { false },
+                    waitForGame = { false },
+                )
+            assertEquals(SkillListExitConfirmResult.FAILED_OR_STOPPED, unreadableBanner)
+            assertEquals(0, okClicks)
+
+            val swappedDialog =
+                confirmValidatedSkillListExitResult(
+                    isStopped = { false },
+                    capture = { "frame" },
+                    inspect = { SkillListExitDialogRead(bannerVisible = true, dialogTitle = "Purchase Alarm Clock", hasOk = true, hasCancel = true) },
+                    clickOk = {
+                        okClicks++
+                        true
+                    },
+                    ownUiInFront = { false },
+                    waitForGame = { false },
+                )
+            assertEquals(SkillListExitConfirmResult.FAILED_OR_STOPPED, swappedDialog)
+            assertEquals(0, okClicks)
+
+            // Only when no banner is visible at all does confirmValidatedSkillListExitResult report NO_DIALOG.
+            val noBanner =
+                confirmValidatedSkillListExitResult(
+                    isStopped = { false },
+                    capture = { "frame" },
+                    inspect = { SkillListExitDialogRead(bannerVisible = false, dialogTitle = null, hasOk = false, hasCancel = false) },
+                    clickOk = {
+                        okClicks++
+                        true
+                    },
+                    ownUiInFront = { false },
+                    waitForGame = { false },
+                )
+            assertEquals(SkillListExitConfirmResult.NO_DIALOG, noBanner)
+
+            // Verify DialogHandler checks the confirmValidatedSkillListExit Boolean and returns Unhandled on failure.
+            val dialogHandler = source("bot/DialogHandler.kt")
+            val exitBranch = dialogHandler.substringAfter("\"skill_list_confirm_exit\" -> {").substringBefore("\"skills_learned\" -> {")
+            assertTrue(exitBranch.contains("val confirmed ="), "DialogHandler must capture confirmValidatedSkillListExit result")
+            assertTrue(exitBranch.contains("if (!confirmed) {\n                    return DialogHandlerResult.Unhandled(dialog)\n                }"))
+        }
+
+        @Test
         fun `cancelAndExitSkillList respects stop and Back failure, DialogHandler validates Confirm exit, and ResumeSettle flags failed Confirm exit`() {
             // 1. cancelAndExitSkillList skips drainDialogs when Back click fails.
             var drainCalls = 0

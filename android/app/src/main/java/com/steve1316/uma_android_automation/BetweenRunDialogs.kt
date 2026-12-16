@@ -127,7 +127,6 @@ internal fun planBetweenRunDialog(
     msBeforeDeadline: Long,
     mayReturnToTitle: Boolean = false,
     dataDownloadOkMisses: Int = 0,
-    allowAlarmClockPurchase: Boolean = false,
 ): BetweenRunDialogStep =
     when (dialog) {
         BetweenRunDialog.NOTICES -> BetweenRunDialogStep.CloseNotices
