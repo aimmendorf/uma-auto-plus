@@ -229,25 +229,87 @@ class BetweenRunDialogsTest {
         }
 
         @Test
-        fun `Purchase Alarm Clock between runs or after restart cancels unless Alarm Clock settings allow the buy`() {
+        fun `Purchase Alarm Clock inside navigation is career evidence and never taps OK to buy`() {
             assertEquals(BetweenRunDialog.PURCHASE_ALARM_CLOCK, BetweenRunDialog.forTitle("Purchase Alarm Clock"))
-            val cancelStep = plan(BetweenRunDialog.PURCHASE_ALARM_CLOCK)
-            assertEquals(BetweenRunDialogStep.CancelPurchaseAlarmClock, cancelStep)
-            assertEquals(listOf(ButtonCancel), cancelStep.taps)
+            for (allowBuy in listOf(false, true)) {
+                val step =
+                    planBetweenRunDialog(
+                        BetweenRunDialog.PURCHASE_ALARM_CLOCK,
+                        nothing,
+                        StartModule.NAV_DEADLINE_MS,
+                        allowAlarmClockPurchase = allowBuy,
+                    )
+                assertEquals(BetweenRunDialogStep.CancelPurchaseAlarmClock, step, "allowAlarmClockPurchase=$allowBuy must never produce an OK purchase tap in between-run navigation")
+                assertEquals(listOf(ButtonCancel), step.taps)
+            }
 
-            val confirmStep =
-                planBetweenRunDialog(
-                    BetweenRunDialog.PURCHASE_ALARM_CLOCK,
-                    nothing,
-                    StartModule.NAV_DEADLINE_MS,
-                    allowAlarmClockPurchase = true,
+            assertTrue(
+                CareerLaunchNavigator.isPositiveCareerSignalState(CareerLaunchNavigator.LaunchScreenState.PURCHASE_ALARM_CLOCK_DIALOG),
+                "cold-start probe must treat Purchase Alarm Clock as a career in flight",
+            )
+            assertEquals(
+                "CAREER_NOT_FINISHED",
+                CareerLaunchNavigator.finalizeToHomeRefusalReason(
+                    CareerLaunchNavigator.LaunchScreenState.PURCHASE_ALARM_CLOCK_DIALOG,
+                    followsFinishedCareer = true,
+                ),
+            )
+            assertEquals(
+                "STUCK_ON_SCREEN",
+                CareerLaunchNavigator.finalizeToHomeRefusalReason(
+                    CareerLaunchNavigator.LaunchScreenState.PURCHASE_ALARM_CLOCK_DIALOG,
+                    followsFinishedCareer = false,
+                ),
+            )
+
+            val recovery = BetweenRunRecovery(coldStartOnHome = true, previousCareerComplete = false, finalizeToHome = false, campaignOwnsCareer = false)
+            assertTrue(recovery.noCareerInFlight(careerLaunchInitiated = false))
+            recovery.onScreen(CareerLaunchNavigator.LaunchScreenState.PURCHASE_ALARM_CLOCK_DIALOG)
+            assertFalse(recovery.noCareerInFlight(careerLaunchInitiated = false), "seeing Purchase Alarm Clock must mark a career in flight in BetweenRunRecovery")
+
+            // Production handler step: sets careerResumed / clears roster expectation and returns Success with zero purchase taps.
+            val nav = allocateNavigator()
+            var resumedCalled = false
+            val normalResult =
+                nav.stepPurchaseAlarmClockDialog(
+                    followsFinishedCareer = false,
+                    newCareerLaunched = false,
+                    finalizeToHomeMode = false,
+                    onCareerNotFinished = { error("unexpected") },
+                    onCareerResumedInFlight = { resumedCalled = true },
                 )
-            assertEquals(BetweenRunDialogStep.ConfirmPurchaseAlarmClock, confirmStep)
-            assertEquals(listOf(ButtonOk), confirmStep.taps)
+            assertEquals(CareerLaunchNavigator.TransitionResult.Success, normalResult)
+            assertTrue(resumedCalled, "Purchase Alarm Clock must mark careerResumed and clear rosterSelectionPending")
 
-            val handler = body(navigator, "private fun handleBetweenRunDialog(")
-            assertTrue(handler.contains("alarmClockPurchaseAllowed("), "handleBetweenRunDialog must gate Purchase Alarm Clock on alarmClockPurchaseAllowed")
-            assertTrue(handler.contains("!SettingsHelper.getBooleanSetting(\"racing\", \"disableRaceRetries\", false)"), "Purchase Alarm Clock must cancel when race retries are disabled")
+            // After a finished career with no new launch, it must halt with CAREER_NOT_FINISHED and tap nothing.
+            var notFinishedCalled = false
+            val afterFinishResult =
+                nav.stepPurchaseAlarmClockDialog(
+                    followsFinishedCareer = true,
+                    newCareerLaunched = false,
+                    finalizeToHomeMode = true,
+                    onCareerNotFinished = {
+                        notFinishedCalled = true
+                        CareerLaunchNavigator.TransitionResult.Failed(reason = "not finished", transition = "test", reasonKey = "CAREER_NOT_FINISHED")
+                    },
+                    onCareerResumedInFlight = { error("must not resume after finished career") },
+                )
+            assertTrue(notFinishedCalled)
+            assertTrue(afterFinishResult is CareerLaunchNavigator.TransitionResult.Failed && afterFinishResult.reasonKey == "CAREER_NOT_FINISHED")
+
+            val detect = body(navigator, "private fun detectScreenState(")
+            assertTrue(
+                detect.contains("if (it == BetweenRunDialog.PURCHASE_ALARM_CLOCK) {") &&
+                    detect.contains("return LaunchScreenState.PURCHASE_ALARM_CLOCK_DIALOG"),
+                "detectScreenState must route Purchase Alarm Clock to PURCHASE_ALARM_CLOCK_DIALOG instead of DIALOG_HANDLED",
+            )
+            assertTrue(navigator.contains("LaunchScreenState.PURCHASE_ALARM_CLOCK_DIALOG -> handlePurchaseAlarmClockDialog()"))
+        }
+
+        private fun allocateNavigator(): CareerLaunchNavigator {
+            val unsafeClass = Class.forName("sun.misc.Unsafe")
+            val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+            return unsafeClass.getMethod("allocateInstance", Class::class.java).invoke(theUnsafe, CareerLaunchNavigator::class.java) as CareerLaunchNavigator
         }
 
         @Test

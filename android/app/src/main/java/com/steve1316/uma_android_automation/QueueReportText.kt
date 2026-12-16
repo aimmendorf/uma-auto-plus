@@ -606,6 +606,7 @@ internal val STUCK_SCREEN_LABELS: Map<String, String> =
         "SPARKS_KEEP_CONFIRMATION" to "the Sparks confirmation dialog",
         "CAREER_COMPLETE_DIALOG" to "the Career Complete dialog",
         "CONTINUE_CAREER_DIALOG" to "the Continue Career dialog",
+        "PURCHASE_ALARM_CLOCK_DIALOG" to "the Purchase Alarm Clock dialog",
         "VETERAN_UMAMUSUME_MAX" to "the Veteran Umamusume Max popup",
         "HOME_SCREEN" to "the home screen",
         "SCENARIO_SELECT" to "Scenario Select",

@@ -1023,6 +1023,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 LaunchScreenState.COMPLETE_CAREER_CONFIRMATION,
                 LaunchScreenState.CAREER_COMPLETE_DIALOG,
                 LaunchScreenState.CONTINUE_CAREER_DIALOG,
+                LaunchScreenState.PURCHASE_ALARM_CLOCK_DIALOG,
                 LaunchScreenState.SPARKS_SCREEN,
                 LaunchScreenState.CONFIRM_REROLL_DIALOG,
                 LaunchScreenState.SPARKS_REROLL_TP_PROMPT,
@@ -1166,6 +1167,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             when (state) {
                 LaunchScreenState.ACTIVE_TRAINING_MENU,
                 LaunchScreenState.CONTINUE_CAREER_DIALOG,
+                LaunchScreenState.PURCHASE_ALARM_CLOCK_DIALOG,
                 LaunchScreenState.TRAINING_SELECTION_SCREEN,
                 LaunchScreenState.MID_CAREER_SKILL_SCREEN,
                 -> if (followsFinishedCareer) "CAREER_NOT_FINISHED" else STUCK_ON_SCREEN
@@ -1753,6 +1755,9 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
 
         /** "Continue Career" dialog with "Cancel" and "Resume" buttons. */
         CONTINUE_CAREER_DIALOG,
+
+        /** "Purchase Alarm Clock" mid-career dialog: proves an active career is open; handed off without tapping OK. */
+        PURCHASE_ALARM_CLOCK_DIALOG,
 
         /** "Veteran Umamusume Max" popup: the veteran roster is full and no career can start until one
          * is transferred/released. Terminal - the queue stops with a clear reason rather than looping. */
@@ -3206,6 +3211,9 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         // fallback. Any other title falls through unchanged. After Start Career the campaign's
         // DialogHandler owns dialogs (the hand-off below), so this stays off then.
         readBetweenRunDialog(careerLaunchInitiated, { DialogUtils.check(iu, sourceBitmap = bitmap) }, { DialogUtils.getTitle(iu, bitmap, logOnMiss = false) })?.let {
+            if (it == BetweenRunDialog.PURCHASE_ALARM_CLOCK) {
+                return LaunchScreenState.PURCHASE_ALARM_CLOCK_DIALOG
+            }
             pendingBetweenRunDialog = it
             return LaunchScreenState.DIALOG_HANDLED
         }
@@ -3643,6 +3651,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 }
 
             LaunchScreenState.CONTINUE_CAREER_DIALOG -> handleContinueCareerDialog()
+            LaunchScreenState.PURCHASE_ALARM_CLOCK_DIALOG -> handlePurchaseAlarmClockDialog()
             LaunchScreenState.CAREER_SUMMARY -> handleCareerSummary()
             LaunchScreenState.CAREER_END_SKILL_SCREEN ->
                 TransitionResult.Failed(
@@ -3717,14 +3726,6 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         val dialog = pendingBetweenRunDialog ?: return TransitionResult.Continue
         pendingBetweenRunDialog = null
         val msBeforeDeadline = StartModule.NAV_DEADLINE_MS - (System.currentTimeMillis() - navigationStartedAtMs)
-        val allowAlarmClockPurchase =
-            !finalizeToHomeMode &&
-                !SettingsHelper.getBooleanSetting("racing", "disableRaceRetries", false) &&
-                com.steve1316.uma_android_automation.bot.Racing.alarmClockPurchaseAllowed(
-                    SettingsHelper.getStringSetting("racing", "alarmClockPolicy", "Never"),
-                    grade = null,
-                    lostGoalRace = false,
-                )
         val step =
             planBetweenRunDialog(
                 dialog,
@@ -3732,7 +3733,6 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 msBeforeDeadline,
                 betweenRunRecovery.mayTapTitleScreen(careerLaunchInitiated),
                 betweenRunRecovery.dataDownloadOkMisses,
-                allowAlarmClockPurchase,
             )
         if (step is BetweenRunDialogStep.Fail) {
             MessageLog.e(TAG, "[NAV] ${dialog.title} dialog between runs; stopping the queue (${step.reasonKey}). Nothing was tapped.")
@@ -4200,6 +4200,47 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             transition = "CONTINUE_CAREER_DIALOG -> ACTIVE_TRAINING_MENU",
             recommendedAction = "Manually click 'Resume' to continue your career.",
         )
+    }
+
+    /**
+     * PURCHASE_ALARM_CLOCK_DIALOG: only appears inside an active career's race retry flow. Treat it
+     * as career evidence and hand off to post-resume settlement / campaign without ever pressing OK
+     * inside launch navigation.
+     */
+    private fun handlePurchaseAlarmClockDialog(): TransitionResult =
+        stepPurchaseAlarmClockDialog(
+            followsFinishedCareer = followsFinishedCareer,
+            newCareerLaunched = newCareerLaunched,
+            finalizeToHomeMode = finalizeToHomeMode,
+            onCareerNotFinished = { careerNotFinished("PURCHASE_ALARM_CLOCK_DIALOG -> (the career is still in progress)") },
+            onCareerResumedInFlight = {
+                careerResumed = true
+                rosterSelectionPending = false
+            },
+        )
+
+    internal fun stepPurchaseAlarmClockDialog(
+        followsFinishedCareer: Boolean,
+        newCareerLaunched: Boolean,
+        finalizeToHomeMode: Boolean,
+        onCareerNotFinished: () -> TransitionResult.Failed,
+        onCareerResumedInFlight: () -> Unit,
+    ): TransitionResult {
+        if (careerStillInSlotAfterFinish(followsFinishedCareer, newCareerLaunched) { true }) {
+            return onCareerNotFinished()
+        }
+        if (finalizeToHomeMode) {
+            return TransitionResult.Failed(
+                reason = "Finalize-to-Home saw Purchase Alarm Clock during misc recovery; refusing to touch an active career dialog.",
+                transition = "PURCHASE_ALARM_CLOCK_DIALOG -> HOME_SCREEN (refused during misc recovery)",
+                isRecoverable = true,
+                recommendedAction = "Return to the Home screen before running Daily Races or Team Trials.",
+                reasonKey = STUCK_ON_SCREEN,
+            )
+        }
+        onCareerResumedInFlight()
+        MessageLog.i(TAG, "[NAV] Purchase Alarm Clock dialog proves an active career is open; handing off to resume settlement without tapping OK.")
+        return TransitionResult.Success
     }
 
     /** The CAREER button's in-progress wordmark, on either lobby skin, at its own bar on two captures a second apart. */

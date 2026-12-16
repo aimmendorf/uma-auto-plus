@@ -46,6 +46,7 @@ internal class BetweenRunRecovery(
                 gameComingBack = false
             }
             LaunchScreenState.CONTINUE_CAREER_DIALOG,
+            LaunchScreenState.PURCHASE_ALARM_CLOCK_DIALOG,
             LaunchScreenState.MID_CAREER_SKILL_SCREEN,
             LaunchScreenState.TRAINING_SELECTION_SCREEN,
             LaunchScreenState.ACTIVE_TRAINING_MENU,

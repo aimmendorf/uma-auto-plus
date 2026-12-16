@@ -80,11 +80,8 @@ internal sealed class BetweenRunDialogStep(val taps: List<ButtonInterface>) {
     /** Cancel only, never Shop: the Daily Sales step owns buying. */
     data object CancelDailySale : BetweenRunDialogStep(listOf(ButtonCancel))
 
-    /** Cancel Purchase Alarm Clock unless the user's Alarm Clock settings explicitly allow buying without race grade context. */
+    /** Cancel Purchase Alarm Clock if it ever reaches generic between-run dialog handling; never OK (spends Carats). */
     data object CancelPurchaseAlarmClock : BetweenRunDialogStep(listOf(ButtonCancel))
-
-    /** OK on Purchase Alarm Clock when the user's Alarm Clock settings allow unconditional buying (policy Always with race retries enabled). */
-    data object ConfirmPurchaseAlarmClock : BetweenRunDialogStep(listOf(ButtonOk))
 
     /** Cancel only, never OK: buying a Daily Race Ticket spends Carats. */
     data object CancelPurchaseDailyRaceTicket : BetweenRunDialogStep(listOf(ButtonCancel))
@@ -138,8 +135,7 @@ internal fun planBetweenRunDialog(
         BetweenRunDialog.NEW_SCENARIO -> BetweenRunDialogStep.CloseNewScenario
         BetweenRunDialog.EVENT_HOME -> BetweenRunDialogStep.CancelEventHome
         BetweenRunDialog.DAILY_SALE -> BetweenRunDialogStep.CancelDailySale
-        BetweenRunDialog.PURCHASE_ALARM_CLOCK ->
-            if (allowAlarmClockPurchase) BetweenRunDialogStep.ConfirmPurchaseAlarmClock else BetweenRunDialogStep.CancelPurchaseAlarmClock
+        BetweenRunDialog.PURCHASE_ALARM_CLOCK -> BetweenRunDialogStep.CancelPurchaseAlarmClock
         BetweenRunDialog.PURCHASE_DAILY_RACE_TICKET -> BetweenRunDialogStep.CancelPurchaseDailyRaceTicket
         BetweenRunDialog.FOLLOW_TRAINER -> BetweenRunDialogStep.DismissFollowTrainer
         BetweenRunDialog.CONNECTION_ERROR -> retryOrFail(onConnectionError(), msBeforeDeadline) ?: BetweenRunDialogStep.Fail(reasonKey = "CONNECTION_LOST")
