@@ -192,7 +192,11 @@ class AccessibilityRepairTest {
             val nav = navigator
             assertTrue(nav.contains("val dialogButtonsMissing = isDialogStateMissingButtons(detectedState, dialogTappedOnThisScreen)\n"))
             assertTrue(nav.contains("probedStuckKey(navigatorStuckKey(navRepairRefused, stuckScreenRebindIssued, dialogButtonsMissing))"))
-            assertTrue(nav.contains("val attempt = attemptDialogButtons(step.taps, find = { it.check(iu) }, tap = { it.click(iu) })\n        if (attempt.buttonFound) dialogTappedOnThisScreen = true\n"))
+            val betweenRunDialogHandler = nav.substringAfter("private fun handleBetweenRunDialog(").substringBefore("private fun handleHomeScreen(")
+            assertTrue(
+                betweenRunDialogHandler.contains("if (attempt.buttonFound) dialogTappedOnThisScreen = true\n"),
+                "handleBetweenRunDialog must mark dialogTappedOnThisScreen whenever a dialog button is found on screen",
+            )
             val unmatchedHandler = nav.substringAfter("private fun handleUnmatchedConfirmDialog(").substringBefore("private fun isTrainingSelection(")
             assertTrue(
                 unmatchedHandler.contains("if (attempt.buttonFound) dialogTappedOnThisScreen = true\n"),
@@ -355,10 +359,12 @@ class AccessibilityRepairTest {
             val newState = listOf("stuckInStateCount = 0", "dialogTappedOnThisScreen = false", "postRunLabelBefore = null", "lastPostRunLabel = null")
             assertTrue(navigator.contains(newState.joinToString("") { "$it\n                    " }.trimEnd(' ')), "a new state starts unlabelled")
             val handler = body(navigator, "    private fun handlePostRunResults(")
+            val skillListHandler = body(navigator, "    private fun handlePostRunOrCareerEndSkillList(")
             assertTrue(handler.indexOf("postRunLabelBefore = lastPostRunLabel\n        lastPostRunLabel = null\n") in 0 until handler.indexOf("rosterLivenessExpectation()"), "every run shifts once")
-            for (label in listOf("\"rewards_collected\"", "\"event_rewards\"", "\"skill_list_back\"", "\"details_card\"", "clickedButton")) {
+            for (label in listOf("\"rewards_collected\"", "\"event_rewards\"", "\"details_card\"", "clickedButton")) {
                 assertEquals(1, Regex(Regex.escape("lastPostRunLabel = $label\n")).findAll(handler).count(), label)
             }
+            assertEquals(1, Regex(Regex.escape("lastPostRunLabel = \"skill_list_back\"\n")).findAll(skillListHandler).count(), "\"skill_list_back\"")
             assertEquals(3, Regex("lastPostRunLabel = null\n").findAll(navigator).count(), "navigate(), a state change and each handler run")
         }
     }

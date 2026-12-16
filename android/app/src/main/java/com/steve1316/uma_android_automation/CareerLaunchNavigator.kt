@@ -1849,6 +1849,9 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
      * career loop. Returns false on any initialisation or detection problem - the queue
      * then behaves exactly as it did before this probe existed.
      */
+    /** Refuses Continue Career and Purchase Alarm Clock during cold-start Home launch after a credited PHASE_LAUNCHING run. */
+    internal var refuseUnfinishedCareerOnColdStart: Boolean = false
+
     /** Last state observed by [isOnHomeScreen]; null when the probe could not initialise or threw. */
     @Volatile
     internal var lastHomeProbeState: LaunchScreenState? = null
@@ -3379,7 +3382,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             LaunchScreenState.CONTINUE_CAREER_DIALOG -> handleContinueCareerDialog()
             LaunchScreenState.PURCHASE_ALARM_CLOCK_DIALOG -> handlePurchaseAlarmClockDialog()
             LaunchScreenState.CAREER_SUMMARY -> handleCareerSummary()
-            LaunchScreenState.CAREER_END_SKILL_SCREEN -> handlePostRunOrCareerEndSkillList(iu.getSourceBitmap(), hasLog = false, sourceStateName = "CAREER_END_SKILL_SCREEN")
+            LaunchScreenState.CAREER_END_SKILL_SCREEN -> handlePostRunOrCareerEndSkillList(sourceStateName = "CAREER_END_SKILL_SCREEN")
             LaunchScreenState.MID_CAREER_SKILL_SCREEN -> handleMidCareerSkillScreen()
             LaunchScreenState.COMPLETE_CAREER_CONFIRMATION -> handleCompleteCareerConfirmation()
             LaunchScreenState.SPARKS_SCREEN -> handleSparksScreen()
@@ -3934,6 +3937,9 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         if (careerStillInSlotAfterFinish(followsFinishedCareer, newCareerLaunched) { true }) {
             return careerNotFinished("CONTINUE_CAREER_DIALOG -> (the career is still in progress)")
         }
+        if (refuseUnfinishedCareerOnColdStart && !newCareerLaunched) {
+            return careerNotFinished("CONTINUE_CAREER_DIALOG -> (the career is still in progress)")
+        }
         if (finalizeToHomeMode) {
             return TransitionResult.Failed(
                 reason = "Finalize-to-Home saw Continue Career dialog instead of Home; refusing to resume.",
@@ -3991,6 +3997,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             followsFinishedCareer = followsFinishedCareer,
             newCareerLaunched = newCareerLaunched,
             finalizeToHomeMode = finalizeToHomeMode,
+            refuseUnfinishedCareerOnColdStart = refuseUnfinishedCareerOnColdStart,
             onCareerNotFinished = { careerNotFinished("PURCHASE_ALARM_CLOCK_DIALOG -> (the career is still in progress)") },
             onCareerResumedInFlight = {
                 careerResumed = true
@@ -4004,8 +4011,11 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         finalizeToHomeMode: Boolean,
         onCareerNotFinished: () -> TransitionResult.Failed,
         onCareerResumedInFlight: () -> Unit,
+        refuseUnfinishedCareerOnColdStart: Boolean = false,
     ): TransitionResult {
-        if (careerStillInSlotAfterFinish(followsFinishedCareer, newCareerLaunched) { true }) {
+        if (careerStillInSlotAfterFinish(followsFinishedCareer, newCareerLaunched) { true } ||
+            (refuseUnfinishedCareerOnColdStart && !newCareerLaunched)
+        ) {
             return onCareerNotFinished()
         }
         if (finalizeToHomeMode) {
@@ -4029,6 +4039,8 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         waitSafe(1.0)
         return wordmark(iu.getSourceBitmap())
     }
+
+    internal fun isHomeCareerInProgress(): Boolean = homeShowsCareerInProgress()
 
     /** The career the bot finished is still in the slot: stop without tapping, so Start finishes it under its own run. */
     private fun careerNotFinished(transition: String): TransitionResult.Failed {
@@ -6416,8 +6428,8 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
     }
 
     private fun handlePostRunOrCareerEndSkillList(
-        bitmap: Bitmap,
-        hasLog: Boolean,
+        bitmap: Bitmap = iu.getSourceBitmap(),
+        hasLog: Boolean = ButtonLog.check(iu, sourceBitmap = bitmap),
         sourceStateName: String,
     ): TransitionResult {
         when (classifyPostRunSkillList(finalizeToHomeMode, followsFinishedCareer, hasLog, newCareerLaunched = newCareerLaunched)) {
