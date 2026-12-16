@@ -258,6 +258,66 @@ class BaseTrainingTelemetryCompletenessTest {
         }
 
         @Test
+        fun `rejected scheduled-race warning OK aborts training commit and forced Finale Wit picks scenario button`() {
+            val statsOverBuffer = mutableSetOf<StatName>()
+            var clearedUnmoved = false
+            var onTrainingExecutedCalled = false
+            var failureWasWarningOk: Boolean? = null
+
+            val rejectedWarning =
+                Training.executeTrainingWithWarningDismissal(
+                    clickButton = { true },
+                    waitForWarningDialog = {},
+                    checkStopBeforeWarning = {},
+                    warningOkVisible = { true },
+                    clickWarningOk = { false },
+                    waitForLoading = {},
+                    onCommitted = {
+                        Training.commitOverBufferRainbowAllowance(
+                            trainingSelected = StatName.SPEED,
+                            numRainbow = 2,
+                            currentStat = 1150,
+                            statGain = 30,
+                            effectiveStatCap = 1100,
+                            statsTrainedOverBuffer = statsOverBuffer,
+                        )
+                        clearedUnmoved = true
+                        onTrainingExecutedCalled = true
+                    },
+                    onFailed = { warningOkFailed -> failureWasWarningOk = warningOkFailed },
+                )
+            assertFalse(rejectedWarning, "rejected warning OK must return false")
+            assertEquals(true, failureWasWarningOk)
+            assertTrue(statsOverBuffer.isEmpty(), "rejected warning OK must not consume over-buffer rainbow allowance")
+            assertFalse(clearedUnmoved, "rejected warning OK must not clear unmovedEnergyRecoveries")
+            assertFalse(onTrainingExecutedCalled, "rejected warning OK must not invoke onTrainingExecuted")
+
+            // When no warning dialog appears, training commits normally.
+            val cleanTraining =
+                Training.executeTrainingWithWarningDismissal(
+                    clickButton = { true },
+                    waitForWarningDialog = {},
+                    checkStopBeforeWarning = {},
+                    warningOkVisible = { false },
+                    clickWarningOk = { throw AssertionError("clickWarningOk must not run when no warning is visible") },
+                    waitForLoading = {},
+                    onCommitted = { onTrainingExecutedCalled = true },
+                )
+            assertTrue(cleanTraining)
+            assertTrue(onTrainingExecutedCalled)
+
+            // Forced Finale Wit uses Grand Concert's Wit button in Grand Concert and standard Wit elsewhere.
+            assertEquals(
+                com.steve1316.uma_android_automation.components.ButtonTrainingWitGrandConcert,
+                Training.forcedFinaleWitButton("Grand Live"),
+            )
+            assertEquals(
+                com.steve1316.uma_android_automation.components.ButtonTrainingWit,
+                Training.forcedFinaleWitButton("URA Finale"),
+            )
+        }
+
+        @Test
         fun `the forceStat selection branch no longer records a TrainingSelection before the empty-map decision`() {
             // Pre-repair bug guard: a record here mislabels an empty-map forced-Wit rest as a training.
             val branchStart = handleBody.indexOf("forceStat override active")

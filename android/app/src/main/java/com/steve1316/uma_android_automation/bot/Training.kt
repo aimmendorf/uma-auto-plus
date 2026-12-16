@@ -843,6 +843,39 @@ class Training(private val game: Game, private val campaign: Campaign) {
         }
 
         /**
+         * Executes a training click and dismisses any scheduled-race warning OK popup before
+         * committing turn-consumption side effects. If a warning OK is visible and its click is
+         * rejected, invokes [onFailed] and returns false without committing.
+         */
+        internal fun executeTrainingWithWarningDismissal(
+            clickButton: () -> Boolean,
+            waitForWarningDialog: () -> Unit,
+            checkStopBeforeWarning: () -> Unit,
+            warningOkVisible: () -> Boolean,
+            clickWarningOk: () -> Boolean,
+            waitForLoading: () -> Unit,
+            onCommitted: () -> Unit,
+            onFailed: (warningOkFailed: Boolean) -> Unit = {},
+        ): Boolean {
+            if (!clickButton()) {
+                onFailed(false)
+                return false
+            }
+            waitForWarningDialog()
+            checkStopBeforeWarning()
+            if (warningOkVisible() && !clickWarningOk()) {
+                onFailed(true)
+                return false
+            }
+            waitForLoading()
+            onCommitted()
+            return true
+        }
+
+        internal fun forcedFinaleWitButton(scenario: String): ComponentInterface =
+            trainingButtonsFor(GrandConcertScenario.matches(scenario))[StatName.WIT]!!
+
+        /**
          * Consumes the one-time rainbow over-buffer stat allowance for [trainingSelected] only once the
          * training click has succeeded.
          */
@@ -3270,7 +3303,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
                     checkTrainingNotStopped { isTrainingStopRequested(BotService.isRunning, StartModule.queueStopRequested, StartModule.queueSkipRequested, Thread.currentThread().isInterrupted) }
                     val forcedWitClicked =
                         executeTrainingClick(
-                            clickButton = { ButtonTrainingWit.click(game.imageUtils, taps = 3) },
+                            clickButton = { forcedFinaleWitButton(game.scenario).click(game.imageUtils, taps = 3) },
                             onClicked = {
                                 game.waitForLoading()
                                 MessageLog.v(TAG, "[TRAINING] Successfully forced Wit training during the Finale instead of recovering energy.")
@@ -3433,9 +3466,16 @@ class Training(private val game: Game, private val campaign: Campaign) {
             val trainingButton: ComponentInterface = trainingButtons[trainingSelected]!!
             checkTrainingNotStopped { isTrainingStopRequested(BotService.isRunning, StartModule.queueStopRequested, StartModule.queueSkipRequested, Thread.currentThread().isInterrupted) }
             executed =
-                executeTrainingClick(
+                executeTrainingWithWarningDismissal(
                     clickButton = { trainingButton.click(game.imageUtils, taps = 3) },
-                    onClicked = {
+                    waitForWarningDialog = { game.wait(game.dialogWaitDelay) },
+                    checkStopBeforeWarning = {
+                        checkTrainingNotStopped { isTrainingStopRequested(BotService.isRunning, StartModule.queueStopRequested, StartModule.queueSkipRequested, Thread.currentThread().isInterrupted) }
+                    },
+                    warningOkVisible = { ButtonOk.check(game.imageUtils, region = game.imageUtils.regionMiddle) },
+                    clickWarningOk = { ButtonOk.click(game.imageUtils, region = game.imageUtils.regionMiddle) },
+                    waitForLoading = { game.waitForLoading() },
+                    onCommitted = {
                         if (training != null) {
                             val currentStat = campaign.trainee.stats.asMap()[trainingSelected] ?: 0
                             val statGain = training.statGains[trainingSelected] ?: 0
@@ -3447,19 +3487,16 @@ class Training(private val game: Game, private val campaign: Campaign) {
                             }
                         }
 
-                        game.wait(game.dialogWaitDelay)
-
-                        // Dismiss any popup warning about a scheduled race.
-                        checkTrainingNotStopped { isTrainingStopRequested(BotService.isRunning, StartModule.queueStopRequested, StartModule.queueSkipRequested, Thread.currentThread().isInterrupted) }
-                        ButtonOk.click(game.imageUtils, region = game.imageUtils.regionMiddle)
-                        game.waitForLoading()
-
                         MessageLog.v(TAG, "[TRAINING] Process to execute training completed.")
                         campaign.clearUnmovedEnergyRecoveries()
                     },
-                    onFailed = {
+                    onFailed = { warningOkFailed ->
                         campaign.decisionTracer?.markTrainingExecutionFailed(trainingSelected)
-                        MessageLog.w(TAG, "[TRAINING] Could not click $trainingSelected training button; turn did not advance.")
+                        if (warningOkFailed) {
+                            MessageLog.w(TAG, "[TRAINING] Could not dismiss scheduled-race warning OK for $trainingSelected training; turn did not advance.")
+                        } else {
+                            MessageLog.w(TAG, "[TRAINING] Could not click $trainingSelected training button; turn did not advance.")
+                        }
                     },
                 )
         } else {
