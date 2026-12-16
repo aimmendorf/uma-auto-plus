@@ -1180,11 +1180,12 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
             ButtonBack.click(game.imageUtils)
             game.wait(1.0, skipWaitingForLoading = true)
 
-            // The final Back can summon an "unused skill points - exit anyway?" confirmation
-            // (skill_list_confirm_exit) whenever SP remain unspent. Drain dialogs again here after the
-            // Back - the earlier drain only covers the post-purchase dialogs. Then settle before
-            // verifying: a single checkSkillListScreen() taken in the dialog/animation frame reads the
-            // occluded list as "gone" and false-positives an exit while still on the Learn screen.
+            // The final Back can summon an unsaved-picks confirmation (skill_list_confirm_exit) if
+            // pending skill selections remain staged on the screen (unspent SP alone does not raise
+            // it). Drain dialogs again here after Back, because the earlier drain only covers the
+            // post-purchase dialogs. Then settle before verifying: a single checkSkillListScreen()
+            // taken during a dialog or exit animation can read the occluded list as gone while the
+            // Learn screen is still open.
             var postBackRounds = 0
             while (postBackRounds < 4 && campaign.handleDialogs() is DialogHandlerResult.Handled) {
                 postBackRounds++

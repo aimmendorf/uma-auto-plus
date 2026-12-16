@@ -1034,6 +1034,48 @@ class ResumeSettleTest {
                     followsFinishedCareer = true,
                 ),
             )
+            // Career-end Learn screen whose SP label missed during non-post-career launch/resume must be refused
+            // without tapping Reset or Back; only a lingering post-career Skill List without Log may run Reset/Back.
+            assertEquals(
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.PostRunSkillListAction.REFUSE_MISC_RECOVERY,
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.classifyPostRunSkillList(
+                    finalizeToHomeMode = true,
+                    followsFinishedCareer = false,
+                    hasLog = false,
+                ),
+            )
+            assertEquals(
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.PostRunSkillListAction.REFUSE_UNFINISHED_CAREER_END_SKILL_LIST,
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.classifyPostRunSkillList(
+                    finalizeToHomeMode = false,
+                    followsFinishedCareer = false,
+                    hasLog = false,
+                ),
+            )
+            assertEquals(
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.PostRunSkillListAction.RECHECK_MID_CAREER_SKILL_LIST,
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.classifyPostRunSkillList(
+                    finalizeToHomeMode = false,
+                    followsFinishedCareer = false,
+                    hasLog = true,
+                ),
+            )
+            assertEquals(
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.PostRunSkillListAction.CAREER_NOT_FINISHED,
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.classifyPostRunSkillList(
+                    finalizeToHomeMode = true,
+                    followsFinishedCareer = true,
+                    hasLog = true,
+                ),
+            )
+            assertEquals(
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.PostRunSkillListAction.EXIT_LINGERING_POST_RUN_SKILL_LIST,
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.classifyPostRunSkillList(
+                    finalizeToHomeMode = true,
+                    followsFinishedCareer = true,
+                    hasLog = false,
+                ),
+            )
             assertTrue(
                 com.steve1316.uma_android_automation.CareerLaunchNavigator.shouldAbortSkillListExitAfterReset(
                     botRunning = true,
@@ -1275,6 +1317,63 @@ class ResumeSettleTest {
                 ),
                 "misc-task recovery must refuse MID_CAREER_SKILL_SCREEN without touching pending skill picks",
             )
+        }
+
+        @Test
+        fun `post-run skill list refuses unfinished career-end Learn screens without tapping Reset or Back`() {
+            val actionUnfinished =
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.classifyPostRunSkillList(
+                    finalizeToHomeMode = false,
+                    followsFinishedCareer = false,
+                    hasLog = false,
+                )
+            assertEquals(
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.PostRunSkillListAction.REFUSE_UNFINISHED_CAREER_END_SKILL_LIST,
+                actionUnfinished,
+                "a career-end Learn screen whose SP label missed during non-post-career launch must be refused instead of resetting/backing out",
+            )
+
+            val actionMidCareerLaunch =
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.classifyPostRunSkillList(
+                    finalizeToHomeMode = false,
+                    followsFinishedCareer = false,
+                    hasLog = true,
+                )
+            assertEquals(
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.PostRunSkillListAction.RECHECK_MID_CAREER_SKILL_LIST,
+                actionMidCareerLaunch,
+            )
+
+            val actionMidCareerAfterFinish =
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.classifyPostRunSkillList(
+                    finalizeToHomeMode = true,
+                    followsFinishedCareer = true,
+                    hasLog = true,
+                )
+            assertEquals(
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.PostRunSkillListAction.CAREER_NOT_FINISHED,
+                actionMidCareerAfterFinish,
+            )
+
+            val actionLingeringPostCareer =
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.classifyPostRunSkillList(
+                    finalizeToHomeMode = true,
+                    followsFinishedCareer = true,
+                    hasLog = false,
+                )
+            assertEquals(
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.PostRunSkillListAction.EXIT_LINGERING_POST_RUN_SKILL_LIST,
+                actionLingeringPostCareer,
+            )
+
+            val nav = source("CareerLaunchNavigator.kt")
+            val postRun = nav.substringAfter("private fun handlePostRunResults(): TransitionResult").substringBefore("private fun handleCompleteCareerConfirmation(): TransitionResult")
+            val block = postRun.substringAfter("if (ButtonSkillListFullStats.check(iu, sourceBitmap = bitmap))").substringBefore("if (ButtonCompleteCareer.check(")
+            val classifyIdx = block.indexOf("classifyPostRunSkillList(finalizeToHomeMode, followsFinishedCareer, hasLog)")
+            val blockFailureIdx = block.indexOf("finalizeBlockFailure(\"POST_RUN_RESULTS -> SKILL_LIST_EXIT\"")
+            val exitIdx = block.indexOf("executeSkillListExit(")
+            assertTrue(classifyIdx in 0 until exitIdx, "classifyPostRunSkillList must gate executeSkillListExit")
+            assertTrue(blockFailureIdx in classifyIdx until exitIdx, "lingering post-career Skill List exit must honour finalizeBlockFailure before tapping Reset/Back")
         }
 
         private fun source(relative: String): String = File(kotlinRoot(), relative).readText().replace("\r\n", "\n")
