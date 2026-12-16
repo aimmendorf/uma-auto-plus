@@ -499,12 +499,22 @@ internal class SessionLedger(val sessionId: String, val startedAt: Long, val app
         runs.add(record)
     }
 
-    /** Marks the latest record of [run] as a career the game did not finish, returning the updated record, or null when [run] has none. */
+    /** Marks the latest record of [run] as a career the game did not finish (updating `earlier.runs` on a resumed session too), returning the updated current-session record or null. */
     @Synchronized
     fun markFinishLost(run: Int): RunRecord? {
         val index = runs.indexOfLast { it.run == run }
-        if (index < 0) return null
-        return runs[index].copy(finishLost = true).also { runs[index] = it }
+        if (index >= 0) {
+            return runs[index].copy(finishLost = true).also { runs[index] = it }
+        }
+        val earlierRuns = earlier?.optJSONArray("runs") ?: return null
+        for (idx in earlierRuns.length() - 1 downTo 0) {
+            val obj = earlierRuns.optJSONObject(idx) ?: continue
+            if (obj.optInt("run", -1) == run) {
+                obj.put("finishLost", true)
+                break
+            }
+        }
+        return null
     }
 
     /** Adds [kept] to the latest record of [run], returning the updated record, or null when [run] has none. */

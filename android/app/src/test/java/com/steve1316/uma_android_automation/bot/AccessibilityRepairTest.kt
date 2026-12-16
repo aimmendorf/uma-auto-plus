@@ -653,6 +653,54 @@ class AccessibilityRepairTest {
                 midCareerLobbyReentryHaltKey(success = false, reasonKey = STUCK_ON_SCREEN),
             )
         }
+
+        @Test
+        fun `misc frozen recovery preserves reasonKey and screen, accessibilityHaltResult carries reasonKey, and accessibility halt beats queue skip on interrupt`() {
+            val prevKey = com.steve1316.uma_android_automation.StartModule.accessibilityHaltKey
+            try {
+                com.steve1316.uma_android_automation.StartModule.accessibilityHaltKey = null
+                val failedHome =
+                    com.steve1316.uma_android_automation.NavigationResult(
+                        success = false,
+                        lastDetectedState = "TITLE_SCREEN",
+                        failureReason = "Taps stopped on title screen",
+                        reasonKey = A11Y_TAPS_STOPPED,
+                    )
+                val miscErr = com.steve1316.uma_android_automation.bot.misc.miscFrozenRecoveryFailureResult(failedHome)
+                assertEquals(A11Y_TAPS_STOPPED, miscErr.reasonKey)
+                assertEquals("TITLE_SCREEN", miscErr.reasonScreen)
+                assertEquals(A11Y_TAPS_STOPPED, com.steve1316.uma_android_automation.StartModule.accessibilityHaltKey)
+
+                com.steve1316.uma_android_automation.StartModule.accessibilityHaltKey = null
+                val haltRes = accessibilityHaltResult(A11Y_INPUT_DEAD, "Input died") as TaskResult.Error
+                assertEquals(A11Y_INPUT_DEAD, haltRes.reasonKey)
+                assertEquals(A11Y_INPUT_DEAD, com.steve1316.uma_android_automation.StartModule.accessibilityHaltKey)
+
+                // Accessibility halt takes precedence over a concurrent queueSkipRequested in interruptResultCode.
+                assertEquals(
+                    TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION,
+                    Task.interruptResultCode(
+                        skipRequested = true,
+                        stopRequested = false,
+                        serviceRunning = true,
+                        connectionLost = false,
+                        accessibilityHaltKey = A11Y_INPUT_DEAD,
+                    ),
+                )
+                assertEquals(
+                    TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE,
+                    Task.interruptResultCode(
+                        skipRequested = true,
+                        stopRequested = false,
+                        serviceRunning = true,
+                        connectionLost = false,
+                        accessibilityHaltKey = null,
+                    ),
+                )
+            } finally {
+                com.steve1316.uma_android_automation.StartModule.accessibilityHaltKey = prevKey
+            }
+        }
     }
 
     @Nested

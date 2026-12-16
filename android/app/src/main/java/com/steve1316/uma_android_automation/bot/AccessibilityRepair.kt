@@ -138,10 +138,10 @@ internal fun requestAccessibilityHalt(key: String) {
     if (StartModule.accessibilityHaltKey == null) StartModule.accessibilityHaltKey = key
 }
 
-/** An error result, so the run loop reaches its halt branch: a manual-stop result would end the queue and discard the saved run. */
+/** An error result carrying [key], so the run loop reaches its halt branch and single-run/logs keep attribution. */
 internal fun accessibilityHaltResult(key: String, reason: String): TaskResult {
     requestAccessibilityHalt(key)
-    return TaskResult.Error(TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION, reason)
+    return TaskResult.Error(TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION, reason, reasonKey = key)
 }
 
 /**

@@ -127,9 +127,16 @@ abstract class Task(game: Game) : DialogHandler(game) {
          * Result code for an interrupted run: a user Stop or queue skip wins, otherwise a lost connection is reported
          * as such.
          */
-        internal fun interruptResultCode(skipRequested: Boolean, stopRequested: Boolean, serviceRunning: Boolean, connectionLost: Boolean): TaskResultCode =
+        internal fun interruptResultCode(
+            skipRequested: Boolean,
+            stopRequested: Boolean,
+            serviceRunning: Boolean,
+            connectionLost: Boolean,
+            accessibilityHaltKey: String? = null,
+        ): TaskResultCode =
             when {
                 stopRequested || !serviceRunning -> TaskResultCode.TASK_RESULT_MANUALLY_STOPPED
+                !accessibilityHaltKey.isNullOrEmpty() -> TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION
                 skipRequested -> TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE
                 connectionLost -> TaskResultCode.TASK_RESULT_CONNECTION_ERROR
                 else -> TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION
@@ -204,7 +211,8 @@ abstract class Task(game: Game) : DialogHandler(game) {
      * @param result The [TaskResult] that caused the task to end.
      */
     private fun handleTaskEnd(result: TaskResult) {
-        val logMessage = "${result.javaClass.simpleName} (${result.code}): ${result.message}"
+        val reasonKeySuffix = (result as? TaskResult.Error)?.reasonKey?.takeIf { it.isNotEmpty() }?.let { " [$it]" }.orEmpty()
+        val logMessage = "${result.javaClass.simpleName} (${result.code}$reasonKeySuffix): ${result.message}"
         game.notificationMessage = logMessage
         val discordMessage = "${this::class.simpleName}:: ${result.javaClass.simpleName} (${result.code}): ${result.message}"
         var diffChar: String
@@ -367,7 +375,8 @@ abstract class Task(game: Game) : DialogHandler(game) {
             }
         }
         val connectionLost = e is ConnectionLostException || game.connectionLostReason != null
-        return when (interruptResultCode(StartModule.queueSkipRequested, StartModule.queueStopRequested, BotService.isRunning, connectionLost)) {
+        val a11yHaltKey = StartModule.accessibilityHaltKey
+        return when (interruptResultCode(StartModule.queueSkipRequested, StartModule.queueStopRequested, BotService.isRunning, connectionLost, a11yHaltKey)) {
             TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE ->
                 TaskResult.Success(
                     TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE,
@@ -390,6 +399,7 @@ abstract class Task(game: Game) : DialogHandler(game) {
                 TaskResult.Error(
                     TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION,
                     watchdogReason ?: e.message ?: "Bot was interrupted by an internal watchdog or safety-net, not by the user.",
+                    reasonKey = a11yHaltKey.orEmpty(),
                     careerStarted = game.careerStartedInRun,
                 )
         }

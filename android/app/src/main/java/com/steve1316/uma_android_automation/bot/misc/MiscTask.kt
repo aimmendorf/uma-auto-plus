@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import com.steve1316.automation_library.utils.MessageLog
 import com.steve1316.uma_android_automation.CareerLaunchNavigator
 import com.steve1316.uma_android_automation.MainActivity
+import com.steve1316.uma_android_automation.NavigationResult
 import com.steve1316.uma_android_automation.StartModule
 import com.steve1316.uma_android_automation.bot.FrozenFrameTracker
 import com.steve1316.uma_android_automation.bot.Game
@@ -14,6 +15,8 @@ import com.steve1316.uma_android_automation.bot.TaskResultCode
 import com.steve1316.uma_android_automation.bot.dismissUmaOutingPopup
 import com.steve1316.uma_android_automation.bot.miscFrozenGameReopens
 import com.steve1316.uma_android_automation.bot.reopenOutcomeWords
+import com.steve1316.uma_android_automation.bot.requestAccessibilityHalt
+import com.steve1316.uma_android_automation.reportableNavigationScreen
 import com.steve1316.uma_android_automation.components.ButtonCancel
 import com.steve1316.uma_android_automation.components.ButtonMenuBarHomeUnselected
 import com.steve1316.uma_android_automation.components.ButtonMenuBarRaceUnselected
@@ -126,7 +129,11 @@ abstract class MiscTask(game: Game) : Task(game) {
         }
 
         if (consecutiveUnknowns > MAX_CONSECUTIVE_UNKNOWNS) {
-            if (recoverFrozenGame()) return null
+            when (val recovery = recoverFrozenGame()) {
+                is FrozenGameRecovery.Recovered -> return null
+                is FrozenGameRecovery.Failed -> return recovery.error
+                FrozenGameRecovery.NotTriggered -> Unit
+            }
             val msg =
                 "Safety bailout: $MAX_CONSECUTIVE_UNKNOWNS consecutive UNKNOWN screen detections. " +
                     "Game UI may have changed or the bot is on an unexpected screen."
@@ -135,7 +142,11 @@ abstract class MiscTask(game: Game) : Task(game) {
         }
 
         if (iterationsWithoutProgress > MAX_STUCK_ITERATIONS) {
-            if (recoverFrozenGame()) return null
+            when (val recovery = recoverFrozenGame()) {
+                is FrozenGameRecovery.Recovered -> return null
+                is FrozenGameRecovery.Failed -> return recovery.error
+                FrozenGameRecovery.NotTriggered -> Unit
+            }
             val msg =
                 "Safety bailout: stuck in state $lastKnownStateName for $MAX_STUCK_ITERATIONS " +
                     "consecutive iterations without progress."
@@ -146,32 +157,43 @@ abstract class MiscTask(game: Game) : Task(game) {
         return null
     }
 
+    private sealed interface FrozenGameRecovery {
+        data object NotTriggered : FrozenGameRecovery
+
+        data object Recovered : FrozenGameRecovery
+
+        data class Failed(val error: TaskResult.Error) : FrozenGameRecovery
+    }
+
     /**
      * One restart per run for a game that stopped drawing, then Home through the between-run navigator, which knows the
-     * title screen and the login popups; these modes then start over from Home. False leaves the bailout as it was.
+     * title screen and the login popups; these modes then start over from Home. Preserves post-restart navigation
+     * failure attribution (reasonKey, reasonScreen, and accessibility halt keys) instead of falling through to a generic bailout.
      */
-    private fun recoverFrozenGame(): Boolean {
+    private fun recoverFrozenGame(): FrozenGameRecovery {
         // A restart only brings the forced update prompt back.
         if (DialogUtils.gameUpdatePromptShown(game.imageUtils)) DialogUtils.stopForGameUpdate()
         // The rails run before this iteration's capture; one fresh frame shows whether the last tap moved the screen.
         frames.record(game.frozenFrameGridOf(game.imageUtils.getSourceBitmap()), actedIterations, System.currentTimeMillis())
         val frozen = frames.frozen(System.currentTimeMillis())
-        if (!miscFrozenGameReopens(frozen, { game.otherAppInFront() }, { game.ownInputReachesScreen() }, frozenGameReopens)) return false
+        if (!miscFrozenGameReopens(frozen, { game.otherAppInFront() }, { game.ownInputReachesScreen() }, frozenGameReopens)) {
+            return FrozenGameRecovery.NotTriggered
+        }
         frozenGameReopens++
         val reopen = game.reopenGame(attempt = 2)
         MessageLog.w(TAG, "[RECOVERY] The game stopped responding on a screen the bot knows (its own taps still reach the screen): ${reopenOutcomeWords(reopen)}.")
-        if (reopen == GameReopen.NOT_DISPATCHED) return false
+        if (reopen == GameReopen.NOT_DISPATCHED) return FrozenGameRecovery.NotTriggered
         val home = CareerLaunchNavigator(game.myContext).use { it.navigate(reuseLastLaunchSetup = true, finalizeToHome = true, previousCareerComplete = false) }
         if (!StartModule.finalFinalizeReachedHome(home.success, home.lastDetectedState)) {
             MessageLog.w(TAG, "[RECOVERY] The restarted game did not reach Home (state=${home.lastDetectedState}, ${home.failureReason}); stopping this run.")
-            return false
+            return FrozenGameRecovery.Failed(miscFrozenRecoveryFailureResult(home))
         }
         MessageLog.i(TAG, "[RECOVERY] Back on Home after the restart; starting this mode over from Home.")
         consecutiveUnknowns = 0
         iterationsWithoutProgress = 0
         lastKnownStateName = ""
         frames.reset()
-        return true
+        return FrozenGameRecovery.Recovered
     }
 
     /** Home to the Race tab through the bottom nav. */
@@ -213,4 +235,17 @@ abstract class MiscTask(game: Game) : Task(game) {
             if (lastKnownStateName.isNotEmpty() && consecutiveUnknowns == 0) actedIterations++
             frames.record(game.frozenFrameGridOf(it), actedIterations, System.currentTimeMillis())
         }
+}
+
+internal fun miscFrozenRecoveryFailureResult(home: NavigationResult): TaskResult.Error {
+    val key = home.reasonKey.ifEmpty { "GAME_UNRECOVERABLE" }
+    if (StartModule.isAccessibilityHaltReasonKey(key)) {
+        requestAccessibilityHalt(key)
+    }
+    return TaskResult.Error(
+        code = TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION,
+        message = "The restarted game did not reach Home (state=${home.lastDetectedState}): ${home.failureReason}",
+        reasonKey = key,
+        reasonScreen = reportableNavigationScreen(home.lastDetectedState),
+    )
 }

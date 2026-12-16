@@ -634,15 +634,23 @@ internal val STUCK_SCREEN_LABELS: Map<String, String> =
     )
 
 private val STUCK_SCREEN_KEYS = setOf("", "STUCK_ON_SCREEN", "GAME_NOT_RESPONDING")
+private val BETWEEN_RUN_STUCK_KINDS = setOf("NAVIGATION_FAILED_BETWEEN_RUNS", "LAUNCH_FAILED_BEFORE_RUN", "COMPLETED")
 
 /**
  * When the between-run navigator halts stuck on a known screen, name that screen instead of
  * claiming the game stopped responding to taps (a disabled button or unhandled dialog passes the
- * own-input probe even while the game is alive).
+ * own-input probe even while the game is alive). Never overrides `GAME_NOT_RESPONDING` on `UNKNOWN`
+ * or in-career `RUN_HALTED`.
  */
 private fun stuckScreenText(key: String, r: JSONObject): KeyText? {
     if (key !in STUCK_SCREEN_KEYS) return null
     val screen = r.optString("reasonScreen").trim()
+    if (key == "GAME_NOT_RESPONDING") {
+        val kind = r.optString("kind").trim()
+        if (kind.isNotEmpty() && kind !in BETWEEN_RUN_STUCK_KINDS) return null
+        val label = STUCK_SCREEN_LABELS[screen] ?: return null
+        return KeyText("it got stuck on $label and could not move past it.", "Open the game and clear the screen it stopped on")
+    }
     if (screen == CareerLaunchNavigator.LaunchScreenState.UNKNOWN.name) {
         return KeyText("it stopped on a screen it did not recognise.", "Open the game and clear the screen it stopped on")
     }

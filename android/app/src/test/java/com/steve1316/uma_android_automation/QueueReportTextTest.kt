@@ -873,6 +873,63 @@ class QueueReportTextTest {
             assertTrue(rotNext.contains("Rotate Trainees"), rotNext)
             assertFalse(rotNext.contains("on Home"), rotNext)
         }
+
+        @Test
+        fun `resumed markFinishLost updates earlier runs and GAME_NOT_RESPONDING is never masked on UNKNOWN or RUN_HALTED`() {
+            // 1. Resumed session revoking finish on an earlier run updates earlier.runs finishLost.
+            val earlier =
+                JSONObject()
+                    .put("sessionId", "sess-prev")
+                    .put(
+                        "runs",
+                        JSONArray().put(
+                            JSONObject()
+                                .put("run", 1)
+                                .put("resultCode", "TASK_RESULT_COMPLETE")
+                                .put("finishLost", false),
+                        ),
+                    )
+            val resumedLedger =
+                SessionLedger("sess-cur", 2_000L, "1.10.2", 3).apply {
+                    this.earlier = earlier
+                    queueEnabled = true
+                    totalRuns = 3
+                }
+            resumedLedger.markFinishLost(1)
+            val openJson = resumedLedger.openJson()
+            val earlierRun1 = openJson.getJSONObject("earlier").getJSONArray("runs").getJSONObject(0)
+            assertTrue(earlierRun1.optBoolean("finishLost"), "markFinishLost must mark finishLost=true on matching earlier.runs entry")
+
+            // 2. GAME_NOT_RESPONDING on UNKNOWN or RUN_HALTED must keep the frozen-game message, never "screen it did not recognise".
+            val unknownFrozen =
+                JSONObject()
+                    .put("kind", "NAVIGATION_FAILED_BETWEEN_RUNS")
+                    .put("queueEnabled", true)
+                    .put("totalRuns", 3)
+                    .put("completedRuns", 1)
+                    .put("haltRun", 1)
+                    .put("reasonKey", "GAME_NOT_RESPONDING")
+                    .put("reasonScreen", "UNKNOWN")
+                    .put("resumable", true)
+            val unknownText = queueReportText(unknownFrozen)
+            assertTrue(unknownText.body.contains("stopped responding to taps"), unknownText.body)
+            assertFalse(unknownText.body.contains("did not recognise"), unknownText.body)
+
+            val runHaltedFrozen =
+                JSONObject()
+                    .put("kind", "RUN_HALTED")
+                    .put("queueEnabled", true)
+                    .put("totalRuns", 3)
+                    .put("completedRuns", 0)
+                    .put("haltRun", 1)
+                    .put("careerInFlight", true)
+                    .put("reasonKey", "GAME_NOT_RESPONDING")
+                    .put("reasonScreen", "POST_RUN_RESULTS")
+                    .put("resumable", true)
+            val runHaltedText = queueReportText(runHaltedFrozen)
+            assertTrue(runHaltedText.body.contains("stopped responding to taps"), runHaltedText.body)
+            assertFalse(runHaltedText.body.contains("got stuck on"), runHaltedText.body)
+        }
     }
 
     @Nested
