@@ -143,3 +143,17 @@ internal fun accessibilityHaltResult(key: String, reason: String): TaskResult {
     requestAccessibilityHalt(key)
     return TaskResult.Error(TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION, reason)
 }
+
+/**
+ * Returns the accessibility or unresponsive-game halt key when a failed mid-career lobby
+ * re-entry should halt immediately instead of falling through to the generic unknown-screen ladder.
+ */
+internal fun midCareerLobbyReentryHaltKey(
+    success: Boolean,
+    reasonKey: String?,
+): String? =
+    if (!success && StartModule.isAccessibilityHaltReasonKey(reasonKey)) {
+        reasonKey
+    } else {
+        null
+    }

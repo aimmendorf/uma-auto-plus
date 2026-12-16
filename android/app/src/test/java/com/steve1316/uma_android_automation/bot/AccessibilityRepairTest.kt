@@ -425,18 +425,55 @@ class AccessibilityRepairTest {
 
         @Test
         fun `the run loop halts resumably after gameRecoveryFailed, before Stop Queue on Error`() {
+            val error =
+                TaskResult.Error(
+                    TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION,
+                    "stuck",
+                    reasonKey = A11Y_INPUT_DEAD,
+                    careerStarted = false,
+                )
+            // GAME_UNRECOVERABLE wins over ACCESSIBILITY_HALT and uses confirmed-career expression (false on run 1 without confirmed career).
+            val unrecoverablePlan =
+                com.steve1316.uma_android_automation.StartModule.classifyRunErrorHalt(
+                    result = error,
+                    gameRecoveryFailed = true,
+                    accessibilityHaltKey = A11Y_INPUT_DEAD,
+                    gameLoadingStalled = true,
+                    stopOnError = true,
+                    enableRunQueue = true,
+                    enteredWithCareerInFlight = false,
+                    runScenario = "URA Finale",
+                    runNumber = 1,
+                    startFromRun = 1,
+                    coldStartConfirmedCareer = false,
+                )
+            assertEquals(com.steve1316.uma_android_automation.StartModule.Companion.RunErrorHaltKind.GAME_UNRECOVERABLE, unrecoverablePlan.kind)
+            assertFalse(unrecoverablePlan.careerInFlight, "GAME_UNRECOVERABLE must not assume careerInFlight on run 1 without confirmed career")
+
+            // ACCESSIBILITY_HALT wins over GAME_LOADING_STALLED and STOP_ON_ERROR.
+            val a11yPlan =
+                com.steve1316.uma_android_automation.StartModule.classifyRunErrorHalt(
+                    result = error,
+                    gameRecoveryFailed = false,
+                    accessibilityHaltKey = A11Y_INPUT_DEAD,
+                    gameLoadingStalled = true,
+                    stopOnError = true,
+                    enableRunQueue = true,
+                    enteredWithCareerInFlight = false,
+                    runScenario = "URA Finale",
+                    runNumber = 2,
+                    startFromRun = 1,
+                    coldStartConfirmedCareer = false,
+                )
+            assertEquals(com.steve1316.uma_android_automation.StartModule.Companion.RunErrorHaltKind.ACCESSIBILITY_HALT, a11yPlan.kind)
+            assertEquals(A11Y_INPUT_DEAD, a11yPlan.reasonKey)
+            assertTrue(a11yPlan.careerInFlight)
+
             val start = source("$main/StartModule.kt")
             val unrecoverable = start.indexOf("ledger.haltEnd = SessionEnd.GAME_UNRECOVERABLE")
-            val halt = start.indexOf("ledger.haltEnd = SessionEnd.RUN_HALTED", start.indexOf("val accessibilityKey = effectiveAccessibilityHaltKey(accessibilityHaltKey, effectiveResult)"))
+            val halt = start.indexOf("ledger.haltEnd = SessionEnd.RUN_HALTED", start.indexOf("RunErrorHaltKind.ACCESSIBILITY_HALT -> {"))
             val onError = start.indexOf("ledger.haltEnd = SessionEnd.STOP_ON_ERROR")
             assertTrue(unrecoverable in 0 until halt && halt < onError, "$unrecoverable $halt $onError")
-            val block = start.substring(start.lastIndexOf("if (accessibilityKey != null) {", halt), start.indexOf("break", halt))
-            assertTrue(block.contains("ledger.reasonKey = accessibilityKey"))
-            assertTrue(block.contains("runLeftCareerInFlight(effectiveResult, enteredWithCareerInFlight)"))
-            assertTrue(block.contains("i > startFromRun ||"))
-            assertTrue(block.contains("coldStartConfirmedCareer"))
-            val unrecoverableBlock = start.substring(start.lastIndexOf("if (gameRecoveryFailed) {", unrecoverable), start.indexOf("break", unrecoverable))
-            assertTrue(unrecoverableBlock.contains("queueHaltCareerInFlight = i > startFromRun || coldStartConfirmedCareer"), "the GAME_UNRECOVERABLE site uses the same confirmed-career expression, not an unconditional true")
             assertTrue(start.contains("gameRecoveryFailed = false\n                accessibilityHaltKey = null"), "reset with the other session flags")
         }
 
@@ -489,25 +526,12 @@ class AccessibilityRepairTest {
         }
 
         @Test
-        fun `queued in-flight navigation failure with A11Y_GRANT_MISSING skips retry and preserves reasonKey under both stopOnError settings`() {
-            val inFlightOscillation =
-                TaskResult.Error(
-                    TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED,
-                    "Alternating loop between POST_RUN_RESULTS and UNMATCHED_CONFIRM_DIALOG",
-                    reasonKey = A11Y_GRANT_MISSING,
-                    careerStarted = true,
-                )
-            val resolvedKey = com.steve1316.uma_android_automation.StartModule.effectiveAccessibilityHaltKey(null, inFlightOscillation)
-            assertEquals(A11Y_GRANT_MISSING, resolvedKey)
-            assertNull(
-                com.steve1316.uma_android_automation.StartModule.effectiveAccessibilityHaltKey(
-                    null,
-                    TaskResult.Error(TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED, "stuck", reasonKey = STUCK_ON_SCREEN, careerStarted = true),
-                ),
-            )
-            assertFalse(
+        fun `accessibility and unresponsive-game halts skip retry, outrank queue skip, and preserve reasonKey under both stopOnError settings`() {
+            // Retryable TaskResultCode (TASK_RESULT_UNHANDLED_EXCEPTION): retries when accessibilityHalt=false,
+            // skips retry when accessibilityHalt=true.
+            assertTrue(
                 com.steve1316.uma_android_automation.StartModule.decideRunRetry(
-                    resultCode = inFlightOscillation.code,
+                    resultCode = TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION,
                     enableRunQueue = true,
                     miscMode = false,
                     diagnostic = false,
@@ -515,32 +539,99 @@ class AccessibilityRepairTest {
                     skipRequested = false,
                     botRunning = true,
                     gameRecoveryFailed = false,
-                    accessibilityHalt = resolvedKey != null,
+                    accessibilityHalt = false,
                     loadingStalled = false,
                     retriesLeft = 1,
                 ),
-                "an accessibility halt carried in TaskResult.Error must skip the run retry",
+                "retryable exception should retry when no accessibility halt is active",
             )
-            for (stopOnError in listOf(true, false)) {
-                val ledger = com.steve1316.uma_android_automation.SessionLedger("s1", 1_000L, "1.10.2", 42)
-                ledger.queueEnabled = true
-                ledger.totalRuns = 3
-                ledger.startFromRun = 1
-                ledger.haltEnd = com.steve1316.uma_android_automation.SessionEnd.RUN_HALTED
-                ledger.reasonKey = resolvedKey!!
-                ledger.haltRun = 1
-                ledger.haltCareerInFlight =
-                    com.steve1316.uma_android_automation.StartModule.runLeftCareerInFlight(inFlightOscillation, enteredWithCareerInFlight = false)
-                assertTrue(ledger.haltCareerInFlight, "stopOnError=$stopOnError: in-flight career must stay marked in flight")
-                val verdict =
-                    com.steve1316.uma_android_automation.classifySessionEnd(
-                        ledger.facts(stopRequested = false, stopByBot = false, serviceRunning = true, queueStateActive = true),
+            for (haltKey in listOf(A11Y_GRANT_MISSING, GAME_NOT_RESPONDING)) {
+                val navError =
+                    TaskResult.Error(
+                        TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED,
+                        "Alternating loop between POST_RUN_RESULTS and UNMATCHED_CONFIRM_DIALOG",
+                        reasonKey = haltKey,
+                        careerStarted = true,
                     )
-                val json = ledger.report(verdict, endedAt = 10_000L).toJson()
-                assertEquals(com.steve1316.uma_android_automation.SessionEnd.RUN_HALTED.name, json.getString("kind"), "stopOnError=$stopOnError")
-                assertEquals(A11Y_GRANT_MISSING, json.getString("reasonKey"), "stopOnError=$stopOnError")
-                assertTrue(json.getBoolean("careerInFlight"), "stopOnError=$stopOnError")
+                val retryableError =
+                    TaskResult.Error(
+                        TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION,
+                        "Unresponsive or dead gesture halt",
+                        reasonKey = haltKey,
+                        careerStarted = true,
+                    )
+                val resolvedKey = com.steve1316.uma_android_automation.StartModule.effectiveAccessibilityHaltKey(null, navError)
+                assertEquals(haltKey, resolvedKey)
+                assertFalse(
+                    com.steve1316.uma_android_automation.StartModule.decideRunRetry(
+                        resultCode = retryableError.code,
+                        enableRunQueue = true,
+                        miscMode = false,
+                        diagnostic = false,
+                        queueStopRequested = false,
+                        skipRequested = false,
+                        botRunning = true,
+                        gameRecoveryFailed = false,
+                        accessibilityHalt = resolvedKey != null,
+                        loadingStalled = false,
+                        retriesLeft = 1,
+                    ),
+                    "$haltKey must suppress retry even for retryable TASK_RESULT_UNHANDLED_EXCEPTION",
+                )
+
+                // Accessibility halt takes precedence over a simultaneous queueSkipRequested.
+                val effective =
+                    com.steve1316.uma_android_automation.StartModule.resolveEffectiveRunResult(
+                        result = navError,
+                        queueStopRequested = false,
+                        queueStopReason = null,
+                        queueSkipRequested = true,
+                        accessibilityHaltKey = null,
+                        unplayable = null,
+                        runNumber = 1,
+                    )
+                assertEquals(navError, effective, "$haltKey must outrank queueSkipRequested")
+
+                for (stopOnError in listOf(true, false)) {
+                    val plan =
+                        com.steve1316.uma_android_automation.StartModule.classifyRunErrorHalt(
+                            result = effective,
+                            gameRecoveryFailed = false,
+                            accessibilityHaltKey = null,
+                            gameLoadingStalled = false,
+                            stopOnError = stopOnError,
+                            enableRunQueue = true,
+                            enteredWithCareerInFlight = false,
+                            runScenario = "URA Finale",
+                            runNumber = 1,
+                            startFromRun = 1,
+                            coldStartConfirmedCareer = false,
+                        )
+                    assertEquals(
+                        com.steve1316.uma_android_automation.StartModule.Companion.RunErrorHaltKind.ACCESSIBILITY_HALT,
+                        plan.kind,
+                        "stopOnError=$stopOnError key=$haltKey: must route to ACCESSIBILITY_HALT",
+                    )
+                    assertEquals(haltKey, plan.reasonKey, "stopOnError=$stopOnError key=$haltKey")
+                    assertTrue(plan.careerInFlight, "stopOnError=$stopOnError key=$haltKey: in-flight career preserved")
+                }
+
+                // Mid-career lobby re-entry failure carrying an accessibility/unresponsive key must propagate, not fall through.
+                assertEquals(
+                    haltKey,
+                    midCareerLobbyReentryHaltKey(success = false, reasonKey = haltKey),
+                    "mid-career lobby re-entry must propagate $haltKey",
+                )
             }
+            assertNull(
+                com.steve1316.uma_android_automation.StartModule.effectiveAccessibilityHaltKey(
+                    null,
+                    TaskResult.Error(TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED, "stuck", reasonKey = STUCK_ON_SCREEN, careerStarted = true),
+                ),
+            )
+            assertNull(
+                midCareerLobbyReentryHaltKey(success = false, reasonKey = STUCK_ON_SCREEN),
+            )
         }
     }
 
