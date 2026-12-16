@@ -844,6 +844,39 @@ class Training(private val game: Game, private val campaign: Campaign) {
         }
 
         /**
+         * Interrupts and joins any spawned training-analysis worker threads during teardown/abort,
+         * preserving the calling thread's interrupted status so workers never outlive a stopped scan.
+         */
+        internal fun joinAnalysisWorkers(
+            workers: List<Thread>,
+            interruptWorkers: Boolean = false,
+            timeoutPerWorkerMs: Long = 2_000L,
+        ) {
+            if (workers.isEmpty()) return
+            if (interruptWorkers) {
+                workers.forEach { if (it.isAlive) it.interrupt() }
+            }
+            var interrupted = Thread.interrupted()
+            try {
+                for (worker in workers) {
+                    if (!worker.isAlive) continue
+                    val deadline = System.currentTimeMillis() + timeoutPerWorkerMs
+                    while (worker.isAlive) {
+                        val remaining = deadline - System.currentTimeMillis()
+                        if (remaining <= 0L) break
+                        try {
+                            worker.join(remaining)
+                        } catch (_: InterruptedException) {
+                            interrupted = true
+                        }
+                    }
+                }
+            } finally {
+                if (interrupted) Thread.currentThread().interrupt()
+            }
+        }
+
+        /**
          * Returns false for purchase or age-check dialogs so the training warning OK path can
          * never confirm an unrelated Carat/purchase prompt.
          */
@@ -2086,9 +2119,12 @@ class Training(private val game: Game, private val campaign: Campaign) {
         // Hints are detected per stat below, processAnalysisResults() drops trainings over the failure threshold, and
         // selectBestTrainingWithHintPriority() then prefers a surviving hinted one.
 
-        // Now analyze each stat.
+        // Now analyze each stat. Track all spawned analysis/wait workers so aborted or interrupted scans join them cleanly.
         var scanAborted = false
-        runTrainingFacilityScan(StatName.entries, ::trainingStopRequested) { statName ->
+        val spawnedWorkers = mutableListOf<Thread>()
+        var scanCompletedNormally = false
+        try {
+            runTrainingFacilityScan(StatName.entries, ::trainingStopRequested) { statName ->
             if (!test && statName in blacklist) {
                 MessageLog.i(TAG, "[TRAINING] Skipping $statName training due to being blacklisted.")
                 return@runTrainingFacilityScan true
@@ -2217,7 +2253,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
                     val elapsedTime = System.currentTimeMillis() - startTimeStatGains
                     Log.d(TAG, "[DEBUG] analyzeTrainings:: Total time to determine stat gains for $statName: ${elapsedTime}ms")
                 }
-            }.start()
+            }.also { spawnedWorkers.add(it); it.start() }
 
             // Thread 2: Find failure chance.
             Thread {
@@ -2237,7 +2273,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
                     val elapsedTime = System.currentTimeMillis() - startTimeFailureChance
                     Log.d(TAG, "[DEBUG] analyzeTrainings:: Total time to determine failure chance for $statName: ${elapsedTime}ms (frame settled in ${settleMs}ms over $captures capture(s))")
                 }
-            }.start()
+            }.also { spawnedWorkers.add(it); it.start() }
 
             // Thread 3: Analyze relationship bars.
             Thread {
@@ -2255,7 +2291,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
                     val elapsedTime = System.currentTimeMillis() - startTimeRelationshipBars
                     Log.d(TAG, "[DEBUG] analyzeTrainings:: Total time to analyze relationship bars for $statName: ${elapsedTime}ms")
                 }
-            }.start()
+            }.also { spawnedWorkers.add(it); it.start() }
 
             // Thread 4: Detect skill hints.
             Thread {
@@ -2276,7 +2312,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
                     val elapsedTime = System.currentTimeMillis() - startTimeSkillHints
                     Log.d(TAG, "[DEBUG] analyzeTrainings:: Total time to detect skill hints for $statName: ${elapsedTime}ms")
                 }
-            }.start()
+            }.also { spawnedWorkers.add(it); it.start() }
 
             // Thread 5: Analyze Spirit Explosion Gauges (Unity Cup only, singleTraining mode only).
             if (game.scenario == "Unity Cup" && singleTraining) {
@@ -2296,7 +2332,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
                         latch.countDown()
                         Log.d(TAG, "[DEBUG] analyzeTrainings:: Total time to analyze Spirit Explosion Gauge for $statName: ${System.currentTimeMillis() - startTimeSpiritGauge}ms")
                     }
-                }.start()
+                }.also { spawnedWorkers.add(it); it.start() }
             }
 
             // OCR the displayed training level (1-5) for this stat while its panel is on screen.
@@ -2427,7 +2463,10 @@ class Training(private val game: Game, private val campaign: Campaign) {
                 }
 
             // Start all wait threads concurrently.
-            waitThreads.forEach { it.start() }
+            waitThreads.forEach {
+                spawnedWorkers.add(it)
+                it.start()
+            }
             // Join all wait threads to ensure completion.
             throwIfStopped()
             waitThreads.forEach { it.join() }
@@ -2452,6 +2491,10 @@ class Training(private val game: Game, private val campaign: Campaign) {
                 cachedSpeedOverLimit = speedOverLimit
                 cachedAnalysisTurn = campaign.date.day
             }
+        }
+        scanCompletedNormally = true
+        } finally {
+            joinAnalysisWorkers(spawnedWorkers, interruptWorkers = !scanCompletedNormally)
         }
 
         markRestIfNoTrainingSurvived(speedOverLimit)

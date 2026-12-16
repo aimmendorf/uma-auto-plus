@@ -3908,10 +3908,16 @@ abstract class Campaign(game: Game) : Task(game) {
     internal fun clearUnmovedEnergyRecoveries() = unmovedEnergyRecoveries.clear()
 
     override fun onRecoveryDialogCompletedTurn(dialogName: String) {
+        forcedTargetMood = null
         invalidateDateAfterTurnAdvance()
         careerStateLatch.armForNewTurn()
         unmovedEnergyRecoveries.clear()
         MessageLog.i(TAG, "[DIALOG] Reconciled turn advance after recovery dialog \"$dialogName\" completed.")
+    }
+
+    /** Called when [checkInjury] actually consumed the turn via an accepted Infirmary visit. */
+    protected open fun onInfirmaryVisitCompletedTurn() {
+        return
     }
 
     /** Reads the date into a scratch object so the turn-start date-change check still sees the change. */
@@ -5533,6 +5539,7 @@ abstract class Campaign(game: Game) : Task(game) {
             // CareerState is rearmed only when the visit used the turn, so a forced tap on a disabled pill cannot yield a duplicate same-turn snapshot.
             bHasCheckedDateThisTurn = false
             careerStateLatch.armForNewTurnIf(bInfirmaryVisitUsedTurn)
+            if (bInfirmaryVisitUsedTurn) onInfirmaryVisitCompletedTurn()
             return choose(MainScreenAction.NONE, "injury handled; re-evaluating next tick")
         }
 

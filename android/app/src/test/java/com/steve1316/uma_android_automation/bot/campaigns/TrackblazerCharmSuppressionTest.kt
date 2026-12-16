@@ -556,6 +556,34 @@ class TrackblazerCharmSuppressionTest {
         assertTrue(baseExecBody.contains("bLastActionTurnAdvanced = started"))
     }
 
+    @Test
+    fun `Trackblazer resets consecutiveRaceCount on train or date or infirmary, ticks shop on mandatory and standalone races, and rejects failed item taps`() {
+        assertTrue(shouldResetConsecutiveRacesForAction(MainScreenAction.TRAIN))
+        assertTrue(shouldResetConsecutiveRacesForAction(MainScreenAction.DATE))
+        assertTrue(shouldResetConsecutiveRacesForAction(MainScreenAction.REST))
+        assertTrue(shouldResetConsecutiveRacesForAction(MainScreenAction.RECOVER_MOOD))
+        assertFalse(shouldResetConsecutiveRacesForAction(MainScreenAction.RACE))
+        assertFalse(shouldResetConsecutiveRacesForAction(MainScreenAction.NONE))
+
+        val tbSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/Trackblazer.kt")
+        assertTrue(tbSrc.contains("shouldResetConsecutiveRacesForAction(action) && consecutiveRaceCount > 0"))
+        assertTrue(tbSrc.contains("override fun handleStandaloneRace(): Boolean"))
+        assertTrue(tbSrc.contains("override fun onInfirmaryVisitCompletedTurn()"))
+        assertTrue(tbSrc.contains("advanceShopCheckCounter()"))
+
+        // Rejected item plus tap in Trackblazer.clickItemPlusButton and TrackblazerShopList.useItems must not stage items or Charm.
+        val plusFn = tbSrc.substringAfter("private fun clickItemPlusButton(").substringBefore("private fun revalidateIfUncharmed(")
+        assertTrue(
+            plusFn.contains("if (!game.tap(entry.bbox.x + plusPoint.x, entry.bbox.y + plusPoint.y))"),
+            "clickItemPlusButton must check game.tap() Boolean before decrementing inventory or returning true",
+        )
+        val shopSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/types/TrackblazerShopList.kt")
+        assertTrue(
+            shopSrc.contains("if (!game.tap(entry.bbox.x + plusPoint.x, entry.bbox.y + plusPoint.y))"),
+            "TrackblazerShopList.useItems must check game.tap() Boolean before recording an item as used",
+        )
+    }
+
     private fun source(relative: String): String {
         var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
         while (dir != null) {

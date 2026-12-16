@@ -178,7 +178,9 @@ abstract class Task(game: Game) : DialogHandler(game) {
         return
     }
 
-    private val pendingRecoveryDialog = PendingRecoveryDialog()
+    override fun onDirectRecoveryDialogReconciled(dialogName: String) {
+        onRecoveryDialogCompletedTurn(dialogName)
+    }
 
     /**
      * Attempt to handle all active dialog boxes.
@@ -192,16 +194,22 @@ abstract class Task(game: Game) : DialogHandler(game) {
     fun tryHandleAllDialogs(
         timeoutMs: Int = 15000,
         onHandled: ((DialogInterface) -> Unit)? = null,
-    ): Boolean =
-        runHandleAllDialogsLoop(
-            timeoutMs = timeoutMs,
-            handleOne = { handleDialogs() },
-            consumeConfirmedRecoveryDialogName = ::consumeConfirmedRecoveryDialogName,
-            isDialogBannerVisible = { DialogUtils.check(game.imageUtils) },
-            pendingState = pendingRecoveryDialog,
-            onHandled = onHandled,
-            onRecoveryDialogCompletedTurn = ::onRecoveryDialogCompletedTurn,
-        )
+    ): Boolean {
+        insideTryHandleAllDialogsLoop = true
+        return try {
+            runHandleAllDialogsLoop(
+                timeoutMs = timeoutMs,
+                handleOne = { handleDialogs() },
+                consumeConfirmedRecoveryDialogName = ::consumeConfirmedRecoveryDialogName,
+                isDialogBannerVisible = { DialogUtils.check(game.imageUtils) },
+                pendingState = pendingRecoveryDialog,
+                onHandled = onHandled,
+                onRecoveryDialogCompletedTurn = ::onRecoveryDialogCompletedTurn,
+            )
+        } finally {
+            insideTryHandleAllDialogsLoop = false
+        }
+    }
 
     /**
      * Handle cleanup actions when the task's main loop finishes.

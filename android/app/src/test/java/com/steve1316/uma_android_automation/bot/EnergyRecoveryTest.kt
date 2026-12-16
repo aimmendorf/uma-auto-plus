@@ -886,6 +886,87 @@ class EnergyRecoveryTest {
         }
 
         @Test
+        fun `direct handleDialogs reconciles infirmary and recovery dialogs once after banner clears and Campaign clears forcedTargetMood`() {
+            // 1. handleRecoveryDialogAction marks infirmary only when OK succeeded.
+            assertEquals(
+                "infirmary",
+                handleRecoveryDialogAction(
+                    dialogName = "infirmary",
+                    hasTraineeRow = { false },
+                    clickTraineeRow = { false },
+                    clickCheckbox = { true },
+                    clickOk = { true },
+                    clickClose = { false },
+                    waitForLoading = {},
+                ),
+            )
+            assertEquals(
+                null,
+                handleRecoveryDialogAction(
+                    dialogName = "infirmary",
+                    hasTraineeRow = { false },
+                    clickTraineeRow = { false },
+                    clickCheckbox = { true },
+                    clickOk = { false },
+                    clickClose = { false },
+                    waitForLoading = {},
+                ),
+            )
+
+            // 2. Direct handleDialogs reconciles once when not inside tryHandleAllDialogs and banner is gone.
+            val pending = PendingRecoveryDialog(name = "infirmary")
+            val reconciled = mutableListOf<String>()
+            // Inside tryHandleAllDialogs loop: skipped so the outer loop owns reconciliation.
+            reconcileDirectHandleDialogs(
+                insideLoop = true,
+                pendingState = pending,
+                isDialogBannerVisible = { false },
+                onReconciled = { reconciled.add(it) },
+            )
+            assertTrue(reconciled.isEmpty())
+            assertEquals("infirmary", pending.name)
+
+            // Direct caller while banner still visible: held until banner closes.
+            reconcileDirectHandleDialogs(
+                insideLoop = false,
+                pendingState = pending,
+                isDialogBannerVisible = { true },
+                onReconciled = { reconciled.add(it) },
+            )
+            assertTrue(reconciled.isEmpty())
+            assertEquals("infirmary", pending.name)
+
+            // Direct caller once banner clears: reconciles once and clears pending.
+            reconcileDirectHandleDialogs(
+                insideLoop = false,
+                pendingState = pending,
+                isDialogBannerVisible = { false },
+                onReconciled = { reconciled.add(it) },
+            )
+            reconcileDirectHandleDialogs(
+                insideLoop = false,
+                pendingState = pending,
+                isDialogBannerVisible = { false },
+                onReconciled = { reconciled.add(it) },
+            )
+            assertEquals(listOf("infirmary"), reconciled)
+            assertEquals(null, pending.name)
+
+            // 3. Verify Campaign.onRecoveryDialogCompletedTurn clears forcedTargetMood and DialogHandler wires infirmary + direct reconcile.
+            val campaignSrc = sourceFile("bot/Campaign.kt").readText().replace("\r\n", "\n")
+            val recoveryBody =
+                campaignSrc
+                    .substringAfter("override fun onRecoveryDialogCompletedTurn(dialogName: String) {")
+                    .substringBefore("\n    }\n")
+            assertTrue(recoveryBody.contains("forcedTargetMood = null"), "late recovery reconciliation must clear forcedTargetMood")
+
+            val dialogSrc = sourceFile("bot/DialogHandler.kt").readText().replace("\r\n", "\n")
+            assertTrue(dialogSrc.contains("reconcileDirectHandleDialogs("))
+            val infirmaryBranch = dialogSrc.substringAfter("\"infirmary\" -> {").substringBefore("\"log\" -> {")
+            assertTrue(infirmaryBranch.contains("handleRecoveryDialogAction("))
+        }
+
+        @Test
         fun `dismissPartnerDialog taps Cancel only once when the first Cancel already returns to the Main screen`() {
             var dialogDepth = 1
             var cancels = 0

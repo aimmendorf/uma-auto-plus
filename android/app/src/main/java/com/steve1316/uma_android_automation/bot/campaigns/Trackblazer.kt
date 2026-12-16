@@ -662,13 +662,14 @@ class Trackblazer(game: Game) : Campaign(game) {
             if (IconRaceDayRibbon.check(game.imageUtils, sourceBitmap = sourceBitmap) || IconGoalRibbon.check(game.imageUtils, sourceBitmap = sourceBitmap)) {
                 MessageLog.i(TAG, "[TRACKBLAZER] Mandatory race ribbon detected. Processing as mandatory race.")
                 val result = super.handleRaceEvents(true)
-                // Mandatory races can bypass executeAction(), so tick the megaphone counter here at most once per real turn.
+                // Mandatory races can bypass executeAction(), so tick both megaphone and shop counters here at most once per real turn.
                 if (result) {
                     val updated = megaphoneTurnTracker.tick(trainee.megaphoneTurnCounter, date.day, fromMandatoryRace = true)
                     if (updated != null) {
                         trainee.megaphoneTurnCounter = updated
                         MessageLog.i(TAG, "[TRACKBLAZER] Megaphone duration reduced. Turns remaining: ${trainee.megaphoneTurnCounter}.")
                     }
+                    advanceShopCheckCounter()
                 }
                 return result
             }
@@ -1038,6 +1039,10 @@ class Trackblazer(game: Game) : Campaign(game) {
                 // Consume both turn-advance latches so recursive executeAction(RECOVER_MOOD -> TRAIN) never ticks counters twice.
                 turnAdvancedThisAction = false
                 bLastActionTurnAdvanced = false
+                if (shouldResetConsecutiveRacesForAction(action) && consecutiveRaceCount > 0) {
+                    MessageLog.i(TAG, "[TRACKBLAZER] Resetting $consecutiveRaceCount consecutive race counts after $action completed.")
+                    consecutiveRaceCount = 0
+                }
                 advanceEndOfTurnCounters()
             }
 
@@ -1047,15 +1052,25 @@ class Trackblazer(game: Game) : Campaign(game) {
         }
     }
 
-    private fun advanceEndOfTurnCounters() {
-        // Turn is over, decrement megaphone counter at most once per real turn.
-        val updated = megaphoneTurnTracker.tick(trainee.megaphoneTurnCounter, date.day, fromMandatoryRace = false)
-        if (updated != null) {
-            trainee.megaphoneTurnCounter = updated
-            MessageLog.i(TAG, "[TRACKBLAZER] Megaphone duration reduced. Turns remaining: ${trainee.megaphoneTurnCounter}.")
+    override fun handleStandaloneRace(): Boolean {
+        val raced = super.handleStandaloneRace()
+        if (raced) {
+            consecutiveRaceCount++
+            advanceEndOfTurnCounters()
         }
+        return raced
+    }
 
-        // Increment the shop check counter if it is active.
+    override fun onInfirmaryVisitCompletedTurn() {
+        super.onInfirmaryVisitCompletedTurn()
+        if (consecutiveRaceCount > 0) {
+            MessageLog.i(TAG, "[TRACKBLAZER] Resetting $consecutiveRaceCount consecutive race counts after Infirmary visit completed.")
+            consecutiveRaceCount = 0
+        }
+        advanceEndOfTurnCounters()
+    }
+
+    private fun advanceShopCheckCounter() {
         if (shopCheckCounter > 0) {
             shopCheckCounter++
             if (shopCheckCounter >= shopCheckFrequency) {
@@ -1066,6 +1081,16 @@ class Trackblazer(game: Game) : Campaign(game) {
                 MessageLog.i(TAG, "[TRACKBLAZER] Shop check counter: $shopCheckCounter / $shopCheckFrequency. Next check in ${shopCheckFrequency - shopCheckCounter} day(s).")
             }
         }
+    }
+
+    private fun advanceEndOfTurnCounters() {
+        // Turn is over, decrement megaphone counter at most once per real turn.
+        val updated = megaphoneTurnTracker.tick(trainee.megaphoneTurnCounter, date.day, fromMandatoryRace = false)
+        if (updated != null) {
+            trainee.megaphoneTurnCounter = updated
+            MessageLog.i(TAG, "[TRACKBLAZER] Megaphone duration reduced. Turns remaining: ${trainee.megaphoneTurnCounter}.")
+        }
+        advanceShopCheckCounter()
     }
 
     override fun onRecoveryDialogCompletedTurn(dialogName: String) {
@@ -1553,7 +1578,10 @@ class Trackblazer(game: Game) : Campaign(game) {
         val plusPoint = ButtonSkillUp.findImageWithBitmap(game.imageUtils, bitmapToUse)
         if (plusPoint != null) {
             MessageLog.i(TAG, logMessage)
-            game.tap(entry.bbox.x + plusPoint.x, entry.bbox.y + plusPoint.y)
+            if (!game.tap(entry.bbox.x + plusPoint.x, entry.bbox.y + plusPoint.y)) {
+                MessageLog.w(TAG, "[TRACKBLAZER] Tap on \"$itemName\" plus button was rejected; not counting item as staged.")
+                return false
+            }
 
             // Update the provided inventory map.
             val count = nextInventory[itemName] ?: 0
@@ -2945,6 +2973,12 @@ internal fun shouldAdvanceTrackblazerTurnCounters(
  * Resets Trackblazer's consecutive race streak on mood recovery only when the recovery actually
  * succeeded, so a missed Recreation tap never clears the streak.
  */
+internal fun shouldResetConsecutiveRacesForAction(action: MainScreenAction): Boolean =
+    action == MainScreenAction.TRAIN ||
+        action == MainScreenAction.DATE ||
+        action == MainScreenAction.REST ||
+        action == MainScreenAction.RECOVER_MOOD
+
 internal fun applyTrackblazerMoodRecovery(
     currentConsecutiveRaceCount: Int,
     performRecovery: () -> Boolean,

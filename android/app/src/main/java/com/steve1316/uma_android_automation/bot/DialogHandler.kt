@@ -119,6 +119,17 @@ open class DialogHandler(val game: Game) {
     /** Name of a turn-advancing recovery dialog whose confirm tap succeeded during the current [handleDialogs] call. */
     private var lastConfirmedRecoveryDialogName: String? = null
 
+    /** Pending recovery dialog waiting for visual banner closure; shared with [Task.tryHandleAllDialogs] and direct [handleDialogs] callers. */
+    internal val pendingRecoveryDialog = PendingRecoveryDialog()
+
+    /** True while [Task.tryHandleAllDialogs] owns reconciliation so nested [handleDialogs] calls do not double-reconcile. */
+    protected var insideTryHandleAllDialogsLoop: Boolean = false
+
+    /** Called when a direct [handleDialogs] caller observes a previously confirmed recovery dialog has closed cleanly. */
+    protected open fun onDirectRecoveryDialogReconciled(dialogName: String) {
+        return
+    }
+
     internal fun consumeConfirmedRecoveryDialogName(): String? {
         val name = lastConfirmedRecoveryDialogName
         lastConfirmedRecoveryDialogName = null
@@ -162,6 +173,12 @@ open class DialogHandler(val game: Game) {
         if (dialog == null) {
             Log.d(TAG, "[DEBUG] handleDialogs:: No dialog found.")
             dataDownloadOkMisses = 0
+            reconcileDirectHandleDialogs(
+                insideLoop = insideTryHandleAllDialogsLoop,
+                pendingState = pendingRecoveryDialog,
+                isDialogBannerVisible = { DialogUtils.check(game.imageUtils) },
+                onReconciled = ::onDirectRecoveryDialogReconciled,
+            )
             return DialogHandlerResult.NoDialogDetected
         }
         if (dialog.name != "data_download") dataDownloadOkMisses = 0
@@ -320,8 +337,16 @@ open class DialogHandler(val game: Game) {
             }
 
             "infirmary" -> {
-                Checkbox.click(game.imageUtils)
-                dialog.ok(game.imageUtils)
+                lastConfirmedRecoveryDialogName =
+                    handleRecoveryDialogAction(
+                        dialogName = dialog.name,
+                        hasTraineeRow = { false },
+                        clickTraineeRow = { false },
+                        clickCheckbox = { Checkbox.click(game.imageUtils) },
+                        clickOk = { dialog.ok(game.imageUtils) },
+                        clickClose = { dialog.close(game.imageUtils) },
+                        waitForLoading = { game.waitForLoading() },
+                    )
             }
 
             "log" -> {
@@ -589,6 +614,10 @@ open class DialogHandler(val game: Game) {
             }
         }
 
+        if (lastConfirmedRecoveryDialogName != null) {
+            pendingRecoveryDialog.name = lastConfirmedRecoveryDialogName
+        }
+
         game.wait(0.5)
         return DialogHandlerResult.Handled(dialog)
     }
@@ -699,6 +728,11 @@ internal fun handleRecoveryDialogAction(
             if (clickOk()) dialogName else null
         }
 
+        "infirmary" -> {
+            clickCheckbox()
+            if (clickOk()) dialogName else null
+        }
+
         "rest_and_recreation" -> {
             // Does not have a checkbox unlike the other rest patterns.
             if (clickOk()) dialogName else null
@@ -706,3 +740,21 @@ internal fun handleRecoveryDialogAction(
 
         else -> null
     }
+
+/**
+ * Reconciles a pending confirmed recovery dialog for direct [DialogHandler.handleDialogs] callers
+ * once no dialog is detected and no dialog banner remains visible. Skipped while
+ * [Task.tryHandleAllDialogs] is driving the loop so reconciliation never fires twice.
+ */
+internal fun reconcileDirectHandleDialogs(
+    insideLoop: Boolean,
+    pendingState: PendingRecoveryDialog,
+    isDialogBannerVisible: () -> Boolean,
+    onReconciled: (String) -> Unit,
+) {
+    if (insideLoop) return
+    val pending = pendingState.name ?: return
+    if (isDialogBannerVisible()) return
+    pendingState.name = null
+    onReconciled(pending)
+}

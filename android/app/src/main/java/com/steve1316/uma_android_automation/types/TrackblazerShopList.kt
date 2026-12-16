@@ -680,7 +680,10 @@ class TrackblazerShopList(private val game: Game) {
 
                             val plusPoint = ButtonSkillUp.findImageWithBitmap(game.imageUtils, bitmapToUse)
                             if (plusPoint != null) {
-                                game.tap(entry.bbox.x + plusPoint.x, entry.bbox.y + plusPoint.y)
+                                if (!game.tap(entry.bbox.x + plusPoint.x, entry.bbox.y + plusPoint.y)) {
+                                    MessageLog.w(TAG, "[TRACKBLAZER] Tap on \"$itemName\" plus button was rejected; not counting item as staged.")
+                                    break
+                                }
                                 successfullyUsed.add(itemName to useReason)
                                 clicks++
                                 if (clicks >= 5) break
