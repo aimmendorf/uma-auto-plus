@@ -1318,6 +1318,29 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             queueStopRequested: Boolean,
         ): Boolean = !botRunning || queueStopRequested
 
+        internal data class DialogButtonAttempt(
+            val buttonFound: Boolean,
+            val tapped: Boolean,
+        )
+
+        /**
+         * Distinguishes a found dialog button whose tap gesture was rejected by AccessibilityService
+         * from a dialog showing none of its expected buttons, so stuck-screen diagnosis reports the
+         * accessibility failure instead of misattributing it to DIALOG_NOT_CLOSED.
+         */
+        internal fun <B> attemptDialogButtons(
+            buttons: List<B>,
+            find: (B) -> Boolean,
+            tap: (B) -> Boolean,
+        ): DialogButtonAttempt {
+            for (button in buttons) {
+                if (find(button)) {
+                    return DialogButtonAttempt(buttonFound = true, tapped = tap(button))
+                }
+            }
+            return DialogButtonAttempt(buttonFound = false, tapped = false)
+        }
+
         /**
          * Executes Reset -> Back -> validated exit-dialog confirmation on a verified Skill List,
          * checking [isStopped] before Reset, unconditionally before Back (even when Reset was absent
@@ -3754,11 +3777,14 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         } else if (step !is BetweenRunDialogStep.AcceptDataDownload) {
             MessageLog.i(TAG, "[NAV] ${dialog.title} dialog between runs; dismissing it.")
         }
-        val tapped = step.taps.any { it.click(iu) }
-        if (tapped) dialogTappedOnThisScreen = true
-        if (!tapped) {
+        val attempt = attemptDialogButtons(step.taps, find = { it.check(iu) }, tap = { it.click(iu) })
+        if (attempt.buttonFound) dialogTappedOnThisScreen = true
+        val tapped = attempt.tapped
+        if (!attempt.buttonFound) {
             if (step is BetweenRunDialogStep.AcceptDataDownload) betweenRunRecovery.missedDataDownloadOk()
             MessageLog.w(TAG, "[NAV] ${dialog.title} shows none of its buttons; re-detecting.")
+        } else if (!tapped) {
+            MessageLog.w(TAG, "[NAV] ${dialog.title} button matched, but the tap gesture was rejected; re-detecting.")
         } else if (step is BetweenRunDialogStep.ReturnToTitle) {
             betweenRunRecovery.tappedTitleScreen()
             waitSafe(3.0)
@@ -4032,11 +4058,21 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             TAG,
             "[NAV] Unmatched between-run OK+Cancel dialog (banner=$bannerUp, title=${title ?: "<unreadable>"}); dismissing with Cancel (never generic OK).",
         )
-        if (ButtonCancel.click(iu, sourceBitmap = bitmap)) {
-            dialogTappedOnThisScreen = true
+        val attempt =
+            attemptDialogButtons(
+                listOf(ButtonCancel),
+                find = { ButtonCancel.check(iu, sourceBitmap = bitmap) },
+                tap = { ButtonCancel.click(iu, sourceBitmap = bitmap) },
+            )
+        if (attempt.buttonFound) dialogTappedOnThisScreen = true
+        if (attempt.tapped) {
             waitSafe(1.5)
         } else {
-            MessageLog.w(TAG, "[NAV] Unmatched OK+Cancel dialog Cancel button missed; re-detecting (refusing to tap generic OK).")
+            if (attempt.buttonFound) {
+                MessageLog.w(TAG, "[NAV] Unmatched OK+Cancel dialog Cancel button matched, but its tap gesture was rejected; re-detecting (refusing to tap generic OK).")
+            } else {
+                MessageLog.w(TAG, "[NAV] Unmatched OK+Cancel dialog Cancel button missed; re-detecting (refusing to tap generic OK).")
+            }
             waitSafe(1.0)
         }
         return TransitionResult.Continue
