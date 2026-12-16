@@ -236,6 +236,56 @@ internal fun resumeSettlePressLog(step: ResumeSettleStep, resetPressed: Boolean,
         else -> null
     }
 
+/**
+ * Executes a single [ResumeSettleStep] press with stop checks before Cancel, before Reset,
+ * unconditionally before Back (even when Reset was absent or failed), and after the post-Reset
+ * wait, so a stop request never produces a late Reset, Back, or Cancel tap.
+ */
+internal fun executeResumeSettlePress(
+    step: ResumeSettleStep,
+    isStopped: () -> Boolean,
+    clickCancel: () -> Boolean,
+    clickReset: () -> Boolean,
+    waitAfterReset: () -> Unit,
+    clickBack: () -> Boolean,
+    confirmDiscardExit: () -> Boolean,
+    onLog: (String) -> Unit = {},
+): Boolean {
+    if (isStopped()) return false
+    var resetPressed = false
+    val effectiveAction =
+        if (step.action == ResumeSettleAction.RESET_AND_BACK) {
+            resetPressed = clickReset()
+            if (isStopped()) {
+                resumeSettlePressLog(step, resetPressed, pressed = false)?.let(onLog)
+                return false
+            }
+            if (resetPressed) {
+                waitAfterReset()
+                if (isStopped()) {
+                    resumeSettlePressLog(step, resetPressed, pressed = false)?.let(onLog)
+                    return false
+                }
+            }
+            ResumeSettleAction.BACK
+        } else {
+            step.action
+        }
+    if (isStopped()) {
+        resumeSettlePressLog(step, resetPressed, pressed = false)?.let(onLog)
+        return false
+    }
+    val pressed =
+        when (effectiveAction) {
+            ResumeSettleAction.CANCEL -> clickCancel()
+            ResumeSettleAction.BACK -> clickBack()
+            ResumeSettleAction.CONFIRM_DISCARD_EXIT -> confirmDiscardExit()
+            ResumeSettleAction.RESET_AND_BACK -> false
+        }
+    resumeSettlePressLog(step, resetPressed, pressed)?.let(onLog)
+    return pressed
+}
+
 internal fun unsettledResumeErrorOnSkipInterrupt(
     e: InterruptedException,
     readScreen: () -> ResumeScreen,

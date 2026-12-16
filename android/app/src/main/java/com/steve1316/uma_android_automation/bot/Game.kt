@@ -823,61 +823,50 @@ class Game(
         )
     }
 
-    private fun pressResumeSettle(step: ResumeSettleStep): Boolean {
-        var resetPressed = false
-        val effectiveAction =
-            if (step.action == ResumeSettleAction.RESET_AND_BACK) {
-                // Drop any unconfirmed skill picks before backing out so the game does not pop a Confirm discard dialog.
-                resetPressed = ButtonReset.click(imageUtils)
-                if (resetPressed) {
-                    wait(0.5)
-                }
-                ResumeSettleAction.BACK
-            } else {
-                step.action
-            }
-        val pressed =
-            when (effectiveAction) {
-                ResumeSettleAction.CANCEL -> ButtonCancel.click(imageUtils)
-                ResumeSettleAction.BACK -> ButtonBack.click(imageUtils)
-                ResumeSettleAction.CONFIRM_DISCARD_EXIT ->
-                    confirmValidatedSkillListExit(
-                        isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
-                        capture = { imageUtils.getSourceBitmap() },
-                        inspect = { freshBitmap ->
-                            val bannerUp = DialogUtils.check(imageUtils, sourceBitmap = freshBitmap)
-                            val title =
-                                if (bannerUp) {
-                                    try {
-                                        DialogUtils.getTitle(imageUtils, freshBitmap, logOnMiss = false)
-                                    } catch (e: InterruptedException) {
-                                        throw e
-                                    } catch (_: Exception) {
-                                        null
-                                    }
-                                } else {
+    private fun pressResumeSettle(step: ResumeSettleStep): Boolean =
+        executeResumeSettlePress(
+            step = step,
+            isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
+            clickCancel = { ButtonCancel.click(imageUtils) },
+            clickReset = { ButtonReset.click(imageUtils) },
+            waitAfterReset = { wait(0.5) },
+            clickBack = { ButtonBack.click(imageUtils) },
+            confirmDiscardExit = {
+                confirmValidatedSkillListExit(
+                    isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
+                    capture = { imageUtils.getSourceBitmap() },
+                    inspect = { freshBitmap ->
+                        val bannerUp = DialogUtils.check(imageUtils, sourceBitmap = freshBitmap)
+                        val title =
+                            if (bannerUp) {
+                                try {
+                                    DialogUtils.getTitle(imageUtils, freshBitmap, logOnMiss = false)
+                                } catch (e: InterruptedException) {
+                                    throw e
+                                } catch (_: Exception) {
                                     null
                                 }
-                            SkillListExitDialogRead(
-                                bannerVisible = bannerUp,
-                                dialogTitle = title,
-                                hasOk = bannerUp && ButtonOk.check(imageUtils, sourceBitmap = freshBitmap),
-                                hasCancel = bannerUp && ButtonCancel.check(imageUtils, sourceBitmap = freshBitmap),
-                            )
-                        },
-                        clickOk = { validatedBitmap ->
-                            ButtonOk.clickValidated(
-                                imageUtils = imageUtils,
-                                sourceBitmap = validatedBitmap,
-                                isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
-                            )
-                        },
-                    )
-                ResumeSettleAction.RESET_AND_BACK -> false
-            }
-        resumeSettlePressLog(step, resetPressed, pressed)?.let { MessageLog.i(TAG, it) }
-        return pressed
-    }
+                            } else {
+                                null
+                            }
+                        SkillListExitDialogRead(
+                            bannerVisible = bannerUp,
+                            dialogTitle = title,
+                            hasOk = bannerUp && ButtonOk.check(imageUtils, sourceBitmap = freshBitmap),
+                            hasCancel = bannerUp && ButtonCancel.check(imageUtils, sourceBitmap = freshBitmap),
+                        )
+                    },
+                    clickOk = { validatedBitmap ->
+                        ButtonOk.clickValidated(
+                            imageUtils = imageUtils,
+                            sourceBitmap = validatedBitmap,
+                            isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
+                        )
+                    },
+                )
+            },
+            onLog = { MessageLog.i(TAG, it) },
+        )
 
     /**
      * Cancels or backs out of any restored turn-committing dialog or Training Selection screen
