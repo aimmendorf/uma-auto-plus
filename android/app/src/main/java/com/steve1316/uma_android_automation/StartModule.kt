@@ -1011,10 +1011,24 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             reasonKey: String,
             resumedFromLaunchingRun: Int?,
             currentRun: Int,
+            savedCareerEndKey: CareerEndKey? = null,
+            lastCreditedRun: Int? = null,
         ): Int? {
             if (dupExitKind != DuplicateExitKind.FINALIZE_FAILED || reasonKey != "CAREER_NOT_FINISHED") return null
-            return resumedFromLaunchingRun ?: (currentRun - 1).takeIf { it >= 1 }
+            if (savedCareerEndKey != null) {
+                val owner = savedCareerEndKey.creditedRun ?: return null
+                return owner.takeIf { it in 1 until currentRun }
+            }
+            val fallback = lastCreditedRun ?: resumedFromLaunchingRun ?: (currentRun - 1).takeIf { it >= 1 }
+            return fallback?.takeIf { it in 1 until currentRun }
         }
+
+        internal fun preservesDuplicateCareerNotFinishedOverInterrupt(
+            dupExitKind: DuplicateExitKind,
+            result: TaskResult,
+        ): Boolean =
+            dupExitKind == DuplicateExitKind.FINALIZE_FAILED &&
+                (result as? TaskResult.Error)?.reasonKey == "CAREER_NOT_FINISHED"
 
         internal fun shouldProbeLastRunLaunchingResume(
             savedPhase: String,
@@ -3321,7 +3335,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             logNavigationFailure(navResult)
             if (coldStartFailureLaunchedNewCareer(navResult)) clearPriorCareerInFlightState(context)
             val leftCareer = navigationLeftCareer(careerExpected = true, navResult)
-            if (navResult.lastDetectedState == "STOPPED" || queueStopRequested) {
+            if (navResult.reasonKey != "CAREER_NOT_FINISHED" && (navResult.lastDetectedState == "STOPPED" || queueStopRequested)) {
                 queueStopRequested = true
             }
             return buildDuplicateRelaunchFailureResolution(
@@ -4304,6 +4318,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     }
                     val effectiveResult =
                         when {
+                            preservesDuplicateCareerNotFinishedOverInterrupt(dupExitKind, result) -> result
                             queueStopRequested -> {
                                 MessageLog.i(TAG, "[QUEUE] Run $i stopped: ${queueStopReason?.trimEnd('.') ?: "user stop"}.")
                                 resultForStoppedRun(result, queueStopReason)
@@ -4383,7 +4398,16 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         val navError = effectiveResult
                         val haltReason = duplicateFinalizeHaltReason(i, navError.reasonKey, dupReportCareerInFlight, navError.message)
                         MessageLog.e(TAG, "[QUEUE] ${haltReason.replaceFirstChar { it.uppercaseChar() }}. Halting queue with run $i still pending.")
-                        val priorRunToRevoke = priorRunForDuplicateCareerNotFinished(dupExitKind, navError.reasonKey, resumedFromLaunchingRun, i)
+                        val savedDupKey = parseCareerEndKey(queueStateValue(context, CAREER_END_KEY_SETTING))
+                        val priorRunToRevoke =
+                            priorRunForDuplicateCareerNotFinished(
+                                dupExitKind = dupExitKind,
+                                reasonKey = navError.reasonKey,
+                                resumedFromLaunchingRun = if (i == startFromRun) resumedFromLaunchingRun else null,
+                                currentRun = i,
+                                savedCareerEndKey = savedDupKey,
+                                lastCreditedRun = queueStateValue(context, LAST_CREDITED_RUN_SETTING)?.toIntOrNull(),
+                            )
                         if (navError.reasonKey == "CAREER_NOT_FINISHED") {
                             queueHaltReason = haltReason
                             ledger.haltEnd = SessionEnd.RUN_HALTED
@@ -4406,7 +4430,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                             completedRuns = revokedCompletedRuns
                             ledger.completedRuns = revokedCompletedRuns
                             ledger.phase = StartModule.PHASE_CAREER
-                            clearPersistedCareerEndCredit(context, parseCareerEndKey(queueStateValue(context, CAREER_END_KEY_SETTING)), priorRunToRevoke)
+                            clearPersistedCareerEndCredit(context, savedDupKey, priorRunToRevoke)
                             ledger.markFinishLost(priorRunToRevoke)?.let {
                                 StatusBoard.runUpdated(it)
                             }
