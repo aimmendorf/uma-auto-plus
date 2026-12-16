@@ -1726,6 +1726,88 @@ class ResumeSettleTest {
             )
         }
 
+        @Test
+        fun `skill list learn confirmation validates a fresh frame and rejects failed or swapped Learn taps`() {
+            var learnTaps = 0
+            // Rejected Learn tap must return false.
+            assertFalse(
+                confirmValidatedSkillListLearn(
+                    isStopped = { false },
+                    capture = { "frame-1" },
+                    inspect = {
+                        SkillListLearnDialogRead(
+                            bannerVisible = true,
+                            dialogTitle = "Confirmation",
+                            isGrandConcertLesson = false,
+                            hasLearn = true,
+                            hasCancel = true,
+                        )
+                    },
+                    clickLearn = {
+                        learnTaps++
+                        false
+                    },
+                    ownUiInFront = { false },
+                    waitForGame = { false },
+                ),
+            )
+            assertEquals(1, learnTaps)
+
+            // Grand Concert lesson prompt or swapped dialog must never tap Learn.
+            for (badRead in listOf(
+                SkillListLearnDialogRead(true, "Confirmation", isGrandConcertLesson = true, hasLearn = true, hasCancel = true),
+                SkillListLearnDialogRead(true, "Purchase Alarm Clock", isGrandConcertLesson = false, hasLearn = false, hasCancel = true),
+                SkillListLearnDialogRead(false, "Confirmation", isGrandConcertLesson = false, hasLearn = true, hasCancel = true),
+            )) {
+                assertFalse(
+                    confirmValidatedSkillListLearn(
+                        isStopped = { false },
+                        capture = { "frame-bad" },
+                        inspect = { badRead },
+                        clickLearn = {
+                            learnTaps++
+                            true
+                        },
+                        ownUiInFront = { false },
+                        waitForGame = { false },
+                    ),
+                )
+            }
+            assertEquals(1, learnTaps)
+
+            // Stop raised during inspect aborts with zero Learn tap.
+            var stopped = false
+            assertFalse(
+                confirmValidatedSkillListLearn(
+                    isStopped = { stopped },
+                    capture = { "frame-stop" },
+                    inspect = {
+                        stopped = true
+                        SkillListLearnDialogRead(true, "Confirmation", isGrandConcertLesson = false, hasLearn = true, hasCancel = true)
+                    },
+                    clickLearn = {
+                        learnTaps++
+                        true
+                    },
+                    ownUiInFront = { false },
+                    waitForGame = { false },
+                ),
+            )
+            assertEquals(1, learnTaps)
+
+            // Production DialogHandler wires skill_list_confirmation through confirmValidatedSkillListLearn + ButtonLearn.clickValidated and returns Unhandled on false.
+            val dialogHandlerSrc = source("bot/DialogHandler.kt")
+            val learnBranch =
+                dialogHandlerSrc
+                    .substringAfter("\"skill_list_confirmation\" -> {")
+                    .substringBefore("\"skill_list_confirm_exit\" -> {")
+            assertTrue(learnBranch.contains("confirmValidatedSkillListLearn("))
+            assertTrue(learnBranch.contains("ButtonLearn.clickValidated("))
+            assertTrue(learnBranch.contains("if (!learned)"))
+            assertTrue(learnBranch.contains("return DialogHandlerResult.Unhandled(dialog)"))
+            assertFalse(learnBranch.contains("dialog.ok("))
+        }
+
         private fun source(relative: String): String = File(kotlinRoot(), relative).readText().replace("\r\n", "\n")
 
         private fun kotlinRoot(): File {
