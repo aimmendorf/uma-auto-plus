@@ -995,6 +995,34 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
         internal fun advancesQueuePhaseOnSkip(resultCode: TaskResultCode, careerInSlot: Boolean): Boolean =
             resultCode == TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE && !careerInSlot
 
+        internal fun priorRunForDuplicateCareerNotFinished(
+            dupExitKind: DuplicateExitKind,
+            reasonKey: String,
+            resumedFromLaunchingRun: Int?,
+            currentRun: Int,
+        ): Int? {
+            if (dupExitKind != DuplicateExitKind.FINALIZE_FAILED || reasonKey != "CAREER_NOT_FINISHED") return null
+            return resumedFromLaunchingRun ?: (currentRun - 1).takeIf { it >= 1 }
+        }
+
+        /**
+         * True when resuming `PHASE_LAUNCHING` after [resumedFromLaunchingRun] whose `careerEndKey`
+         * is still credited to that run, while the startup probe sees an unfinished mid-career
+         * screen (training menu, skill list, or Quick Mode dialog) instead of Home or a career-end screen.
+         */
+        internal fun shouldHaltUnfinishedPriorCareerOnLaunchingResume(
+            resumedFromLaunchingRun: Int?,
+            savedCareerEndKey: CareerEndKey?,
+            probeState: CareerLaunchNavigator.LaunchScreenState?,
+            probeQuickModeDialog: Boolean,
+        ): Boolean {
+            val priorRun = resumedFromLaunchingRun ?: return false
+            if (savedCareerEndKey == null || savedCareerEndKey.creditedRun != priorRun) return false
+            return probeState == CareerLaunchNavigator.LaunchScreenState.ACTIVE_TRAINING_MENU ||
+                probeState == CareerLaunchNavigator.LaunchScreenState.MID_CAREER_SKILL_SCREEN ||
+                (probeState == CareerLaunchNavigator.LaunchScreenState.QUICK_MODE_PROMPT && probeQuickModeDialog)
+        }
+
         internal fun resolveRetryCareerEndState(
             seqBeforeAttempt1: Long,
             seqBeforeRetry: Long,
@@ -3814,6 +3842,22 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     queueHaltCareerInFlight = false
                 }
 
+                // Revokes a prior run's finish credit when the game still holds that career open, saving PHASE_CAREER for that run.
+                fun revokePriorCareerFinish(run: Int, expectedKey: CareerEndKey?) {
+                    queueHaltRun = run
+                    queueHaltCareerInFlight = true
+                    lastCareerFinished = false
+                    completedRuns = (completedRuns - 1).coerceAtLeast(0)
+                    ledger.completedRuns = completedRuns
+                    ledger.phase = StartModule.PHASE_CAREER
+                    clearPersistedCareerEndCredit(context, expectedKey, run)
+                    ledger.markFinishLost(run)?.let {
+                        StatusBoard.runUpdated(it)
+                    }
+                    QueueLedger.refreshOpenSession(context, ledger.sessionId, ledger.openJson())
+                    saveQueueState(context, active = true, currentRun = run, totalRuns = totalRuns, phase = PHASE_CAREER, completedRuns = completedRuns)
+                }
+
                 // The game never took the Finish of [run]'s career, so it is still in the slot: Start re-enters that run under its own slot.
                 fun haltCareerNotFinished(run: Int) {
                     queueHaltReason = "run $run's career is still in progress after its Finish"
@@ -3926,6 +3970,25 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                                     coldStartNavigator.lastHomeProbeQuickModeDialog,
                                 )
                             if (CareerLaunchNavigator.isPreCareerSetupState(coldStartNavigator.lastHomeProbeState)) resumeReEntersCareer = false
+                            val launchingPriorRun = resumedFromLaunchingRun
+                            val savedKey = parseCareerEndKey(queueStateValue(context, CAREER_END_KEY_SETTING))
+                            if (launchingPriorRun != null &&
+                                shouldHaltUnfinishedPriorCareerOnLaunchingResume(
+                                    resumedFromLaunchingRun = launchingPriorRun,
+                                    savedCareerEndKey = savedKey,
+                                    probeState = coldStartNavigator.lastHomeProbeState,
+                                    probeQuickModeDialog = coldStartNavigator.lastHomeProbeQuickModeDialog,
+                                )
+                            ) {
+                                MessageLog.e(
+                                    TAG,
+                                    "[RESUME] Resumed PHASE_LAUNCHING after run $launchingPriorRun, but the game is still inside an unfinished career (${coldStartNavigator.lastHomeProbeState}). Revoking run $launchingPriorRun's credit and halting instead of touching the career under run $startFromRun.",
+                                )
+                                currentRunCareerEndKey = savedKey
+                                haltCareerNotFinished(launchingPriorRun)
+                                coldStartConfirmedCareer = false
+                                queueStopRequested = true
+                            }
                         }
                     } catch (e: InterruptedException) {
                         // A bot stop while the probe builds its Game: the loop's first stop check exits and the post-loop branch reports it.
@@ -4236,6 +4299,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         val navError = effectiveResult
                         val haltReason = duplicateFinalizeHaltReason(i, navError.reasonKey, dupReportCareerInFlight, navError.message)
                         MessageLog.e(TAG, "[QUEUE] ${haltReason.replaceFirstChar { it.uppercaseChar() }}. Halting queue with run $i still pending.")
+                        val priorRunToRevoke = priorRunForDuplicateCareerNotFinished(dupExitKind, navError.reasonKey, resumedFromLaunchingRun, i)
                         if (navError.reasonKey == "CAREER_NOT_FINISHED") {
                             queueHaltReason = haltReason
                             ledger.haltEnd = SessionEnd.RUN_HALTED
@@ -4250,9 +4314,13 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         ledger.reasonRotation = navError.reasonRotation
                         ledger.reasonScreen = navError.reasonScreen
                         queueHaltResultCode = TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED.name
-                        queueHaltRun = i - 1
-                        queueHaltCareerInFlight = dupReportCareerInFlight
-                        restorePendingRun(i, dupReportCareerInFlight)
+                        if (priorRunToRevoke != null) {
+                            revokePriorCareerFinish(priorRunToRevoke, parseCareerEndKey(queueStateValue(context, CAREER_END_KEY_SETTING)))
+                        } else {
+                            queueHaltRun = i - 1
+                            queueHaltCareerInFlight = dupReportCareerInFlight
+                            restorePendingRun(i, dupReportCareerInFlight)
+                        }
                         break
                     }
 

@@ -314,4 +314,128 @@ class DuplicateCareerEndWindowTest {
         assertEquals("TP_EMPTY", emptyErr.reasonKey)
         assertTrue(emptyErr.message.contains("Could not launch run 2 after finishing the prior credited career"))
     }
+
+    @Test
+    fun `cold start ignores shared Daily or Team Trials race controls and post-run skill list respects newCareerLaunched`() {
+        // Shared race controls (ButtonViewResults / ButtonRaceExclamation) must NOT mark ACTIVE_TRAINING_MENU on cold start (deepHomeProbe=true).
+        assertFalse(
+            CareerLaunchNavigator.isActiveCareerScreenControl(
+                allowSharedRaceControls = false,
+                careerOnlyControl = { false },
+                sharedRaceControl = { true },
+            ),
+            "cold-start Home probe must not treat shared race controls as an active career",
+        )
+        assertTrue(
+            CareerLaunchNavigator.isActiveCareerScreenControl(
+                allowSharedRaceControls = true,
+                careerOnlyControl = { false },
+                sharedRaceControl = { true },
+            ),
+            "in-career navigation must still recognize shared race controls",
+        )
+        assertTrue(
+            CareerLaunchNavigator.isActiveCareerScreenControl(
+                allowSharedRaceControls = false,
+                careerOnlyControl = { true },
+                sharedRaceControl = { false },
+            ),
+            "cold-start Home probe must still recognize career-only controls",
+        )
+
+        // Once a new career has been launched, a Skill List belongs to the new unfinished career, never the prior finished one.
+        assertEquals(
+            CareerLaunchNavigator.PostRunSkillListAction.REFUSE_UNFINISHED_CAREER_END_SKILL_LIST,
+            CareerLaunchNavigator.classifyPostRunSkillList(
+                finalizeToHomeMode = false,
+                followsFinishedCareer = true,
+                hasLog = false,
+                newCareerLaunched = true,
+            ),
+        )
+        assertEquals(
+            CareerLaunchNavigator.PostRunSkillListAction.RECHECK_MID_CAREER_SKILL_LIST,
+            CareerLaunchNavigator.classifyPostRunSkillList(
+                finalizeToHomeMode = false,
+                followsFinishedCareer = true,
+                hasLog = true,
+                newCareerLaunched = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `duplicate finalize CAREER_NOT_FINISHED revokes prior credit and PHASE_LAUNCHING resume on mid-career screen halts before settle`() {
+        // Duplicate finalize failure with CAREER_NOT_FINISHED identifies the prior credited run to revoke.
+        assertEquals(
+            1,
+            StartModule.priorRunForDuplicateCareerNotFinished(
+                dupExitKind = StartModule.Companion.DuplicateExitKind.FINALIZE_FAILED,
+                reasonKey = "CAREER_NOT_FINISHED",
+                resumedFromLaunchingRun = 1,
+                currentRun = 2,
+            ),
+        )
+        assertEquals(
+            2,
+            StartModule.priorRunForDuplicateCareerNotFinished(
+                dupExitKind = StartModule.Companion.DuplicateExitKind.FINALIZE_FAILED,
+                reasonKey = "CAREER_NOT_FINISHED",
+                resumedFromLaunchingRun = null,
+                currentRun = 3,
+            ),
+        )
+        assertEquals(
+            null,
+            StartModule.priorRunForDuplicateCareerNotFinished(
+                dupExitKind = StartModule.Companion.DuplicateExitKind.FINALIZE_FAILED,
+                reasonKey = "TP_EMPTY",
+                resumedFromLaunchingRun = 1,
+                currentRun = 2,
+            ),
+        )
+
+        val creditedRun1 =
+            com.steve1316.uma_android_automation.bot.CareerEndKey(
+                trainee = "Oguri Cap",
+                scenario = "URA Finale",
+                fans = 120_000,
+                atMs = 1_000L,
+                creditedRun = 1,
+            )
+        // Resuming PHASE_LAUNCHING after run 1 while the game is still on MID_CAREER_SKILL_SCREEN or ACTIVE_TRAINING_MENU must halt CAREER_NOT_FINISHED.
+        assertTrue(
+            StartModule.shouldHaltUnfinishedPriorCareerOnLaunchingResume(
+                resumedFromLaunchingRun = 1,
+                savedCareerEndKey = creditedRun1,
+                probeState = CareerLaunchNavigator.LaunchScreenState.MID_CAREER_SKILL_SCREEN,
+                probeQuickModeDialog = false,
+            ),
+        )
+        assertTrue(
+            StartModule.shouldHaltUnfinishedPriorCareerOnLaunchingResume(
+                resumedFromLaunchingRun = 1,
+                savedCareerEndKey = creditedRun1,
+                probeState = CareerLaunchNavigator.LaunchScreenState.ACTIVE_TRAINING_MENU,
+                probeQuickModeDialog = false,
+            ),
+        )
+        // Career-end screens and Home do NOT trip the mid-career halt: the normal duplicate resolver / launch handles them.
+        assertFalse(
+            StartModule.shouldHaltUnfinishedPriorCareerOnLaunchingResume(
+                resumedFromLaunchingRun = 1,
+                savedCareerEndKey = creditedRun1,
+                probeState = CareerLaunchNavigator.LaunchScreenState.CAREER_COMPLETE_DIALOG,
+                probeQuickModeDialog = false,
+            ),
+        )
+        assertFalse(
+            StartModule.shouldHaltUnfinishedPriorCareerOnLaunchingResume(
+                resumedFromLaunchingRun = 1,
+                savedCareerEndKey = creditedRun1,
+                probeState = CareerLaunchNavigator.LaunchScreenState.HOME_SCREEN,
+                probeQuickModeDialog = false,
+            ),
+        )
+    }
 }

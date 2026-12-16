@@ -1449,7 +1449,7 @@ class ResumeSettleTest {
             val nav = source("CareerLaunchNavigator.kt")
             val postRun = nav.substringAfter("private fun handlePostRunResults(): TransitionResult").substringBefore("private fun handleCompleteCareerConfirmation(): TransitionResult")
             val block = postRun.substringAfter("if (ButtonSkillListFullStats.check(iu, sourceBitmap = bitmap))").substringBefore("if (ButtonCompleteCareer.check(")
-            val classifyIdx = block.indexOf("classifyPostRunSkillList(finalizeToHomeMode, followsFinishedCareer, hasLog)")
+            val classifyIdx = block.indexOf("classifyPostRunSkillList(finalizeToHomeMode, followsFinishedCareer, hasLog, newCareerLaunched = careerLaunchInitiated)")
             val blockFailureIdx = block.indexOf("finalizeBlockFailure(\"POST_RUN_RESULTS -> SKILL_LIST_EXIT\"")
             val exitIdx = block.indexOf("executeSkillListExit(")
             assertTrue(classifyIdx in 0 until exitIdx, "classifyPostRunSkillList must gate executeSkillListExit")

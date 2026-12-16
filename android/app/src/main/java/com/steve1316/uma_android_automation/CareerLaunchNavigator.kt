@@ -1304,14 +1304,28 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             finalizeToHomeMode: Boolean,
             followsFinishedCareer: Boolean,
             hasLog: Boolean,
-        ): PostRunSkillListAction =
-            when {
-                shouldRefusePostRunSkillList(finalizeToHomeMode, followsFinishedCareer) -> PostRunSkillListAction.REFUSE_MISC_RECOVERY
-                !followsFinishedCareer && hasLog -> PostRunSkillListAction.RECHECK_MID_CAREER_SKILL_LIST
-                !followsFinishedCareer -> PostRunSkillListAction.REFUSE_UNFINISHED_CAREER_END_SKILL_LIST
+            newCareerLaunched: Boolean = false,
+        ): PostRunSkillListAction {
+            val effectiveFinishedCareer = followsFinishedCareer && !newCareerLaunched
+            return when {
+                shouldRefusePostRunSkillList(finalizeToHomeMode, effectiveFinishedCareer) -> PostRunSkillListAction.REFUSE_MISC_RECOVERY
+                !effectiveFinishedCareer && hasLog -> PostRunSkillListAction.RECHECK_MID_CAREER_SKILL_LIST
+                !effectiveFinishedCareer -> PostRunSkillListAction.REFUSE_UNFINISHED_CAREER_END_SKILL_LIST
                 hasLog -> PostRunSkillListAction.CAREER_NOT_FINISHED
                 else -> PostRunSkillListAction.EXIT_LINGERING_POST_RUN_SKILL_LIST
             }
+        }
+
+        /**
+         * Returns true when a detected control proves an active career screen. Shared race
+         * controls (`ButtonRaceExclamation`, `ButtonViewResults`) also appear in Daily Races and
+         * Team Trials, so they are excluded during cold-start Home probes ([allowSharedRaceControls] = false).
+         */
+        internal fun isActiveCareerScreenControl(
+            allowSharedRaceControls: Boolean,
+            careerOnlyControl: () -> Boolean,
+            sharedRaceControl: () -> Boolean,
+        ): Boolean = careerOnlyControl() || (allowSharedRaceControls && sharedRaceControl())
 
         internal fun shouldAbortSkillListExitAfterReset(
             botRunning: Boolean,
@@ -3031,21 +3045,29 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         // Unity Cup showdown controls catch showdown race day / opponent selection / Watch-only
         // matchups after a crash, restart, or queue retry so startup navigation hands off directly
         // to the campaign instead of failing UNKNOWN. All appear only in-career.
-        if (ButtonTraining.check(iu, sourceBitmap = bitmap) ||
-            ButtonRest.check(iu, sourceBitmap = bitmap) ||
-            IconRaceDayRibbon.check(iu, sourceBitmap = bitmap) ||
-            ButtonRace.check(iu, sourceBitmap = bitmap) ||
-            ButtonRaceExclamation.check(iu, sourceBitmap = bitmap) ||
-            ButtonChangeRunningStyle.check(iu, sourceBitmap = bitmap) ||
-            ButtonViewResults.check(iu, sourceBitmap = bitmap) ||
-            ButtonTryAgain.check(iu, sourceBitmap = bitmap) ||
-            isUnityCupShowdownCareerScreen(
-                unityCupRace = { ButtonUnityCupRace.check(iu, sourceBitmap = bitmap) },
-                unityCupFinal = { ButtonUnityCupRaceFinal.check(iu, sourceBitmap = bitmap) },
-                seeAllResults = { ButtonUnityCupSeeAllRaceResults.check(iu, sourceBitmap = bitmap) },
-                watchMainRace = { ButtonUnityCupWatchMainRace.check(iu, sourceBitmap = bitmap) },
-                selectOpponent = { ButtonSelectOpponent.check(iu, sourceBitmap = bitmap) },
-                opponentLaurel = { LabelUnityCupOpponentSelectionLaurel.check(iu, sourceBitmap = bitmap) },
+        val allowSharedRaceControls = !deepHomeProbe
+        if (isActiveCareerScreenControl(
+                allowSharedRaceControls = allowSharedRaceControls,
+                careerOnlyControl = {
+                    ButtonTraining.check(iu, sourceBitmap = bitmap) ||
+                        ButtonRest.check(iu, sourceBitmap = bitmap) ||
+                        IconRaceDayRibbon.check(iu, sourceBitmap = bitmap) ||
+                        ButtonRace.check(iu, sourceBitmap = bitmap) ||
+                        ButtonChangeRunningStyle.check(iu, sourceBitmap = bitmap) ||
+                        ButtonTryAgain.check(iu, sourceBitmap = bitmap) ||
+                        isUnityCupShowdownCareerScreen(
+                            unityCupRace = { ButtonUnityCupRace.check(iu, sourceBitmap = bitmap) },
+                            unityCupFinal = { ButtonUnityCupRaceFinal.check(iu, sourceBitmap = bitmap) },
+                            seeAllResults = { ButtonUnityCupSeeAllRaceResults.check(iu, sourceBitmap = bitmap) },
+                            watchMainRace = { ButtonUnityCupWatchMainRace.check(iu, sourceBitmap = bitmap) },
+                            selectOpponent = { ButtonSelectOpponent.check(iu, sourceBitmap = bitmap) },
+                            opponentLaurel = { LabelUnityCupOpponentSelectionLaurel.check(iu, sourceBitmap = bitmap) },
+                        )
+                },
+                sharedRaceControl = {
+                    ButtonRaceExclamation.check(iu, sourceBitmap = bitmap) ||
+                        ButtonViewResults.check(iu, sourceBitmap = bitmap)
+                },
             )
         ) {
             return LaunchScreenState.ACTIVE_TRAINING_MENU
@@ -6768,7 +6790,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 )
             }
             val hasLog = ButtonLog.check(iu, sourceBitmap = bitmap)
-            when (classifyPostRunSkillList(finalizeToHomeMode, followsFinishedCareer, hasLog)) {
+            when (classifyPostRunSkillList(finalizeToHomeMode, followsFinishedCareer, hasLog, newCareerLaunched = careerLaunchInitiated)) {
                 PostRunSkillListAction.REFUSE_MISC_RECOVERY ->
                     return TransitionResult.Failed(
                         reason = "Finalize-to-Home saw a Skill List screen during misc recovery; refusing to reset or exit a career skill list.",
