@@ -1554,6 +1554,108 @@ class GrandConcertCycleTest {
         assertFalse(declaration(gcSrc, "override fun executeAction(").contains("authoritative = true"))
     }
 
+    @Test
+    fun `mood recreation and partner date taps reject open dialogs, unchanged Main screen, or rejected tap dispatch`() {
+        // 1. Trainee row clicked, row vanished, but confirmation dialog remained open -> false.
+        assertFalse(
+            com.steve1316.uma_android_automation.bot.completeMoodRecreationStep(
+                clickTraineeRow = { true },
+                clickConfirmOk = { false },
+                waitForLoading = {},
+                traineeRowStillOpen = { false },
+                dialogStillOpen = { true },
+                stillOnMainScreen = { false },
+            ),
+            "trainee row tap leaving a dialog open must return false",
+        )
+
+        // 2. OK clicked, dialog vanished, but Main screen stayed open -> false.
+        assertFalse(
+            com.steve1316.uma_android_automation.bot.completeMoodRecreationStep(
+                clickTraineeRow = { false },
+                clickConfirmOk = { true },
+                waitForLoading = {},
+                traineeRowStillOpen = { false },
+                dialogStillOpen = { false },
+                stillOnMainScreen = { true },
+            ),
+            "OK tap leaving Main screen open must return false",
+        )
+
+        // 3. Fallback trainee recreation returns false and cancels when dialog stays open or Main stays visible.
+        var cancelledOnDialog = false
+        assertFalse(
+            com.steve1316.uma_android_automation.bot.completeFallbackTraineeRecreation(
+                clickTraineeRow = { true },
+                waitForLoading = {},
+                traineeRowStillOpen = { false },
+                clickCancel = {
+                    cancelledOnDialog = true
+                    true
+                },
+                dialogStillOpen = { true },
+                stillOnMainScreen = { false },
+            ),
+            "fallback trainee tap leaving a dialog open must cancel and return false",
+        )
+        assertTrue(cancelledOnDialog)
+
+        var cancelledOnMain = false
+        assertFalse(
+            com.steve1316.uma_android_automation.bot.completeFallbackTraineeRecreation(
+                clickTraineeRow = { true },
+                waitForLoading = {},
+                traineeRowStillOpen = { false },
+                clickCancel = {
+                    cancelledOnMain = true
+                    true
+                },
+                dialogStillOpen = { false },
+                stillOnMainScreen = { true },
+            ),
+            "fallback trainee tap staying on Main screen must cancel and return false",
+        )
+        assertTrue(cancelledOnMain)
+
+        // 4. Partner date tap returns false when tryTap is rejected, when dialog stays open, or when Main stays visible.
+        assertFalse(
+            com.steve1316.uma_android_automation.bot.completePartnerDateTap(
+                tapRow = { false },
+                waitForLoading = {},
+                partnerDialogStillOpen = { false },
+                stillOnMainScreen = { false },
+            ),
+            "rejected partner tap must return false",
+        )
+        assertFalse(
+            com.steve1316.uma_android_automation.bot.completePartnerDateTap(
+                tapRow = { true },
+                waitForLoading = {},
+                partnerDialogStillOpen = { true },
+                stillOnMainScreen = { false },
+            ),
+            "partner tap leaving dialog open must return false",
+        )
+        assertFalse(
+            com.steve1316.uma_android_automation.bot.completePartnerDateTap(
+                tapRow = { true },
+                waitForLoading = {},
+                partnerDialogStillOpen = { false },
+                stillOnMainScreen = { true },
+            ),
+            "partner tap staying on Main screen must return false",
+        )
+        assertTrue(
+            com.steve1316.uma_android_automation.bot.completePartnerDateTap(
+                tapRow = { true },
+                waitForLoading = {},
+                partnerDialogStillOpen = { false },
+                stillOnMainScreen = { false },
+            ),
+            "accepted partner tap that closes dialog and leaves Main screen must return true",
+        )
+    }
+
     /** One declaration: up to the blank line that follows it. */
     private fun declaration(source: String, signature: String): String {
         val start = source.indexOf(signature)
