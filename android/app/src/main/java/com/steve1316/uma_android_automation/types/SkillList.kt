@@ -2,8 +2,10 @@ package com.steve1316.uma_android_automation.types
 
 import android.graphics.Bitmap
 import android.util.Log
+import com.steve1316.automation_library.utils.BotService
 import com.steve1316.automation_library.utils.MessageLog
 import com.steve1316.uma_android_automation.MainActivity
+import com.steve1316.uma_android_automation.StartModule
 import com.steve1316.uma_android_automation.bot.Campaign
 import com.steve1316.uma_android_automation.bot.DialogHandlerResult
 import com.steve1316.uma_android_automation.bot.Game
@@ -733,13 +735,24 @@ internal fun cancelAndExitSkillList(
     waitSettle: () -> Unit,
     isStillOnSkillList: () -> Boolean,
     onRetry: (Int) -> Unit = {},
+    isStopped: () -> Boolean = { false },
 ): Boolean {
     val attempts = maxAttempts.coerceAtLeast(1)
     for (attempt in 1..attempts) {
-        if (clickReset()) waitAfterReset()
-        clickBack()
-        waitAfterBack()
-        drainDialogs()
+        if (isStopped()) return false
+        if (clickReset()) {
+            if (isStopped()) return false
+            waitAfterReset()
+        }
+        if (isStopped()) return false
+        val backClicked = clickBack()
+        if (isStopped()) return false
+        if (backClicked) {
+            waitAfterBack()
+            if (isStopped()) return false
+            drainDialogs()
+        }
+        if (isStopped()) return false
         waitSettle()
         if (!isStillOnSkillList()) {
             waitSettle()
@@ -1232,6 +1245,7 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
                 onRetry = { attempt ->
                     MessageLog.w(TAG, "[WARN] cancelAndExit:: Still on the skill list screen after attempt $attempt; retrying...")
                 },
+                isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
             )
         if (!exited) {
             game.imageUtils.saveBitmap(filename = "cancel_and_exit_stuck", fullRes = true)
