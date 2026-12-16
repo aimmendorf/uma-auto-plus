@@ -2145,12 +2145,14 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
             resolvedPlanKey,
             skillPlanSettings,
             spBefore = skillPoints,
-            spAfter = skillList.skillPoints,
+            spAfter = if (committed) skillList.skillPoints else skillPoints,
             proposed = proposedByName.values.toList(),
-            confirmed = confirmedPurchases(skillList, allPlannedNames, ownedAtParse),
+            confirmed = if (committed) confirmedPurchases(skillList, allPlannedNames, ownedAtParse) else emptyList(),
             skillList = skillList,
         )
-        campaign.trainee.skillPoints = skillList.skillPoints
+        if (committed) {
+            campaign.trainee.skillPoints = skillList.skillPoints
+        }
         return committed || shouldReturnHandledOnAbort(effectiveTrigger)
     }
 

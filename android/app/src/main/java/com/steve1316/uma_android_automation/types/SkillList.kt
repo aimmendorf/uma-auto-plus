@@ -1175,54 +1175,47 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
      */
     fun confirmAndExit(): Boolean {
         val maxAttempts = 3
-        for (attempt in 1..maxAttempts) {
-            if (!ButtonConfirm.click(game.imageUtils)) {
-                MessageLog.w(TAG, "[WARN] confirmAndExit:: Confirm button not found on attempt $attempt.")
-            }
-            game.wait(game.dialogWaitDelay, skipWaitingForLoading = true)
-
-            // Two dialogs typically appear upon purchase (purchase confirmation, then the
-            // "Skills Learned" summary). Drain dialogs until a round handles nothing, bounded.
-            var dialogRounds = 0
-            while (dialogRounds < 4 && campaign.handleDialogs() is DialogHandlerResult.Handled) {
-                dialogRounds++
-                game.wait(game.dialogWaitDelay, skipWaitingForLoading = true)
-            }
-
-            // Final click to return to the previous screen.
-            ButtonBack.click(game.imageUtils)
-            game.wait(1.0, skipWaitingForLoading = true)
-
-            // The final Back can summon an unsaved-picks confirmation (skill_list_confirm_exit) if
-            // pending skill selections remain staged on the screen (unspent SP alone does not raise
-            // it). Drain dialogs again here after Back, because the earlier drain only covers the
-            // post-purchase dialogs. Then settle before verifying: a single checkSkillListScreen()
-            // taken during a dialog or exit animation can read the occluded list as gone while the
-            // Learn screen is still open.
-            var postBackRounds = 0
-            while (postBackRounds < 4 && campaign.handleDialogs() is DialogHandlerResult.Handled) {
-                postBackRounds++
-                game.wait(game.dialogWaitDelay, skipWaitingForLoading = true)
-            }
-            game.wait(0.5, skipWaitingForLoading = true)
-
-            // Verify the exit: the screen must be gone AND stay gone after settling, so a transient
-            // gone-read during the exit animation cannot masquerade as a successful exit.
-            if (!checkSkillListScreen()) {
-                game.wait(0.5, skipWaitingForLoading = true)
-                if (!checkSkillListScreen()) {
+        val committed =
+            confirmAndExitSkillList(
+                maxAttempts = maxAttempts,
+                clickConfirm = { ButtonConfirm.click(game.imageUtils) },
+                waitAfterConfirm = { game.wait(game.dialogWaitDelay, skipWaitingForLoading = true) },
+                drainDialogs = {
+                    val names = mutableListOf<String>()
+                    var rounds = 0
+                    while (rounds < 4) {
+                        val res = campaign.handleDialogs()
+                        if (res !is DialogHandlerResult.Handled) break
+                        names.add(res.dialog.name)
+                        rounds++
+                        game.wait(game.dialogWaitDelay, skipWaitingForLoading = true)
+                    }
+                    names
+                },
+                clickBack = { ButtonBack.click(game.imageUtils) },
+                waitAfterBack = { game.wait(1.0, skipWaitingForLoading = true) },
+                waitSettle = { game.wait(0.5, skipWaitingForLoading = true) },
+                isStillOnSkillList = { checkSkillListScreen() },
+                onConfirmMissing = { attempt ->
+                    MessageLog.w(TAG, "[WARN] confirmAndExit:: Confirm button not found or rejected on attempt $attempt; retrying without pressing Back.")
+                },
+                onUnsavedExitDialog = { attempt ->
+                    MessageLog.w(TAG, "[WARN] confirmAndExit:: Unsaved-picks exit prompt appeared after Back on attempt $attempt; purchases were not committed.")
+                },
+                onRetry = { attempt ->
+                    MessageLog.w(TAG, "[WARN] confirmAndExit:: Still on the skill list screen after attempt $attempt; retrying...")
+                },
+                onSucceeded = { attempt ->
                     if (attempt > 1) {
                         MessageLog.i(TAG, "[SKILLS] confirmAndExit:: Purchases committed and screen exited on attempt $attempt.")
                     }
-                    return true
-                }
-            }
-            MessageLog.w(TAG, "[WARN] confirmAndExit:: Still on the skill list screen after attempt $attempt; retrying...")
+                },
+            )
+        if (!committed) {
+            game.imageUtils.saveBitmap(filename = "confirm_and_exit_stuck", fullRes = true)
+            MessageLog.e(TAG, "[ERROR] confirmAndExit:: Failed to commit and exit the skill list screen after $maxAttempts attempts. Purchases may be uncommitted.")
         }
-
-        game.imageUtils.saveBitmap(filename = "confirm_and_exit_stuck", fullRes = true)
-        MessageLog.e(TAG, "[ERROR] confirmAndExit:: Failed to commit and exit the skill list screen after $maxAttempts attempts. Purchases may be uncommitted.")
-        return false
+        return committed
     }
 
     /** Resets all unconfirmed skill purchases and exits the [SkillList] screen, retrying until the screen leaves. */
@@ -2359,4 +2352,53 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
         }
         MessageLog.v(TAG, "===============================================")
     }
+}
+
+/**
+ * Pure driver for [SkillList.confirmAndExit].
+ * Never presses Back after a failed Confirm click (which would open the unsaved-picks discard prompt),
+ * and treats any post-Back `skill_list_confirm_exit` dialog as an uncommitted failure.
+ */
+internal fun confirmAndExitSkillList(
+    maxAttempts: Int = 3,
+    clickConfirm: () -> Boolean,
+    waitAfterConfirm: () -> Unit,
+    drainDialogs: () -> List<String>,
+    clickBack: () -> Boolean,
+    waitAfterBack: () -> Unit,
+    waitSettle: () -> Unit,
+    isStillOnSkillList: () -> Boolean,
+    onConfirmMissing: (Int) -> Unit = {},
+    onUnsavedExitDialog: (Int) -> Unit = {},
+    onRetry: (Int) -> Unit = {},
+    onSucceeded: (Int) -> Unit = {},
+): Boolean {
+    for (attempt in 1..maxAttempts) {
+        if (!clickConfirm()) {
+            onConfirmMissing(attempt)
+            waitAfterConfirm()
+            continue
+        }
+        waitAfterConfirm()
+        drainDialogs()
+
+        clickBack()
+        waitAfterBack()
+        val postBackDialogs = drainDialogs()
+        if (postBackDialogs.contains("skill_list_confirm_exit")) {
+            onUnsavedExitDialog(attempt)
+            return false
+        }
+        waitSettle()
+
+        if (!isStillOnSkillList()) {
+            waitSettle()
+            if (!isStillOnSkillList()) {
+                onSucceeded(attempt)
+                return true
+            }
+        }
+        onRetry(attempt)
+    }
+    return false
 }

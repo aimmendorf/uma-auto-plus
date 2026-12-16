@@ -128,5 +128,73 @@ class SkillBuyRowGuardTest {
             assertTrue(skip >= 0 && skip < buy.indexOf("val zeroLandingCheckable") && skip < buy.indexOf("entry.buy(tapTarget)"))
             assertTrue(body("private fun relocateSkillUpButton(").contains("?: return null"))
         }
+
+        @Test
+        fun `confirmAndExitSkillList never presses Back after a failed Confirm and treats unsaved exit dialog as uncommitted`() {
+            // Case 1: Confirm click fails on all attempts -> Back is NEVER tapped and result is false.
+            var backClicksOnFailedConfirm = 0
+            var confirmAttempts = 0
+            val failedConfirm =
+                confirmAndExitSkillList(
+                    maxAttempts = 3,
+                    clickConfirm = {
+                        confirmAttempts++
+                        false
+                    },
+                    waitAfterConfirm = {},
+                    drainDialogs = { emptyList() },
+                    clickBack = {
+                        backClicksOnFailedConfirm++
+                        true
+                    },
+                    waitAfterBack = {},
+                    waitSettle = {},
+                    isStillOnSkillList = { true },
+                )
+            assertFalse(failedConfirm, "rejected Confirm clicks must return false")
+            assertEquals(3, confirmAttempts)
+            assertEquals(0, backClicksOnFailedConfirm, "Back must never be tapped when Confirm failed")
+
+            // Case 2: Confirm click returned true, but Back summoned skill_list_confirm_exit -> returns false (uncommitted).
+            var drainRound = 0
+            val unsavedExit =
+                confirmAndExitSkillList(
+                    maxAttempts = 3,
+                    clickConfirm = { true },
+                    waitAfterConfirm = {},
+                    drainDialogs = {
+                        drainRound++
+                        if (drainRound == 2) listOf("skill_list_confirm_exit") else emptyList()
+                    },
+                    clickBack = { true },
+                    waitAfterBack = {},
+                    waitSettle = {},
+                    isStillOnSkillList = { false },
+                )
+            assertFalse(unsavedExit, "post-Back skill_list_confirm_exit proves picks were uncommitted and must return false")
+
+            // Case 3: Confirm fails once, succeeds on attempt 2, Back exits cleanly without unsaved prompt -> returns true.
+            var retryAttempt = 0
+            var exited = false
+            val recoveredOnRetry =
+                confirmAndExitSkillList(
+                    maxAttempts = 3,
+                    clickConfirm = {
+                        retryAttempt++
+                        retryAttempt >= 2
+                    },
+                    waitAfterConfirm = {},
+                    drainDialogs = { listOf("skills_learned") },
+                    clickBack = {
+                        exited = true
+                        true
+                    },
+                    waitAfterBack = {},
+                    waitSettle = {},
+                    isStillOnSkillList = { !exited },
+                )
+            assertTrue(recoveredOnRetry, "Confirm succeeding on retry and exiting cleanly must return true")
+            assertEquals(2, retryAttempt)
+        }
     }
 }
