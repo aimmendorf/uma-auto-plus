@@ -85,6 +85,13 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
     /** Names whose purchase was VERIFIED (Skill Points moved); they survive each round's simulation reset. */
     private val sessionVerifiedBuys: MutableSet<String> = mutableSetOf()
 
+    /** Staged buys awaiting Confirm commit; applied to ownedSkillNames and onSkillBought only after Confirm succeeds. */
+    private val stagedSessionBuys: MutableList<StagedSkillBuy> = mutableListOf()
+
+    /** Outcome recorded by the most recent [start] pass. */
+    internal var lastSpendOutcome: SkillSpendOutcome? = null
+        private set
+
     /** The original race strategy from settings. */
     private val racingSettingRunningStyleString = SettingsHelper.getStringSetting("racing", "originalRaceStrategy")
 
@@ -1788,9 +1795,8 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
                 val purchaseResult: SkillListEntry? = skillList.buySkill(name, point)
                 if (purchaseResult != null) {
                     MessageLog.i(TAG, "[INFO] Buying \"${purchaseResult.name}\" for ${purchaseResult.price} pts")
-                    campaign.trainee.ownedSkillNames.add(purchaseResult.name)
                     sessionVerifiedBuys.add(purchaseResult.name)
-                    campaign.onSkillBought(purchaseResult.name, spBeforeBuy - skillList.skillPoints, purchaseResult.skillData.bIsGold)
+                    stagedSessionBuys.add(StagedSkillBuy(purchaseResult.name, spBeforeBuy - skillList.skillPoints, purchaseResult.skillData.bIsGold))
                 } else {
                     break
                 }
@@ -1800,9 +1806,8 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
             val purchaseResult: SkillListEntry? = skillList.buySkill(entry.name, point)
             if (purchaseResult != null) {
                 MessageLog.i(TAG, "[INFO] Buying \"${purchaseResult.name}\" for ${purchaseResult.price} pts")
-                campaign.trainee.ownedSkillNames.add(purchaseResult.name)
                 sessionVerifiedBuys.add(purchaseResult.name)
-                campaign.onSkillBought(purchaseResult.name, spBeforeBuy - skillList.skillPoints, purchaseResult.skillData.bIsGold)
+                stagedSessionBuys.add(StagedSkillBuy(purchaseResult.name, spBeforeBuy - skillList.skillPoints, purchaseResult.skillData.bIsGold))
             }
         }
 
@@ -1840,6 +1845,8 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
         sessionRecoverySkill = null
         sessionRecoveryObservedPrice = null
         sessionVerifiedBuys.clear()
+        stagedSessionBuys.clear()
+        lastSpendOutcome = null
 
         val initialBitmap: Bitmap = game.imageUtils.getSourceBitmap()
 
@@ -2139,21 +2146,42 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
         if (!committed) {
             MessageLog.e(TAG, "[ERROR] start:: Purchase commit could not be verified - selections may still be pending on the Learn screen.")
         }
+        val commitSummary =
+            finalizeSkillPlanCommit(
+                committed = committed,
+                spBefore = skillPoints,
+                spAfterConfirm = skillList.skillPoints,
+                stagedBuys = stagedSessionBuys,
+                confirmedNamesWhenCommitted = { confirmedPurchases(skillList, allPlannedNames, ownedAtParse) },
+                onCommitOwnedSkill = { campaign.trainee.ownedSkillNames.add(it) },
+                onCommitSkillBought = { buy -> campaign.onSkillBought(buy.name, buy.spSpent, buy.isGold) },
+                onCommitSkillPoints = { campaign.trainee.skillPoints = it },
+            )
+        if (committed) {
+            stagedSessionBuys.clear()
+        }
         recordSkillSpend(
-            if (committed) SkillSpendOutcome.COMMITTED else SkillSpendOutcome.COMMIT_UNVERIFIED,
+            commitSummary.outcome,
             effectiveTrigger,
             resolvedPlanKey,
             skillPlanSettings,
             spBefore = skillPoints,
-            spAfter = if (committed) skillList.skillPoints else skillPoints,
+            spAfter = commitSummary.spAfter,
             proposed = proposedByName.values.toList(),
-            confirmed = if (committed) confirmedPurchases(skillList, allPlannedNames, ownedAtParse) else emptyList(),
+            confirmed = commitSummary.confirmedNames,
             skillList = skillList,
         )
-        if (committed) {
-            campaign.trainee.skillPoints = skillList.skillPoints
-        }
         return committed || shouldReturnHandledOnAbort(effectiveTrigger)
+    }
+
+    internal fun commitStagedPurchasesOnRetry(committed: Boolean) {
+        if (!committed) return
+        stagedSessionBuys.forEach { buy ->
+            campaign.trainee.ownedSkillNames.add(buy.name)
+            campaign.onSkillBought(buy.name, buy.spSpent, buy.isGold)
+        }
+        stagedSessionBuys.clear()
+        lastSpendOutcome = SkillSpendOutcome.COMMITTED
     }
 
     /**
@@ -2178,6 +2206,7 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
         confirmed: List<String> = emptyList(),
         skillList: SkillList? = null,
     ) {
+        lastSpendOutcome = outcome
         // The points delta is the arbiter: if purchases happened that the obtained set never saw, every "skipped"
         // verdict below is unsound, so flag the gap and name nothing as unbought.
         val confirmedIncomplete: Boolean =
@@ -2339,4 +2368,50 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
             waivedUnnamedRow = sessionWaivedUnnamedRow,
         )
     }
+}
+
+internal data class StagedSkillBuy(
+    val name: String,
+    val spSpent: Int,
+    val isGold: Boolean,
+)
+
+internal data class CommittedSkillBuySummary(
+    val outcome: SkillSpendOutcome,
+    val spAfter: Int,
+    val confirmedNames: List<String>,
+)
+
+/**
+ * Applies staged skill buys to [ownedSkillNames], `onSkillBought`, and remaining Skill Points only
+ * when `confirmAndExit()` actually verified the commit. When uncommitted, reports `COMMIT_UNVERIFIED`,
+ * preserves `spBefore`, reports empty confirmed purchases, and mutates none of the career state.
+ */
+internal fun finalizeSkillPlanCommit(
+    committed: Boolean,
+    spBefore: Int,
+    spAfterConfirm: Int,
+    stagedBuys: List<StagedSkillBuy>,
+    confirmedNamesWhenCommitted: () -> List<String>,
+    onCommitOwnedSkill: (String) -> Unit,
+    onCommitSkillBought: (StagedSkillBuy) -> Unit,
+    onCommitSkillPoints: (Int) -> Unit,
+): CommittedSkillBuySummary {
+    if (!committed) {
+        return CommittedSkillBuySummary(
+            outcome = SkillSpendOutcome.COMMIT_UNVERIFIED,
+            spAfter = spBefore,
+            confirmedNames = emptyList(),
+        )
+    }
+    stagedBuys.forEach { buy ->
+        onCommitOwnedSkill(buy.name)
+        onCommitSkillBought(buy)
+    }
+    onCommitSkillPoints(spAfterConfirm)
+    return CommittedSkillBuySummary(
+        outcome = SkillSpendOutcome.COMMITTED,
+        spAfter = spAfterConfirm,
+        confirmedNames = confirmedNamesWhenCommitted(),
+    )
 }

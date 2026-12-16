@@ -2754,5 +2754,68 @@ class SkillPlanPurchasingTest {
             assertTrue(miscFn.contains("shouldCheckMiscNextOnScreen(onSkillListScreen) && ButtonNextRaceEnd.click("))
             assertTrue(miscFn.contains("shouldCheckMiscNextOnScreen(onSkillListScreen) && ButtonSkip.click("))
         }
+
+        @Test
+        fun `uncommitted skill purchases leave ownedSkillNames and onSkillBought untouched, report COMMIT_UNVERIFIED, and career-end skill screen retries Confirm instead of cancelling`() {
+            val owned = mutableSetOf("Existing Skill")
+            val boughtCallbacks = mutableListOf<String>()
+            var committedSp = 600
+            val staged = listOf(StagedSkillBuy("Swinging Maestro", 300, true))
+
+            // 1. Uncommitted purchase: reports COMMIT_UNVERIFIED, spBefore, empty confirmed, and leaves owned/callbacks/SP untouched.
+            val unverified =
+                finalizeSkillPlanCommit(
+                    committed = false,
+                    spBefore = 600,
+                    spAfterConfirm = 300,
+                    stagedBuys = staged,
+                    confirmedNamesWhenCommitted = { listOf("Swinging Maestro") },
+                    onCommitOwnedSkill = { owned.add(it) },
+                    onCommitSkillBought = { boughtCallbacks.add(it.name) },
+                    onCommitSkillPoints = { committedSp = it },
+                )
+            assertEquals(SkillSpendOutcome.COMMIT_UNVERIFIED, unverified.outcome)
+            assertEquals(600, unverified.spAfter)
+            assertEquals(emptyList<String>(), unverified.confirmedNames)
+            assertEquals(setOf("Existing Skill"), owned, "uncommitted purchase must not add to ownedSkillNames")
+            assertTrue(boughtCallbacks.isEmpty(), "uncommitted purchase must not invoke onSkillBought")
+            assertEquals(600, committedSp)
+
+            // 2. Committed purchase: reports COMMITTED, spAfter, confirmed names, and applies owned + onSkillBought + SP.
+            val verified =
+                finalizeSkillPlanCommit(
+                    committed = true,
+                    spBefore = 600,
+                    spAfterConfirm = 300,
+                    stagedBuys = staged,
+                    confirmedNamesWhenCommitted = { listOf("Swinging Maestro") },
+                    onCommitOwnedSkill = { owned.add(it) },
+                    onCommitSkillBought = { boughtCallbacks.add(it.name) },
+                    onCommitSkillPoints = { committedSp = it },
+                )
+            assertEquals(SkillSpendOutcome.COMMITTED, verified.outcome)
+            assertEquals(300, verified.spAfter)
+            assertEquals(listOf("Swinging Maestro"), verified.confirmedNames)
+            assertEquals(setOf("Existing Skill", "Swinging Maestro"), owned)
+            assertEquals(listOf("Swinging Maestro"), boughtCallbacks)
+            assertEquals(300, committedSp)
+
+            // 3. Career-end skill screen after unverified Confirm retries Confirm instead of Reset+Back cancelAndExit.
+            assertEquals(CareerEndSkillScreenAction.RUN_PLAN, planCareerEndSkillScreenAction(alreadyHandled = false, lastCommitUnverified = false))
+            assertEquals(CareerEndSkillScreenAction.RETRY_CONFIRM, planCareerEndSkillScreenAction(alreadyHandled = true, lastCommitUnverified = true))
+            assertEquals(CareerEndSkillScreenAction.CANCEL_AND_EXIT, planCareerEndSkillScreenAction(alreadyHandled = true, lastCommitUnverified = false))
+
+            // Verify Campaign guards raw misc ButtonBack on the Skill List screen and delegates to planCareerEndSkillScreenAction.
+            var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
+            var campaignFile: File? = null
+            repeat(8) {
+                val f = File(dir, "android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt")
+                if (f.isFile) campaignFile = f
+                dir = dir?.parentFile
+            }
+            val campaignSrc = campaignFile!!.readText().replace("\r\n", "\n")
+            assertTrue(campaignSrc.contains("!onSkillListScreen && ButtonBack.click("))
+            assertTrue(campaignSrc.contains("planCareerEndSkillScreenAction(bCareerEndSkillsHandled, bCareerEndSkillsCommitUnverified)"))
+        }
     }
 }
