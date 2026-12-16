@@ -9,6 +9,7 @@ import com.steve1316.uma_android_automation.bot.DialogHandler
 import com.steve1316.uma_android_automation.bot.DialogHandlerResult
 import com.steve1316.uma_android_automation.bot.Game
 import com.steve1316.uma_android_automation.components.DialogInterface
+import com.steve1316.uma_android_automation.components.DialogUtils
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -170,6 +171,8 @@ abstract class Task(game: Game) : DialogHandler(game) {
         return
     }
 
+    private val pendingRecoveryDialog = PendingRecoveryDialog()
+
     /**
      * Attempt to handle all active dialog boxes.
      *
@@ -187,6 +190,8 @@ abstract class Task(game: Game) : DialogHandler(game) {
             timeoutMs = timeoutMs,
             handleOne = { handleDialogs() },
             consumeConfirmedRecoveryDialogName = ::consumeConfirmedRecoveryDialogName,
+            isDialogBannerVisible = { DialogUtils.check(game.imageUtils) },
+            pendingState = pendingRecoveryDialog,
             onHandled = onHandled,
             onRecoveryDialogCompletedTurn = ::onRecoveryDialogCompletedTurn,
         )
@@ -391,21 +396,26 @@ abstract class Task(game: Game) : DialogHandler(game) {
     }
 }
 
+internal class PendingRecoveryDialog(
+    var name: String? = null,
+)
+
 /**
  * Drives [Task.tryHandleAllDialogs] and fires [onRecoveryDialogCompletedTurn] once when a recovery confirmation
- * ("rest", "recreation", "rest_and_recreation") succeeded and the dialog loop exited cleanly with no dialog left.
+ * ("rest", "recreation", "rest_and_recreation") succeeded and the dialog loop exited cleanly with no dialog banner left.
  */
 internal fun runHandleAllDialogsLoop(
     timeoutMs: Int,
     nowMs: () -> Long = { System.currentTimeMillis() },
     handleOne: () -> DialogHandlerResult,
     consumeConfirmedRecoveryDialogName: () -> String?,
+    isDialogBannerVisible: () -> Boolean = { false },
+    pendingState: PendingRecoveryDialog = PendingRecoveryDialog(),
     onHandled: ((DialogInterface) -> Unit)? = null,
     onRecoveryDialogCompletedTurn: (String) -> Unit = {},
 ): Boolean {
     var bWasDialogHandled = false
     var dialogResult: DialogHandlerResult = DialogHandlerResult.NoDialogDetected
-    var pendingConfirmedRecoveryDialog: String? = null
     val startTime = nowMs()
     while (nowMs() - startTime < timeoutMs) {
         dialogResult = handleOne()
@@ -415,9 +425,7 @@ internal fun runHandleAllDialogsLoop(
         }
         val confirmedName = consumeConfirmedRecoveryDialogName()
         if (confirmedName != null) {
-            pendingConfirmedRecoveryDialog = confirmedName
-        } else if (pendingConfirmedRecoveryDialog == dialogResult.dialog.name) {
-            pendingConfirmedRecoveryDialog = null
+            pendingState.name = confirmedName
         }
         onHandled?.invoke(dialogResult.dialog)
         bWasDialogHandled = true
@@ -427,8 +435,10 @@ internal fun runHandleAllDialogsLoop(
         throw IllegalStateException("Unhandled dialog: ${dialogResult.dialog.name}")
     }
 
-    if (dialogResult is DialogHandlerResult.NoDialogDetected && pendingConfirmedRecoveryDialog != null) {
-        onRecoveryDialogCompletedTurn(pendingConfirmedRecoveryDialog)
+    val pendingName = pendingState.name
+    if (dialogResult is DialogHandlerResult.NoDialogDetected && pendingName != null && !isDialogBannerVisible()) {
+        pendingState.name = null
+        onRecoveryDialogCompletedTurn(pendingName)
     }
 
     return bWasDialogHandled
