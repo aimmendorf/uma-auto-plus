@@ -628,6 +628,150 @@ class EnergyRecoveryTest {
         }
 
         @Test
+        fun `recovery dialog confirmed later by DialogHandler reconciles turn state once and skips failed or closed attempts`() {
+            // Tick 1: recoverEnergy misses Rest OK and leaves the Rest dialog open; unmovedEnergyRecoveries counts 1.
+            val unmoved = UnmovedEnergyRecoveries()
+            val tick1Recovered =
+                recoverEnergyAndConfirmTurn(
+                    day = 18,
+                    unmoved = unmoved,
+                    tryOuting = { false },
+                    rest = { true },
+                    raceDay = { false },
+                    turnMoved = { false },
+                    warn = {},
+                    reopenFrozenGame = { false },
+                    stop = { throw AssertionError("unexpected stop: $it") },
+                )
+            assertFalse(tick1Recovered)
+
+            // Tick 2: DialogHandler handles "rest" via handleRecoveryDialogAction and loop exits cleanly on NoDialogDetected.
+            var lastConfirmed: String? = null
+            var restOpen = true
+            val reconciled = mutableListOf<String>()
+            val grandConcertMoves = mutableListOf<Int>()
+            val cycle = GrandConcertCycle(onStepMoved = { grandConcertMoves.add(1) })
+            val backtracker = InexactPreDebutStopBacktracker()
+            val latch = CareerStateTurnLatch { backtracker.noteTurnAdvanced() }
+            latch.markTracerWindowOpened()
+
+            val handled =
+                runHandleAllDialogsLoop(
+                    timeoutMs = 5000,
+                    handleOne = {
+                        if (restOpen) {
+                            lastConfirmed =
+                                handleRecoveryDialogAction(
+                                    dialogName = "rest",
+                                    hasTraineeRow = { false },
+                                    clickTraineeRow = { false },
+                                    clickCheckbox = { true },
+                                    clickOk = {
+                                        restOpen = false
+                                        true
+                                    },
+                                    clickClose = { false },
+                                    waitForLoading = {},
+                                )
+                            DialogHandlerResult.Handled(com.steve1316.uma_android_automation.components.DialogRest)
+                        } else {
+                            DialogHandlerResult.NoDialogDetected
+                        }
+                    },
+                    consumeConfirmedRecoveryDialogName = {
+                        val value = lastConfirmed
+                        lastConfirmed = null
+                        value
+                    },
+                    onRecoveryDialogCompletedTurn = { dialogName ->
+                        reconciled.add(dialogName)
+                        latch.armForNewTurn()
+                        unmoved.clear()
+                        cycle.noteTurnAdvanced(cycle.visitTurn(18))
+                    },
+                )
+
+            assertTrue(handled)
+            assertEquals(listOf("rest"), reconciled, "confirmed rest dialog must reconcile exactly once")
+            assertEquals(1, backtracker.priorObservedTurns(), "pre-debut backtracker must count the completed rest turn")
+            assertEquals(1, grandConcertMoves.size, "Grand Concert cycle must fire onStepMoved once")
+            assertEquals(19, cycle.visitTurn(18), "Grand Concert visitTurn must advance to turn 19")
+
+            // Negative case 1: Rest OK fails -> dialog closes or times out without confirmation -> never reconciles.
+            var failedConfirmed: String? = null
+            var failRound = 0
+            val failedReconciled = mutableListOf<String>()
+            runHandleAllDialogsLoop(
+                timeoutMs = 5000,
+                handleOne = {
+                    if (failRound++ == 0) {
+                        failedConfirmed =
+                            handleRecoveryDialogAction(
+                                dialogName = "rest",
+                                hasTraineeRow = { false },
+                                clickTraineeRow = { false },
+                                clickCheckbox = { true },
+                                clickOk = { false },
+                                clickClose = { false },
+                                waitForLoading = {},
+                            )
+                        DialogHandlerResult.Handled(com.steve1316.uma_android_automation.components.DialogRest)
+                    } else {
+                        DialogHandlerResult.NoDialogDetected
+                    }
+                },
+                consumeConfirmedRecoveryDialogName = {
+                    val value = failedConfirmed
+                    failedConfirmed = null
+                    value
+                },
+                onRecoveryDialogCompletedTurn = { failedReconciled.add(it) },
+            )
+            assertTrue(failedReconciled.isEmpty(), "failed Rest OK tap must never reconcile a turn advance")
+
+            // Negative case 2: Recreation trainee row click fails and falls back to dialog.close() -> never reconciles.
+            var closedInsteadOfConfirmed = false
+            val closedResult =
+                handleRecoveryDialogAction(
+                    dialogName = "recreation",
+                    hasTraineeRow = { true },
+                    clickTraineeRow = { false },
+                    clickCheckbox = { false },
+                    clickOk = { false },
+                    clickClose = {
+                        closedInsteadOfConfirmed = true
+                        true
+                    },
+                    waitForLoading = {},
+                )
+            assertTrue(closedInsteadOfConfirmed)
+            assertEquals(null, closedResult, "closing Recreation after failed trainee tap must not mark a turn advance")
+
+            // Negative case 3: timeout before NoDialogDetected -> dialog may still be open -> never reconciles.
+            var clock = 0L
+            val timedOutReconciled = mutableListOf<String>()
+            runHandleAllDialogsLoop(
+                timeoutMs = 100,
+                nowMs = { clock },
+                handleOne = {
+                    clock += 200L
+                    DialogHandlerResult.Handled(com.steve1316.uma_android_automation.components.DialogRest)
+                },
+                consumeConfirmedRecoveryDialogName = { "rest" },
+                onRecoveryDialogCompletedTurn = { timedOutReconciled.add(it) },
+            )
+            assertTrue(timedOutReconciled.isEmpty(), "dialog loop timeout must not reconcile an unclosed dialog")
+
+            // Verify production wiring across Campaign, GrandConcert, and Trackblazer.
+            val campaignSrc = sourceFile("bot/Campaign.kt").readText().replace("\r\n", "\n")
+            val gcSrc = sourceFile("bot/campaigns/GrandConcert.kt").readText().replace("\r\n", "\n")
+            val tbSrc = sourceFile("bot/campaigns/Trackblazer.kt").readText().replace("\r\n", "\n")
+            assertTrue(campaignSrc.contains("override fun onRecoveryDialogCompletedTurn(dialogName: String)"))
+            assertTrue(gcSrc.contains("override fun onRecoveryDialogCompletedTurn(dialogName: String)"))
+            assertTrue(tbSrc.contains("override fun onRecoveryDialogCompletedTurn(dialogName: String)"))
+        }
+
+        @Test
         fun `dismissPartnerDialog taps Cancel only once when the first Cancel already returns to the Main screen`() {
             var dialogDepth = 1
             var cancels = 0

@@ -1147,6 +1147,11 @@ class GrandConcert(game: Game) : Campaign(game) {
     override fun executeAction(action: MainScreenAction, bIsScheduledRaceDay: Boolean): Boolean =
         cycle.trackStep(date.day, { it && action == MainScreenAction.TRAIN && bLastTrainingTurnAdvanced }) { super.executeAction(action, bIsScheduledRaceDay) }
 
+    override fun onRecoveryDialogCompletedTurn(dialogName: String) {
+        super.onRecoveryDialogCompletedTurn(dialogName)
+        cycle.noteTurnAdvanced(cycle.visitTurn(date.day))
+    }
+
     /**
      * Tap the card, verify the confirmation dialog names exactly the intended card, and only then tap Learn. Every
      * other outcome cancels, so a mis-tap or mis-read costs at most a Cancel.

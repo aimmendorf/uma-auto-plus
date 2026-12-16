@@ -163,6 +163,14 @@ abstract class Task(game: Game) : DialogHandler(game) {
     abstract fun process(): TaskResult?
 
     /**
+     * Called when [tryHandleAllDialogs] confirmed a turn-advancing recovery dialog ("rest", "recreation",
+     * or "rest_and_recreation") and the dialog loop exited cleanly with no dialogs remaining.
+     */
+    protected open fun onRecoveryDialogCompletedTurn(dialogName: String) {
+        return
+    }
+
+    /**
      * Attempt to handle all active dialog boxes.
      *
      * This method continuously handles dialogs until no more are detected or the timeout is reached.
@@ -174,26 +182,14 @@ abstract class Task(game: Game) : DialogHandler(game) {
     fun tryHandleAllDialogs(
         timeoutMs: Int = 15000,
         onHandled: ((DialogInterface) -> Unit)? = null,
-    ): Boolean {
-        var bWasDialogHandled = false
-        var dialogResult: DialogHandlerResult = DialogHandlerResult.NoDialogDetected
-        val startTime = System.currentTimeMillis()
-        while (System.currentTimeMillis() - startTime < timeoutMs) {
-            dialogResult = handleDialogs()
-
-            if (dialogResult !is DialogHandlerResult.Handled) {
-                break
-            }
-            onHandled?.invoke(dialogResult.dialog)
-            bWasDialogHandled = true
-        }
-
-        if (dialogResult is DialogHandlerResult.Unhandled) {
-            throw IllegalStateException("Unhandled dialog: ${dialogResult.dialog.name}")
-        }
-
-        return bWasDialogHandled
-    }
+    ): Boolean =
+        runHandleAllDialogsLoop(
+            timeoutMs = timeoutMs,
+            handleOne = { handleDialogs() },
+            consumeConfirmedRecoveryDialogName = ::consumeConfirmedRecoveryDialogName,
+            onHandled = onHandled,
+            onRecoveryDialogCompletedTurn = ::onRecoveryDialogCompletedTurn,
+        )
 
     /**
      * Handle cleanup actions when the task's main loop finishes.
@@ -393,4 +389,47 @@ abstract class Task(game: Game) : DialogHandler(game) {
                 )
         }
     }
+}
+
+/**
+ * Drives [Task.tryHandleAllDialogs] and fires [onRecoveryDialogCompletedTurn] once when a recovery confirmation
+ * ("rest", "recreation", "rest_and_recreation") succeeded and the dialog loop exited cleanly with no dialog left.
+ */
+internal fun runHandleAllDialogsLoop(
+    timeoutMs: Int,
+    nowMs: () -> Long = { System.currentTimeMillis() },
+    handleOne: () -> DialogHandlerResult,
+    consumeConfirmedRecoveryDialogName: () -> String?,
+    onHandled: ((DialogInterface) -> Unit)? = null,
+    onRecoveryDialogCompletedTurn: (String) -> Unit = {},
+): Boolean {
+    var bWasDialogHandled = false
+    var dialogResult: DialogHandlerResult = DialogHandlerResult.NoDialogDetected
+    var pendingConfirmedRecoveryDialog: String? = null
+    val startTime = nowMs()
+    while (nowMs() - startTime < timeoutMs) {
+        dialogResult = handleOne()
+
+        if (dialogResult !is DialogHandlerResult.Handled) {
+            break
+        }
+        val confirmedName = consumeConfirmedRecoveryDialogName()
+        if (confirmedName != null) {
+            pendingConfirmedRecoveryDialog = confirmedName
+        } else if (pendingConfirmedRecoveryDialog == dialogResult.dialog.name) {
+            pendingConfirmedRecoveryDialog = null
+        }
+        onHandled?.invoke(dialogResult.dialog)
+        bWasDialogHandled = true
+    }
+
+    if (dialogResult is DialogHandlerResult.Unhandled) {
+        throw IllegalStateException("Unhandled dialog: ${dialogResult.dialog.name}")
+    }
+
+    if (dialogResult is DialogHandlerResult.NoDialogDetected && pendingConfirmedRecoveryDialog != null) {
+        onRecoveryDialogCompletedTurn(pendingConfirmedRecoveryDialog)
+    }
+
+    return bWasDialogHandled
 }
