@@ -4,6 +4,7 @@ import com.steve1316.uma_android_automation.types.StatName
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -165,5 +166,40 @@ class FailureChanceFrameTest {
             assertEquals(960, h)
             assertEquals(216, w)
         }
+    }
+
+    @Test
+    fun `captureSettledFailureChanceFrame throws InterruptedException without recapturing when stop arrives`() {
+        var stopped = true
+        val preStopScreen = FakeTrainingScreen(settledAt = 1)
+        assertThrows(InterruptedException::class.java) {
+            captureSettledFailureChanceFrame(
+                capture = preStopScreen::capture,
+                locate = preStopScreen::locate,
+                nowMs = { preStopScreen.now },
+                pause = { preStopScreen.pauses++ },
+                settle = { preStopScreen.settles++ },
+                isStopped = { stopped },
+            )
+        }
+        assertEquals(0, preStopScreen.captures, "no capture may run when stop is already requested")
+
+        // Stop raised during settle wait aborts before the post-settle recapture.
+        stopped = false
+        val midSettleScreen = FakeTrainingScreen(settledAt = 1)
+        assertThrows(InterruptedException::class.java) {
+            captureSettledFailureChanceFrame(
+                capture = midSettleScreen::capture,
+                locate = midSettleScreen::locate,
+                nowMs = { midSettleScreen.now },
+                pause = { midSettleScreen.pauses++ },
+                settle = {
+                    midSettleScreen.settles++
+                    stopped = true
+                },
+                isStopped = { stopped },
+            )
+        }
+        assertEquals(1, midSettleScreen.captures, "post-settle recapture must not run after stop")
     }
 }

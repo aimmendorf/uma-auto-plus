@@ -51,17 +51,25 @@ internal fun <F : Any, L : Any> captureSettledFailureChanceFrame(
     nowMs: () -> Long,
     pause: () -> Unit,
     settle: () -> Unit,
+    isStopped: () -> Boolean = { false },
 ): Pair<F, L?> {
+    checkTrainingNotStopped(isStopped)
     val deadline = nowMs() + FAILURE_CHANCE_SETTLE_MS
     var frame = capture()
+    checkTrainingNotStopped(isStopped)
     var location = locate(frame)
     while (location == null && nowMs() < deadline) {
+        checkTrainingNotStopped(isStopped)
         pause()
+        checkTrainingNotStopped(isStopped)
         frame = capture()
+        checkTrainingNotStopped(isStopped)
         location = locate(frame)
     }
     if (location == null) return Pair(frame, null)
+    checkTrainingNotStopped(isStopped)
     settle()
+    checkTrainingNotStopped(isStopped)
     val settled = capture()
     // A label found mid-slide sits up to about 20 px off its resting place, which cuts the number in half.
     return Pair(settled, locate(settled) ?: location)
