@@ -663,12 +663,13 @@ class SupportDeckSelectorTest {
                 "readDeckNumberWithRaw must log the dot probe result on every support deck read",
             )
 
+            val deck9Img = loadFixture("traineeindeck/deck9_scenario_link_glow_masked.png")
             val logged = mutableListOf<String>()
             CareerLaunchNavigator.readDeckIdentityFromScreen(
                 ocrLabel = { "Deck 9" },
-                sampler = SparkPixelSampler { x, y -> loadFixture("traineeindeck/deck9_scenario_link_glow_masked.png").getRGB(x, y) },
-                width = 1080,
-                height = 1920,
+                sampler = SparkPixelSampler { x, y -> deck9Img.getRGB(x, y) },
+                width = deck9Img.width,
+                height = deck9Img.height,
                 onRead = { raw, dotProbe, resolved ->
                     logged += CareerLaunchNavigator.formatDeckReadLogLine(raw, dotProbe, resolved)
                 },
