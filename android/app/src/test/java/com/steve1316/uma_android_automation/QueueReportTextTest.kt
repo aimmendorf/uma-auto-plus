@@ -806,6 +806,73 @@ class QueueReportTextTest {
                 assertFalse(all.contains("extra career", ignoreCase = true), "${report.getString("reasonKey")}: $all")
             }
         }
+
+        @Test
+        fun `pre-career unsettled startup dialog omits career-kept wording and in-flight error preserves reasonRotation`() {
+            // Pre-career unsettled dialog (stopLeftNoCareer = true) sets careerInFlight = false and omits "The career is kept".
+            val preCareerLedger =
+                SessionLedger("sess-pre-career-unsettled", 1_000L, "1.10.2", 1).apply {
+                    queueEnabled = true
+                    totalRuns = 3
+                    reasonKey = "RESUME_DIALOG_UNSETTLED"
+                    stopLeftNoCareer = true
+                    addRun(RunRecord(1, 1_000L, 1_500L, "TASK_RESULT_MANUALLY_STOPPED", null, null, null, null))
+                }
+            val preCareerVerdict =
+                classifySessionEnd(
+                    preCareerLedger.facts(stopRequested = true, stopByBot = true, serviceRunning = true, queueStateActive = false),
+                )
+            assertFalse(preCareerVerdict.careerInFlight, "pre-career stop must report careerInFlight = false")
+            val preCareerReport = preCareerLedger.report(preCareerVerdict, 2_000L).toJson()
+            val preCareerText = queueReportText(preCareerReport)
+            assertFalse(preCareerText.body.contains("The career is kept"), preCareerText.body)
+            assertFalse(preCareerText.body.contains("resumed career"), preCareerText.body)
+            assertTrue(preCareerText.body.contains("before starting"), preCareerText.body)
+
+            // Contrast: genuine resumed-career unsettled dialog (stopLeftNoCareer = false) still says "The career is kept".
+            val resumedLedger =
+                SessionLedger("sess-resumed-unsettled", 1_000L, "1.10.2", 2).apply {
+                    queueEnabled = true
+                    totalRuns = 3
+                    reasonKey = "RESUME_DIALOG_UNSETTLED"
+                    addRun(RunRecord(1, 1_000L, 1_500L, "TASK_RESULT_MANUALLY_STOPPED", null, null, null, null))
+                }
+            val resumedVerdict =
+                classifySessionEnd(
+                    resumedLedger.facts(stopRequested = true, stopByBot = true, serviceRunning = true, queueStateActive = true),
+                )
+            assertTrue(resumedVerdict.careerInFlight)
+            val resumedText = queueReportText(resumedLedger.report(resumedVerdict, 2_000L).toJson())
+            assertTrue(resumedText.body.contains("The career is kept"), resumedText.body)
+
+            // In-flight outfit error with rotation on preserves reasonRotation so the report names Rotate Trainees.
+            val rotLedger =
+                SessionLedger("sess-rot-outfit", 1_000L, "1.10.2", 3).apply {
+                    queueEnabled = true
+                    totalRuns = 3
+                    haltEnd = SessionEnd.STOP_ON_ERROR
+                    haltRun = 1
+                    haltCareerInFlight = true
+                    reasonKey = "TRAINEE_ONLY_OTHER_OUTFIT"
+                }
+            val outfitError =
+                com.steve1316.uma_android_automation.bot.TaskResult.Error(
+                    code = com.steve1316.uma_android_automation.bot.TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED,
+                    message = "Outfit mismatch",
+                    reasonKey = "TRAINEE_ONLY_OTHER_OUTFIT",
+                    reasonTrainee = "Oguri Cap",
+                    reasonOutfit = "Christmas",
+                    reasonRotation = true,
+                    careerStarted = true,
+                )
+            StartModule.applyInFlightRunErrorContext(rotLedger, outfitError)
+            assertTrue(rotLedger.reasonRotation, "applyInFlightRunErrorContext must copy reasonRotation")
+            val rotReport = rotLedger.report(SessionEndVerdict(SessionEnd.STOP_ON_ERROR, resumable = true, careerInFlight = true), 2_000L).toJson()
+            val rotText = queueReportText(rotReport)
+            val rotNext = rotText.nextAction.orEmpty()
+            assertTrue(rotNext.contains("Rotate Trainees"), rotNext)
+            assertFalse(rotNext.contains("on Home"), rotNext)
+        }
     }
 
     @Nested

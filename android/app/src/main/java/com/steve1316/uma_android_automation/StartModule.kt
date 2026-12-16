@@ -1115,6 +1115,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             if (runError.reasonScreen.isNotBlank()) ledger.reasonScreen = runError.reasonScreen
             if (runError.reasonTrainee.isNotBlank()) ledger.reasonTrainee = runError.reasonTrainee
             if (runError.reasonOutfit.isNotBlank()) ledger.reasonOutfit = runError.reasonOutfit
+            if (runError.reasonRotation) ledger.reasonRotation = true
         }
 
         /**
@@ -4486,7 +4487,11 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                             // trainee-mismatch guard, which sets queueStopReason). Either way we exit the
                             // queue; the reason makes the log honest about which one it actually was.
                             MessageLog.i(TAG, "[QUEUE] ${queueStopReason?.trimEnd('.') ?: "User stopped the bot"}. Exiting queue.")
-                            if (enableRunQueue && stopEndedRunLaunch(result, runCareerInFlight)) {
+                            val stoppedBeforeCareer = stopEndedRunLaunch(result, runCareerInFlight)
+                            if (stoppedBeforeCareer) {
+                                ledger.stopLeftNoCareer = true
+                            }
+                            if (enableRunQueue && stoppedBeforeCareer) {
                                 // Re-entering would run a fresh launch as a career in flight, so Start launches this run again instead.
                                 runLaunchStopped = i > 1
                                 if (runLaunchStopped) {
@@ -4494,7 +4499,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                                 } else {
                                     clearQueueState(context)
                                 }
-                            } else {
+                            } else if (!stoppedBeforeCareer) {
                                 stopLeftCareer = runScenario != "Daily Races" && runScenario != "Team Trials"
                             }
                             break

@@ -123,6 +123,7 @@ internal data class SessionEndFacts(
     val serviceRunning: Boolean = true,
     val queueStateActive: Boolean = false,
     val lastRunIncomplete: Boolean = false,
+    val stopLeftNoCareer: Boolean = false,
 )
 
 internal data class SessionEndVerdict(val end: SessionEnd, val resumable: Boolean, val careerInFlight: Boolean)
@@ -155,9 +156,14 @@ internal fun classifySessionEnd(facts: SessionEndFacts): SessionEndVerdict {
             !facts.serviceRunning -> SessionEnd.SERVICE_ENDED
             else -> SessionEnd.COMPLETED
         }
-    // A halt knows exactly whether it left a career in the slot; any other ending can only go by
-    // how the last run it played ended (false when it played none).
-    val careerInFlight = if (facts.haltEnd != null && end == facts.haltEnd) facts.haltCareerInFlight else facts.lastRunIncomplete
+    // A halt knows exactly whether it left a career in the slot; a pre-career launch/startup stop
+    // explicitly left no career; any other ending falls back to whether the last run was incomplete.
+    val careerInFlight =
+        when {
+            facts.haltEnd != null && end == facts.haltEnd -> facts.haltCareerInFlight
+            facts.stopLeftNoCareer -> false
+            else -> facts.lastRunIncomplete
+        }
     return SessionEndVerdict(end, resumable = !end.clearsQueueState && facts.queueStateActive, careerInFlight = careerInFlight)
 }
 
@@ -465,6 +471,9 @@ internal class SessionLedger(val sessionId: String, val startedAt: Long, val app
 
     @Volatile var reasonScreen = ""
 
+    /** Set when the last run ended in a pre-career stop (no career started or resumed). */
+    @Volatile var stopLeftNoCareer = false
+
     /** Whether the last run ended by posting an ExceptionEvent (splits an error from an overlay Stop). */
     @Volatile var errorPosted = false
 
@@ -570,6 +579,7 @@ internal class SessionLedger(val sessionId: String, val startedAt: Long, val app
             serviceRunning = serviceRunning,
             queueStateActive = queueStateActive,
             lastRunIncomplete = runs.lastOrNull()?.let { it.resultCode != "TASK_RESULT_COMPLETE" || it.finishLost } ?: false,
+            stopLeftNoCareer = stopLeftNoCareer,
         )
 
     @Synchronized
