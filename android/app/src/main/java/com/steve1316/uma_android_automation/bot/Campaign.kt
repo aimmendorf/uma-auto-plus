@@ -4697,7 +4697,10 @@ abstract class Campaign(game: Game) : Task(game) {
             )
             game.wait(1.0)
             return true
-        } else if (!onSkillListScreen && ButtonBack.click(game.imageUtils, sourceBitmap = sourceBitmap)) {
+        } else if (onSkillListScreen && (skillPlan.skillPlans["careerComplete"]?.bIsEnabled == true) && careerEndScreenChecker.checkCareerCompleteSkillListScreen(sourceBitmap)) {
+            // Career-end Skill List with an enabled plan is handled by Campaign.process(); never raw-Back out and risk discarding selections.
+            return false
+        } else if (ButtonBack.click(game.imageUtils, sourceBitmap = sourceBitmap)) {
             bMiscBackPressedThisTick = true
             // The frame is from before this press, so it shows the presses so far; each tick sends exactly one.
             backStreak.backPressed(game.frozenFrameGridOf(sourceBitmap), consecutiveMiscBackPresses.toLong(), System.currentTimeMillis())
@@ -6248,7 +6251,7 @@ abstract class Campaign(game: Game) : Task(game) {
                             "[WARN] process:: Career-end skill purchases were not confirmed yet (attempt $careerEndExitAttempts/$maxCareerEndExitAttempts). Retrying Confirm instead of discarding selections...",
                         )
                         val confirmed = careerEndScreenChecker.confirmAndExit()
-                        if (confirmed) {
+                        if (confirmed || careerEndScreenChecker.lastConfirmCommittedOnServer) {
                             skillPlan.commitStagedPurchasesOnRetry(true)
                             bCareerEndSkillsCommitUnverified = false
                         }

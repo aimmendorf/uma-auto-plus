@@ -877,11 +877,13 @@ class Training(private val game: Game, private val campaign: Campaign) {
         }
 
         /**
-         * Returns false for purchase or age-check dialogs so the training warning OK path can
-         * never confirm an unrelated Carat/purchase prompt.
+         * Returns false for purchase/age-check dialogs or an unreadable visible dialog banner so the
+         * training warning OK path can never confirm an unrelated Carat/purchase prompt.
          */
-        internal fun isSafeTrainingWarningDialogTitle(title: String?): Boolean =
-            title == null || (!title.contains("Purchase", ignoreCase = true) && !title.contains("Age", ignoreCase = true))
+        internal fun isSafeTrainingWarningDialogTitle(title: String?, bannerVisible: Boolean = true): Boolean {
+            if (bannerVisible && title == null) return false
+            return title == null || (!title.contains("Purchase", ignoreCase = true) && !title.contains("Age", ignoreCase = true))
+        }
 
         /**
          * Looks up the analyzed training for rainbow over-buffer allowance tracking, checking the
@@ -911,6 +913,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
             onFailed: (warningOkFailed: Boolean) -> Unit = {},
             waitAfterWarningOk: () -> Unit = {},
             isWarningStillOpen: () -> Boolean = { false },
+            isSafeWarningDialog: () -> Boolean = { true },
         ): Boolean {
             if (!clickButton()) {
                 onFailed(false)
@@ -919,7 +922,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
             waitForWarningDialog()
             checkStopBeforeWarning()
             if (warningOkVisible()) {
-                if (!clickWarningOk()) {
+                if (!isSafeWarningDialog() || !clickWarningOk()) {
                     onFailed(true)
                     return false
                 }
@@ -2697,9 +2700,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
 
     fun clearAnalysisCache() {
         Log.d(TAG, "[DEBUG] clearAnalysisCache:: Clearing the training analysis cache.")
-        if (trainingMap.isNotEmpty() || skippedTrainingMap.isNotEmpty()) {
-            lastAnalyzedTrainingSnapshot = skippedTrainingMap.toMap() + trainingMap.toMap()
-        }
+        if (trainingMap.isNotEmpty() || skippedTrainingMap.isNotEmpty()) lastAnalyzedTrainingSnapshot = skippedTrainingMap.toMap() + trainingMap.toMap()
         cachedAnalysisResults = null
         cachedIgnoreFailureChance = false
         cachedSpeedOverLimit = false
@@ -3391,9 +3392,12 @@ class Training(private val game: Game, private val campaign: Campaign) {
                             checkStopBeforeWarning = {
                                 checkTrainingNotStopped { isTrainingStopRequested(BotService.isRunning, StartModule.queueStopRequested, StartModule.queueSkipRequested, Thread.currentThread().isInterrupted) }
                             },
-                            warningOkVisible = {
-                                ButtonOk.check(game.imageUtils, region = game.imageUtils.regionMiddle) &&
-                                    isSafeTrainingWarningDialogTitle(DialogUtils.getTitle(game.imageUtils, logOnMiss = false))
+                            warningOkVisible = { ButtonOk.check(game.imageUtils, region = game.imageUtils.regionMiddle) },
+                            isSafeWarningDialog = {
+                                val b = game.imageUtils.getSourceBitmap()
+                                val bannerVisible = DialogUtils.check(game.imageUtils, sourceBitmap = b)
+                                val title = if (bannerVisible) DialogUtils.getTitle(game.imageUtils, b, logOnMiss = false) else null
+                                isSafeTrainingWarningDialogTitle(title, bannerVisible = bannerVisible)
                             },
                             clickWarningOk = { ButtonOk.click(game.imageUtils, region = game.imageUtils.regionMiddle) },
                             waitAfterWarningOk = { game.wait(game.dialogWaitDelay) },
@@ -3570,9 +3574,12 @@ class Training(private val game: Game, private val campaign: Campaign) {
                     checkStopBeforeWarning = {
                         checkTrainingNotStopped { isTrainingStopRequested(BotService.isRunning, StartModule.queueStopRequested, StartModule.queueSkipRequested, Thread.currentThread().isInterrupted) }
                     },
-                    warningOkVisible = {
-                        ButtonOk.check(game.imageUtils, region = game.imageUtils.regionMiddle) &&
-                            isSafeTrainingWarningDialogTitle(DialogUtils.getTitle(game.imageUtils, logOnMiss = false))
+                    warningOkVisible = { ButtonOk.check(game.imageUtils, region = game.imageUtils.regionMiddle) },
+                    isSafeWarningDialog = {
+                        val b = game.imageUtils.getSourceBitmap()
+                        val bannerVisible = DialogUtils.check(game.imageUtils, sourceBitmap = b)
+                        val title = if (bannerVisible) DialogUtils.getTitle(game.imageUtils, b, logOnMiss = false) else null
+                        isSafeTrainingWarningDialogTitle(title, bannerVisible = bannerVisible)
                     },
                     clickWarningOk = { ButtonOk.click(game.imageUtils, region = game.imageUtils.regionMiddle) },
                     waitAfterWarningOk = { game.wait(game.dialogWaitDelay) },

@@ -477,12 +477,38 @@ class BaseTrainingTelemetryCompletenessTest {
 
         @Test
         fun `warning closure check, allowance snapshot lookup, and DecisionTracer retry suppression handle failed clicks and Trackblazer item exits`() {
-            // 1. Warning OK clicked but warning stays open -> fails without committing, and purchase titles are rejected.
+            // 1. Warning OK clicked but warning stays open -> fails without committing, and purchase/unreadable banner titles fail closed without clicking OK or committing.
             assertFalse(Training.isSafeTrainingWarningDialogTitle("Purchase Carats"))
             assertFalse(Training.isSafeTrainingWarningDialogTitle("Purchase Alarm Clock"))
             assertFalse(Training.isSafeTrainingWarningDialogTitle("Age Confirmation"))
+            assertFalse(Training.isSafeTrainingWarningDialogTitle(null, bannerVisible = true))
+            assertTrue(Training.isSafeTrainingWarningDialogTitle(null, bannerVisible = false))
             assertTrue(Training.isSafeTrainingWarningDialogTitle("Scheduled Race"))
-            assertTrue(Training.isSafeTrainingWarningDialogTitle(null))
+
+            var unsafeWarningClickedOk = false
+            var unsafeWarningCommitted = false
+            var unsafeWarningFailed: Boolean? = null
+            val unsafeResult =
+                Training.executeTrainingWithWarningDismissal(
+                    clickButton = { true },
+                    waitForWarningDialog = {},
+                    checkStopBeforeWarning = {},
+                    warningOkVisible = { true },
+                    isSafeWarningDialog = { Training.isSafeTrainingWarningDialogTitle("Purchase Alarm Clock", bannerVisible = true) },
+                    clickWarningOk = {
+                        unsafeWarningClickedOk = true
+                        true
+                    },
+                    waitAfterWarningOk = {},
+                    isWarningStillOpen = { false },
+                    waitForLoading = {},
+                    onCommitted = { unsafeWarningCommitted = true },
+                    onFailed = { unsafeWarningFailed = it },
+                )
+            assertFalse(unsafeResult, "unsafe purchase dialog must return false")
+            assertFalse(unsafeWarningClickedOk, "unsafe purchase dialog must never click OK")
+            assertFalse(unsafeWarningCommitted, "unsafe purchase dialog must never commit the training")
+            assertEquals(true, unsafeWarningFailed)
 
             var committedOnStuckWarning = false
             var warningFailedFlag: Boolean? = null

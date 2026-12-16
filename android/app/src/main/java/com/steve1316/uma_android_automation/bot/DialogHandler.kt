@@ -172,13 +172,13 @@ open class DialogHandler(val game: Game) {
         val dialog: DialogInterface? = dialog ?: DialogUtils.getDialog(game.imageUtils)
         if (dialog == null) {
             Log.d(TAG, "[DEBUG] handleDialogs:: No dialog found.")
-            dataDownloadOkMisses = 0
             reconcileDirectHandleDialogs(
                 insideLoop = insideTryHandleAllDialogsLoop,
                 pendingState = pendingRecoveryDialog,
                 isDialogBannerVisible = { DialogUtils.check(game.imageUtils) },
                 onReconciled = ::onDirectRecoveryDialogReconciled,
             )
+            dataDownloadOkMisses = 0
             return DialogHandlerResult.NoDialogDetected
         }
         if (dialog.name != "data_download") dataDownloadOkMisses = 0

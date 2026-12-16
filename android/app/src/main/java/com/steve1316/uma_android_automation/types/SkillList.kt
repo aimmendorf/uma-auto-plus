@@ -1175,7 +1175,12 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
      *
      * @return True if the purchases were committed and the screen was exited, false otherwise.
      */
+    /** True when the most recent [confirmAndExit] observed `skills_learned` (purchases committed on the server, even if Back failed). */
+    internal var lastConfirmCommittedOnServer: Boolean = false
+        private set
+
     fun confirmAndExit(): Boolean {
+        lastConfirmCommittedOnServer = false
         val maxAttempts = 3
         val committed =
             confirmAndExitSkillList(
@@ -1203,6 +1208,7 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
                     isSkillListScreenVisible(b) || DialogUtils.check(game.imageUtils, sourceBitmap = b)
                 },
                 isStopped = { !BotService.isRunning || StartModule.queueStopRequested || StartModule.queueSkipRequested || Thread.currentThread().isInterrupted },
+                onServerCommitted = { lastConfirmCommittedOnServer = true },
                 onConfirmMissing = { attempt ->
                     MessageLog.w(TAG, "[WARN] confirmAndExit:: Confirm button not found or rejected on attempt $attempt; retrying without pressing Back.")
                 },
@@ -2380,6 +2386,7 @@ internal fun confirmAndExitSkillList(
     onRetry: (Int) -> Unit = {},
     onSucceeded: (Int) -> Unit = {},
     isStopped: () -> Boolean = { false },
+    onServerCommitted: () -> Unit = {},
 ): Boolean {
     var purchasesCommittedOnEarlierAttempt = false
     for (attempt in 1..maxAttempts) {
@@ -2394,10 +2401,12 @@ internal fun confirmAndExitSkillList(
             waitAfterConfirm()
             if (isStopped()) return false
             val purchaseDialogs = drainDialogs()
-            if (isStopped()) return false
             if (purchaseDialogs.contains("skills_learned")) {
                 purchasesCommittedOnEarlierAttempt = true
-            } else if (!purchaseDialogs.contains("skill_list_confirmation")) {
+                onServerCommitted()
+            }
+            if (isStopped()) return false
+            if (!purchasesCommittedOnEarlierAttempt && !purchaseDialogs.contains("skill_list_confirmation")) {
                 onRetry(attempt)
                 continue
             }

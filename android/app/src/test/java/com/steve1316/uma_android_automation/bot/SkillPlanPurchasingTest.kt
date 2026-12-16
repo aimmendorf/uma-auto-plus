@@ -2805,7 +2805,8 @@ class SkillPlanPurchasingTest {
             assertEquals(CareerEndSkillScreenAction.RETRY_CONFIRM, planCareerEndSkillScreenAction(alreadyHandled = true, lastCommitUnverified = true))
             assertEquals(CareerEndSkillScreenAction.CANCEL_AND_EXIT, planCareerEndSkillScreenAction(alreadyHandled = true, lastCommitUnverified = false))
 
-            // Verify Campaign guards raw misc ButtonBack on the Skill List screen and delegates to planCareerEndSkillScreenAction.
+            // Verify Campaign guards raw misc ButtonBack only on the career-end Skill List (no ButtonLog)
+            // so mid-career Skill List keeps its Back exit, and delegates to planCareerEndSkillScreenAction.
             var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
             var campaignFile: File? = null
             repeat(8) {
@@ -2814,8 +2815,9 @@ class SkillPlanPurchasingTest {
                 dir = dir?.parentFile
             }
             val campaignSrc = campaignFile!!.readText().replace("\r\n", "\n")
-            assertTrue(campaignSrc.contains("!onSkillListScreen && ButtonBack.click("))
+            assertTrue(campaignSrc.contains("} else if (onSkillListScreen && (skillPlan.skillPlans[\"careerComplete\"]?.bIsEnabled == true) && careerEndScreenChecker.checkCareerCompleteSkillListScreen(sourceBitmap))"))
             assertTrue(campaignSrc.contains("planCareerEndSkillScreenAction(bCareerEndSkillsHandled, bCareerEndSkillsCommitUnverified)"))
+            assertTrue(campaignSrc.contains("if (confirmed || careerEndScreenChecker.lastConfirmCommittedOnServer)"))
         }
     }
 }

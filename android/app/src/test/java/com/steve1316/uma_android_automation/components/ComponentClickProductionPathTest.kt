@@ -573,7 +573,7 @@ class ComponentClickProductionPathTest {
         assertFalse(
             CareerLaunchNavigator.shouldAllowSharedRaceControls(
                 careerInFlight = false,
-                resumeInProgressCareerMode = false,
+                resumingInProgressCareer = false,
                 liveGameAttached = false,
                 careerResumed = false,
                 careerLaunchInitiated = false,
@@ -586,7 +586,7 @@ class ComponentClickProductionPathTest {
         assertTrue(
             CareerLaunchNavigator.shouldAllowSharedRaceControls(
                 careerInFlight = true,
-                resumeInProgressCareerMode = false,
+                resumingInProgressCareer = false,
                 liveGameAttached = false,
                 careerResumed = false,
                 careerLaunchInitiated = false,
@@ -598,7 +598,7 @@ class ComponentClickProductionPathTest {
         assertFalse(
             CareerLaunchNavigator.shouldAllowSharedRaceControls(
                 careerInFlight = true,
-                resumeInProgressCareerMode = false,
+                resumingInProgressCareer = false,
                 liveGameAttached = false,
                 careerResumed = false,
                 careerLaunchInitiated = true,

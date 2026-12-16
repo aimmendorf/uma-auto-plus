@@ -1323,7 +1323,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
          */
         internal fun shouldAllowSharedRaceControls(
             careerInFlight: Boolean,
-            resumeInProgressCareerMode: Boolean,
+            resumingInProgressCareer: Boolean,
             liveGameAttached: Boolean,
             careerResumed: Boolean,
             careerLaunchInitiated: Boolean,
@@ -1331,7 +1331,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             newCareerLaunched: Boolean,
         ): Boolean =
             (!followsFinishedCareer || newCareerLaunched) &&
-                (careerInFlight || resumeInProgressCareerMode || liveGameAttached || careerResumed || careerLaunchInitiated)
+                (careerInFlight || resumingInProgressCareer || liveGameAttached || careerResumed || careerLaunchInitiated)
 
         internal fun isActiveCareerScreenControl(
             allowSharedRaceControls: Boolean,
@@ -2217,7 +2217,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
     private fun allowSharedRaceControlsNow(): Boolean =
         shouldAllowSharedRaceControls(
             careerInFlight = careerInFlightMode,
-            resumeInProgressCareerMode = resumeInProgressCareerMode,
+            resumingInProgressCareer = resumeInProgressCareerMode,
             liveGameAttached = liveGameAttached,
             careerResumed = careerResumed,
             careerLaunchInitiated = careerLaunchInitiated,

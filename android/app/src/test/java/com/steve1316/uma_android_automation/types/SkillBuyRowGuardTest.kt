@@ -268,9 +268,10 @@ class SkillBuyRowGuardTest {
             assertFalse(confirmationOnlyRetry)
             assertEquals(2, confirmCount, "skill_list_confirmation alone must not skip Confirm on retry")
 
-            // 3. Stop raised before Back prevents tapping Back in confirmAndExitSkillList.
+            // 3. Stop raised before Back prevents tapping Back in confirmAndExitSkillList, while onServerCommitted still records skills_learned.
             var stopped = false
             var backsAfterStop = 0
+            var serverCommittedNotified = false
             val stoppedResult =
                 confirmAndExitSkillList(
                     maxAttempts = 2,
@@ -288,9 +289,11 @@ class SkillBuyRowGuardTest {
                     waitSettle = {},
                     isStillOnSkillList = { false },
                     isStopped = { stopped },
+                    onServerCommitted = { serverCommittedNotified = true },
                 )
             assertFalse(stoppedResult)
             assertEquals(0, backsAfterStop, "stop raised before Back must suppress Back tap")
+            assertTrue(serverCommittedNotified, "skills_learned must notify onServerCommitted even when exit fails")
 
             // 4. cancelAndExitSkillList must never return true when Back click was rejected, even if two visibility probes miss.
             var cancelBacks = 0

@@ -280,8 +280,9 @@ class FrozenGameTest {
 
             val misc = source("bot/misc/MiscTask.kt")
             val rails = misc.substring(misc.indexOf("protected fun checkSafetyRails()"), misc.indexOf("private fun recoverFrozenGame()"))
-            assertEquals(2, rails.split("if (recoverFrozenGame()) return null").size - 1, "both the UNKNOWN and the stuck bailout")
-            assertTrue(rails.indexOf("MAX_ITERATIONS_SAFETY) {") < rails.indexOf("if (recoverFrozenGame())"), "the iteration cap never restarts")
+            assertEquals(2, rails.split("when (val recovery = recoverFrozenGame())").size - 1, "both the UNKNOWN and the stuck bailout")
+            assertEquals(2, rails.split("is FrozenGameRecovery.Failed -> return recovery.error").size - 1, "both bailouts preserve post-restart navigation attribution")
+            assertTrue(rails.indexOf("MAX_ITERATIONS_SAFETY) {") < rails.indexOf("when (val recovery = recoverFrozenGame())"), "the iteration cap never restarts")
             val recover = misc.substring(misc.indexOf("private fun recoverFrozenGame()"))
             assertTrue(recover.indexOf("game.reopenGame(attempt = 2)") < recover.indexOf("MessageLog.w(TAG, \"[RECOVERY]"), "the reopen acts before anything is logged")
             assertTrue(recover.contains("navigate(reuseLastLaunchSetup = true, finalizeToHome = true, previousCareerComplete = false)"))

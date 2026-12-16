@@ -565,11 +565,28 @@ class TrackblazerCharmSuppressionTest {
         assertFalse(shouldResetConsecutiveRacesForAction(MainScreenAction.RACE))
         assertFalse(shouldResetConsecutiveRacesForAction(MainScreenAction.NONE))
 
+        // MegaphoneTurnTracker.lastTickAdvancedTurn deduplicates shop counter ticks across executeAction(RACE) and Finale turns even when no megaphone is active.
+        val tracker = MegaphoneTurnTracker()
+        tracker.beginAction()
+        tracker.tick(currentTurns = 0, day = 20, fromMandatoryRace = true)
+        assertTrue(tracker.lastTickAdvancedTurn, "mandatory race inside executeAction ticks the real turn once")
+        tracker.tick(currentTurns = 0, day = 20, fromMandatoryRace = false)
+        assertFalse(tracker.lastTickAdvancedTurn, "outer executeAction end-of-turn must not double-tick shop counter after mandatory race")
+        tracker.endAction()
+
+        tracker.onNewTurn()
+        tracker.beginAction()
+        tracker.tick(currentTurns = 0, day = 73, fromMandatoryRace = false)
+        assertTrue(tracker.lastTickAdvancedTurn, "Finale day 73 training ticks the turn once")
+        tracker.endAction()
+        tracker.tick(currentTurns = 0, day = 73, fromMandatoryRace = true)
+        assertFalse(tracker.lastTickAdvancedTurn, "Finale day 73 mandatory race on the same day must not double-tick shop counter")
+
         val tbSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/Trackblazer.kt")
         assertTrue(tbSrc.contains("shouldResetConsecutiveRacesForAction(action) && consecutiveRaceCount > 0"))
         assertTrue(tbSrc.contains("override fun handleStandaloneRace(): Boolean"))
         assertTrue(tbSrc.contains("override fun onInfirmaryVisitCompletedTurn()"))
-        assertTrue(tbSrc.contains("advanceShopCheckCounter()"))
+        assertTrue(tbSrc.contains("if (megaphoneTurnTracker.lastTickAdvancedTurn)"))
 
         // Rejected item plus tap in Trackblazer.clickItemPlusButton and TrackblazerShopList.useItems must not stage items or Charm.
         val plusFn = tbSrc.substringAfter("private fun clickItemPlusButton(").substringBefore("private fun revalidateIfUncharmed(")

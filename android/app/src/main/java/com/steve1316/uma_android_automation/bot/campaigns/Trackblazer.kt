@@ -669,7 +669,9 @@ class Trackblazer(game: Game) : Campaign(game) {
                         trainee.megaphoneTurnCounter = updated
                         MessageLog.i(TAG, "[TRACKBLAZER] Megaphone duration reduced. Turns remaining: ${trainee.megaphoneTurnCounter}.")
                     }
-                    advanceShopCheckCounter()
+                    if (megaphoneTurnTracker.lastTickAdvancedTurn) {
+                        advanceShopCheckCounter()
+                    }
                 }
                 return result
             }
@@ -1084,13 +1086,15 @@ class Trackblazer(game: Game) : Campaign(game) {
     }
 
     private fun advanceEndOfTurnCounters() {
-        // Turn is over, decrement megaphone counter at most once per real turn.
+        // Turn is over, decrement megaphone and shop counters at most once per real turn.
         val updated = megaphoneTurnTracker.tick(trainee.megaphoneTurnCounter, date.day, fromMandatoryRace = false)
         if (updated != null) {
             trainee.megaphoneTurnCounter = updated
             MessageLog.i(TAG, "[TRACKBLAZER] Megaphone duration reduced. Turns remaining: ${trainee.megaphoneTurnCounter}.")
         }
-        advanceShopCheckCounter()
+        if (megaphoneTurnTracker.lastTickAdvancedTurn) {
+            advanceShopCheckCounter()
+        }
     }
 
     override fun onRecoveryDialogCompletedTurn(dialogName: String) {
@@ -1901,17 +1905,13 @@ class Trackblazer(game: Game) : Campaign(game) {
                         if (trainee.mood == Mood.AWFUL || (trainee.mood <= Mood.NORMAL && trainee.energy >= 20)) {
                             MessageLog.i(TAG, "[TRACKBLAZER] Mood is ${trainee.mood}. Attempting to recover mood.")
                             advanced = recoverMood()
-                            if (advanced) {
-                                training.firstTrainingCheck = false
-                                decisionTracer?.recordRecoveryExecuted("RECOVER_MOOD", "No suitable training; mood ${trainee.mood}.")
-                            }
+                            if (advanced) decisionTracer?.recordRecoveryExecuted("RECOVER_MOOD", "No suitable training; mood ${trainee.mood}.")
+                            if (advanced) training.firstTrainingCheck = false
                         } else {
                             MessageLog.i(TAG, "[TRACKBLAZER] Energy is ${trainee.energy}%. Attempting to recover energy.")
                             advanced = recoverEnergy()
-                            if (advanced) {
-                                training.firstTrainingCheck = false
-                                decisionTracer?.recordRecoveryExecuted("RECOVER_ENERGY", "No suitable training; energy ${trainee.energy}%.")
-                            }
+                            if (advanced) decisionTracer?.recordRecoveryExecuted("RECOVER_ENERGY", "No suitable training; energy ${trainee.energy}%.")
+                            if (advanced) training.firstTrainingCheck = false
                         }
                     }
                 }
@@ -1945,17 +1945,13 @@ class Trackblazer(game: Game) : Campaign(game) {
                             if (trainee.mood == Mood.AWFUL || (trainee.mood <= Mood.NORMAL && trainee.energy >= 20)) {
                                 MessageLog.i(TAG, "[TRACKBLAZER] Mood is ${trainee.mood}. Attempting to recover mood.")
                                 advanced = recoverMood()
-                                if (advanced) {
-                                    training.firstTrainingCheck = false
-                                    decisionTracer?.recordRecoveryExecuted("RECOVER_MOOD", "Cannot force $forcedStat training ($forceRefusal).")
-                                }
+                                if (advanced) decisionTracer?.recordRecoveryExecuted("RECOVER_MOOD", "Cannot force $forcedStat training ($forceRefusal).")
+                                if (advanced) training.firstTrainingCheck = false
                             } else {
                                 MessageLog.i(TAG, "[TRACKBLAZER] Energy is ${trainee.energy}%. Attempting to recover energy.")
                                 advanced = recoverEnergy()
-                                if (advanced) {
-                                    training.firstTrainingCheck = false
-                                    decisionTracer?.recordRecoveryExecuted("RECOVER_ENERGY", "Cannot force $forcedStat training ($forceRefusal).")
-                                }
+                                if (advanced) decisionTracer?.recordRecoveryExecuted("RECOVER_ENERGY", "Cannot force $forcedStat training ($forceRefusal).")
+                                if (advanced) training.firstTrainingCheck = false
                             }
                         }
                     }
@@ -2937,24 +2933,29 @@ internal class MegaphoneTurnTracker {
      * Decrements [currentTurns] by 1 if the megaphone has not already ticked on this real turn.
      * Returns the updated turns remaining, or `null` when no decrement occurred.
      */
+    /** True when the most recent [tick] call represents a newly completed real turn (used to deduplicate shop ticks too). */
+    var lastTickAdvancedTurn: Boolean = false
+        private set
+
     fun tick(
         currentTurns: Int,
         day: Int,
         fromMandatoryRace: Boolean,
     ): Int? {
-        if (actionDepth > 0 && handledInCurrentAction) return null
+        if (actionDepth > 0 && handledInCurrentAction) {
+            lastTickAdvancedTurn = false
+            return null
+        }
         if (day >= 73 && day == lastTickedFinaleDay) {
             if (actionDepth > 0) handledInCurrentAction = true
             if (fromMandatoryRace) lastTickedFinaleDay = -1
-            return null
-        }
-        if (currentTurns <= 0) {
-            if (fromMandatoryRace && day >= 73) lastTickedFinaleDay = -1
+            lastTickAdvancedTurn = false
             return null
         }
         if (actionDepth > 0) handledInCurrentAction = true
         lastTickedFinaleDay = if (!fromMandatoryRace && day >= 73) day else -1
-        return currentTurns - 1
+        lastTickAdvancedTurn = true
+        return if (currentTurns > 0) currentTurns - 1 else null
     }
 }
 

@@ -2139,16 +2139,37 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
             return shouldReturnHandledOnAbort(effectiveTrigger)
         }
 
+        if (!boughtAny && stagedSessionBuys.isEmpty()) {
+            MessageLog.i(TAG, "[SKILLS] No planned skills were selected during buy passes ($totalEntriesSeen entries scanned). Exiting without confirming.")
+            recordSkillSpend(
+                SkillSpendOutcome.NOTHING_TO_BUY,
+                effectiveTrigger,
+                resolvedPlanKey,
+                skillPlanSettings,
+                spBefore = skillPoints,
+                spAfter = skillList.skillPoints,
+                proposed = proposedByName.values.toList(),
+                confirmed = emptyList(),
+                skillList = skillList,
+            )
+            campaign.trainee.skillPoints = skillList.skillPoints
+            skillList.cancelAndExit()
+            return true
+        }
+
         if (!game.ensureAccessibilityService()) {
             MessageLog.e(TAG, "[SKILLS] The Accessibility Service is off and cannot be restored without WRITE_SECURE_SETTINGS; the purchase commit below cannot land.")
         }
         val committed: Boolean = skillList.confirmAndExit()
-        if (!committed) {
+        val serverCommitted: Boolean = committed || skillList.lastConfirmCommittedOnServer
+        if (!serverCommitted) {
             MessageLog.e(TAG, "[ERROR] start:: Purchase commit could not be verified - selections may still be pending on the Learn screen.")
+        } else if (!committed) {
+            MessageLog.w(TAG, "[WARN] start:: Purchases committed on server but leaving the Learn screen could not be verified; recording committed state.")
         }
         val commitSummary =
             finalizeSkillPlanCommit(
-                committed = committed,
+                committed = serverCommitted,
                 spBefore = skillPoints,
                 spAfterConfirm = skillList.skillPoints,
                 stagedBuys = stagedSessionBuys,
@@ -2157,7 +2178,7 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
                 onCommitSkillBought = { buy -> campaign.onSkillBought(buy.name, buy.spSpent, buy.isGold) },
                 onCommitSkillPoints = { campaign.trainee.skillPoints = it },
             )
-        if (committed) {
+        if (serverCommitted) {
             stagedSessionBuys.clear()
         }
         recordSkillSpend(

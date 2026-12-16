@@ -403,13 +403,15 @@ abstract class Task(game: Game) : DialogHandler(game) {
                     game.connectionLostReason ?: e.message ?: "The game lost its connection to the server.",
                     careerStarted = game.careerStartedInRun,
                 )
-            else ->
+            else -> {
+                val haltKey = a11yHaltKey.orEmpty()
                 TaskResult.Error(
                     TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION,
                     watchdogReason ?: e.message ?: "Bot was interrupted by an internal watchdog or safety-net, not by the user.",
-                    reasonKey = a11yHaltKey.orEmpty(),
+                    reasonKey = haltKey,
                     careerStarted = game.careerStartedInRun,
                 )
+            }
         }
     }
 }
