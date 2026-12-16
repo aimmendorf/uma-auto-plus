@@ -61,7 +61,7 @@ class ResumedCareerHandoffTest {
             val click = handler.indexOf("if (clickResume()) {")
             val wait = handler.indexOf("waitAfterClick()", click)
             assertTrue(click >= 0 && wait > click)
-            val beforeWait = handler.substring(click, wait)
+            val beforeWait = handler.substring(0, wait)
             assertTrue(beforeWait.contains("rosterSelectionPending = false"))
             assertTrue(beforeWait.contains("careerResumed = true"))
         }

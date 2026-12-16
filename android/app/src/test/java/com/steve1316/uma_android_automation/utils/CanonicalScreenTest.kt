@@ -417,9 +417,9 @@ class CanonicalScreenTest {
         @Test
         @DisplayName("the tap choke points dispatch through the helper")
         fun chokePoints() {
-            assertTrue(source("bot/Game.kt").contains("        gestureUtils.tapCanonical(x, y, imageName, taps = taps)\n"))
-            assertTrue(source("bot/CoordinateTap.kt").contains("        live.tapCanonical(jx.toDouble(), jy.toDouble(), null, taps = taps)\n"))
-            assertTrue(source("components/Components.kt").contains("        val tapped = MyAccessibilityService.getInstance().tapCanonical(x, y, imageName, taps = taps)\n"))
+            assertTrue(source("bot/Game.kt").contains("dispatch = { gestureUtils.tapCanonical(x, y, imageName, taps = taps) },"))
+            assertTrue(source("bot/CoordinateTap.kt").contains("dispatch = { live.tapCanonical(jx.toDouble(), jy.toDouble(), null, taps = taps) },"))
+            assertTrue(source("components/Components.kt").contains("dispatch = { MyAccessibilityService.getInstance().tapCanonical(x, y, imageName, taps = taps) },"))
         }
 
         @Test

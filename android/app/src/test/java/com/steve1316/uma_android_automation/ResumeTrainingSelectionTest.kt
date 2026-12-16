@@ -106,7 +106,7 @@ class ResumeTrainingSelectionTest {
             assertTrue(decide > start.indexOf("runDiagnostic()?.let { return it }"))
             assertTrue(backOut in decide until navigation)
             assertEquals(3, count(game, "ButtonBack.click("), "no other Back in Game than training-selection back-outs and the resume settle's")
-            assertTrue(game.contains("ResumeSettleAction.BACK -> ButtonBack.click(imageUtils)"))
+            assertTrue(game.contains("clickBack = { ButtonBack.click(imageUtils) }"))
             assertEquals(3, count(game, "backOutOfTrainingSelection("), "its definition, start() back-out, and post-resume settle back-out")
             assertTrue(game.contains("val bitmap = imageUtils.getSourceBitmap()\n        return TrainingSelectionProbe.isTrainingSelection("))
         }

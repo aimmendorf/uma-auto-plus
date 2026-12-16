@@ -717,9 +717,15 @@ class Game(
 
     /**
      * Performs a tap on the screen at the coordinates and returns whether the gesture was accepted,
-     * then waits for any resulting server request unless [ignoreWaiting] is true.
+     * then waits until the game processes the server request unless [ignoreWaiting] is true.
+     *
+     * @param x The x-coordinate.
+     * @param y The y-coordinate.
+     * @param imageName The template image name to use for tap location randomization.
+     * @param taps The number of taps.
+     * @param ignoreWaiting Flag to ignore checking if the game is busy loading.
      */
-    fun tryTap(x: Double, y: Double, imageName: String? = null, taps: Int = 1, ignoreWaiting: Boolean = false): Boolean {
+    fun tap(x: Double, y: Double, imageName: String? = null, taps: Int = 1, ignoreWaiting: Boolean = false): Boolean {
         OwnUiForeground.waitForGame()
         checkCurrentRun()
         // Perform the tap.
@@ -740,19 +746,6 @@ class Game(
             waitForLoading()
         }
         return tapped
-    }
-
-    /**
-     * Performs a tap on the screen at the coordinates and then will wait until the game processes the server request and gets a response back.
-     *
-     * @param x The x-coordinate.
-     * @param y The y-coordinate.
-     * @param imageName The template image name to use for tap location randomization.
-     * @param taps The number of taps.
-     * @param ignoreWaiting Flag to ignore checking if the game is busy loading.
-     */
-    fun tap(x: Double, y: Double, imageName: String? = null, taps: Int = 1, ignoreWaiting: Boolean = false) {
-        tryTap(x, y, imageName, taps = taps, ignoreWaiting = ignoreWaiting)
     }
 
     /** Fixed-coordinate tap that keeps [tap]'s post-tap loading wait; [label] is tracing only, so there is no missing-asset error. See [CoordinateTap]. */

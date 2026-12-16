@@ -4199,7 +4199,7 @@ abstract class Campaign(game: Game) : Task(game) {
                                         MessageLog.i(TAG, "[INFO] Found entry: $entry at ${entry.bbox.cx}, ${entry.bbox.cy}")
                                         val startedPartnerDate =
                                             completePartnerDateTap(
-                                                tapRow = { game.tryTap(entry.bbox.cx.toDouble(), entry.bbox.cy.toDouble()) },
+                                                tapRow = { game.tap(entry.bbox.cx.toDouble(), entry.bbox.cy.toDouble()) },
                                                 waitForLoading = { game.waitForLoading() },
                                                 partnerDialogStillOpen = {
                                                     DialogUtils.getDialog(game.imageUtils)?.name == "choose_recreation_partner" ||

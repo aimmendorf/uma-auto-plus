@@ -60,7 +60,7 @@ class FastResumeNavigationResultTest {
                 isResumeStillVisible = { true },
             )
         assertTrue(failedStep is CareerLaunchNavigator.TransitionResult.Failed)
-        assertFalse(failedClickNavigator.careerResumed)
+        assertTrue(failedClickNavigator.careerResumed, "seeing Continue Career proves an unfinished career is in the slot even when Resume tap fails")
 
         val freshNavigator = CareerLaunchNavigator(ContextWrapper(null))
         val freshResult =

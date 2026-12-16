@@ -471,7 +471,7 @@ class AccessibilityRepairTest {
 
             val start = source("$main/StartModule.kt")
             val unrecoverable = start.indexOf("ledger.haltEnd = SessionEnd.GAME_UNRECOVERABLE")
-            val halt = start.indexOf("ledger.haltEnd = SessionEnd.RUN_HALTED", start.indexOf("RunErrorHaltKind.ACCESSIBILITY_HALT -> {"))
+            val halt = start.indexOf("ledger.haltEnd = SessionEnd.RUN_HALTED", start.indexOf("val accessibilityKey = effectiveAccessibilityHaltKey(accessibilityHaltKey, effectiveResult)"))
             val onError = start.indexOf("ledger.haltEnd = SessionEnd.STOP_ON_ERROR")
             assertTrue(unrecoverable in 0 until halt && halt < onError, "$unrecoverable $halt $onError")
             assertTrue(start.contains("gameRecoveryFailed = false\n                accessibilityHaltKey = null"), "reset with the other session flags")
@@ -591,6 +591,20 @@ class AccessibilityRepairTest {
                         runNumber = 1,
                     )
                 assertEquals(navError, effective, "$haltKey must outrank queueSkipRequested")
+
+                // Even if Task.interruptResult returned TASK_RESULT_SKIPPED_BY_QUEUE while session accessibilityHaltKey was armed,
+                // resolveEffectiveRunResult must coerce it to a TaskResult.Error carrying the halt key.
+                val coercedFromSkip =
+                    com.steve1316.uma_android_automation.StartModule.resolveEffectiveRunResult(
+                        result = TaskResult.Success(TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE, "skipped"),
+                        queueStopRequested = false,
+                        queueStopReason = null,
+                        queueSkipRequested = true,
+                        accessibilityHaltKey = haltKey,
+                        unplayable = null,
+                        runNumber = 1,
+                    )
+                assertTrue(coercedFromSkip is TaskResult.Error && coercedFromSkip.reasonKey == haltKey)
 
                 for (stopOnError in listOf(true, false)) {
                     val plan =

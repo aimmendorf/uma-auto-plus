@@ -2373,14 +2373,22 @@ internal fun confirmAndExitSkillList(
     onRetry: (Int) -> Unit = {},
     onSucceeded: (Int) -> Unit = {},
 ): Boolean {
+    var purchasesCommittedOnEarlierAttempt = false
     for (attempt in 1..maxAttempts) {
-        if (!clickConfirm()) {
-            onConfirmMissing(attempt)
+        if (!purchasesCommittedOnEarlierAttempt) {
+            if (!clickConfirm()) {
+                onConfirmMissing(attempt)
+                waitAfterConfirm()
+                continue
+            }
             waitAfterConfirm()
-            continue
+            val purchaseDialogs = drainDialogs()
+            if (purchaseDialogs.any { it == "skill_list_confirmation" || it == "skills_learned" }) {
+                purchasesCommittedOnEarlierAttempt = true
+            }
+        } else {
+            drainDialogs()
         }
-        waitAfterConfirm()
-        drainDialogs()
 
         clickBack()
         waitAfterBack()
