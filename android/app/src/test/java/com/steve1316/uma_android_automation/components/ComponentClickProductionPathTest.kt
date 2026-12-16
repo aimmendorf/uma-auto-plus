@@ -463,12 +463,12 @@ class ComponentClickProductionPathTest {
         val game = mainSource("bot/Game.kt")
         val pressBody = methodBody(game, "    private fun pressResumeSettle(step: ResumeSettleStep): Boolean =")
         assertTrue(pressBody.contains("executeResumeSettlePress("))
-        assertTrue(pressBody.contains("isStopped = { !BotService.isRunning || StartModule.queueStopRequested }"))
+        assertTrue(pressBody.contains("isStopped = ::isGestureAborted"))
 
         val skillList = mainSource("types/SkillList.kt")
         val cancelBody = methodBody(skillList, "    fun cancelAndExit(): Boolean {")
         assertTrue(cancelBody.contains("cancelAndExitSkillList("))
-        assertTrue(cancelBody.contains("isStopped = { !BotService.isRunning || StartModule.queueStopRequested }"))
+        assertTrue(cancelBody.contains("isStopped = ::isGestureAborted"))
     }
 
     @Test
@@ -565,5 +565,93 @@ class ComponentClickProductionPathTest {
         assertTrue(postRunSkillBody.contains("return careerNotFinished("))
         val postRunBody = methodBody(navigator, "    private fun handlePostRunResults(): TransitionResult {")
         assertTrue(postRunBody.contains("handlePostRunOrCareerEndSkillList("))
+    }
+
+    @Test
+    fun `shared race controls stay off on cold starts and stop or skip raised during lookup aborts component gestures`() {
+        // 1. Cold start on Daily Race / Team Trials through Game.start() or single-run must not allow shared race controls.
+        assertFalse(
+            CareerLaunchNavigator.shouldAllowSharedRaceControls(
+                careerInFlight = false,
+                resumeInProgressCareerMode = false,
+                liveGameAttached = false,
+                careerResumed = false,
+                careerLaunchInitiated = false,
+                followsFinishedCareer = false,
+                newCareerLaunched = false,
+            ),
+            "fresh cold-start navigator must not classify shared Daily Race / Team Trials controls as active career",
+        )
+        // Resumed or in-flight career allows shared race controls so paddock/lineup handoff still works.
+        assertTrue(
+            CareerLaunchNavigator.shouldAllowSharedRaceControls(
+                careerInFlight = true,
+                resumeInProgressCareerMode = false,
+                liveGameAttached = false,
+                careerResumed = false,
+                careerLaunchInitiated = false,
+                followsFinishedCareer = false,
+                newCareerLaunched = false,
+            ),
+        )
+        // After a finished career (before newCareerLaunched), shared race controls stay off.
+        assertFalse(
+            CareerLaunchNavigator.shouldAllowSharedRaceControls(
+                careerInFlight = true,
+                resumeInProgressCareerMode = false,
+                liveGameAttached = false,
+                careerResumed = false,
+                careerLaunchInitiated = true,
+                followsFinishedCareer = true,
+                newCareerLaunched = false,
+            ),
+        )
+
+        // 2. Stop or Skip raised during template lookup produces zero gesture in dispatchStopCheckedComponentClick.
+        var stopped = false
+        var tapped = false
+        val abortedDuringLookup =
+            dispatchStopCheckedComponentClick(
+                isStopped = { stopped },
+                findPoint = {
+                    stopped = true
+                    Point(540.0, 960.0)
+                },
+                performTap = {
+                    tapped = true
+                    true
+                },
+            )
+        assertFalse(abortedDuringLookup)
+        assertFalse(tapped, "stop or skip raised during lookup must never dispatch a gesture")
+
+        // 3. backOutOfTrainingSelection aborts without tapping Back when stopped before or during detection.
+        var backTapped = false
+        var trainingStopped = false
+        val backedOut =
+            com.steve1316.uma_android_automation.bot.Game.backOutOfTrainingSelection(
+                onTrainingSelection = {
+                    trainingStopped = true
+                    true
+                },
+                pressBack = {
+                    backTapped = true
+                    true
+                },
+                settle = {},
+                onTrainingMenu = { true },
+                isStopped = { trainingStopped },
+            )
+        assertFalse(backedOut)
+        assertFalse(backTapped, "stop raised during training-selection check must suppress Back tap")
+
+        // 4. Verify production wiring in CareerLaunchNavigator and Game.
+        val navSrc = mainSource("CareerLaunchNavigator.kt")
+        assertTrue(navSrc.contains("allowSharedRaceControls: Boolean = false"))
+        assertTrue(navSrc.contains("allowSharedRaceControls = allowSharedRaceControlsNow()"))
+        val gameSrc = mainSource("bot/Game.kt")
+        assertTrue(gameSrc.contains("ButtonCancel.clickIfNotStopped(imageUtils, isStopped = ::isGestureAborted)"))
+        assertTrue(gameSrc.contains("ButtonReset.clickIfNotStopped(imageUtils, isStopped = ::isGestureAborted)"))
+        assertTrue(gameSrc.contains("ButtonBack.clickIfNotStopped(imageUtils, isStopped = ::isGestureAborted)"))
     }
 }

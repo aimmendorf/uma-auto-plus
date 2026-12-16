@@ -6,7 +6,9 @@ package com.steve1316.uma_android_automation.components
 
 import android.graphics.Bitmap
 import androidx.core.graphics.createBitmap
+import com.steve1316.automation_library.utils.BotService
 import com.steve1316.automation_library.utils.MyAccessibilityService
+import com.steve1316.uma_android_automation.StartModule
 import com.steve1316.uma_android_automation.bot.DialogHandler
 import com.steve1316.uma_android_automation.bot.DialogHandlerResult
 import com.steve1316.uma_android_automation.bot.OwnUiForeground
@@ -445,6 +447,31 @@ interface ComponentInterface : BaseComponentInterface {
     }
 
     /**
+     * Clicks a component only if [isStopped] stays false both before and after template lookup,
+     * preventing a late tap when a Stop, Skip, or interrupt arrives during template matching.
+     */
+    fun clickIfNotStopped(
+        imageUtils: CustomImageUtils,
+        isStopped: () -> Boolean = ::isGestureAborted,
+        region: IntArray? = null,
+        sourceBitmap: Bitmap? = null,
+        tries: Int = 1,
+        taps: Int = 1,
+        confidence: Double? = null,
+    ): Boolean =
+        dispatchStopCheckedComponentClick(
+            isStopped = isStopped,
+            findPoint = {
+                if (sourceBitmap == null) {
+                    find(imageUtils = imageUtils, region = region ?: template.region, tries = tries, confidence = confidence ?: template.confidence).first
+                } else {
+                    findImageWithBitmap(imageUtils = imageUtils, region = region, sourceBitmap = sourceBitmap, confidence = confidence ?: template.confidence)
+                }
+            },
+            performTap = { point -> tapDispatched(point.x, point.y, template.path, taps = taps) },
+        )
+
+    /**
      * Clicks a component located on a pre-validated [sourceBitmap], aborting with zero gesture if
      * [isStopped] triggers during lookup or if [OwnUiForeground] held (indicating the screen may
      * have changed since [sourceBitmap] was captured).
@@ -689,4 +716,26 @@ interface MultiStateButtonInterface : ComplexComponentInterface {
         }
         return Pair(null, createBitmap(1, 1))
     }
+}
+
+/** True when a stop, queue skip, or thread interrupt has aborted pending gesture dispatch. */
+internal fun isGestureAborted(): Boolean =
+    !BotService.isRunning ||
+        StartModule.queueStopRequested ||
+        StartModule.queueSkipRequested ||
+        Thread.currentThread().isInterrupted
+
+/**
+ * Looks up a click target and dispatches it only when [isStopped] stays false before lookup and
+ * again right before tap dispatch.
+ */
+internal fun <P> dispatchStopCheckedComponentClick(
+    isStopped: () -> Boolean,
+    findPoint: () -> P?,
+    performTap: (P) -> Boolean,
+): Boolean {
+    if (isStopped()) return false
+    val point = findPoint() ?: return false
+    if (isStopped()) return false
+    return performTap(point)
 }

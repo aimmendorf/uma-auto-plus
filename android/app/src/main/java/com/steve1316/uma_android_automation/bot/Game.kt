@@ -43,6 +43,7 @@ import com.steve1316.uma_android_automation.components.ButtonRest
 import com.steve1316.uma_android_automation.components.ButtonSkillListFullStats
 import com.steve1316.uma_android_automation.components.ButtonTraining
 import com.steve1316.uma_android_automation.components.DialogUtils
+import com.steve1316.uma_android_automation.components.isGestureAborted
 import com.steve1316.uma_android_automation.components.IconRaceDayRibbon
 import com.steve1316.uma_android_automation.components.LabelConnecting
 import com.steve1316.uma_android_automation.components.LabelNowLoading
@@ -387,8 +388,15 @@ class Game(
             }
         }
 
-        internal fun backOutOfTrainingSelection(onTrainingSelection: () -> Boolean, pressBack: () -> Boolean, settle: () -> Unit, onTrainingMenu: () -> Boolean): Boolean {
-            if (!onTrainingSelection() || !pressBack()) return false
+        internal fun backOutOfTrainingSelection(
+            onTrainingSelection: () -> Boolean,
+            pressBack: () -> Boolean,
+            settle: () -> Unit,
+            onTrainingMenu: () -> Boolean,
+            isStopped: () -> Boolean = { false },
+        ): Boolean {
+            if (isStopped() || !onTrainingSelection() || isStopped() || !pressBack()) return false
+            if (isStopped()) return false
             settle()
             return onTrainingMenu()
         }
@@ -833,15 +841,15 @@ class Game(
     private fun pressResumeSettle(step: ResumeSettleStep): Boolean =
         executeResumeSettlePress(
             step = step,
-            isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
-            clickCancel = { ButtonCancel.click(imageUtils) },
-            clickReset = { ButtonReset.click(imageUtils) },
+            isStopped = ::isGestureAborted,
+            clickCancel = { ButtonCancel.clickIfNotStopped(imageUtils, isStopped = ::isGestureAborted) },
+            clickReset = { ButtonReset.clickIfNotStopped(imageUtils, isStopped = ::isGestureAborted) },
             waitAfterReset = { wait(0.5) },
-            clickBack = { ButtonBack.click(imageUtils) },
+            clickBack = { ButtonBack.clickIfNotStopped(imageUtils, isStopped = ::isGestureAborted) },
             confirmDiscardExit = {
                 var captureGen = 0L
                 confirmValidatedSkillListExit(
-                    isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
+                    isStopped = ::isGestureAborted,
                     capture = {
                         captureGen = OwnUiForeground.generation()
                         imageUtils.getSourceBitmap()
@@ -871,7 +879,7 @@ class Game(
                         ButtonOk.clickValidated(
                             imageUtils = imageUtils,
                             sourceBitmap = validatedBitmap,
-                            isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
+                            isStopped = ::isGestureAborted,
                             expectedGeneration = captureGen,
                         )
                     },
@@ -893,7 +901,15 @@ class Game(
             settle = { wait(1.0) },
             onTrainingMenu = ::isOnTrainingMenu,
             onTrainingSelection = ::isOnTrainingSelection,
-            backOutFromTrainingSelection = { backOutOfTrainingSelection(::isOnTrainingSelection, { ButtonBack.click(imageUtils) }, { wait(1.0) }, ::isOnTrainingMenu) },
+            backOutFromTrainingSelection = {
+                backOutOfTrainingSelection(
+                    ::isOnTrainingSelection,
+                    { ButtonBack.clickIfNotStopped(imageUtils, isStopped = ::isGestureAborted) },
+                    { wait(1.0) },
+                    ::isOnTrainingMenu,
+                    isStopped = ::isGestureAborted,
+                )
+            },
             onBackedOutOfTrainingSelection = {
                 MessageLog.i(TAG, "[INFO] Resumed career landed on the Training selection screen. Pressed Back to return to the training menu.")
             },
@@ -1385,7 +1401,7 @@ class Game(
                     )
                 val onTrainingSelection = !isMiscTask && isOnTrainingSelection()
                 if (onTrainingSelection) careerStartedInRun = true
-                if (onTrainingSelection && backOutOfTrainingSelection(::isOnTrainingSelection, { ButtonBack.click(imageUtils) }, { wait(1.0) }, ::isOnTrainingMenu)) {
+                if (onTrainingSelection && backOutOfTrainingSelection(::isOnTrainingSelection, { ButtonBack.clickIfNotStopped(imageUtils, isStopped = ::isGestureAborted) }, { wait(1.0) }, ::isOnTrainingMenu, isStopped = ::isGestureAborted)) {
                     MessageLog.i(TAG, "[INFO] Bot started on the Training selection screen. Pressed Back to return to the training menu.")
                 }
                 onTrainingSelection

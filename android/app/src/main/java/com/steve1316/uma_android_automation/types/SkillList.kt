@@ -1229,11 +1229,11 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
     fun cancelAndExit(): Boolean {
         val exited =
             cancelAndExitSkillList(
-                clickReset = { ButtonReset.click(game.imageUtils) },
-                clickBack = { ButtonBack.click(game.imageUtils) },
+                clickReset = { ButtonReset.clickIfNotStopped(game.imageUtils, isStopped = ::isGestureAborted) },
+                clickBack = { ButtonBack.clickIfNotStopped(game.imageUtils, isStopped = ::isGestureAborted) },
                 drainDialogs = {
                     var rounds = 0
-                    while (rounds < 4 && campaign.handleDialogs() is DialogHandlerResult.Handled) {
+                    while (rounds < 4 && !isGestureAborted() && campaign.handleDialogs() is DialogHandlerResult.Handled) {
                         rounds++
                         game.wait(game.dialogWaitDelay, skipWaitingForLoading = true)
                     }
@@ -1245,7 +1245,7 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
                 onRetry = { attempt ->
                     MessageLog.w(TAG, "[WARN] cancelAndExit:: Still on the skill list screen after attempt $attempt; retrying...")
                 },
-                isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
+                isStopped = ::isGestureAborted,
             )
         if (!exited) {
             game.imageUtils.saveBitmap(filename = "cancel_and_exit_stuck", fullRes = true)

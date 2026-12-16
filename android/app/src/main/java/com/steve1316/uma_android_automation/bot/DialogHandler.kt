@@ -20,6 +20,7 @@ import com.steve1316.uma_android_automation.components.Checkbox
 import com.steve1316.uma_android_automation.components.DialogFollowTrainer
 import com.steve1316.uma_android_automation.components.DialogInterface
 import com.steve1316.uma_android_automation.components.DialogUtils
+import com.steve1316.uma_android_automation.components.isGestureAborted
 import com.steve1316.uma_android_automation.components.IconHorseshoe
 import com.steve1316.uma_android_automation.components.LabelRecreationUmamusume
 import com.steve1316.uma_android_automation.components.RadioCareerQuickShortenAllEvents
@@ -488,7 +489,7 @@ open class DialogHandler(val game: Game) {
                 var learnCaptureGen = 0L
                 val learned =
                     confirmValidatedSkillListLearn(
-                        isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
+                        isStopped = ::isGestureAborted,
                         capture = {
                             learnCaptureGen = OwnUiForeground.generation()
                             game.imageUtils.getSourceBitmap()
@@ -519,7 +520,7 @@ open class DialogHandler(val game: Game) {
                             ButtonLearn.clickValidated(
                                 imageUtils = game.imageUtils,
                                 sourceBitmap = validatedBitmap,
-                                isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
+                                isStopped = ::isGestureAborted,
                                 expectedGeneration = learnCaptureGen,
                             )
                         },
@@ -536,7 +537,7 @@ open class DialogHandler(val game: Game) {
                 var exitCaptureGen = 0L
                 val confirmed =
                     confirmValidatedSkillListExit(
-                        isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
+                        isStopped = ::isGestureAborted,
                         capture = {
                             exitCaptureGen = OwnUiForeground.generation()
                             game.imageUtils.getSourceBitmap()
@@ -566,7 +567,7 @@ open class DialogHandler(val game: Game) {
                             ButtonOk.clickValidated(
                                 imageUtils = game.imageUtils,
                                 sourceBitmap = validatedBitmap,
-                                isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
+                                isStopped = ::isGestureAborted,
                                 expectedGeneration = exitCaptureGen,
                             )
                         },

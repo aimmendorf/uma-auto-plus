@@ -1321,6 +1321,18 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
          * controls (`ButtonRaceExclamation`, `ButtonViewResults`) also appear in Daily Races and
          * Team Trials, so they are excluded during cold-start Home probes ([allowSharedRaceControls] = false).
          */
+        internal fun shouldAllowSharedRaceControls(
+            careerInFlight: Boolean,
+            resumeInProgressCareerMode: Boolean,
+            liveGameAttached: Boolean,
+            careerResumed: Boolean,
+            careerLaunchInitiated: Boolean,
+            followsFinishedCareer: Boolean,
+            newCareerLaunched: Boolean,
+        ): Boolean =
+            (!followsFinishedCareer || newCareerLaunched) &&
+                (careerInFlight || resumeInProgressCareerMode || liveGameAttached || careerResumed || careerLaunchInitiated)
+
         internal fun isActiveCareerScreenControl(
             allowSharedRaceControls: Boolean,
             careerOnlyControl: () -> Boolean,
@@ -2202,6 +2214,17 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
      * career loop. Returns false on any initialisation or detection problem - the queue
      * then behaves exactly as it did before this probe existed.
      */
+    private fun allowSharedRaceControlsNow(): Boolean =
+        shouldAllowSharedRaceControls(
+            careerInFlight = careerInFlightMode,
+            resumeInProgressCareerMode = resumeInProgressCareerMode,
+            liveGameAttached = liveGameAttached,
+            careerResumed = careerResumed,
+            careerLaunchInitiated = careerLaunchInitiated,
+            followsFinishedCareer = followsFinishedCareer,
+            newCareerLaunched = newCareerLaunched,
+        )
+
     /** Refuses Continue Career and Purchase Alarm Clock during cold-start Home launch after a credited PHASE_LAUNCHING run. */
     internal var refuseUnfinishedCareerOnColdStart: Boolean = false
 
@@ -2530,7 +2553,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                     // From the second consecutive unknown on, arm the deep home tier: the primary
                     // lobby anchors may be what the current screen's skin broke, and the rebinds
                     // below have already had their chance to fix a dead capture/dispatch instead.
-                    detectScreenState(deepHomeProbe = consecutiveUnknowns >= 2)
+                    detectScreenState(deepHomeProbe = consecutiveUnknowns >= 2, allowSharedRaceControls = allowSharedRaceControlsNow())
                 } catch (e: InterruptedException) {
                     throw e
                 } catch (e: Exception) {
@@ -3041,7 +3064,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
      */
     private fun detectScreenState(
         deepHomeProbe: Boolean = false,
-        allowSharedRaceControls: Boolean = true,
+        allowSharedRaceControls: Boolean = false,
     ): LaunchScreenState {
         val bitmap = iu.getSourceBitmap()
 
@@ -3873,7 +3896,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                         button.clickValidated(
                             imageUtils = iu,
                             sourceBitmap = bitmap,
-                            isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
+                            isStopped = ::isGestureAborted,
                             expectedGeneration = captureGen,
                         )
                     } else {
@@ -4240,7 +4263,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             waitSafe(2.0)
             val state =
                 try {
-                    detectScreenState(deepHomeProbe = false)
+                    detectScreenState(deepHomeProbe = false, allowSharedRaceControls = allowSharedRaceControlsNow())
                 } catch (e: InterruptedException) {
                     throw e
                 } catch (_: Exception) {
@@ -6779,7 +6802,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
     private fun confirmSkillListExitDialogIfPresent(): SkillListExitConfirmResult {
         var captureGen = 0L
         return confirmValidatedSkillListExitResult(
-            isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
+            isStopped = ::isGestureAborted,
             capture = {
                 captureGen = com.steve1316.uma_android_automation.bot.OwnUiForeground.generation()
                 iu.getSourceBitmap()
@@ -6810,7 +6833,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 ButtonOk.clickValidated(
                     imageUtils = iu,
                     sourceBitmap = validatedBitmap,
-                    isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
+                    isStopped = ::isGestureAborted,
                     expectedGeneration = captureGen,
                 )
             },

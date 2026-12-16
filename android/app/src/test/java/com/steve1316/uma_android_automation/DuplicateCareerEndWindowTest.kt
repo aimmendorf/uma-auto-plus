@@ -635,4 +635,36 @@ class DuplicateCareerEndWindowTest {
             ),
         )
     }
+
+    @Test
+    fun `fresh queued cold start with rejected Resume confirms career in flight and persists PHASE_CAREER`() {
+        val rejectedResume =
+            NavigationResult(
+                success = false,
+                lastDetectedState = CareerLaunchNavigator.LaunchScreenState.CONTINUE_CAREER_DIALOG.name,
+                failureReason = "CONTINUE_CAREER_DIALOG detected (ButtonResume matched) but click failed.",
+                careerResumed = true,
+            )
+        assertTrue(
+            StartModule.coldStartFailureConfirmedCareer(resumeReEntersCareer = false, navResult = rejectedResume),
+            "rejected Resume on fresh queued start must confirm an in-flight career",
+        )
+        assertTrue(
+            StartModule.runEnteredWithCareerInFlight(
+                runCareerInFlight = true,
+                runIndex = 1,
+                startFromRun = 1,
+                coldStartConfirmedCareer = true,
+            ),
+        )
+        assertTrue(
+            StartModule.loopTopStopKeepsResumeRecord(
+                enableRunQueue = true,
+                isMiscQueue = false,
+                runIndex = 1,
+                careerAlreadyInSlot = true,
+                stopByPlayer = true,
+            ),
+        )
+    }
 }
