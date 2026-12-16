@@ -453,4 +453,77 @@ class DuplicateCareerEndWindowTest {
             ),
         )
     }
+
+    @Test
+    fun `duplicate CAREER_NOT_FINISHED revokes exact credited key owner and survives concurrent stop or skip`() {
+        val keyRun2 =
+            com.steve1316.uma_android_automation.bot.CareerEndKey(
+                trainee = "Oguri Cap",
+                scenario = "URA Finale",
+                fans = 120_000,
+                atMs = 1_000L,
+                credited = true,
+                creditedRun = 2,
+            )
+        // Stale resumedFromLaunchingRun=1 must NOT override the actual credited owner (run 2).
+        assertEquals(
+            2,
+            StartModule.priorRunForDuplicateCareerNotFinished(
+                dupExitKind = StartModule.Companion.DuplicateExitKind.FINALIZE_FAILED,
+                reasonKey = "CAREER_NOT_FINISHED",
+                resumedFromLaunchingRun = 1,
+                currentRun = 3,
+                savedCareerEndKey = keyRun2,
+            ),
+        )
+        // After run 1 completed and run 2 was skipped, duplicate CAREER_NOT_FINISHED on run 3 revokes run 1, not skipped run 2.
+        assertEquals(
+            1,
+            StartModule.priorRunForDuplicateCareerNotFinished(
+                dupExitKind = StartModule.Companion.DuplicateExitKind.FINALIZE_FAILED,
+                reasonKey = "CAREER_NOT_FINISHED",
+                resumedFromLaunchingRun = null,
+                currentRun = 3,
+                savedCareerEndKey = keyRun2.copy(creditedRun = 1),
+            ),
+        )
+        // Rebased prior-session key (creditedRun = 0) returns null so this session's completedRuns is not decremented.
+        assertEquals(
+            null,
+            StartModule.priorRunForDuplicateCareerNotFinished(
+                dupExitKind = StartModule.Companion.DuplicateExitKind.FINALIZE_FAILED,
+                reasonKey = "CAREER_NOT_FINISHED",
+                resumedFromLaunchingRun = null,
+                currentRun = 2,
+                savedCareerEndKey = keyRun2.copy(creditedRun = 0),
+            ),
+        )
+
+        // Concurrent Stop or Skip must not overwrite duplicate FINALIZE_FAILED CAREER_NOT_FINISHED.
+        val dupNotFinished =
+            TaskResult.Error(
+                TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED,
+                "Could not finish prior credited career before run 2",
+                reasonKey = "CAREER_NOT_FINISHED",
+                careerStarted = false,
+            )
+        assertTrue(
+            StartModule.preservesDuplicateCareerNotFinishedOverInterrupt(
+                StartModule.Companion.DuplicateExitKind.FINALIZE_FAILED,
+                dupNotFinished,
+            ),
+        )
+        assertFalse(
+            StartModule.preservesDuplicateCareerNotFinishedOverInterrupt(
+                StartModule.Companion.DuplicateExitKind.FINALIZE_FAILED,
+                dupNotFinished.copy(reasonKey = "STUCK_ON_SCREEN"),
+            ),
+        )
+        assertFalse(
+            StartModule.preservesDuplicateCareerNotFinishedOverInterrupt(
+                StartModule.Companion.DuplicateExitKind.NONE,
+                dupNotFinished,
+            ),
+        )
+    }
 }
