@@ -2906,6 +2906,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                         isRecoverable = transitionResult.isRecoverable,
                         recommendedAction = transitionResult.recommendedAction,
                         screenshotPath = screenshotPath,
+                        careerResumed = careerResumed,
                         reasonKey = transitionResult.reasonKey,
                         reasonTrainee = transitionResult.reasonTrainee,
                         reasonOutfit = transitionResult.reasonOutfit,
@@ -2922,6 +2923,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             failureReason = "Navigation timed out after $MAX_DETECTION_ATTEMPTS attempts without reaching the training menu.",
             isRecoverable = true,
             recommendedAction = "Manually navigate to the in-career training screen and restart the queue.",
+            careerResumed = careerResumed,
             reasonKey = navigatorStuckKey(navRepairRefused, rebindIssuedOnThisScreen = false),
             screenshotPath = screenshotPath,
         )
@@ -4217,13 +4219,15 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         waitAfterClick: () -> Unit,
         isResumeStillVisible: () -> Boolean,
     ): TransitionResult {
+        // Seeing Continue Career already proves an active career is occupying the slot, even if
+        // the subsequent Resume tap gesture is rejected by AccessibilityService.
+        careerResumed = true
+        rosterSelectionPending = false
         if (clickResume()) {
             // A Resume starts no career and selects no trainee, so no Trainee Select is owed: the
             // resumed career's own Next screens (GOAL COMPLETE) would otherwise read as a misread
             // roster and fail the launch (2026-09-28).
-            careerResumed = true
             resumeHandoverPending = true
-            rosterSelectionPending = false
             waitAfterClick()
             if (!isResumeStillVisible()) {
                 MessageLog.i(TAG, "[NAV] Resumed the career in progress; handing it to the campaign.")

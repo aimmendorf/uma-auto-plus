@@ -1348,5 +1348,60 @@ class QueueStopResumeTest {
                 tmpDir.deleteRecursively()
             }
         }
+
+        @Test
+        fun `rejected Resume tap on Continue Career preserves careerResumed and keeps queue state intact`() {
+            val unsafeClass = Class.forName("sun.misc.Unsafe")
+            val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+            val navigator = unsafeClass.getMethod("allocateInstance", Class::class.java).invoke(theUnsafe, CareerLaunchNavigator::class.java) as CareerLaunchNavigator
+            CareerLaunchNavigator::class.java.getDeclaredField("rosterSelectionPending").apply { isAccessible = true }.setBoolean(navigator, true)
+
+            val stepResult =
+                navigator.stepContinueCareerDialog(
+                    clickResume = { false },
+                    waitAfterClick = {},
+                    isResumeStillVisible = { true },
+                )
+            assertTrue(stepResult is CareerLaunchNavigator.TransitionResult.Failed)
+            assertTrue(navigator.careerResumed, "seeing Continue Career must mark careerResumed even when Resume tap is rejected")
+            val rosterPending = CareerLaunchNavigator::class.java.getDeclaredField("rosterSelectionPending").apply { isAccessible = true }.getBoolean(navigator)
+            assertFalse(rosterPending, "rosterSelectionPending must be cleared once Continue Career is seen")
+
+            val navResult =
+                NavigationResult(
+                    success = false,
+                    lastDetectedState = CareerLaunchNavigator.LaunchScreenState.CONTINUE_CAREER_DIALOG.name,
+                    failureReason = (stepResult as CareerLaunchNavigator.TransitionResult.Failed).reason,
+                    careerResumed = navigator.careerResumed,
+                )
+            val careerStarted =
+                com.steve1316.uma_android_automation.bot.Game.careerStartedBeforeNavFailure(
+                    careerInFlight = false,
+                    careerLaunched = false,
+                    onTrainingSelection = false,
+                    navResultCareerLaunched = navResult.careerLaunched,
+                    navResultCareerResumed = navResult.careerResumed,
+                    navCareerStarted = navigator.careerStartTapped || navigator.careerResumed,
+                    observedInCareerScreen = false,
+                )
+            assertTrue(careerStarted, "failed Resume tap must report careerStarted = true")
+            val taskError =
+                TaskResult.Error(
+                    code = TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED,
+                    message = navResult.failureReason,
+                    careerStarted = careerStarted,
+                )
+            assertFalse(
+                StartModule.navigationFailedBeforeCareer(taskError, careerInFlight = false),
+                "rejected Resume tap on Continue Career must not clear or rewind queue state as pre-career",
+            )
+            assertTrue(
+                navigationLeftCareer(careerExpected = false || navResult.careerResumed, navResult),
+                "cold-start Continue Career with rejected Resume tap must report career in flight",
+            )
+            val navSrc = source("$main/CareerLaunchNavigator.kt")
+            val failedBlock = navSrc.substringAfter("is TransitionResult.Failed -> {").substringBefore("val screenshotPath = captureFailureScreenshot(\"timeout\")")
+            assertTrue(failedBlock.contains("careerResumed = careerResumed,"), "navigate() Failed result must carry careerResumed")
+        }
     }
 }
