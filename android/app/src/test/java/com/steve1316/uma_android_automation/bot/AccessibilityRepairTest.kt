@@ -192,11 +192,11 @@ class AccessibilityRepairTest {
             val nav = navigator
             assertTrue(nav.contains("val dialogButtonsMissing = isDialogStateMissingButtons(detectedState, dialogTappedOnThisScreen)\n"))
             assertTrue(nav.contains("probedStuckKey(navigatorStuckKey(navRepairRefused, stuckScreenRebindIssued, dialogButtonsMissing))"))
-            assertTrue(nav.contains("val tapped = step.taps.any { it.click(iu) }\n        if (tapped) dialogTappedOnThisScreen = true\n"))
+            assertTrue(nav.contains("val attempt = attemptDialogButtons(step.taps, find = { it.check(iu) }, tap = { it.click(iu) })\n        if (attempt.buttonFound) dialogTappedOnThisScreen = true\n"))
             val unmatchedHandler = nav.substringAfter("private fun handleUnmatchedConfirmDialog(").substringBefore("private fun isTrainingSelection(")
             assertTrue(
-                unmatchedHandler.contains("if (ButtonCancel.click(iu, sourceBitmap = bitmap)) {\n            dialogTappedOnThisScreen = true\n"),
-                "handleUnmatchedConfirmDialog must mark dialogTappedOnThisScreen only when Cancel click lands",
+                unmatchedHandler.contains("if (attempt.buttonFound) dialogTappedOnThisScreen = true\n"),
+                "handleUnmatchedConfirmDialog must mark dialogTappedOnThisScreen whenever Cancel is found on screen so rejected gestures do not mask accessibility failures",
             )
             assertTrue(nav.contains("stuckInStateCount = 0\n                    dialogTappedOnThisScreen = false\n"), "a new screen starts untapped")
             assertTrue(nav.contains("private fun probedStuckKey(key: String): String = stuckKeyAfterProbe(key, StartModule.secureSettingsGrant) {"))

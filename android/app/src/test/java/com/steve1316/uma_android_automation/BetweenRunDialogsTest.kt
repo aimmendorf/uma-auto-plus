@@ -756,7 +756,8 @@ class BetweenRunDialogsTest {
         fun `the handler presses only the step's taps and stops on a failure`() {
             val handler = body(navigator, "private fun handleBetweenRunDialog(")
             assertEquals(listOf("it.click(iu)"), Regex("[\\w.]+\\.click\\([^)]*\\)").findAll(handler).map { it.value }.toList())
-            assertTrue(handler.contains("val tapped = step.taps.any { it.click(iu) }"))
+            assertTrue(handler.contains("val attempt = attemptDialogButtons(step.taps, find = { it.check(iu) }, tap = { it.click(iu) })"))
+            assertTrue(handler.contains("if (attempt.buttonFound) dialogTappedOnThisScreen = true"))
             assertTrue(handler.contains("reasonKey = step.reasonKey"))
             val taps = handler.indexOf("step.taps")
             assertTrue(handler.indexOf("if (step is BetweenRunDialogStep.Fail)") in 0 until taps)
@@ -771,6 +772,69 @@ class BetweenRunDialogsTest {
             assertTrue(handler.indexOf(landed) > handler.indexOf("if (!tapped) {"))
             assertEquals(1, Regex("TransitionResult\\.StartLaunchOver").findAll(handler).count())
             assertEquals(1, Regex("tappedTitleScreen\\(").findAll(navigator).count())
+        }
+
+        @Test
+        fun `rejected dialog button gesture keeps accessibility halt reason instead of DIALOG_NOT_CLOSED`() {
+            val rejected =
+                CareerLaunchNavigator.attemptDialogButtons(
+                    buttons = listOf(ButtonCloseWide, ButtonClose),
+                    find = { it == ButtonClose },
+                    tap = { false },
+                )
+            assertTrue(rejected.buttonFound, "found button with rejected tap must still set buttonFound")
+            assertFalse(rejected.tapped)
+            val missingOnRejected =
+                CareerLaunchNavigator.isDialogStateMissingButtons(
+                    CareerLaunchNavigator.LaunchScreenState.DIALOG_HANDLED,
+                    dialogTappedOnThisScreen = rejected.buttonFound,
+                )
+            assertFalse(missingOnRejected, "rejected tap on a found button must not classify as missing buttons")
+            assertEquals(
+                com.steve1316.uma_android_automation.bot.A11Y_GRANT_MISSING,
+                com.steve1316.uma_android_automation.bot.navigatorStuckKey(
+                    repairRefused = true,
+                    rebindIssuedOnThisScreen = false,
+                    dialogButtonsMissing = missingOnRejected,
+                ),
+            )
+            assertEquals(
+                com.steve1316.uma_android_automation.bot.A11Y_INPUT_DEAD,
+                com.steve1316.uma_android_automation.bot.navigatorStuckKey(
+                    repairRefused = false,
+                    rebindIssuedOnThisScreen = true,
+                    dialogButtonsMissing = missingOnRejected,
+                ),
+            )
+
+            // Genuinely missing button still produces DIALOG_NOT_CLOSED.
+            val absent =
+                CareerLaunchNavigator.attemptDialogButtons(
+                    buttons = listOf(ButtonCloseWide, ButtonClose),
+                    find = { false },
+                    tap = { error("must not tap absent button") },
+                )
+            assertFalse(absent.buttonFound)
+            assertFalse(absent.tapped)
+            val missingOnAbsent =
+                CareerLaunchNavigator.isDialogStateMissingButtons(
+                    CareerLaunchNavigator.LaunchScreenState.DIALOG_HANDLED,
+                    dialogTappedOnThisScreen = absent.buttonFound,
+                )
+            assertTrue(missingOnAbsent)
+            assertEquals(
+                com.steve1316.uma_android_automation.bot.DIALOG_NOT_CLOSED,
+                com.steve1316.uma_android_automation.bot.navigatorStuckKey(
+                    repairRefused = true,
+                    rebindIssuedOnThisScreen = false,
+                    dialogButtonsMissing = missingOnAbsent,
+                ),
+            )
+
+            // Unmatched OK+Cancel handler also separates Cancel buttonFound from tap rejection.
+            val unmatched = body(navigator, "private fun handleUnmatchedConfirmDialog(")
+            assertTrue(unmatched.contains("attemptDialogButtons("))
+            assertTrue(unmatched.contains("if (attempt.buttonFound) dialogTappedOnThisScreen = true"))
         }
 
         @Test
