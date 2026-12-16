@@ -843,6 +843,44 @@ class Training(private val game: Game, private val campaign: Campaign) {
         }
 
         /**
+         * Consumes the one-time rainbow over-buffer stat allowance for [trainingSelected] only once the
+         * training click has succeeded.
+         */
+        internal fun commitOverBufferRainbowAllowance(
+            trainingSelected: StatName,
+            numRainbow: Int,
+            currentStat: Int,
+            statGain: Int,
+            effectiveStatCap: Int,
+            statsTrainedOverBuffer: MutableSet<StatName>,
+        ): Boolean {
+            if (numRainbow <= 0) return false
+            val potentialStat = currentStat + statGain
+            if ((currentStat >= effectiveStatCap || potentialStat >= effectiveStatCap) && trainingSelected !in statsTrainedOverBuffer) {
+                statsTrainedOverBuffer.add(trainingSelected)
+                return true
+            }
+            return false
+        }
+
+        /**
+         * Commits [trainingSelected] and runs [onExecuted] only when [execute] succeeds, so a failed
+         * facility click never reports a selected training or emits post-selection telemetry.
+         */
+        internal fun finalizeTrainingExecution(
+            trainingSelected: StatName?,
+            execute: () -> Boolean,
+            onExecuted: (StatName) -> Unit,
+        ): TrainingActionOutcome {
+            val executed = execute()
+            if (executed && trainingSelected != null) {
+                onExecuted(trainingSelected)
+                return TrainingActionOutcome(selectedTraining = trainingSelected, turnAdvanced = true)
+            }
+            return TrainingActionOutcome(selectedTraining = null, turnAdvanced = false)
+        }
+
+        /**
          * Score the training option based on friendship bar progress.
          *
          * This method prefers training options with the least relationship progress, specifically focusing on blue bars.
@@ -3196,6 +3234,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
         MessageLog.v(TAG, "[TRAINING] Starting Training process on ${campaign.date}.")
         val startTime = System.currentTimeMillis()
         var trainingSelected: StatName? = null
+        var executedTraining: StatName? = null
         // Shadow-only: true once a turn-advancing action (facility training, forced Wit, or recovery) runs.
         var advanced = false
 
@@ -3211,7 +3250,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
             checkTrainingNotStopped { isTrainingStopRequested(BotService.isRunning, StartModule.queueStopRequested, StartModule.queueSkipRequested, Thread.currentThread().isInterrupted) }
             trainingSelected =
                 if (forceStat != null) {
-                    MessageLog.i(TAG, "[TRAINING] forceStat override active — selecting $forceStat without running recommendTraining.")
+                    MessageLog.i(TAG, "[TRAINING] forceStat override active: selecting $forceStat without running recommendTraining.")
                     forceStat
                 } else {
                     recommendTraining(allowGoalFloorRest = true)
@@ -3239,6 +3278,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
                                 game.waitForLoading()
                                 MessageLog.v(TAG, "[TRAINING] Successfully forced Wit training during the Finale instead of recovering energy.")
                                 firstTrainingCheck = false
+                                executedTraining = StatName.WIT
                                 advanced = true
                                 campaign.clearUnmovedEnergyRecoveries()
                                 campaign.onTrainingExecuted(StatName.WIT)
@@ -3295,30 +3335,18 @@ class Training(private val game: Game, private val campaign: Campaign) {
                 }
             } else {
                 // Now select the training option with the highest weight.
-                campaign.decisionTracer?.let { tracer ->
-                    // Record a forced override only on this committed path (non-empty map, so the turn will train); a forced Wit that fell through
-                    // to recoverEnergy() records nothing.
-                    if (forceStat != null) {
-                        val evidence = selectedTrainingEvidence(trainingMap, skippedTrainingMap, forceStat)
-                        tracer.recordTrainingSelection(
-                            selected = forceStat,
-                            source = SelectionSource.FORCED_DEFAULT,
-                            reason = "forced training override: $forceStat",
-                            pickedFailureChance = evidence.pickedFailureChance,
-                            pickedStatGains = evidence.pickedStatGains,
-                            pickedEvidence = evidence.pickedEvidence,
-                        )
-                    }
-                }
+                // Snapshot pre-execution evidence and point-income text before executeTraining clears the analysis cache,
+                // then commit both only if the facility click succeeds.
+                val forcedEvidence = if (forceStat != null) selectedTrainingEvidence(trainingMap, skippedTrainingMap, forceStat) else null
 
                 // Record the facility's own on-screen "+N" preview as the turn's per-color point income; it needs no before/after
                 // differencing. See GrandConcertPointIncome for why there is no truthful ppAfter here. The context call is idempotent and
                 // returns null off Grand Concert.
                 val gcPoints = campaign.grandConcertPointContext(gcTurnBalances)
+                var gcIncomeLine: String? = null
                 if (gcPoints != null && trainingSelected != null) {
                     val trained = trainingMap[trainingSelected]
-                    MessageLog.i(
-                        TAG,
+                    gcIncomeLine =
                         GrandConcertPointIncome.format(
                             turn = campaign.date.day,
                             // The committed-action seq keeps distinct Pre-Debut trainings that share one canonical turn identifiable and joined to
@@ -3336,13 +3364,34 @@ class Training(private val game: Game, private val campaign: Campaign) {
                             nextSongDemand = gcPoints.nextSongDemand,
                             numRainbow = trained?.numRainbow ?: 0,
                             numSkillHints = trained?.numSkillHints ?: 0,
-                        ),
-                    )
+                        )
                 }
 
-                val executed = executeTraining(trainingSelected)
-                if (executed) {
-                    firstTrainingCheck = false
+                val executionOutcome =
+                    finalizeTrainingExecution(
+                        trainingSelected = trainingSelected,
+                        execute = { executeTraining(trainingSelected) },
+                        onExecuted = {
+                            campaign.decisionTracer?.let { tracer ->
+                                // Record a forced override only after the facility click succeeds; a failed click or empty-map
+                                // fallback never emits a committed training pick.
+                                if (forceStat != null && forcedEvidence != null) {
+                                    tracer.recordTrainingSelection(
+                                        selected = forceStat,
+                                        source = SelectionSource.FORCED_DEFAULT,
+                                        reason = "forced training override: $forceStat",
+                                        pickedFailureChance = forcedEvidence.pickedFailureChance,
+                                        pickedStatGains = forcedEvidence.pickedStatGains,
+                                        pickedEvidence = forcedEvidence.pickedEvidence,
+                                    )
+                                }
+                            }
+                            gcIncomeLine?.let { MessageLog.i(TAG, it) }
+                            firstTrainingCheck = false
+                        },
+                    )
+                if (executionOutcome.turnAdvanced) {
+                    executedTraining = executionOutcome.selectedTraining
                     advanced = true
                 }
             }
@@ -3352,7 +3401,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
             MessageLog.e(TAG, "[ERROR] handleTraining:: Cannot start the Training process. Moving on...")
         }
         MessageLog.v(TAG, "********************")
-        return TrainingActionOutcome(selectedTraining = trainingSelected, turnAdvanced = advanced)
+        return TrainingActionOutcome(selectedTraining = executedTraining, turnAdvanced = advanced)
     }
 
     /**
@@ -3380,21 +3429,8 @@ class Training(private val game: Game, private val campaign: Campaign) {
         if (trainingSelected != null) {
             MessageLog.v(TAG, "[TRAINING] Executing the $trainingSelected Training.\n")
 
-            // Check if this training is a rainbow training that exceeds the stat cap buffer.
+            // Snapshot the analyzed training before clicking; consume any one-time over-buffer rainbow allowance only if the tap succeeds.
             val training = trainingMap[trainingSelected]
-            if (training != null && training.numRainbow > 0) {
-                val currentStat = campaign.trainee.stats.asMap()[trainingSelected] ?: 0
-                val potentialStat = currentStat + (training.statGains[trainingSelected] ?: 0)
-                val statCap = getCurrentStatCap(trainingSelected)
-                val finaleBonus = getFinaleStatBonus(campaign.date.day, game.scenario)
-                val effectiveStatCap = statCap - 100 - finaleBonus
-
-                if ((currentStat >= effectiveStatCap || potentialStat >= effectiveStatCap) && trainingSelected !in statsTrainedOverBuffer) {
-                    MessageLog.v(TAG, "[TRAINING] [$trainingSelected] One-time stat cap buffer allowance used for this stat.")
-                    statsTrainedOverBuffer.add(trainingSelected)
-                }
-            }
-
             val trainingButtons: Map<StatName, ComponentInterface> = trainingButtonsForScenario()
 
             // These values are hardcoded and exhaustive. A KeyError would be a programmer error.
@@ -3404,6 +3440,17 @@ class Training(private val game: Game, private val campaign: Campaign) {
                 executeTrainingClick(
                     clickButton = { trainingButton.click(game.imageUtils, taps = 3) },
                     onClicked = {
+                        if (training != null) {
+                            val currentStat = campaign.trainee.stats.asMap()[trainingSelected] ?: 0
+                            val statGain = training.statGains[trainingSelected] ?: 0
+                            val statCap = getCurrentStatCap(trainingSelected)
+                            val finaleBonus = getFinaleStatBonus(campaign.date.day, game.scenario)
+                            val effectiveStatCap = statCap - 100 - finaleBonus
+                            if (commitOverBufferRainbowAllowance(trainingSelected, training.numRainbow, currentStat, statGain, effectiveStatCap, statsTrainedOverBuffer)) {
+                                MessageLog.v(TAG, "[TRAINING] [$trainingSelected] One-time stat cap buffer allowance used for this stat.")
+                            }
+                        }
+
                         game.wait(game.dialogWaitDelay)
 
                         // Dismiss any popup warning about a scheduled race.
@@ -3416,6 +3463,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
                         campaign.onTrainingExecuted(trainingSelected)
                     },
                     onFailed = {
+                        campaign.decisionTracer?.markTrainingExecutionFailed(trainingSelected)
                         MessageLog.w(TAG, "[TRAINING] Could not click $trainingSelected training button; turn did not advance.")
                     },
                 )

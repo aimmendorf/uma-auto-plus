@@ -402,6 +402,24 @@ class DecisionTracer(
     }
 
     /**
+     * Clears the last recorded training pick when its facility click fails so neither the Decision Report nor
+     * machine-readable trace reports a training that did not execute.
+     */
+    fun markTrainingExecutionFailed(attempted: StatName) {
+        val idx = events.indexOfLast { it is DecisionEvent.TrainingSelection && it.selected == attempted }
+        if (idx < 0) return
+        val prev = events[idx] as DecisionEvent.TrainingSelection
+        events[idx] =
+            prev.copy(
+                selected = null,
+                reason = "${prev.reason} (execution failed: could not click $attempted)",
+                pickedFailureChance = null,
+                pickedStatGains = null,
+                pickedEvidence = null,
+            )
+    }
+
+    /**
      * Record whether the bot is eligible to race this turn based on consecutive-race rules.
      *
      * @param eligible True if the bot may race. False if a gate blocked it.

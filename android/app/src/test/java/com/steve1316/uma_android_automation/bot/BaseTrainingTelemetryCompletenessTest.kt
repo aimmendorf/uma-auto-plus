@@ -144,29 +144,117 @@ class BaseTrainingTelemetryCompletenessTest {
         }
 
         @Test
-        fun `P05 forceStat records the committed pick inside the non-empty execution branch, gated on forceStat, before executeTraining`() {
+        fun `P05 forceStat records the committed pick only after executeTraining succeeds`() {
             // The committed branch is the else of trainingMap.isEmpty(): the only path that actually trains.
             val branchStart = handleBody.indexOf("Now select the training option with the highest weight.")
             val execute = handleBody.indexOf("executeTraining(trainingSelected)")
             assertTrue(branchStart in 0 until execute, "the committed branch precedes executeTraining")
-            val branch = handleBody.substring(branchStart, execute)
-            assertTrue(branch.contains("tracer.recordTrainingSelection("), "the committed forced pick is recorded on the training path")
-            assertTrue(branch.contains("selected = forceStat"), "selected is the forced facility")
-            assertTrue(branch.contains("source = SelectionSource.FORCED_DEFAULT"), "reuses the existing forced/default source")
-            assertTrue(branch.contains("reason = \"forced training override: \$forceStat\""), "factual forced-override reason, not a ranked-analyzer claim")
-            assertTrue(branch.contains("selectedTrainingEvidence(trainingMap, skippedTrainingMap, forceStat)"), "evidence comes from the same-turn helper")
-            assertFalse(branch.contains("runnerUps"), "no fabricated ranked contest for a forced pick")
+            val preExecute = handleBody.substring(branchStart, execute)
+            assertTrue(preExecute.contains("selectedTrainingEvidence(trainingMap, skippedTrainingMap, forceStat)"), "evidence is snapshotted before clearAnalysisCache runs")
+            assertFalse(preExecute.contains("tracer.recordTrainingSelection("), "forced selection must not be recorded before executeTraining succeeds")
 
-            val gate = branch.indexOf("if (forceStat != null) {")
-            val record = branch.indexOf("tracer.recordTrainingSelection(")
+            val afterExecute = handleBody.substring(execute)
+            val onExecuted = afterExecute.substringAfter("onExecuted = {").substringBefore("if (executionOutcome.turnAdvanced)")
+            assertTrue(onExecuted.contains("tracer.recordTrainingSelection("), "the committed forced pick is recorded only inside onExecuted")
+            assertTrue(onExecuted.contains("selected = forceStat"), "selected is the forced facility")
+            assertTrue(onExecuted.contains("source = SelectionSource.FORCED_DEFAULT"), "reuses the existing forced/default source")
+            assertTrue(onExecuted.contains("reason = \"forced training override: \$forceStat\""), "factual forced-override reason, not a ranked-analyzer claim")
+            assertFalse(onExecuted.contains("runnerUps"), "no fabricated ranked contest for a forced pick")
+            assertTrue(onExecuted.contains("gcIncomeLine?.let { MessageLog.i(TAG, it) }"), "Grand Concert point income logs only inside onExecuted")
+
+            val gate = onExecuted.indexOf("if (forceStat != null && forcedEvidence != null) {")
+            val record = onExecuted.indexOf("tracer.recordTrainingSelection(")
             assertTrue(gate in 0 until record, "the record is gated by forceStat != null")
 
-            // Whole-function ordering: the empty-map decision resolves first, then (in its else) the record
-            // fires, then executeTraining runs. That is what makes this a committed-choice record.
+            // Whole-function ordering: empty-map decision -> executeTraining -> committed pick record.
             val isEmpty = handleBody.indexOf("if (trainingMap.isEmpty() || goalFloorRestThisTurn) {")
             val recordAbs = handleBody.indexOf("reason = \"forced training override:")
-            assertTrue(isEmpty in 0 until recordAbs, "the forced record is emitted after the empty-map decision, not before it")
-            assertTrue(recordAbs in 0 until execute, "the committed pick is recorded before the training mutation")
+            assertTrue(isEmpty in 0 until execute, "executeTraining follows the empty-map decision")
+            assertTrue(execute in 0 until recordAbs, "the committed pick is recorded only after executeTraining succeeds")
+        }
+
+        @Test
+        fun `failed training click withholds outcome, over-buffer allowance, point income, and clears DecisionTracer pick`() {
+            val statsOverBuffer = mutableSetOf<StatName>()
+            val tracer = DecisionTracer()
+            val runnerUps = listOf(DecisionTracer.TrainingRunnerUp(stat = StatName.STAMINA, rejected = false, reason = "lower score", score = 5.0))
+            tracer.recordTrainingSelection(
+                selected = StatName.SPEED,
+                source = SelectionSource.ANALYSIS,
+                reason = "highest weighted score",
+                runnerUps = runnerUps,
+                pickedFailureChance = 5,
+                pickedStatGains = mapOf(StatName.SPEED to 30),
+            )
+
+            var incomeLogged = false
+            var forcedPickRecorded = false
+            val failedOutcome =
+                Training.finalizeTrainingExecution(
+                    trainingSelected = StatName.SPEED,
+                    execute = {
+                        Training.executeTrainingClick(
+                            clickButton = { false },
+                            onClicked = {
+                                Training.commitOverBufferRainbowAllowance(
+                                    trainingSelected = StatName.SPEED,
+                                    numRainbow = 2,
+                                    currentStat = 1150,
+                                    statGain = 30,
+                                    effectiveStatCap = 1100,
+                                    statsTrainedOverBuffer = statsOverBuffer,
+                                )
+                            },
+                            onFailed = {
+                                tracer.markTrainingExecutionFailed(StatName.SPEED)
+                            },
+                        )
+                    },
+                    onExecuted = {
+                        incomeLogged = true
+                        forcedPickRecorded = true
+                    },
+                )
+
+            assertEquals(TrainingActionOutcome(selectedTraining = null, turnAdvanced = false), failedOutcome)
+            assertTrue(statsOverBuffer.isEmpty(), "failed training click must not consume the one-time over-buffer rainbow allowance")
+            assertFalse(incomeLogged, "failed training click must not emit Grand Concert point income")
+            assertFalse(forcedPickRecorded, "failed training click must not record a committed forceStat selection")
+            val clearedSelection = tracer.lastTrainingSelection()!!
+            assertEquals(null, clearedSelection.selected, "failed training click must clear selected on DecisionTracer")
+            assertEquals(null, clearedSelection.pickedFailureChance)
+            assertEquals(null, clearedSelection.pickedStatGains)
+            assertEquals(runnerUps, clearedSelection.runnerUps, "runner-up evidence stays intact when clearing a failed execution")
+            assertTrue(clearedSelection.reason.contains("execution failed"), clearedSelection.reason)
+
+            // When the click succeeds, every post-execution side effect commits once.
+            val succeededOutcome =
+                Training.finalizeTrainingExecution(
+                    trainingSelected = StatName.SPEED,
+                    execute = {
+                        Training.executeTrainingClick(
+                            clickButton = { true },
+                            onClicked = {
+                                Training.commitOverBufferRainbowAllowance(
+                                    trainingSelected = StatName.SPEED,
+                                    numRainbow = 2,
+                                    currentStat = 1150,
+                                    statGain = 30,
+                                    effectiveStatCap = 1100,
+                                    statsTrainedOverBuffer = statsOverBuffer,
+                                )
+                            },
+                        )
+                    },
+                    onExecuted = {
+                        incomeLogged = true
+                        forcedPickRecorded = true
+                    },
+                )
+            assertEquals(TrainingActionOutcome(selectedTraining = StatName.SPEED, turnAdvanced = true), succeededOutcome)
+            assertEquals(setOf(StatName.SPEED), statsOverBuffer)
+            assertTrue(incomeLogged)
+            assertTrue(forcedPickRecorded)
         }
 
         @Test
