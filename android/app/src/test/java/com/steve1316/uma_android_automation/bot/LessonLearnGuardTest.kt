@@ -59,18 +59,20 @@ class LessonLearnGuardTest {
         @Test
         fun `a lesson dialog is cancelled before any Learn press, and a skill dialog still learns`() {
             val guard = branch.indexOf("if (grandConcertLessonConfirmationShowing()) {")
-            val learn = branch.indexOf("dialog.ok(game.imageUtils)")
+            val learn = branch.indexOf("confirmValidatedSkillListLearn(")
             assertTrue(guard in 0 until learn, "the check comes before the Learn press")
             val guarded = branch.substring(guard, learn)
             assertTrue(guarded.contains("dialog.close(game.imageUtils)"), "close is the dialog's first button, Cancel")
             assertTrue(guarded.contains("return DialogHandlerResult.Handled(dialog)"))
             assertFalse(guarded.contains(".ok("))
+            assertFalse(guarded.contains("ButtonLearn.click"))
             assertTrue(guarded.contains("[GRAND_CONCERT]"))
+            assertTrue(branch.substring(learn).contains("ButtonLearn.clickValidated("))
         }
 
         @Test
         fun `the check reads only Grand Concert full-size frames`() {
-            val check = handler.substringAfter("private fun grandConcertLessonConfirmationShowing(): Boolean {").substringBefore("\n    }\n")
+            val check = handler.substringAfter("private fun grandConcertLessonConfirmationShowing(").substringBefore("\n    }\n")
             assertTrue(check.contains("if (!GrandConcert.isGrandConcert(game.scenario)) return false"))
             assertTrue(check.contains("if (!isMappedSurface(bitmap.width, bitmap.height)) return false"))
             assertTrue(check.contains("grandConcertLessonConfirmationPresent("))

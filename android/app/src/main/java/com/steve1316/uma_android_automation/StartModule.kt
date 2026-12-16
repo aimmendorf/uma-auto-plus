@@ -1030,6 +1030,12 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             dupExitKind == DuplicateExitKind.FINALIZE_FAILED &&
                 (result as? TaskResult.Error)?.reasonKey == "CAREER_NOT_FINISHED"
 
+        internal fun isPriorLaunchingRunCredited(
+            priorRun: Int,
+            savedCareerEndKey: CareerEndKey?,
+            lastCreditedRun: Int?,
+        ): Boolean = savedCareerEndKey?.creditedRun == priorRun || lastCreditedRun == priorRun
+
         internal fun shouldProbeLastRunLaunchingResume(
             savedPhase: String,
             savedCurrentRun: Int,
@@ -1041,7 +1047,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             savedPhase == PHASE_LAUNCHING &&
                 savedCurrentRun >= totalRuns &&
                 !isMiscMode &&
-                (savedCareerEndKey?.creditedRun == savedCurrentRun || lastCreditedRun == savedCurrentRun)
+                isPriorLaunchingRunCredited(savedCurrentRun, savedCareerEndKey, lastCreditedRun)
 
         /**
          * True when resuming `PHASE_LAUNCHING` after [resumedFromLaunchingRun] whose career credit
@@ -1058,13 +1064,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             coldStartUnfinishedCareerDetected: Boolean = false,
         ): Boolean {
             val priorRun = resumedFromLaunchingRun ?: return false
-            val priorCredited =
-                if (savedCareerEndKey != null) {
-                    savedCareerEndKey.creditedRun == priorRun
-                } else {
-                    lastCreditedRun == priorRun
-                }
-            if (!priorCredited) return false
+            if (!isPriorLaunchingRunCredited(priorRun, savedCareerEndKey, lastCreditedRun)) return false
             if (coldStartUnfinishedCareerDetected) return true
             return probeState == CareerLaunchNavigator.LaunchScreenState.ACTIVE_TRAINING_MENU ||
                 probeState == CareerLaunchNavigator.LaunchScreenState.MID_CAREER_SKILL_SCREEN ||
@@ -3812,20 +3812,23 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                                 )
                             ) {
                                 val probeNav = CareerLaunchNavigator(context)
-                                val probeHome =
-                                    try {
-                                        probeNav.isOnHomeScreen()
-                                    } finally {
-                                        probeNav.close()
-                                    }
-                                if (!probeHome &&
-                                    shouldHaltUnfinishedPriorCareerOnLaunchingResume(
-                                        resumedFromLaunchingRun = saved.currentRun,
-                                        savedCareerEndKey = savedKey,
-                                        probeState = probeNav.lastHomeProbeState,
-                                        probeQuickModeDialog = probeNav.lastHomeProbeQuickModeDialog,
-                                        lastCreditedRun = savedLastCredited,
-                                    )
+                                val probeHome: Boolean
+                                val homeInProgress: Boolean
+                                try {
+                                    probeHome = probeNav.isOnHomeScreen()
+                                    homeInProgress = probeHome && probeNav.isHomeCareerInProgress()
+                                } finally {
+                                    probeNav.close()
+                                }
+                                if (homeInProgress ||
+                                    (!probeHome &&
+                                        shouldHaltUnfinishedPriorCareerOnLaunchingResume(
+                                            resumedFromLaunchingRun = saved.currentRun,
+                                            savedCareerEndKey = savedKey,
+                                            probeState = probeNav.lastHomeProbeState,
+                                            probeQuickModeDialog = probeNav.lastHomeProbeQuickModeDialog,
+                                            lastCreditedRun = savedLastCredited,
+                                        ))
                                 ) {
                                     resumedFromLaunchingRun = saved.currentRun
                                     resumedQueue = true
@@ -3996,51 +3999,64 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     // Daily Races and Team Trials never own the career slot, so a resumed
                     // PHASE_CAREER record for a daily task must not claim a career is in flight.
                     if (isMiscMode) resumeReEntersCareer = false
+                    val priorLaunchingRunCredited =
+                        resumedFromLaunchingRun?.let { priorRun ->
+                            isPriorLaunchingRunCredited(
+                                priorRun = priorRun,
+                                savedCareerEndKey = parseCareerEndKey(queueStateValue(context, CAREER_END_KEY_SETTING)),
+                                lastCreditedRun = queueStateValue(context, LAST_CREDITED_RUN_SETTING)?.toIntOrNull(),
+                            )
+                        } == true
                     // Reuse the probe's navigator for the launch - its Game/CV initialisation is
                     // the expensive part, and navigate() resets all session-scoped flags itself.
                     val coldStartNavigator = if (isMiscMode) null else CareerLaunchNavigator(context)
                     try {
                         if (!coldStartLaunchingCareerNotFinished && coldStartNavigator != null && coldStartNavigator.isOnHomeScreen()) {
-                            MessageLog.i(TAG, coldStartNavigator.measureTextScale())
-                            MessageLog.i(TAG, "[QUEUE] Game is on the home screen. Launching a career for run $startFromRun...")
-                            sendQueueProgressEvent(startFromRun, totalRuns, "navigating")
-                            val navResult = navigateWithDeadline(coldStartReuse, coldStartNavigator, previousCareerComplete = resumedFromLaunchingRun != null, coldStartOnHome = !resumeReEntersCareer, careerInFlight = resumeReEntersCareer)
-                            if (resumedFromLaunchingRun != null && (navResult.reasonKey == "CAREER_NOT_FINISHED" || navResult.careerResumed)) {
+                            if (priorLaunchingRunCredited && coldStartNavigator.isHomeCareerInProgress()) {
                                 coldStartLaunchingCareerNotFinished = true
-                            } else if (!resumeReEntersCareer && skipsTrainee(navResult, rotation) && coldStartNavigator.backOutToHome()) {
-                                MessageLog.w(
-                                    TAG,
-                                    "[QUEUE] Run $startFromRun cannot start its trainee (${navResult.reasonKey}): ${navResult.failureReason} Back on the home screen; the run's own launch records the skip.",
-                                )
-                            } else if (!navResult.success) {
-                                logNavigationFailure(navResult)
-                                // A user Stop mid-navigation is a clean cancellation, not a navigation
-                                // failure - no halt reason, so the post-loop queueComplete reports the
-                                // ending, same as a Stop during a run.
-                                if (navResult.lastDetectedState != "STOPPED") {
-                                    queueHaltReason = "cold-start career launch failed before run $startFromRun: ${navResult.failureReason}"
-                                    ledger.haltEnd = SessionEnd.LAUNCH_FAILED_BEFORE_RUN
-                                    ledger.reasonKey = navResult.reasonKey
-                                    ledger.reasonTrainee = navResult.reasonTrainee
-                                    ledger.reasonOutfit = navResult.reasonOutfit
-                                    ledger.reasonRotation = navResult.reasonRotation
-                                    ledger.reasonScreen = reportableNavigationScreen(navResult.lastDetectedState)
-                                    queueHaltResultCode = TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED.name
-                                    queueHaltRun = startFromRun - 1
-                                    queueHaltCareerInFlight = navigationLeftCareer(resumeReEntersCareer || navResult.careerResumed, navResult)
-                                }
-                                queueStopRequested = true
-                                coldStartConfirmedCareer = coldStartFailureConfirmedCareer(resumeReEntersCareer, navResult)
-                                if (navResult.careerResumed) resumeReEntersCareer = true
-                                if (coldStartFailureLaunchedNewCareer(navResult)) clearPriorCareerInFlightState(context)
                             } else {
-                                coldStartConfirmedCareer = navResult.careerLaunched || navResult.careerResumed
-                                // Resume re-entered a career already in the slot, so the first run carries it on.
-                                if (navResult.careerResumed) resumeReEntersCareer = true
-                                nextRunCareerLaunched = navResult.careerLaunched
-                                if (navResult.careerLaunched) clearPriorCareerInFlightState(context)
-                                nextRunScenarioPicked = navResult.scenarioPicked
-                                nextRunPickedScenario = navResult.pickedScenario
+                                MessageLog.i(TAG, coldStartNavigator.measureTextScale())
+                                MessageLog.i(TAG, "[QUEUE] Game is on the home screen. Launching a career for run $startFromRun...")
+                                sendQueueProgressEvent(startFromRun, totalRuns, "navigating")
+                                coldStartNavigator.refuseUnfinishedCareerOnColdStart = priorLaunchingRunCredited
+                                val navResult = navigateWithDeadline(coldStartReuse, coldStartNavigator, coldStartOnHome = !resumeReEntersCareer, careerInFlight = resumeReEntersCareer)
+                                if (priorLaunchingRunCredited && (navResult.reasonKey == "CAREER_NOT_FINISHED" || navResult.careerResumed)) {
+                                    coldStartLaunchingCareerNotFinished = true
+                                } else if (!resumeReEntersCareer && skipsTrainee(navResult, rotation) && coldStartNavigator.backOutToHome()) {
+                                    MessageLog.w(
+                                        TAG,
+                                        "[QUEUE] Run $startFromRun cannot start its trainee (${navResult.reasonKey}): ${navResult.failureReason} Back on the home screen; the run's own launch records the skip.",
+                                    )
+                                } else if (!navResult.success) {
+                                    logNavigationFailure(navResult)
+                                    // A user Stop mid-navigation is a clean cancellation, not a navigation
+                                    // failure - no halt reason, so the post-loop queueComplete reports the
+                                    // ending, same as a Stop during a run.
+                                    if (navResult.lastDetectedState != "STOPPED") {
+                                        queueHaltReason = "cold-start career launch failed before run $startFromRun: ${navResult.failureReason}"
+                                        ledger.haltEnd = SessionEnd.LAUNCH_FAILED_BEFORE_RUN
+                                        ledger.reasonKey = navResult.reasonKey
+                                        ledger.reasonTrainee = navResult.reasonTrainee
+                                        ledger.reasonOutfit = navResult.reasonOutfit
+                                        ledger.reasonRotation = navResult.reasonRotation
+                                        ledger.reasonScreen = reportableNavigationScreen(navResult.lastDetectedState)
+                                        queueHaltResultCode = TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED.name
+                                        queueHaltRun = startFromRun - 1
+                                        queueHaltCareerInFlight = navigationLeftCareer(resumeReEntersCareer || navResult.careerResumed, navResult)
+                                    }
+                                    queueStopRequested = true
+                                    coldStartConfirmedCareer = coldStartFailureConfirmedCareer(resumeReEntersCareer, navResult)
+                                    if (navResult.careerResumed) resumeReEntersCareer = true
+                                    if (coldStartFailureLaunchedNewCareer(navResult)) clearPriorCareerInFlightState(context)
+                                } else {
+                                    coldStartConfirmedCareer = navResult.careerLaunched || navResult.careerResumed
+                                    // Resume re-entered a career already in the slot, so the first run carries it on.
+                                    if (navResult.careerResumed) resumeReEntersCareer = true
+                                    nextRunCareerLaunched = navResult.careerLaunched
+                                    if (navResult.careerLaunched) clearPriorCareerInFlightState(context)
+                                    nextRunScenarioPicked = navResult.scenarioPicked
+                                    nextRunPickedScenario = navResult.pickedScenario
+                                }
                             }
                         } else if (coldStartNavigator != null) {
                             // Only treat a non-Home cold start as an open career on a positive
@@ -4487,11 +4503,10 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                             // trainee-mismatch guard, which sets queueStopReason). Either way we exit the
                             // queue; the reason makes the log honest about which one it actually was.
                             MessageLog.i(TAG, "[QUEUE] ${queueStopReason?.trimEnd('.') ?: "User stopped the bot"}. Exiting queue.")
-                            val stoppedBeforeCareer = stopEndedRunLaunch(result, runCareerInFlight)
-                            if (stoppedBeforeCareer) {
+                            if (stopEndedRunLaunch(result, runCareerInFlight)) {
                                 ledger.stopLeftNoCareer = true
                             }
-                            if (enableRunQueue && stoppedBeforeCareer) {
+                            if (enableRunQueue && stopEndedRunLaunch(result, runCareerInFlight)) {
                                 // Re-entering would run a fresh launch as a career in flight, so Start launches this run again instead.
                                 runLaunchStopped = i > 1
                                 if (runLaunchStopped) {
@@ -4499,7 +4514,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                                 } else {
                                     clearQueueState(context)
                                 }
-                            } else if (!stoppedBeforeCareer) {
+                            } else {
                                 stopLeftCareer = runScenario != "Daily Races" && runScenario != "Team Trials"
                             }
                             break

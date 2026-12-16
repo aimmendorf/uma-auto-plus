@@ -542,6 +542,25 @@ class DuplicateCareerEndWindowTest {
                 lastCreditedRun = null,
             ),
         )
+        // Older key from run 1 + run 2 credited via lastCreditedRun (unreadable fans): both predicates agree.
+        assertTrue(
+            StartModule.shouldHaltUnfinishedPriorCareerOnLaunchingResume(
+                resumedFromLaunchingRun = 2,
+                savedCareerEndKey = creditedRun1,
+                probeState = CareerLaunchNavigator.LaunchScreenState.ACTIVE_TRAINING_MENU,
+                probeQuickModeDialog = false,
+                lastCreditedRun = 2,
+            ),
+            "lastCreditedRun for run 2 must still trigger guard even when an older key from run 1 remains persisted",
+        )
+        assertFalse(
+            StartModule.isPriorLaunchingRunCredited(
+                priorRun = 2,
+                savedCareerEndKey = creditedRun1,
+                lastCreditedRun = 1,
+            ),
+            "skipped run 2 after credited run 1 is not credited and must not swallow cold-start launch failures",
+        )
     }
 
     @Test

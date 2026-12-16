@@ -56,7 +56,7 @@ class StartModulePreLoopQueueHaltTest {
 
     /** The `!navResult.success` arm of the cold-start career launch. */
     private val coldStartFailure by lazy {
-        val site = preLoop.indexOf("val navResult = navigateWithDeadline(coldStartReuse, coldStartNavigator, previousCareerComplete = resumedFromLaunchingRun != null, coldStartOnHome = !resumeReEntersCareer, careerInFlight = resumeReEntersCareer)")
+        val site = preLoop.indexOf("val navResult = navigateWithDeadline(coldStartReuse, coldStartNavigator, coldStartOnHome = !resumeReEntersCareer, careerInFlight = resumeReEntersCareer)")
         assertTrue(site >= 0, "the cold-start launch site must exist")
         preLoop.substring(site)
     }
@@ -86,7 +86,7 @@ class StartModulePreLoopQueueHaltTest {
             val run = startModule.indexOf("var queueHaltRun = 0")
             val inFlight = startModule.indexOf("var queueHaltCareerInFlight = false")
             val rotationSite = startModule.indexOf("val r = applyRotationForRun(rotation, startFromRun, reuseLastLaunchSetup)")
-            val coldStartCall = "navigateWithDeadline(coldStartReuse, coldStartNavigator, previousCareerComplete = resumedFromLaunchingRun != null, coldStartOnHome = !resumeReEntersCareer, careerInFlight = resumeReEntersCareer)"
+            val coldStartCall = "navigateWithDeadline(coldStartReuse, coldStartNavigator, coldStartOnHome = !resumeReEntersCareer, careerInFlight = resumeReEntersCareer)"
             val coldStartSite = startModule.indexOf("val navResult = $coldStartCall")
             assertTrue(reason >= 0 && run >= 0 && inFlight >= 0, "all three halt fields must exist")
             assertTrue(rotationSite > 0 && coldStartSite > rotationSite, "both pre-loop failure sites must exist, in order")
