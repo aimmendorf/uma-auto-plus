@@ -128,7 +128,7 @@ class RestAfterFullReadTest {
         assertFalse(analyze.contains("if (test || isWithinRegularThreshold || isWithinRiskyThreshold || isFinals || ignoreFailureChance) {"), "no early exit on Speed's value")
         assertFalse(analyze.contains("early exit"), "the old early-exit comment is gone")
         val probe = analyze.indexOf("val speedOverLimit")
-        val loop = analyze.indexOf("for (statName in StatName.entries) {")
+        val loop = analyze.indexOf("runTrainingFacilityScan(StatName.entries,")
         val decide = analyze.indexOf("markRestIfNoTrainingSurvived(speedOverLimit)")
         assertTrue(probe in 0 until loop && loop < decide, "Speed probe, then every facility, then the rest decision")
         assertEquals(1, Regex("""needsEnergyRecovery = true""").findAll(analyze).count(), "only the energy-0 skip sets the flag directly")
