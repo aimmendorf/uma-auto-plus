@@ -1522,6 +1522,79 @@ class GrandConcertCycleTest {
         assertTrue(persistAfterSpendIdx > spendIdx, "completed spend must also persist state after spendVisit")
     }
 
+    @Test
+    fun `nested outing inside authoritative recoverEnergy does not advance cycle or pre-debut when outer confirmation fails or throws`() {
+        var stepMoves = 0
+        val preDebut = GrandConcertPreDebutTracker(freshCareer = true)
+        val cycle =
+            GrandConcertCycle(
+                onStepMoved = {
+                    stepMoves++
+                    preDebut.noteStepAdvanced()
+                },
+            )
+
+        // Outer executeAction(REST) -> authoritative recoverEnergy -> nested handleRecreationDate returning true,
+        // followed by recoverEnergy returning false (turnMoved returned false/null).
+        val unconfirmedResult =
+            cycle.trackStep(dateDay = 20, moved = { false }) {
+                cycle.trackStep(dateDay = 20, moved = { it }, authoritative = true) {
+                    val outingReturnedTrue = cycle.trackStep(dateDay = 20, moved = { it }) { true }
+                    assertTrue(outingReturnedTrue)
+                    false
+                }
+            }
+        assertFalse(unconfirmedResult)
+        assertEquals(0, stepMoves, "unconfirmed outer recoverEnergy must not fire onStepMoved from nested handleRecreationDate")
+        assertFalse(cycle.hasPendingAdvance(), "unconfirmed outer recoverEnergy must not mutate advancedFromTurn")
+        assertEquals(20, cycle.visitTurn(20))
+
+        // Outer recoverEnergy throws after nested handleRecreationDate returned true: suppression must still release cleanly.
+        var threw = false
+        try {
+            cycle.trackStep(dateDay = 20, moved = { false }) {
+                cycle.trackStep(dateDay = 20, moved = { it }, authoritative = true) {
+                    cycle.trackStep(dateDay = 20, moved = { it }) { true }
+                    throw IllegalStateException("unmoved energy recovery breakpoint")
+                }
+            }
+        } catch (_: IllegalStateException) {
+            threw = true
+        }
+        assertTrue(threw)
+        assertEquals(0, stepMoves, "thrown outer recoverEnergy must not fire onStepMoved")
+        assertFalse(cycle.hasPendingAdvance(), "thrown outer recoverEnergy must not mutate advancedFromTurn")
+        assertEquals(0, cycle.suppressNestedAdvances, "suppression depth must unwind in finally")
+
+        // When outer recoverEnergy confirms the turn moved (returns true), onStepMoved fires exactly once.
+        val confirmedResult =
+            cycle.trackStep(dateDay = 20, moved = { false }) {
+                cycle.trackStep(dateDay = 20, moved = { it }, authoritative = true) {
+                    cycle.trackStep(dateDay = 20, moved = { it }) { true }
+                    true
+                }
+            }
+        assertTrue(confirmedResult)
+        assertEquals(1, stepMoves, "confirmed outer recoverEnergy must fire onStepMoved exactly once")
+        assertTrue(cycle.hasPendingAdvance())
+        assertEquals(21, cycle.visitTurn(20))
+
+        // Direct handleRecreationDate inside non-authoritative executeAction(DATE) still advances once.
+        cycle.noteDateRead()
+        val directOuting =
+            cycle.trackStep(dateDay = 21, moved = { false }) {
+                cycle.trackStep(dateDay = 21, moved = { it }) { true }
+            }
+        assertTrue(directOuting)
+        assertEquals(2, stepMoves, "direct scheduled outing must still advance once")
+        assertEquals(22, cycle.visitTurn(21))
+
+        val gcSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/GrandConcert.kt")
+        assertTrue(declaration(gcSrc, "override fun recoverEnergy(").contains("authoritative = true"))
+        assertTrue(declaration(gcSrc, "override fun recoverMood(").contains("authoritative = true"))
+        assertFalse(declaration(gcSrc, "override fun executeAction(").contains("authoritative = true"))
+    }
+
     /** One declaration: up to the blank line that follows it. */
     private fun declaration(source: String, signature: String): String {
         val start = source.indexOf(signature)
