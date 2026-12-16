@@ -27,8 +27,13 @@ internal class GrandConcertCycle(
     @PublishedApi
     internal var stepMovedInOutermostCall: Boolean = false
 
+    /** Depth of authoritative outer [trackStep] calls whose return value supersedes nested inner steps. */
+    @PublishedApi
+    internal var suppressNestedAdvances: Int = 0
+
     /** A step that started on an unread date is ignored for cycle estimation, while still notifying [onStepMoved]. */
     fun noteTurnAdvanced(fromTurn: Int) {
+        if (suppressNestedAdvances > 0) return
         if (fromTurn > 1) advancedFromTurn = maxOf(advancedFromTurn ?: 0, fromTurn)
         if (trackStepDepth > 0) {
             stepMovedInOutermostCall = true
@@ -38,13 +43,20 @@ internal class GrandConcertCycle(
     }
 
     @PublishedApi
-    internal fun enterTrackStep() {
+    internal fun enterTrackStep(authoritative: Boolean = false) {
         if (trackStepDepth == 0) stepMovedInOutermostCall = false
         trackStepDepth++
+        if (authoritative) suppressNestedAdvances++
     }
 
     @PublishedApi
-    internal fun exitTrackStep() {
+    internal fun releaseAuthoritativeSuppression() {
+        suppressNestedAdvances = (suppressNestedAdvances - 1).coerceAtLeast(0)
+    }
+
+    @PublishedApi
+    internal fun exitTrackStep(releaseSuppression: Boolean = false) {
+        if (releaseSuppression) suppressNestedAdvances = (suppressNestedAdvances - 1).coerceAtLeast(0)
         trackStepDepth = (trackStepDepth - 1).coerceAtLeast(0)
         if (trackStepDepth == 0 && stepMovedInOutermostCall) {
             stepMovedInOutermostCall = false
@@ -55,16 +67,28 @@ internal class GrandConcertCycle(
     /**
      * Runs [step] and marks the turn when [moved] reads its result as a move. The start is this cycle's estimate, not the raw date: a race
      * day on the prep screen runs with no date read since the previous move.
+     * When [authoritative] is true, nested [trackStep] calls inside [step] do not mark an advance on their own: only the outer [moved]
+     * result decides whether the turn moved (so an unconfirmed outing inside recoverEnergy cannot advance pre-debut or cycle state).
      */
-    inline fun <T> trackStep(dateDay: Int, moved: (T) -> Boolean, step: () -> T): T {
+    inline fun <T> trackStep(
+        dateDay: Int,
+        moved: (T) -> Boolean,
+        authoritative: Boolean = false,
+        step: () -> T,
+    ): T {
         val fromTurn = visitTurn(dateDay)
-        enterTrackStep()
+        enterTrackStep(authoritative)
+        var releasedSuppression = false
         try {
             val result = step()
+            if (authoritative) {
+                releaseAuthoritativeSuppression()
+                releasedSuppression = true
+            }
             if (moved(result)) noteTurnAdvanced(fromTurn)
             return result
         } finally {
-            exitTrackStep()
+            exitTrackStep(authoritative && !releasedSuppression)
         }
     }
 

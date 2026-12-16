@@ -1135,9 +1135,11 @@ class GrandConcert(game: Game) : Campaign(game) {
 
     override fun handleRaceEventFallback(): RaceFallbackOutcome = cycle.trackStep(date.day, { it.turnAdvanced }) { super.handleRaceEventFallback() }
 
-    override fun recoverEnergy(sourceBitmap: Bitmap?): Boolean = cycle.trackStep(date.day, { it }) { super.recoverEnergy(sourceBitmap) }
+    override fun recoverEnergy(sourceBitmap: Bitmap?): Boolean =
+        cycle.trackStep(date.day, { it }, authoritative = true) { super.recoverEnergy(sourceBitmap) }
 
-    override fun recoverMood(sourceBitmap: Bitmap?, targetMood: Mood): Boolean = cycle.trackStep(date.day, { it }) { super.recoverMood(sourceBitmap, targetMood) }
+    override fun recoverMood(sourceBitmap: Bitmap?, targetMood: Mood): Boolean =
+        cycle.trackStep(date.day, { it }, authoritative = true) { super.recoverMood(sourceBitmap, targetMood) }
 
     override fun handleRecreationDate(recoverMoodIfCompleted: Boolean, allowFinalOuting: Boolean, doDateRecreation: Boolean): Boolean =
         cycle.trackStep(date.day, { it }) { super.handleRecreationDate(recoverMoodIfCompleted, allowFinalOuting, doDateRecreation) }
