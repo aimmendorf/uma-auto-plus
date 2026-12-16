@@ -978,56 +978,43 @@ internal fun selectUnhandledCriticalRace(
 }
 
 /**
- * Tracks distinct prior inexact pre-debut turns observed before the first exact date read so
- * Stop at Date can seed a conservative initial-turn upper bound instead of seeding from Debut
- * Day (12) and permanently skipping targets on or before the first exact read.
+ * Tracks distinct prior turns observed before the first exact date read so Stop at Date can seed
+ * an accurate initial-turn upper bound instead of seeding from the later exact read and skipping
+ * targets crossed while date OCR was unreadable or inexact.
  *
- * Counts every genuine turn advance after an inexact pre-debut read (including intermediate
- * turns whose date OCR fails completely), while excluding an in-progress turn's own inexact read
- * before a same-turn exact read.
+ * Counts every genuine turn advance before seeding (including unreadable turns before the first
+ * inexact Pre-Debut read), while excluding an in-progress turn's own inexact read before a
+ * same-turn exact read.
  */
 internal class InexactPreDebutStopBacktracker {
     private var observedInexactPreDebut: Boolean = false
     private var priorTurns: Int = 0
-    private var pendingAdvances: Int = 0
 
-    val observedTurns: Int
-        get() = if (observedInexactPreDebut) (priorTurns + pendingAdvances + 1).coerceAtMost(12) else 0
+    val sawInexactPreDebut: Boolean
+        get() = observedInexactPreDebut
 
     fun noteTurnAdvanced() {
-        if (observedInexactPreDebut) {
-            pendingAdvances = (pendingAdvances + 1).coerceAtMost(12)
-        }
+        priorTurns = (priorTurns + 1).coerceAtMost(75)
     }
 
     fun noteInexactPreDebutObserved() {
-        if (!observedInexactPreDebut) {
-            observedInexactPreDebut = true
-            priorTurns = 0
-            pendingAdvances = 0
-        } else if (pendingAdvances > 0) {
-            priorTurns = (priorTurns + pendingAdvances).coerceAtMost(12)
-            pendingAdvances = 0
-        }
+        observedInexactPreDebut = true
     }
 
     /**
-     * Number of distinct turns strictly prior to the current turn since the first observed inexact
-     * pre-debut turn (including any unreadable intermediate turns that advanced).
+     * Number of distinct turns strictly prior to the current turn before the first exact date read.
      * Excludes the current turn when it was already observed inexact before a same-turn exact read
      * (for example Grand Concert Debut Day Main reading inexact before the Race List reads exact Turn 12).
      */
-    fun priorObservedTurns(): Int =
-        if (!observedInexactPreDebut) 0 else (priorTurns + pendingAdvances).coerceAtMost(12)
+    fun priorObservedTurns(): Int = priorTurns
 
     fun reset() {
         observedInexactPreDebut = false
         priorTurns = 0
-        pendingAdvances = 0
     }
 }
 
-/** Seeds the run's initial turn only after a real date read, backtracking across prior inexact pre-debut turns only when the backtracked turn stays in pre-debut/debut (<= 12). */
+/** Seeds the run's initial turn only after a real date read, backtracking across every prior turn that advanced before the first exact read. */
 internal fun seedStopInitialTurn(
     initialTurn: Int,
     currentDay: Int,
@@ -1036,10 +1023,7 @@ internal fun seedStopInitialTurn(
 ): Int {
     if (initialTurn != -1 || !dayObserved) return initialTurn
     if (inexactPreDebutTurnsObserved > 0) {
-        val backtracked = currentDay - inexactPreDebutTurnsObserved
-        if (backtracked <= 12) {
-            return backtracked.coerceAtLeast(1)
-        }
+        return (currentDay - inexactPreDebutTurnsObserved).coerceAtLeast(1)
     }
     return currentDay
 }
@@ -3373,6 +3357,7 @@ abstract class Campaign(game: Game) : Task(game) {
         // Track initial turn number on first fresh observed turn to avoid stopping immediately if bot starts on or after the target date.
         val priorInitialTurn = stopAtDateInitialTurnNumber
         val observedPreDebutTurns = inexactPreDebutStopBacktracker.priorObservedTurns()
+        val sawInexactPreDebut = inexactPreDebutStopBacktracker.sawInexactPreDebut
         stopAtDateInitialTurnNumber =
             seedStopInitialTurn(
                 stopAtDateInitialTurnNumber,
@@ -3388,9 +3373,10 @@ abstract class Campaign(game: Game) : Task(game) {
             inexactPreDebutStopBacktracker.reset()
         }
         if (inferredFromPreDebut) {
+            val turnKind = if (sawInexactPreDebut) "resumed pre-debut" else "prior unreadable-date"
             MessageLog.i(
                 TAG,
-                "[DATE] Stop at Date inferred initial turn <= $stopAtDateInitialTurnNumber from $observedPreDebutTurns resumed pre-debut turn(s) observed before Turn ${date.day}.",
+                "[DATE] Stop at Date inferred initial turn <= $stopAtDateInitialTurnNumber from $observedPreDebutTurns $turnKind turn(s) observed before Turn ${date.day}.",
             )
         }
 
