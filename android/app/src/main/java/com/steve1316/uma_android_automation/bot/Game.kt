@@ -716,20 +716,20 @@ class Game(
     }
 
     /**
-     * Performs a tap on the screen at the coordinates and then will wait until the game processes the server request and gets a response back.
-     *
-     * @param x The x-coordinate.
-     * @param y The y-coordinate.
-     * @param imageName The template image name to use for tap location randomization.
-     * @param taps The number of taps.
-     * @param ignoreWaiting Flag to ignore checking if the game is busy loading.
+     * Performs a tap on the screen at the coordinates and returns whether the gesture was accepted,
+     * then waits for any resulting server request unless [ignoreWaiting] is true.
      */
-    fun tap(x: Double, y: Double, imageName: String? = null, taps: Int = 1, ignoreWaiting: Boolean = false) {
+    fun tryTap(x: Double, y: Double, imageName: String? = null, taps: Int = 1, ignoreWaiting: Boolean = false): Boolean {
         OwnUiForeground.waitForGame()
         checkCurrentRun()
         // Perform the tap.
-        gestureUtils.tapCanonical(x, y, imageName, taps = taps)
-        ProgressTracker.noteAction()
+        val tapped =
+            com.steve1316.uma_android_automation.components.dispatchTapAndRecord(
+                dispatch = { gestureUtils.tapCanonical(x, y, imageName, taps = taps) },
+                onDispatched = {
+                    ProgressTracker.noteAction()
+                },
+            )
 
         // If the gesture injector had deadlocked, the call above would have blocked past the watchdog threshold.
         heartbeat()
@@ -739,6 +739,20 @@ class Game(
             wait(0.20)
             waitForLoading()
         }
+        return tapped
+    }
+
+    /**
+     * Performs a tap on the screen at the coordinates and then will wait until the game processes the server request and gets a response back.
+     *
+     * @param x The x-coordinate.
+     * @param y The y-coordinate.
+     * @param imageName The template image name to use for tap location randomization.
+     * @param taps The number of taps.
+     * @param ignoreWaiting Flag to ignore checking if the game is busy loading.
+     */
+    fun tap(x: Double, y: Double, imageName: String? = null, taps: Int = 1, ignoreWaiting: Boolean = false) {
+        tryTap(x, y, imageName, taps = taps, ignoreWaiting = ignoreWaiting)
     }
 
     /** Fixed-coordinate tap that keeps [tap]'s post-tap loading wait; [label] is tracing only, so there is no missing-asset error. See [CoordinateTap]. */

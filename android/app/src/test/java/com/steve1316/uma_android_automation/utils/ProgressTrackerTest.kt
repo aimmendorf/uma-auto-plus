@@ -269,9 +269,39 @@ class ProgressTrackerTest {
             val newState = "if (seenStates.add(detectedState)) {\n                    iterationsWithoutProgress = 0\n                    ProgressTracker.noteProgress(ProgressEvent.NAV_NEW_STATE)"
             assertTrue(nav.contains(newState))
             assertTrue(nav.contains("if (detectedState != currentState) ProgressTracker.noteProgress(ProgressEvent.SCREEN_CHANGE)\n                currentState = detectedState"))
-            assertTrue(source("$main/bot/Game.kt").contains("gestureUtils.tapCanonical(x, y, imageName, taps = taps)\n        ProgressTracker.noteAction()"))
-            assertTrue(source("$main/components/Components.kt").contains("MyAccessibilityService.getInstance().tapCanonical(x, y, imageName, taps = taps)\n        ProgressTracker.noteAction()"))
-            assertTrue(source("$main/bot/CoordinateTap.kt").contains("live.tapCanonical(jx.toDouble(), jy.toDouble(), null, taps = taps)\n        ProgressTracker.noteAction()"))
+            assertTrue(source("$main/bot/Game.kt").contains("dispatch = { gestureUtils.tapCanonical(x, y, imageName, taps = taps) },"))
+            assertTrue(source("$main/components/Components.kt").contains("dispatch = { MyAccessibilityService.getInstance().tapCanonical(x, y, imageName, taps = taps) },"))
+            assertTrue(source("$main/bot/CoordinateTap.kt").contains("dispatch = { live.tapCanonical(jx.toDouble(), jy.toDouble(), null, taps = taps) },"))
+        }
+
+        @Test
+        fun `rejected taps never increment ProgressTracker taps or trigger same-turn freeze detection`() {
+            ProgressTracker.beginWindow()
+            val tapsBefore = ProgressTracker.taps()
+            val watch = com.steve1316.uma_android_automation.bot.SameTurnWatch()
+            val frozenGrid = IntArray(64) { 42 }
+            watch.dateRead(day = 15, grid = frozenGrid, taps = ProgressTracker.taps(), nowMs = 1_000L)
+
+            repeat(10) {
+                val dispatched =
+                    com.steve1316.uma_android_automation.components.dispatchTapAndRecord(
+                        dispatch = { false },
+                        onDispatched = { ProgressTracker.noteAction() },
+                    )
+                assertFalse(dispatched)
+            }
+            assertEquals(tapsBefore, ProgressTracker.taps(), "rejected taps must not inflate ProgressTracker.taps()")
+            watch.dateRead(day = 15, grid = frozenGrid, taps = ProgressTracker.taps(), nowMs = 20_000L)
+            watch.dateRead(day = 15, grid = frozenGrid, taps = ProgressTracker.taps(), nowMs = 40_000L)
+            assertFalse(watch.probeNow(nowMs = 40_000L, otherAppInFront = { false }), "rejected taps must not trigger SameTurnWatch.probeNow")
+
+            val accepted =
+                com.steve1316.uma_android_automation.components.dispatchTapAndRecord(
+                    dispatch = { true },
+                    onDispatched = { ProgressTracker.noteAction() },
+                )
+            assertTrue(accepted)
+            assertEquals(tapsBefore + 1, ProgressTracker.taps(), "accepted tap must increment ProgressTracker.taps()")
         }
 
         @Test

@@ -39,8 +39,12 @@ object CoordinateTap {
         // A hold can outlast an accessibility rebind, which would leave the passed service dead.
         val live = if (OwnUiForeground.waitForGame()) MyAccessibilityService.getInstance() else service
         val (jx, jy) = resolve(x, y, label)
-        live.tapCanonical(jx.toDouble(), jy.toDouble(), null, taps = taps)
-        ProgressTracker.noteAction()
+        com.steve1316.uma_android_automation.components.dispatchTapAndRecord(
+            dispatch = { live.tapCanonical(jx.toDouble(), jy.toDouble(), null, taps = taps) },
+            onDispatched = {
+                ProgressTracker.noteAction()
+            },
+        )
         return Pair(jx, jy)
     }
 }
