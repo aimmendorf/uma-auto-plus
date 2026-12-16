@@ -755,8 +755,9 @@ class BetweenRunDialogsTest {
         @Test
         fun `the handler presses only the step's taps and stops on a failure`() {
             val handler = body(navigator, "private fun handleBetweenRunDialog(")
-            assertEquals(listOf("it.click(iu)"), Regex("[\\w.]+\\.click\\([^)]*\\)").findAll(handler).map { it.value }.toList())
-            assertTrue(handler.contains("val attempt = attemptDialogButtons(step.taps, find = { it.check(iu) }, tap = { it.click(iu) })"))
+            assertEquals(listOf("button.click(iu, sourceBitmap = bitmap)"), Regex("[\\w.]+\\.click\\([^)]*\\)").findAll(handler).map { it.value }.toList())
+            assertTrue(handler.contains("attemptDialogButtons(\n                step.taps,"))
+            assertTrue(handler.contains("button.clickValidated("))
             assertTrue(handler.contains("if (attempt.buttonFound) dialogTappedOnThisScreen = true"))
             assertTrue(handler.contains("reasonKey = step.reasonKey"))
             val taps = handler.indexOf("step.taps")
@@ -1058,10 +1059,15 @@ class BetweenRunDialogsTest {
                 classifyPostRunOrQuitState(hasNext = true, hasOk = true, hasCancel = true, hasOtherAdvanceButton = false, careerLaunchInitiated = false) { "Unmapped Prompt" },
                 "OK+Cancel modal over a dimmed Next between runs must still route to UNMATCHED_CONFIRM_DIALOG",
             )
-            // After Start Career (careerLaunchInitiated = true), the between-run guard stands down.
+            // Even after careerLaunchInitiated, an OK+Cancel dialog must never fall through to generic OK.
+            assertEquals(
+                CareerLaunchNavigator.LaunchScreenState.UNMATCHED_CONFIRM_DIALOG,
+                classifyPostRunOrQuitState(hasNext = false, hasOk = true, hasCancel = true, hasOtherAdvanceButton = false, careerLaunchInitiated = true) { "Purchase Alarm Clock" },
+            )
+            // Single-button OK without Cancel still advances via POST_RUN_RESULTS after launch latch.
             assertEquals(
                 CareerLaunchNavigator.LaunchScreenState.POST_RUN_RESULTS,
-                classifyPostRunOrQuitState(hasNext = false, hasOk = true, hasCancel = true, hasOtherAdvanceButton = false, careerLaunchInitiated = true) { "Mission Complete" },
+                classifyPostRunOrQuitState(hasNext = false, hasOk = true, hasCancel = false, hasOtherAdvanceButton = false, careerLaunchInitiated = true) { "Mission Complete" },
             )
             // A non-quit dialog showing only Cancel (no Next/OK/Confirm/Close) falls through to later detectors.
             assertNull(
@@ -1213,6 +1219,89 @@ class BetweenRunDialogsTest {
                     "real quit dialog OCR '$ocr' must classify as QUIT_GAME_DIALOG",
                 )
             }
+        }
+
+        @Test
+        fun `Alarm Clock after launch latch and dialog swap before OK tap never tap generic OK and preserve career evidence`() {
+            // Post-launch OK+Cancel must never fall through to POST_RUN_RESULTS generic OK.
+            assertEquals(
+                CareerLaunchNavigator.LaunchScreenState.UNMATCHED_CONFIRM_DIALOG,
+                classifyPostRunOrQuitState(
+                    hasNext = false,
+                    hasOk = true,
+                    hasCancel = true,
+                    hasOtherAdvanceButton = false,
+                    careerLaunchInitiated = true,
+                ) { "Purchase Alarm Clock" },
+            )
+
+            // Revalidating a planned Date Changed or Data Download dialog rejects swaps and routes Purchase Alarm Clock to career evidence.
+            assertEquals(
+                CareerLaunchNavigator.Companion.RevalidatedDialogAction.HANDLE_PURCHASE_ALARM_CLOCK,
+                CareerLaunchNavigator.classifyRevalidatedBetweenRunDialog(
+                    expected = BetweenRunDialog.DATE_CHANGED,
+                    bannerUp = true,
+                    currentTitle = "Purchase Alarm Clock",
+                ),
+            )
+            assertEquals(
+                CareerLaunchNavigator.Companion.RevalidatedDialogAction.HANDLE_PURCHASE_ALARM_CLOCK,
+                CareerLaunchNavigator.classifyRevalidatedBetweenRunDialog(
+                    expected = BetweenRunDialog.DATA_DOWNLOAD,
+                    bannerUp = true,
+                    currentTitle = "Purchase Alarm Clock",
+                ),
+            )
+            assertEquals(
+                CareerLaunchNavigator.Companion.RevalidatedDialogAction.ABORT_CHANGED,
+                CareerLaunchNavigator.classifyRevalidatedBetweenRunDialog(
+                    expected = BetweenRunDialog.DATE_CHANGED,
+                    bannerUp = true,
+                    currentTitle = "Purchase Daily Race Ticket",
+                ),
+            )
+            assertEquals(
+                CareerLaunchNavigator.Companion.RevalidatedDialogAction.ABORT_CHANGED,
+                CareerLaunchNavigator.classifyRevalidatedBetweenRunDialog(
+                    expected = BetweenRunDialog.DATE_CHANGED,
+                    bannerUp = false,
+                    currentTitle = "Date Changed",
+                ),
+            )
+            assertEquals(
+                CareerLaunchNavigator.Companion.RevalidatedDialogAction.TAP_PLANNED,
+                CareerLaunchNavigator.classifyRevalidatedBetweenRunDialog(
+                    expected = BetweenRunDialog.DATE_CHANGED,
+                    bannerUp = true,
+                    currentTitle = "Date Changed",
+                ),
+            )
+
+            // Production wiring: detectScreenState intercepts Purchase Alarm Clock even after careerLaunchInitiated,
+            // handleBetweenRunDialog revalidates on one frame and uses clickValidated for ButtonOk,
+            // handleUnmatchedConfirmDialog hands Purchase Alarm Clock to handlePurchaseAlarmClockDialog,
+            // and handlePostRunResults guards OK+Cancel unconditionally.
+            val detect = body(navigator, "private fun detectScreenState(")
+            assertTrue(
+                detect.contains("if (careerLaunchInitiated && DialogUtils.check(iu, sourceBitmap = bitmap))") &&
+                    detect.contains("BetweenRunDialog.forTitle(postLatchTitle) == BetweenRunDialog.PURCHASE_ALARM_CLOCK"),
+                "detectScreenState must detect Purchase Alarm Clock even after careerLaunchInitiated",
+            )
+            val betweenRun = body(navigator, "private fun handleBetweenRunDialog(")
+            assertTrue(betweenRun.contains("classifyRevalidatedBetweenRunDialog(dialog, bannerUp, currentTitle)"))
+            assertTrue(betweenRun.contains("return handlePurchaseAlarmClockDialog()"))
+            assertTrue(betweenRun.contains("button.clickValidated("))
+            val unmatched = body(navigator, "private fun handleUnmatchedConfirmDialog(")
+            assertTrue(
+                unmatched.indexOf("BetweenRunDialog.forTitle(title) == BetweenRunDialog.PURCHASE_ALARM_CLOCK") in
+                    0 until unmatched.indexOf("ButtonCancel.click(iu"),
+                "handleUnmatchedConfirmDialog must hand recognized Purchase Alarm Clock to handlePurchaseAlarmClockDialog before Cancel",
+            )
+            val postRun = body(navigator, "private fun handlePostRunResults(")
+            assertTrue(
+                postRun.contains("if (ButtonOk.check(iu, sourceBitmap = bitmap) && ButtonCancel.check(iu, sourceBitmap = bitmap))"),
+                "handlePostRunResults OK+Cancel guard must remain active after careerLaunchInitiated",
+            )
         }
     }
 }

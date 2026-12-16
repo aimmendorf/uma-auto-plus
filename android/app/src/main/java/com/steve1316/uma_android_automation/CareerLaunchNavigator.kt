@@ -701,7 +701,7 @@ internal fun classifyPostRunOrQuitState(
             return CareerLaunchNavigator.LaunchScreenState.QUIT_GAME_DIALOG
         }
     }
-    if (!careerLaunchInitiated && hasOk && hasCancel) {
+    if (hasOk && hasCancel) {
         return CareerLaunchNavigator.LaunchScreenState.UNMATCHED_CONFIRM_DIALOG
     }
     return if (hasNext || hasOk || hasOtherAdvanceButton) {
@@ -1336,6 +1336,31 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             val buttonFound: Boolean,
             val tapped: Boolean,
         )
+
+        internal enum class RevalidatedDialogAction {
+            TAP_PLANNED,
+            HANDLE_PURCHASE_ALARM_CLOCK,
+            ABORT_CHANGED,
+        }
+
+        /**
+         * Revalidates a planned between-run dialog on the fresh capture immediately before tapping
+         * so a dialog swap (for example Date Changed replaced by Purchase Alarm Clock) can never
+         * receive the old step's OK tap.
+         */
+        internal fun classifyRevalidatedBetweenRunDialog(
+            expected: BetweenRunDialog,
+            bannerUp: Boolean,
+            currentTitle: String?,
+        ): RevalidatedDialogAction {
+            if (!bannerUp) return RevalidatedDialogAction.ABORT_CHANGED
+            val current = BetweenRunDialog.forTitle(currentTitle)
+            return when {
+                current == BetweenRunDialog.PURCHASE_ALARM_CLOCK -> RevalidatedDialogAction.HANDLE_PURCHASE_ALARM_CLOCK
+                current == expected -> RevalidatedDialogAction.TAP_PLANNED
+                else -> RevalidatedDialogAction.ABORT_CHANGED
+            }
+        }
 
         /**
          * Distinguishes a found dialog button whose tap gesture was rejected by AccessibilityService
@@ -3267,6 +3292,19 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             pendingBetweenRunDialog = it
             return LaunchScreenState.DIALOG_HANDLED
         }
+        if (careerLaunchInitiated && DialogUtils.check(iu, sourceBitmap = bitmap)) {
+            val postLatchTitle =
+                try {
+                    DialogUtils.getTitle(iu, bitmap, logOnMiss = false)
+                } catch (e: InterruptedException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+            if (BetweenRunDialog.forTitle(postLatchTitle) == BetweenRunDialog.PURCHASE_ALARM_CLOCK) {
+                return LaunchScreenState.PURCHASE_ALARM_CLOCK_DIALOG
+            }
+        }
 
         // The game's title screen between runs (after Title Screen, a relaunch, or the game going back
         // to it by itself). No template matches it, so it used to be an unknown screen. Never under a
@@ -3803,7 +3841,47 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         } else if (step !is BetweenRunDialogStep.AcceptDataDownload) {
             MessageLog.i(TAG, "[NAV] ${dialog.title} dialog between runs; dismissing it.")
         }
-        val attempt = attemptDialogButtons(step.taps, find = { it.check(iu) }, tap = { it.click(iu) })
+        val bitmap = iu.getSourceBitmap()
+        val bannerUp = DialogUtils.check(iu, sourceBitmap = bitmap)
+        val currentTitle =
+            if (bannerUp) {
+                try {
+                    DialogUtils.getTitle(iu, bitmap, logOnMiss = false)
+                } catch (e: InterruptedException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+            } else {
+                null
+            }
+        when (classifyRevalidatedBetweenRunDialog(dialog, bannerUp, currentTitle)) {
+            RevalidatedDialogAction.HANDLE_PURCHASE_ALARM_CLOCK -> {
+                MessageLog.w(TAG, "[NAV] ${dialog.title} was replaced by Purchase Alarm Clock before tapping; handing off as career evidence with zero OK tap.")
+                return handlePurchaseAlarmClockDialog()
+            }
+            RevalidatedDialogAction.ABORT_CHANGED -> {
+                MessageLog.w(TAG, "[NAV] ${dialog.title} changed before tapping (banner=$bannerUp, title=${currentTitle ?: "<unreadable>"}); re-detecting without tapping.")
+                return TransitionResult.Continue
+            }
+            RevalidatedDialogAction.TAP_PLANNED -> Unit
+        }
+        val attempt =
+            attemptDialogButtons(
+                step.taps,
+                find = { it.check(iu, sourceBitmap = bitmap) },
+                tap = { button ->
+                    if (button === ButtonOk) {
+                        button.clickValidated(
+                            imageUtils = iu,
+                            sourceBitmap = bitmap,
+                            isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
+                        )
+                    } else {
+                        button.click(iu, sourceBitmap = bitmap)
+                    }
+                },
+            )
         if (attempt.buttonFound) dialogTappedOnThisScreen = true
         val tapped = attempt.tapped
         if (!attempt.buttonFound) {
@@ -4080,6 +4158,9 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             } else {
                 null
             }
+        if (BetweenRunDialog.forTitle(title) == BetweenRunDialog.PURCHASE_ALARM_CLOCK) {
+            return handlePurchaseAlarmClockDialog()
+        }
         MessageLog.w(
             TAG,
             "[NAV] Unmatched between-run OK+Cancel dialog (banner=$bannerUp, title=${title ?: "<unreadable>"}); dismissing with Cancel (never generic OK).",
@@ -6865,9 +6946,9 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             return handleQuitGameDialog()
         }
 
-        // Defense in depth: if an unmatched OK+Cancel confirmation dialog appeared between
-        // detection and this capture between runs, dismiss it with Cancel rather than clicking OK.
-        if (!careerLaunchInitiated && ButtonOk.check(iu, sourceBitmap = bitmap) && ButtonCancel.check(iu, sourceBitmap = bitmap)) {
+        // Defense in depth: an unmatched OK+Cancel confirmation dialog must never receive generic OK,
+        // even after careerLaunchInitiated, so Purchase Alarm Clock or in-career prompts cannot be confirmed.
+        if (ButtonOk.check(iu, sourceBitmap = bitmap) && ButtonCancel.check(iu, sourceBitmap = bitmap)) {
             return handleUnmatchedConfirmDialog()
         }
 
