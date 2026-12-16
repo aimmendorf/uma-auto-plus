@@ -1840,7 +1840,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         lastHomeProbeQuickModeDialog = false
         if (!ensureInitialised()) return false
         return try {
-            val state = detectScreenState(deepHomeProbe = true)
+            val state = detectScreenState(deepHomeProbe = true, allowSharedRaceControls = false)
             if (state == LaunchScreenState.QUICK_MODE_PROMPT) {
                 val bmp = iu.getSourceBitmap()
                 lastHomeProbeQuickModeDialog =
@@ -2656,7 +2656,10 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
      *   re-entry, post-restart recovery) and an FSM loop that is already failing detection enable
      *   this; normal navigation stays byte-identical.
      */
-    private fun detectScreenState(deepHomeProbe: Boolean = false): LaunchScreenState {
+    private fun detectScreenState(
+        deepHomeProbe: Boolean = false,
+        allowSharedRaceControls: Boolean = true,
+    ): LaunchScreenState {
         val bitmap = iu.getSourceBitmap()
 
         // Detection order is performance-sensitive: each check on a non-matching screen still
@@ -2690,7 +2693,6 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         // Unity Cup showdown controls catch showdown race day / opponent selection / Watch-only
         // matchups after a crash, restart, or queue retry so startup navigation hands off directly
         // to the campaign instead of failing UNKNOWN. All appear only in-career.
-        val allowSharedRaceControls = !deepHomeProbe
         if (isActiveCareerScreenControl(
                 allowSharedRaceControls = allowSharedRaceControls,
                 careerOnlyControl = {

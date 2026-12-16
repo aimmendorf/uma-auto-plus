@@ -179,16 +179,13 @@ interface BaseComponentInterface {
      */
     fun tap(x: Double, y: Double, imageName: String? = null, taps: Int = 1): Boolean {
         OwnUiForeground.waitForGame()
-        return tapDispatched(x, y, imageName, taps = taps)
-    }
-
-    fun tapDispatched(x: Double, y: Double, imageName: String? = null, taps: Int = 1): Boolean =
-        dispatchTapAndRecord(
+        return dispatchTapAndRecord(
             dispatch = { MyAccessibilityService.getInstance().tapCanonical(x, y, imageName, taps = taps) },
             onDispatched = {
                 ProgressTracker.noteAction()
             },
         )
+    }
 }
 
 /**
@@ -458,7 +455,7 @@ interface ComponentInterface : BaseComponentInterface {
                 findImageWithBitmap(imageUtils = imageUtils, region = region, sourceBitmap = sourceBitmap, confidence = confidence ?: template.confidence)
             },
             performTap = { point ->
-                tapDispatched(point.x, point.y, template.path, taps = taps)
+                tap(point.x, point.y, template.path, taps = taps)
             },
         )
 }

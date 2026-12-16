@@ -195,6 +195,33 @@ class SkillBuyRowGuardTest {
                 )
             assertTrue(recoveredOnRetry, "Confirm succeeding on retry and exiting cleanly must return true")
             assertEquals(2, retryAttempt)
+
+            // Case 4: Attempt 1 confirms purchases (drains skills_learned, Confirm now greyed out), Back misses on attempt 1 ->
+            // attempt 2 must still retry Back without requiring Confirm again and return true once exited.
+            var case4Confirms = 0
+            var case4Backs = 0
+            var case4Exited = false
+            val retriedBackAfterCommit =
+                confirmAndExitSkillList(
+                    maxAttempts = 3,
+                    clickConfirm = {
+                        case4Confirms++
+                        case4Confirms == 1
+                    },
+                    waitAfterConfirm = {},
+                    drainDialogs = { if (case4Confirms == 1 && case4Backs == 0) listOf("skills_learned") else emptyList() },
+                    clickBack = {
+                        case4Backs++
+                        if (case4Backs >= 2) case4Exited = true
+                        case4Backs >= 2
+                    },
+                    waitAfterBack = {},
+                    waitSettle = {},
+                    isStillOnSkillList = { !case4Exited },
+                )
+            assertTrue(retriedBackAfterCommit, "missed Back after confirmed purchase must retry Back even when Confirm is now disabled")
+            assertEquals(1, case4Confirms, "Confirm must not be required again after purchase dialogs already ran")
+            assertEquals(2, case4Backs)
         }
     }
 }

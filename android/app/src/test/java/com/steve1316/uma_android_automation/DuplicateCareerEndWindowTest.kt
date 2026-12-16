@@ -313,7 +313,8 @@ class DuplicateCareerEndWindowTest {
                 atMs = 1_000L,
                 creditedRun = 1,
             )
-        // Resuming PHASE_LAUNCHING after run 1 while the game is still on MID_CAREER_SKILL_SCREEN or ACTIVE_TRAINING_MENU must halt CAREER_NOT_FINISHED.
+        // Resuming PHASE_LAUNCHING after run 1 while the game is still on an unfinished mid-career screen
+        // (including bare in-career Skip pill where probeQuickModeDialog=false) must halt CAREER_NOT_FINISHED.
         assertTrue(
             StartModule.shouldHaltUnfinishedPriorCareerOnLaunchingResume(
                 resumedFromLaunchingRun = 1,
@@ -330,7 +331,33 @@ class DuplicateCareerEndWindowTest {
                 probeQuickModeDialog = false,
             ),
         )
-        // Career-end screens and Home do NOT trip the mid-career halt: the normal duplicate resolver / launch handles them.
+        assertTrue(
+            StartModule.shouldHaltUnfinishedPriorCareerOnLaunchingResume(
+                resumedFromLaunchingRun = 1,
+                savedCareerEndKey = creditedRun1,
+                probeState = CareerLaunchNavigator.LaunchScreenState.QUICK_MODE_PROMPT,
+                probeQuickModeDialog = false,
+            ),
+            "bare in-career Skip pill (probeQuickModeDialog=false) must halt CAREER_NOT_FINISHED",
+        )
+        assertTrue(
+            StartModule.shouldHaltUnfinishedPriorCareerOnLaunchingResume(
+                resumedFromLaunchingRun = 1,
+                savedCareerEndKey = creditedRun1,
+                probeState = CareerLaunchNavigator.LaunchScreenState.CONTINUE_CAREER_DIALOG,
+                probeQuickModeDialog = false,
+            ),
+        )
+        // Quick Mode Settings launch dialog (probeQuickModeDialog=true), career-end screens, and Home do NOT trip the halt.
+        assertFalse(
+            StartModule.shouldHaltUnfinishedPriorCareerOnLaunchingResume(
+                resumedFromLaunchingRun = 1,
+                savedCareerEndKey = creditedRun1,
+                probeState = CareerLaunchNavigator.LaunchScreenState.QUICK_MODE_PROMPT,
+                probeQuickModeDialog = true,
+            ),
+            "Quick Mode Settings launch dialog (probeQuickModeDialog=true) must not falsely revoke prior run credit",
+        )
         assertFalse(
             StartModule.shouldHaltUnfinishedPriorCareerOnLaunchingResume(
                 resumedFromLaunchingRun = 1,

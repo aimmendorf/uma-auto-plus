@@ -80,7 +80,7 @@ class CareerNotFinishedTest {
         fun `the checks read this flag, set only at the launch latch and reset per navigation`() {
             val navigator = source("$main/CareerLaunchNavigator.kt")
             assertFalse(navigator.contains("careerStillInSlotAfterFinish(followsFinishedCareer, careerLaunchInitiated)"), "the latch alone fires on the relaunch intro")
-            assertEquals(5, Regex(Regex.escape("careerStillInSlotAfterFinish(followsFinishedCareer, newCareerLaunched)")).findAll(navigator).count())
+            assertEquals(6, Regex(Regex.escape("careerStillInSlotAfterFinish(followsFinishedCareer, newCareerLaunched)")).findAll(navigator).count())
             val latchHelper = navigator.indexOf("internal fun applyLaunchStateLatch(")
             assertTrue(latchHelper >= 0, "applyLaunchStateLatch helper exists")
             assertTrue(
@@ -161,6 +161,7 @@ class CareerNotFinishedTest {
                     CareerLaunchNavigator.LaunchScreenState.CONTINUE_CAREER_DIALOG,
                     CareerLaunchNavigator.LaunchScreenState.TRAINING_SELECTION_SCREEN,
                     CareerLaunchNavigator.LaunchScreenState.MID_CAREER_SKILL_SCREEN,
+                    CareerLaunchNavigator.LaunchScreenState.PURCHASE_ALARM_CLOCK_DIALOG,
                 )
             val careerEndStates =
                 setOf(
@@ -221,9 +222,14 @@ class CareerNotFinishedTest {
             assertTrue(tapContinueHandler.contains("if (!finalizeToHomeMode &&"))
 
             val betweenDialogHandler = body(navigator, "private fun handleBetweenRunDialog(): TransitionResult {")
+            assertFalse(
+                betweenDialogHandler.contains("allowAlarmClockPurchase"),
+                "Purchase Alarm Clock must never be handled as a between-run dialog with an OK tap",
+            )
+            val alarmClockHandler = navigator.substringAfter("private fun handlePurchaseAlarmClockDialog(): TransitionResult =").substringBefore("\n\n")
             assertTrue(
-                betweenDialogHandler.contains("val allowAlarmClockPurchase =\n            !finalizeToHomeMode &&"),
-                "finalizeToHomeMode (career finalize and misc recovery) must never allow Alarm Clock Carat purchases",
+                alarmClockHandler.contains("stepPurchaseAlarmClockDialog("),
+                "Purchase Alarm Clock in navigation must route through stepPurchaseAlarmClockDialog without tapping OK",
             )
 
             val sparkConfirmBlock =
