@@ -473,6 +473,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
          */
         const val PHASE_CAREER = "career"
         const val PHASE_LAUNCHING = "launching"
+        private const val LAST_CREDITED_RUN_SETTING = "lastCreditedRun"
 
         /**
          * Load the persisted queue state, if any, and return it only if it represents a
@@ -1015,20 +1016,42 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             return resumedFromLaunchingRun ?: (currentRun - 1).takeIf { it >= 1 }
         }
 
+        internal fun shouldProbeLastRunLaunchingResume(
+            savedPhase: String,
+            savedCurrentRun: Int,
+            totalRuns: Int,
+            isMiscMode: Boolean,
+            savedCareerEndKey: CareerEndKey?,
+            lastCreditedRun: Int?,
+        ): Boolean =
+            savedPhase == PHASE_LAUNCHING &&
+                savedCurrentRun >= totalRuns &&
+                !isMiscMode &&
+                (savedCareerEndKey?.creditedRun == savedCurrentRun || lastCreditedRun == savedCurrentRun)
+
         /**
-         * True when resuming `PHASE_LAUNCHING` after [resumedFromLaunchingRun] whose `careerEndKey`
-         * is still credited to that run, while the startup probe sees an unfinished mid-career
-         * screen (training menu, mid-career skill list, training selection, Continue Career,
-         * Purchase Alarm Clock, or a bare in-career Skip pill where [probeQuickModeDialog] is false).
+         * True when resuming `PHASE_LAUNCHING` after [resumedFromLaunchingRun] whose career credit
+         * is still active (either via `careerEndKey` or via [lastCreditedRun] when final fan OCR
+         * failed), while the startup probe or cold-start navigation from Home sees an unfinished
+         * career instead of Home or a career-end screen.
          */
         internal fun shouldHaltUnfinishedPriorCareerOnLaunchingResume(
             resumedFromLaunchingRun: Int?,
             savedCareerEndKey: CareerEndKey?,
             probeState: CareerLaunchNavigator.LaunchScreenState?,
             probeQuickModeDialog: Boolean,
+            lastCreditedRun: Int? = null,
+            coldStartUnfinishedCareerDetected: Boolean = false,
         ): Boolean {
             val priorRun = resumedFromLaunchingRun ?: return false
-            if (savedCareerEndKey == null || savedCareerEndKey.creditedRun != priorRun) return false
+            val priorCredited =
+                if (savedCareerEndKey != null) {
+                    savedCareerEndKey.creditedRun == priorRun
+                } else {
+                    lastCreditedRun == priorRun
+                }
+            if (!priorCredited) return false
+            if (coldStartUnfinishedCareerDetected) return true
             return probeState == CareerLaunchNavigator.LaunchScreenState.ACTIVE_TRAINING_MENU ||
                 probeState == CareerLaunchNavigator.LaunchScreenState.MID_CAREER_SKILL_SCREEN ||
                 probeState == CareerLaunchNavigator.LaunchScreenState.TRAINING_SELECTION_SCREEN ||
@@ -1268,12 +1291,13 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             if (phase != null) ledger.phase = phase
         }
 
-        /** Marks the recorded `careerEndKey` row credited to [creditedRun] when `completedRuns` increments, only if it matches [expectedKey]. */
+        /** Marks the recorded `careerEndKey` row credited to [creditedRun] when `completedRuns` increments, only if it matches [expectedKey]. Also persists [LAST_CREDITED_RUN_SETTING] so unreadable fan counts still stay guarded. */
         internal fun markPersistedCareerEndCredited(
             context: Context,
             creditedRun: Int,
             expectedKey: CareerEndKey?,
         ) {
+            setQueueStateValue(context, LAST_CREDITED_RUN_SETTING, creditedRun.toString())
             val saved = parseCareerEndKey(queueStateValue(context, CAREER_END_KEY_SETTING)) ?: return
             markCareerEndKeyCreditedIfMatches(saved, expectedKey, creditedRun)?.let {
                 setQueueStateValue(context, CAREER_END_KEY_SETTING, careerEndKeyValue(it))
@@ -1283,6 +1307,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
         /** Clears `careerEndKey` once a freshly launched career replaces the previous one in the single slot. */
         internal fun clearPersistedCareerEndKey(context: Context) {
             setQueueStateValue(context, CAREER_END_KEY_SETTING, "")
+            setQueueStateValue(context, LAST_CREDITED_RUN_SETTING, "")
         }
 
         internal fun clearStalePersistedLaunchDeck(context: Context) {
@@ -1315,6 +1340,10 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             expectedKey: CareerEndKey?,
             expectedCreditedRun: Int? = null,
         ) {
+            val persistedLastCredited = queueStateValue(context, LAST_CREDITED_RUN_SETTING)?.toIntOrNull()
+            if (expectedCreditedRun == null || persistedLastCredited == expectedCreditedRun) {
+                setQueueStateValue(context, LAST_CREDITED_RUN_SETTING, "")
+            }
             val saved = parseCareerEndKey(queueStateValue(context, CAREER_END_KEY_SETTING)) ?: return
             clearCareerEndKeyCreditIfMatches(saved, expectedKey, expectedCreditedRun)?.let {
                 setQueueStateValue(context, CAREER_END_KEY_SETTING, careerEndKeyValue(it))
@@ -1344,6 +1373,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
          */
         internal fun rebasePersistedCareerEndCreditForFreshSession(context: Context, resumedQueue: Boolean) {
             if (resumedQueue) return
+            setQueueStateValue(context, LAST_CREDITED_RUN_SETTING, "")
             val saved = parseCareerEndKey(queueStateValue(context, CAREER_END_KEY_SETTING)) ?: return
             val rebased = rebaseCreditedKeyForFreshSession(saved, resumedQueue = false) ?: return
             if (rebased != saved) {
@@ -3734,6 +3764,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                 var resumedQueue = false
                 var resumedFromLaunchingRun: Int? = null
                 var resumedRotationOffset = 0
+                var coldStartLaunchingCareerNotFinished = false
 
                 val startFromRun: Int =
                     run {
@@ -3752,6 +3783,42 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         val next = plan.startFromRun
                         priorCompletedRuns = plan.priorCompletedRuns
                         if (next > totalRuns) {
+                            val savedKey = parseCareerEndKey(queueStateValue(context, CAREER_END_KEY_SETTING))
+                            val savedLastCredited = queueStateValue(context, LAST_CREDITED_RUN_SETTING)?.toIntOrNull()
+                            val isMiscMode = !runsCareerFinalizeForScenario(SettingsHelper.getStringSetting("general", "scenario"))
+                            if (!debugDiagnosticArmed &&
+                                shouldProbeLastRunLaunchingResume(
+                                    savedPhase = saved.phase,
+                                    savedCurrentRun = saved.currentRun,
+                                    totalRuns = totalRuns,
+                                    isMiscMode = isMiscMode,
+                                    savedCareerEndKey = savedKey,
+                                    lastCreditedRun = savedLastCredited,
+                                )
+                            ) {
+                                val probeNav = CareerLaunchNavigator(context)
+                                val probeHome =
+                                    try {
+                                        probeNav.isOnHomeScreen()
+                                    } finally {
+                                        probeNav.close()
+                                    }
+                                if (!probeHome &&
+                                    shouldHaltUnfinishedPriorCareerOnLaunchingResume(
+                                        resumedFromLaunchingRun = saved.currentRun,
+                                        savedCareerEndKey = savedKey,
+                                        probeState = probeNav.lastHomeProbeState,
+                                        probeQuickModeDialog = probeNav.lastHomeProbeQuickModeDialog,
+                                        lastCreditedRun = savedLastCredited,
+                                    )
+                                ) {
+                                    resumedFromLaunchingRun = saved.currentRun
+                                    resumedQueue = true
+                                    resumedRotationOffset = saved.rotationOffset
+                                    coldStartLaunchingCareerNotFinished = true
+                                    return@run saved.currentRun
+                                }
+                            }
                             MessageLog.i(
                                 TAG,
                                 "[RESUME] Saved queue was at its last run (${saved.currentRun}/${saved.totalRuns}); nothing to resume. Treating as complete.",
@@ -3918,12 +3985,14 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     // the expensive part, and navigate() resets all session-scoped flags itself.
                     val coldStartNavigator = if (isMiscMode) null else CareerLaunchNavigator(context)
                     try {
-                        if (coldStartNavigator != null && coldStartNavigator.isOnHomeScreen()) {
+                        if (!coldStartLaunchingCareerNotFinished && coldStartNavigator != null && coldStartNavigator.isOnHomeScreen()) {
                             MessageLog.i(TAG, coldStartNavigator.measureTextScale())
                             MessageLog.i(TAG, "[QUEUE] Game is on the home screen. Launching a career for run $startFromRun...")
                             sendQueueProgressEvent(startFromRun, totalRuns, "navigating")
-                            val navResult = navigateWithDeadline(coldStartReuse, coldStartNavigator, coldStartOnHome = !resumeReEntersCareer, careerInFlight = resumeReEntersCareer)
-                            if (!resumeReEntersCareer && skipsTrainee(navResult, rotation) && coldStartNavigator.backOutToHome()) {
+                            val navResult = navigateWithDeadline(coldStartReuse, coldStartNavigator, previousCareerComplete = resumedFromLaunchingRun != null, coldStartOnHome = !resumeReEntersCareer, careerInFlight = resumeReEntersCareer)
+                            if (resumedFromLaunchingRun != null && (navResult.reasonKey == "CAREER_NOT_FINISHED" || navResult.careerResumed)) {
+                                coldStartLaunchingCareerNotFinished = true
+                            } else if (!resumeReEntersCareer && skipsTrainee(navResult, rotation) && coldStartNavigator.backOutToHome()) {
                                 MessageLog.w(
                                     TAG,
                                     "[QUEUE] Run $startFromRun cannot start its trainee (${navResult.reasonKey}): ${navResult.failureReason} Back on the home screen; the run's own launch records the skip.",
@@ -4019,11 +4088,14 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     val launchingPriorRun = if (i == startFromRun) resumedFromLaunchingRun else null
                     if (enableRunQueue && launchingPriorRun != null) {
                         val savedKey = parseCareerEndKey(queueStateValue(context, CAREER_END_KEY_SETTING))
+                        val savedLastCredited = queueStateValue(context, LAST_CREDITED_RUN_SETTING)?.toIntOrNull()
                         if (shouldHaltUnfinishedPriorCareerOnLaunchingResume(
                                 resumedFromLaunchingRun = launchingPriorRun,
                                 savedCareerEndKey = savedKey,
                                 probeState = coldStartProbeState,
                                 probeQuickModeDialog = coldStartProbeQuickModeDialog,
+                                lastCreditedRun = savedLastCredited,
+                                coldStartUnfinishedCareerDetected = coldStartLaunchingCareerNotFinished,
                             )
                         ) {
                             MessageLog.e(
