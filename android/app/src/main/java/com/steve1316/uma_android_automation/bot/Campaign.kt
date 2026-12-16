@@ -6507,6 +6507,15 @@ abstract class Campaign(game: Game) : Task(game) {
                     StartModule.queueStopRequested = true
                     throw InterruptedException(reason)
                 }
+                midCareerLobbyReentryHaltKey(result.success, result.reasonKey)?.let { haltKey ->
+                    val reason =
+                        result.failureReason.ifBlank {
+                            "Stopped: mid-career lobby recovery could not tap the game ($haltKey)."
+                        }
+                    MessageLog.e(TAG, "[RECOVERY] $reason")
+                    requestAccessibilityHalt(haltKey)
+                    throw InterruptedException(reason)
+                }
                 MessageLog.w(TAG, "[RECOVERY] Lobby re-entry failed (${result.failureReason.ifBlank { "fresh career launch refused" }}); falling through to the standard recovery ladder.")
             }
         }

@@ -43,6 +43,7 @@ import com.steve1316.automation_library.utils.StopServiceReceiver
 import com.steve1316.uma_android_automation.bot.A11Y_GRANT_MISSING
 import com.steve1316.uma_android_automation.bot.A11Y_INPUT_DEAD
 import com.steve1316.uma_android_automation.bot.A11Y_TAPS_STOPPED
+import com.steve1316.uma_android_automation.bot.GAME_NOT_RESPONDING
 import com.steve1316.uma_android_automation.bot.CAREER_END_KEY_SETTING
 import com.steve1316.uma_android_automation.bot.CAREER_PROGRESS_SETTING
 import com.steve1316.uma_android_automation.bot.TAPS_HAD_NO_EFFECT
@@ -855,15 +856,119 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             runReEntersCareer || firstAttemptCareerStarted
 
         private val ACCESSIBILITY_HALT_REASON_KEYS: Set<String> =
-            setOf(A11Y_GRANT_MISSING, A11Y_INPUT_DEAD, A11Y_TAPS_STOPPED, TAPS_HAD_NO_EFFECT)
+            setOf(A11Y_GRANT_MISSING, A11Y_INPUT_DEAD, A11Y_TAPS_STOPPED, TAPS_HAD_NO_EFFECT, GAME_NOT_RESPONDING)
+
+        internal fun isAccessibilityHaltReasonKey(key: String?): Boolean =
+            key != null && key in ACCESSIBILITY_HALT_REASON_KEYS
 
         /**
          * Returns the active accessibility halt reason for [result], preserving an accessibility
-         * reasonKey carried by navigation (such as A11Y_GRANT_MISSING after refused repair) even
-         * when [haltKey] was not set directly.
+         * or unresponsive-game reasonKey carried by navigation (such as A11Y_GRANT_MISSING or
+         * GAME_NOT_RESPONDING) even when [haltKey] was not set directly.
          */
         internal fun effectiveAccessibilityHaltKey(haltKey: String?, result: TaskResult): String? =
             haltKey ?: (result as? TaskResult.Error)?.reasonKey?.takeIf { it in ACCESSIBILITY_HALT_REASON_KEYS }
+
+        internal enum class RunErrorHaltKind {
+            GAME_UNRECOVERABLE,
+            ACCESSIBILITY_HALT,
+            GAME_LOADING_STALLED,
+            STOP_ON_ERROR,
+            IN_FLIGHT_CAREER_ERROR,
+            CONTINUE_QUEUE,
+        }
+
+        internal data class RunErrorHaltPlan(
+            val kind: RunErrorHaltKind,
+            val reasonKey: String,
+            val careerInFlight: Boolean,
+        )
+
+        /**
+         * Resolves the effective run result from raw task output and queue flags.
+         * User/bot stops and accessibility halts take precedence over a simultaneous queue skip.
+         */
+        internal fun resolveEffectiveRunResult(
+            result: TaskResult,
+            queueStopRequested: Boolean,
+            queueStopReason: String?,
+            queueSkipRequested: Boolean,
+            accessibilityHaltKey: String?,
+            unplayable: UnplayableRunStep?,
+            runNumber: Int,
+        ): TaskResult =
+            when {
+                queueStopRequested -> resultForStoppedRun(result, queueStopReason)
+                effectiveAccessibilityHaltKey(accessibilityHaltKey, result) != null -> result
+                queueSkipRequested ->
+                    TaskResult.Success(TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE, "Run was skipped by queue.")
+                unplayable == UnplayableRunStep.SKIP ->
+                    TaskResult.Success(TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE, "Run $runNumber was skipped: its trainee cannot start.")
+                else -> result
+            }
+
+        /**
+         * Classifies a non-complete, non-breakpoint run error into the queue halt action.
+         */
+        internal fun classifyRunErrorHalt(
+            result: TaskResult,
+            gameRecoveryFailed: Boolean,
+            accessibilityHaltKey: String?,
+            gameLoadingStalled: Boolean,
+            stopOnError: Boolean,
+            enableRunQueue: Boolean,
+            enteredWithCareerInFlight: Boolean,
+            runScenario: String,
+            runNumber: Int,
+            startFromRun: Int,
+            coldStartConfirmedCareer: Boolean,
+        ): RunErrorHaltPlan {
+            val runError = result as? TaskResult.Error
+            if (gameRecoveryFailed) {
+                return RunErrorHaltPlan(
+                    kind = RunErrorHaltKind.GAME_UNRECOVERABLE,
+                    reasonKey = "GAME_UNRECOVERABLE",
+                    careerInFlight = runNumber > startFromRun || coldStartConfirmedCareer,
+                )
+            }
+            val accessibilityKey = effectiveAccessibilityHaltKey(accessibilityHaltKey, result)
+            if (accessibilityKey != null) {
+                return RunErrorHaltPlan(
+                    kind = RunErrorHaltKind.ACCESSIBILITY_HALT,
+                    reasonKey = accessibilityKey,
+                    careerInFlight =
+                        runLeftCareerInFlight(result, enteredWithCareerInFlight) ||
+                            runNumber > startFromRun ||
+                            coldStartConfirmedCareer,
+                )
+            }
+            if (gameLoadingStalled) {
+                return RunErrorHaltPlan(
+                    kind = RunErrorHaltKind.GAME_LOADING_STALLED,
+                    reasonKey = "GAME_LOADING_STALLED",
+                    careerInFlight = runLeftCareerInFlight(result, enteredWithCareerInFlight),
+                )
+            }
+            if (stopOnError) {
+                return RunErrorHaltPlan(
+                    kind = RunErrorHaltKind.STOP_ON_ERROR,
+                    reasonKey = stopOnErrorReasonKey(runError),
+                    careerInFlight = runLeftCareerInFlight(result, enteredWithCareerInFlight),
+                )
+            }
+            if (haltsQueueForInFlightCareerError(enableRunQueue, result, enteredWithCareerInFlight, runScenario)) {
+                return RunErrorHaltPlan(
+                    kind = RunErrorHaltKind.IN_FLIGHT_CAREER_ERROR,
+                    reasonKey = inFlightCareerErrorReasonKey(runError),
+                    careerInFlight = true,
+                )
+            }
+            return RunErrorHaltPlan(
+                kind = RunErrorHaltKind.CONTINUE_QUEUE,
+                reasonKey = "",
+                careerInFlight = runLeftCareerInFlight(result, enteredWithCareerInFlight),
+            )
+        }
 
         /**
          * True when an ended run leaves an unfinished career in the game's slot.
@@ -3862,8 +3967,9 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         break
                     }
 
-                    // Reset the skip flag for this run.
+                    // Reset per-run skip and accessibility halt flags for this run.
                     queueSkipRequested = false
+                    accessibilityHaltKey = null
 
                     // Mirror the in-flight run number for the mismatch guard's resync cursor math.
                     queueCurrentRun = i
@@ -4056,21 +4162,25 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         if (queueStopReason == null) queueStopReason = result.message
                     }
                     val effectiveResult =
-                        when {
-                            queueStopRequested -> {
-                                MessageLog.i(TAG, "[QUEUE] Run $i stopped: ${queueStopReason?.trimEnd('.') ?: "user stop"}.")
-                                resultForStoppedRun(result, queueStopReason)
-                            }
-                            queueSkipRequested -> {
-                                MessageLog.i(TAG, "[QUEUE] Run $i was skipped by queue.")
-                                TaskResult.Success(TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE, "Run was skipped by queue.")
-                            }
-                            unplayable == UnplayableRunStep.SKIP -> {
-                                MessageLog.w(TAG, "[QUEUE] Run $i cannot start its trainee (${launchStop?.reasonKey}). Skipping it; the rotation goes on with the next trainee.")
-                                TaskResult.Success(TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE, "Run $i was skipped: its trainee cannot start.")
-                            }
-                            else -> result
-                        }
+                        resolveEffectiveRunResult(
+                            result = result,
+                            queueStopRequested = queueStopRequested,
+                            queueStopReason = queueStopReason,
+                            queueSkipRequested = queueSkipRequested,
+                            accessibilityHaltKey = accessibilityHaltKey,
+                            unplayable = unplayable,
+                            runNumber = i,
+                        )
+                    when {
+                        queueStopRequested ->
+                            MessageLog.i(TAG, "[QUEUE] Run $i stopped: ${queueStopReason?.trimEnd('.') ?: "user stop"}.")
+                        effectiveAccessibilityHaltKey(accessibilityHaltKey, result) != null ->
+                            Unit
+                        queueSkipRequested ->
+                            MessageLog.i(TAG, "[QUEUE] Run $i was skipped by queue.")
+                        unplayable == UnplayableRunStep.SKIP ->
+                            MessageLog.w(TAG, "[QUEUE] Run $i cannot start its trainee (${launchStop?.reasonKey}). Skipping it; the rotation goes on with the next trainee.")
+                    }
                     if (finishesLastCareer(i, totalRuns, effectiveResult.code)) lastCareerFinished = true
                     val runError = effectiveResult as? TaskResult.Error
                     if (!enableRunQueue && runError != null && runError.reasonKey.isNotEmpty()) {
@@ -4232,62 +4342,74 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         }
                         else -> {
                             // Error, timeout, connection error, etc.
-                            if (gameRecoveryFailed) {
-                                // The game could not be recovered to a driveable state this run (a crash
-                                // or kill with no successful relaunch, or a genuinely un-driveable
-                                // screen). Continuing the queue would launch the next run onto a dead or
-                                // foreign screen, which can only fail - so pause regardless of stopOnError
-                                // and leave the game where it is for the user to look at.
-                                MessageLog.e(TAG, "[QUEUE] Run $i stopped because the game could not be recovered. Pausing the queue instead of starting the next run on a dead or foreign screen.")
-                                queueHaltReason = "run $i stopped because the game could not be recovered"
-                                ledger.haltEnd = SessionEnd.GAME_UNRECOVERABLE
-                                ledger.reasonKey = "GAME_UNRECOVERABLE"
-                                queueHaltResultCode = effectiveResult.code.name
-                                queueHaltRun = i
-                                queueHaltCareerInFlight = i > startFromRun || coldStartConfirmedCareer
-                                break
-                            }
-                            val accessibilityKey = effectiveAccessibilityHaltKey(accessibilityHaltKey, effectiveResult)
-                            if (accessibilityKey != null) {
-                                // The repair could not help, so the next run would fail the same way: pause regardless of
-                                // stopOnError, keeping the saved queue.
-                                MessageLog.e(TAG, "[QUEUE] Run $i stopped because its taps changed nothing and could not be repaired ($accessibilityKey). Pausing the queue.")
-                                queueHaltReason = "run $i stopped because its taps changed nothing and could not be repaired ($accessibilityKey)"
-                                ledger.haltEnd = SessionEnd.RUN_HALTED
-                                ledger.reasonKey = accessibilityKey
-                                applyInFlightRunErrorContext(ledger, runError)
-                                queueHaltResultCode = effectiveResult.code.name
-                                queueHaltRun = i
-                                queueHaltCareerInFlight =
-                                    runLeftCareerInFlight(effectiveResult, enteredWithCareerInFlight) ||
-                                        i > startFromRun ||
-                                        coldStartConfirmedCareer
-                                break
-                            }
-                            if (gameLoadingStalled) {
-                                // A replay or the next run would only wait on the same frozen loading screen: pause regardless
-                                // of stopOnError, keeping the saved queue at this run (and recording the reason for single-run reports too).
-                                MessageLog.e(TAG, "[QUEUE] Run $i stopped because the game kept loading with no error dialog. Pausing the queue.")
-                                queueHaltReason = "run $i stopped because the game kept loading with no error dialog"
-                                ledger.haltEnd = SessionEnd.RUN_HALTED
-                                ledger.reasonKey = "GAME_LOADING_STALLED"
-                                queueHaltResultCode = effectiveResult.code.name
-                                queueHaltRun = i
-                                queueHaltCareerInFlight = runLeftCareerInFlight(effectiveResult, enteredWithCareerInFlight)
-                                break
-                            }
-                            if (stopOnError) {
-                                MessageLog.e(TAG, "[QUEUE] Run $i ended with ${effectiveResult.code}. Stopping queue (stopOnError=true).")
-                                queueHaltReason = "run $i ended with ${effectiveResult.code} and stopOnError is on"
-                                ledger.haltEnd = SessionEnd.STOP_ON_ERROR
-                                ledger.reasonKey = stopOnErrorReasonKey(runError)
-                                applyInFlightRunErrorContext(ledger, runError)
-                                queueHaltResultCode = effectiveResult.code.name
-                                queueHaltRun = i
-                                queueHaltCareerInFlight = runLeftCareerInFlight(effectiveResult, enteredWithCareerInFlight)
-                                break
-                            } else {
-                                if (haltsQueueForInFlightCareerError(enableRunQueue, effectiveResult, enteredWithCareerInFlight, runScenario)) {
+                            val errorHaltPlan =
+                                classifyRunErrorHalt(
+                                    result = effectiveResult,
+                                    gameRecoveryFailed = gameRecoveryFailed,
+                                    accessibilityHaltKey = accessibilityHaltKey,
+                                    gameLoadingStalled = gameLoadingStalled,
+                                    stopOnError = stopOnError,
+                                    enableRunQueue = enableRunQueue,
+                                    enteredWithCareerInFlight = enteredWithCareerInFlight,
+                                    runScenario = runScenario,
+                                    runNumber = i,
+                                    startFromRun = startFromRun,
+                                    coldStartConfirmedCareer = coldStartConfirmedCareer,
+                                )
+                            when (errorHaltPlan.kind) {
+                                RunErrorHaltKind.GAME_UNRECOVERABLE -> {
+                                    // The game could not be recovered to a driveable state this run (a crash
+                                    // or kill with no successful relaunch, or a genuinely un-driveable
+                                    // screen). Continuing the queue would launch the next run onto a dead or
+                                    // foreign screen, which can only fail - so pause regardless of stopOnError
+                                    // and leave the game where it is for the user to look at.
+                                    MessageLog.e(TAG, "[QUEUE] Run $i stopped because the game could not be recovered. Pausing the queue instead of starting the next run on a dead or foreign screen.")
+                                    queueHaltReason = "run $i stopped because the game could not be recovered"
+                                    ledger.haltEnd = SessionEnd.GAME_UNRECOVERABLE
+                                    ledger.reasonKey = "GAME_UNRECOVERABLE"
+                                    queueHaltResultCode = effectiveResult.code.name
+                                    queueHaltRun = i
+                                    queueHaltCareerInFlight = errorHaltPlan.careerInFlight
+                                    break
+                                }
+                                RunErrorHaltKind.ACCESSIBILITY_HALT -> {
+                                    val accessibilityKey = errorHaltPlan.reasonKey
+                                    // The repair could not help, so the next run would fail the same way: pause regardless of
+                                    // stopOnError, keeping the saved queue.
+                                    MessageLog.e(TAG, "[QUEUE] Run $i stopped because its taps changed nothing and could not be repaired ($accessibilityKey). Pausing the queue.")
+                                    queueHaltReason = "run $i stopped because its taps changed nothing and could not be repaired ($accessibilityKey)"
+                                    ledger.haltEnd = SessionEnd.RUN_HALTED
+                                    ledger.reasonKey = accessibilityKey
+                                    applyInFlightRunErrorContext(ledger, runError)
+                                    queueHaltResultCode = effectiveResult.code.name
+                                    queueHaltRun = i
+                                    queueHaltCareerInFlight = errorHaltPlan.careerInFlight
+                                    break
+                                }
+                                RunErrorHaltKind.GAME_LOADING_STALLED -> {
+                                    // A replay or the next run would only wait on the same frozen loading screen: pause regardless
+                                    // of stopOnError, keeping the saved queue at this run (and recording the reason for single-run reports too).
+                                    MessageLog.e(TAG, "[QUEUE] Run $i stopped because the game kept loading with no error dialog. Pausing the queue.")
+                                    queueHaltReason = "run $i stopped because the game kept loading with no error dialog"
+                                    ledger.haltEnd = SessionEnd.RUN_HALTED
+                                    ledger.reasonKey = "GAME_LOADING_STALLED"
+                                    queueHaltResultCode = effectiveResult.code.name
+                                    queueHaltRun = i
+                                    queueHaltCareerInFlight = errorHaltPlan.careerInFlight
+                                    break
+                                }
+                                RunErrorHaltKind.STOP_ON_ERROR -> {
+                                    MessageLog.e(TAG, "[QUEUE] Run $i ended with ${effectiveResult.code}. Stopping queue (stopOnError=true).")
+                                    queueHaltReason = "run $i ended with ${effectiveResult.code} and stopOnError is on"
+                                    ledger.haltEnd = SessionEnd.STOP_ON_ERROR
+                                    ledger.reasonKey = stopOnErrorReasonKey(runError)
+                                    applyInFlightRunErrorContext(ledger, runError)
+                                    queueHaltResultCode = effectiveResult.code.name
+                                    queueHaltRun = i
+                                    queueHaltCareerInFlight = errorHaltPlan.careerInFlight
+                                    break
+                                }
+                                RunErrorHaltKind.IN_FLIGHT_CAREER_ERROR -> {
                                     MessageLog.e(
                                         TAG,
                                         "[QUEUE] Run $i ended with ${effectiveResult.code} while its career is still in progress. Pausing the queue so this career stays intact and no following run consumes another slot.",
@@ -4301,10 +4423,12 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                                     queueHaltCareerInFlight = true
                                     break
                                 }
-                                if (enableRunQueue && !duplicateResolvedOnFirstAttempt) {
-                                    MessageLog.w(TAG, "[QUEUE] Run $i ended with ${effectiveResult.code}. Continuing queue (stopOnError=false); the run is recorded as errored.")
-                                } else {
-                                    MessageLog.w(TAG, "[QUEUE] The run ended with ${effectiveResult.code}.")
+                                RunErrorHaltKind.CONTINUE_QUEUE -> {
+                                    if (enableRunQueue && !duplicateResolvedOnFirstAttempt) {
+                                        MessageLog.w(TAG, "[QUEUE] Run $i ended with ${effectiveResult.code}. Continuing queue (stopOnError=false); the run is recorded as errored.")
+                                    } else {
+                                        MessageLog.w(TAG, "[QUEUE] The run ended with ${effectiveResult.code}.")
+                                    }
                                 }
                             }
                         }
