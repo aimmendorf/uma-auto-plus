@@ -1446,6 +1446,50 @@ class ResumeSettleTest {
             assertEquals("RESUME_DIALOG_UNSETTLED", err?.reasonKey, "rejected Confirm exit OK must stop with RESUME_DIALOG_UNSETTLED instead of falling through")
         }
 
+        @Test
+        fun `standalone Race Details or unread lesson-like dialog with failed Cancel keeps no career-phase resume record`() {
+            for (nonCareerScreen in listOf(
+                ResumeScreen(dialogTitle = "Race Details", cancel = true),
+                ResumeScreen(dialogTitle = "Race Details", cancel = false),
+                ResumeScreen(grandConcertDialog = true, dialogTitle = null, cancel = true),
+            )) {
+                var careerStopCalled = false
+                val result =
+                    unsettledStartupResumeResult(
+                        postSettleScreen = nonCareerScreen,
+                        careerEvidenceObserved = false,
+                        onCareerConfirmedStop = { msg ->
+                            careerStopCalled = true
+                            TaskResult.Success(TaskResultCode.TASK_RESULT_MANUALLY_STOPPED, msg)
+                        },
+                    )
+                assertFalse(careerStopCalled, "$nonCareerScreen must not invoke stopForUnsettledResumeDialog without career-only evidence")
+                val err = result as? TaskResult.Error ?: error("expected pre-career TaskResult.Error for $nonCareerScreen, got $result")
+                assertEquals(TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED, err.code)
+                assertEquals("RESUME_DIALOG_UNSETTLED", err.reasonKey)
+                assertFalse(err.careerStarted, "$nonCareerScreen must report careerStarted = false")
+                assertTrue(
+                    com.steve1316.uma_android_automation.StartModule.navigationFailedBeforeCareer(err, careerInFlight = false),
+                    "$nonCareerScreen must be treated as a pre-career failure so no PHASE_CAREER record is kept",
+                )
+            }
+
+            // Contrast: career-only Rest dialog still invokes stopForUnsettledResumeDialog so PHASE_CAREER is kept.
+            var restCareerStopCalled = false
+            val restResult =
+                unsettledStartupResumeResult(
+                    postSettleScreen = ResumeScreen(dialogTitle = "Rest", cancel = false),
+                    careerEvidenceObserved = false,
+                    onCareerConfirmedStop = { msg ->
+                        restCareerStopCalled = true
+                        TaskResult.Success(TaskResultCode.TASK_RESULT_MANUALLY_STOPPED, msg)
+                    },
+                )
+            assertTrue(restCareerStopCalled)
+            assertTrue(restResult is TaskResult.Success && restResult.code == TaskResultCode.TASK_RESULT_MANUALLY_STOPPED)
+            assertTrue(game.contains("unsettledStartupResumeResult("), "Game.start must route startup unsettled dialogs through unsettledStartupResumeResult")
+        }
+
         private fun source(relative: String): String = File(kotlinRoot(), relative).readText().replace("\r\n", "\n")
 
         private fun kotlinRoot(): File {

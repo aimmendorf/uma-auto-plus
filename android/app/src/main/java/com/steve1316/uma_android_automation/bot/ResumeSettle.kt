@@ -282,6 +282,7 @@ internal fun unsettledResumeErrorOnSkipInterrupt(
     skipRequested: () -> Boolean,
     stopRequested: () -> Boolean,
     onUnsettledError: (String) -> Unit = {},
+    careerEvidenceObserved: Boolean = true,
 ): TaskResult.Error {
     if (!skipRequested() || stopRequested()) throw e
     val postSkipScreen = readScreen()
@@ -292,8 +293,35 @@ internal fun unsettledResumeErrorOnSkipInterrupt(
         TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED,
         "Could not dismiss $unsettledLabel on resume.",
         reasonKey = "RESUME_DIALOG_UNSETTLED",
-        careerStarted = true,
+        careerStarted = careerEvidenceObserved || isMidCareerResumeScreen(postSkipScreen),
     )
+}
+
+/**
+ * Decides the startup-settle stop result when [hasUnsettledResumeCommitDialog] stays true after
+ * [runStartupResumeSettle]. Only keeps a `PHASE_CAREER` resume record (via [onCareerConfirmedStop])
+ * when career-only evidence was observed; standalone non-career dialogs such as Race Details or an
+ * unread lesson-like frame return a pre-career navigation error (`careerStarted = false`) so no
+ * bogus career-phase record is kept.
+ */
+internal fun unsettledStartupResumeResult(
+    postSettleScreen: ResumeScreen,
+    careerEvidenceObserved: Boolean,
+    onCareerConfirmedStop: (String) -> TaskResult.Success,
+): TaskResult? {
+    if (!hasUnsettledResumeCommitDialog(postSettleScreen)) return null
+    val unsettledLabel = resumeSettleStep(postSettleScreen)?.screen ?: "the ${postSettleScreen.dialogTitle ?: "open"} confirmation"
+    val message = "Could not dismiss $unsettledLabel on resume."
+    return if (careerEvidenceObserved || isMidCareerResumeScreen(postSettleScreen)) {
+        onCareerConfirmedStop(message)
+    } else {
+        TaskResult.Error(
+            TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED,
+            message,
+            reasonKey = "RESUME_DIALOG_UNSETTLED",
+            careerStarted = false,
+        )
+    }
 }
 
 /**
@@ -313,6 +341,7 @@ internal fun runPostResumeSettle(
     onUnsettledError: (String) -> Unit = {},
     skipRequested: () -> Boolean = { false },
     stopRequested: () -> Boolean = { false },
+    careerEvidenceObserved: Boolean = true,
 ): TaskResult.Error? {
     try {
         settleResumedCareer(readScreen, press, settle, onTrainingMenu)
@@ -320,7 +349,7 @@ internal fun runPostResumeSettle(
             onBackedOutOfTrainingSelection()
         }
     } catch (e: InterruptedException) {
-        return unsettledResumeErrorOnSkipInterrupt(e, readScreen, skipRequested, stopRequested, onUnsettledError)
+        return unsettledResumeErrorOnSkipInterrupt(e, readScreen, skipRequested, stopRequested, onUnsettledError, careerEvidenceObserved)
     }
     if (!onTrainingMenu()) {
         val postSettleScreen = readScreen()
@@ -331,7 +360,7 @@ internal fun runPostResumeSettle(
                 TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED,
                 "Could not dismiss $unsettledLabel on resume.",
                 reasonKey = "RESUME_DIALOG_UNSETTLED",
-                careerStarted = true,
+                careerStarted = careerEvidenceObserved || isMidCareerResumeScreen(postSettleScreen),
             )
         }
     }

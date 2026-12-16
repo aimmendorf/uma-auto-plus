@@ -1383,8 +1383,9 @@ class Game(
                         onUnsettledError = { unsettledLabel ->
                             MessageLog.e(TAG, "[ERROR] Resume settle could not dismiss $unsettledLabel; stopping before navigation can confirm it.")
                         },
+                        careerEvidenceObserved = careerStartedInRun || careerInFlight,
                     )
-                return stopForUnsettledResumeDialog(unsettled.message)
+                return if (unsettled.careerStarted) stopForUnsettledResumeDialog(unsettled.message) else unsettled
             }
         if (!isMiscTask && !isOnTrainingMenu()) {
             val postSettleScreen = readResumeScreen()
@@ -1395,7 +1396,11 @@ class Game(
             if (hasUnsettledResumeCommitDialog(postSettleScreen)) {
                 val unsettledLabel = resumeSettleStep(postSettleScreen)?.screen ?: "the ${postSettleScreen.dialogTitle ?: "open"} confirmation"
                 MessageLog.e(TAG, "[ERROR] Resume settle could not dismiss $unsettledLabel; stopping before navigation can confirm it.")
-                return stopForUnsettledResumeDialog("Could not dismiss $unsettledLabel on resume.")
+                return unsettledStartupResumeResult(
+                    postSettleScreen = postSettleScreen,
+                    careerEvidenceObserved = careerStartedInRun || careerInFlight,
+                    onCareerConfirmedStop = ::stopForUnsettledResumeDialog,
+                )!!
             } else if (isOnCareerEndScreen()) {
                 // Started on a career-end screen: the campaign loop buys skills and finishes the bookkeeping; the navigator would press Complete Career with points unspent.
                 MessageLog.i(TAG, "[INFO] Bot started on a career-end screen. Skipping auto-navigation; the campaign will buy skills and finish the career.")
