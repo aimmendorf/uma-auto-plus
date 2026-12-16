@@ -941,15 +941,20 @@ class ResumeSettleTest {
             val nav = source("CareerLaunchNavigator.kt")
             val postRun = nav.substringAfter("private fun handlePostRunResults(): TransitionResult {").substringBefore("private fun handleCareerSummary(")
             val skillListIdx = postRun.indexOf("if (ButtonSkillListFullStats.check(iu, sourceBitmap = bitmap)) {")
-            val resetIdx = postRun.indexOf("ButtonReset.click(", skillListIdx)
-            val backIdx = postRun.indexOf("ButtonBack.click(", skillListIdx)
             assertTrue(
-                skillListIdx > 0 && resetIdx in skillListIdx until backIdx,
-                "handlePostRunResults must click ButtonReset before ButtonBack on SkillList so pending picks do not open a Confirm discard loop",
+                skillListIdx > 0 && postRun.indexOf("handlePostRunOrCareerEndSkillList(", skillListIdx) > skillListIdx,
+                "handlePostRunResults must delegate Full Stats SkillList handling to handlePostRunOrCareerEndSkillList",
+            )
+            val skillHelper = nav.substringAfter("private fun handlePostRunOrCareerEndSkillList(").substringBefore("private fun handlePostRunResults(): TransitionResult {")
+            val resetIdx = skillHelper.indexOf("ButtonReset.click(")
+            val backIdx = skillHelper.indexOf("ButtonBack.click(")
+            assertTrue(
+                resetIdx in 0 until backIdx,
+                "handlePostRunOrCareerEndSkillList must click ButtonReset before ButtonBack on SkillList so pending picks do not open a Confirm discard loop",
             )
             assertTrue(
-                postRun.indexOf("confirmSkillListExitDialogIfPresent()", backIdx) > backIdx,
-                "handlePostRunResults must confirm the Skill List exit dialog immediately after Back if it appears",
+                skillHelper.indexOf("confirmSkillListExitDialogIfPresent()", backIdx) > backIdx,
+                "handlePostRunOrCareerEndSkillList must confirm the Skill List exit dialog immediately after Back if it appears",
             )
             // Misc-task recovery (finalizeToHomeMode && !followsFinishedCareer) refuses any Full Stats Skill List
             // without clicking Reset; a stop during the post-Reset wait aborts before Back; a failed Back returns
@@ -1026,16 +1031,15 @@ class ResumeSettleTest {
                     queueStopRequested = false,
                 ),
             )
-            val skillListBlock = postRun.substring(skillListIdx, postRun.indexOf("if (ButtonCompleteCareer.check(", skillListIdx))
-            val refuseIdx = skillListBlock.indexOf("shouldRefusePostRunSkillList(finalizeToHomeMode, followsFinishedCareer)")
-            val stopInBlock = skillListBlock.indexOf("shouldAbortSkillListExitAfterReset(BotService.isRunning, StartModule.queueStopRequested)")
-            val resetInBlock = skillListBlock.indexOf("ButtonReset.click(")
-            val backInBlock = skillListBlock.indexOf("ButtonBack.click(")
+            val refuseIdx = skillHelper.indexOf("PostRunSkillListAction.REFUSE_MISC_RECOVERY ->")
+            val stopInBlock = skillHelper.indexOf("shouldAbortSkillListExitAfterReset(BotService.isRunning, StartModule.queueStopRequested)")
+            val resetInBlock = skillHelper.indexOf("ButtonReset.click(")
+            val backInBlock = skillHelper.indexOf("ButtonBack.click(")
             assertTrue(refuseIdx in 0 until resetInBlock, "misc-task refusal must precede ButtonReset.click")
             assertTrue(stopInBlock in refuseIdx until backInBlock, "stop predicate must guard executeSkillListExit before Reset and Back")
             assertTrue(
-                skillListBlock.contains("re-detecting without pressing Confirm on a stale capture") &&
-                    skillListBlock.substringAfter("re-detecting without pressing Confirm on a stale capture").contains("return TransitionResult.Continue"),
+                skillHelper.contains("re-detecting without pressing Confirm on a stale capture") &&
+                    skillHelper.substringAfter("re-detecting without pressing Confirm on a stale capture").contains("return TransitionResult.Continue"),
                 "failed Back after Reset must return Continue rather than falling through to ButtonConfirm on a stale bitmap",
             )
             assertTrue(
@@ -1299,10 +1303,9 @@ class ResumeSettleTest {
             )
 
             val nav = source("CareerLaunchNavigator.kt")
-            val postRun = nav.substringAfter("private fun handlePostRunResults(): TransitionResult").substringBefore("private fun handleCompleteCareerConfirmation(): TransitionResult")
-            val block = postRun.substringAfter("if (ButtonSkillListFullStats.check(iu, sourceBitmap = bitmap))").substringBefore("if (ButtonCompleteCareer.check(")
-            val classifyIdx = block.indexOf("classifyPostRunSkillList(finalizeToHomeMode, followsFinishedCareer, hasLog, newCareerLaunched = careerLaunchInitiated)")
-            val blockFailureIdx = block.indexOf("finalizeBlockFailure(\"POST_RUN_RESULTS -> SKILL_LIST_EXIT\"")
+            val block = nav.substringAfter("private fun handlePostRunOrCareerEndSkillList(").substringBefore("private fun handlePostRunResults(): TransitionResult")
+            val classifyIdx = block.indexOf("classifyPostRunSkillList(finalizeToHomeMode, followsFinishedCareer, hasLog, newCareerLaunched = newCareerLaunched)")
+            val blockFailureIdx = block.indexOf("finalizeBlockFailure(\"\$sourceStateName -> SKILL_LIST_EXIT\"")
             val exitIdx = block.indexOf("executeSkillListExit(")
             assertTrue(classifyIdx in 0 until exitIdx, "classifyPostRunSkillList must gate executeSkillListExit")
             assertTrue(blockFailureIdx in classifyIdx until exitIdx, "lingering post-career Skill List exit must honour finalizeBlockFailure before tapping Reset/Back")
@@ -1658,6 +1661,45 @@ class ResumeSettleTest {
             assertTrue(learnBranch.contains("if (!learned)"))
             assertTrue(learnBranch.contains("return DialogHandlerResult.Unhandled(dialog)"))
             assertFalse(learnBranch.contains("dialog.ok("))
+        }
+
+        @Test
+        fun `CAREER_END_SKILL_SCREEN and POST_RUN_RESULTS route through shared classifier using newCareerLaunched latch`() {
+            // Lingering post-run Learn screen after a finished career exits only when newCareerLaunched is false.
+            assertEquals(
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.PostRunSkillListAction.EXIT_LINGERING_POST_RUN_SKILL_LIST,
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.classifyPostRunSkillList(
+                    finalizeToHomeMode = false,
+                    followsFinishedCareer = true,
+                    hasLog = false,
+                    newCareerLaunched = false,
+                ),
+            )
+            // Unfinished career-end Learn screen (followsFinishedCareer=false) is still refused with zero taps.
+            assertEquals(
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.PostRunSkillListAction.REFUSE_UNFINISHED_CAREER_END_SKILL_LIST,
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.classifyPostRunSkillList(
+                    finalizeToHomeMode = false,
+                    followsFinishedCareer = false,
+                    hasLog = false,
+                    newCareerLaunched = false,
+                ),
+            )
+
+            val navSrc = source("CareerLaunchNavigator.kt")
+            assertTrue(
+                navSrc.contains("LaunchScreenState.CAREER_END_SKILL_SCREEN -> handlePostRunOrCareerEndSkillList("),
+                "CAREER_END_SKILL_SCREEN must delegate to handlePostRunOrCareerEndSkillList",
+            )
+            val helper =
+                navSrc
+                    .substringAfter("private fun handlePostRunOrCareerEndSkillList(")
+                    .substringBefore("private fun handlePostRunResults(): TransitionResult {")
+            assertTrue(
+                helper.contains("classifyPostRunSkillList(finalizeToHomeMode, followsFinishedCareer, hasLog, newCareerLaunched = newCareerLaunched)"),
+                "shared skill-list handler must pass newCareerLaunched, never careerLaunchInitiated",
+            )
+            assertFalse(helper.contains("careerLaunchInitiated"))
         }
 
         private fun source(relative: String): String = File(kotlinRoot(), relative).readText().replace("\r\n", "\n")

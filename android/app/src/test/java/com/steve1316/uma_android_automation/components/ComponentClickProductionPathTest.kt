@@ -454,9 +454,11 @@ class ComponentClickProductionPathTest {
         assertTrue(midCareerBody.contains("executeSkillListExit("))
         assertTrue(midCareerBody.contains("shouldAbortSkillListExitAfterReset(BotService.isRunning, StartModule.queueStopRequested)"))
 
+        val postRunSkillBody = methodBody(navigator, "    private fun handlePostRunOrCareerEndSkillList(")
+        assertTrue(postRunSkillBody.contains("executeSkillListExit("))
+        assertTrue(postRunSkillBody.contains("shouldAbortSkillListExitAfterReset(BotService.isRunning, StartModule.queueStopRequested)"))
         val postRunBody = methodBody(navigator, "    private fun handlePostRunResults(): TransitionResult {")
-        assertTrue(postRunBody.contains("executeSkillListExit("))
-        assertTrue(postRunBody.contains("shouldAbortSkillListExitAfterReset(BotService.isRunning, StartModule.queueStopRequested)"))
+        assertTrue(postRunBody.contains("handlePostRunOrCareerEndSkillList("))
 
         val game = mainSource("bot/Game.kt")
         val pressBody = methodBody(game, "    private fun pressResumeSettle(step: ResumeSettleStep): Boolean =")
@@ -558,8 +560,10 @@ class ComponentClickProductionPathTest {
         assertTrue(midCareerBody.contains("stepMidCareerSkillScreen("))
         assertTrue(midCareerBody.contains("onCareerNotFinished = { careerNotFinished("))
 
+        val postRunSkillBody = methodBody(navigator, "    private fun handlePostRunOrCareerEndSkillList(")
+        assertTrue(postRunSkillBody.contains("PostRunSkillListAction.CAREER_NOT_FINISHED ->"))
+        assertTrue(postRunSkillBody.contains("return careerNotFinished("))
         val postRunBody = methodBody(navigator, "    private fun handlePostRunResults(): TransitionResult {")
-        assertTrue(postRunBody.contains("PostRunSkillListAction.CAREER_NOT_FINISHED ->"))
-        assertTrue(postRunBody.contains("return careerNotFinished("))
+        assertTrue(postRunBody.contains("handlePostRunOrCareerEndSkillList("))
     }
 }
