@@ -493,6 +493,69 @@ class TrackblazerCharmSuppressionTest {
         assertTrue(moodBody.contains("trackblazerMoodRecoveryDecision(bStopItemUseThisTurn, trainee.energy, hasMoodItems)"))
     }
 
+    @Test
+    fun `failed Trackblazer mood recovery keeps consecutiveRaceCount and failed delegated actions do not tick turn counters`() {
+        var resetLogged: Int? = null
+        val (failedRecovery, keptStreak) =
+            applyTrackblazerMoodRecovery(
+                currentConsecutiveRaceCount = 3,
+                performRecovery = { false },
+                onReset = { resetLogged = it },
+            )
+        assertFalse(failedRecovery)
+        assertEquals(3, keptStreak, "failed mood recovery must keep consecutiveRaceCount intact")
+        assertEquals(null, resetLogged)
+
+        val (succeededRecovery, clearedStreak) =
+            applyTrackblazerMoodRecovery(
+                currentConsecutiveRaceCount = 3,
+                performRecovery = { true },
+                onReset = { resetLogged = it },
+            )
+        assertTrue(succeededRecovery)
+        assertEquals(0, clearedStreak, "successful mood recovery resets consecutiveRaceCount to 0")
+        assertEquals(3, resetLogged)
+
+        // Delegated actions whose turn did not advance (failed forcedWit, DATE, RECOVER_MOOD, RACE fallback) must not advance counters.
+        for (action in listOf(MainScreenAction.TRAIN, MainScreenAction.DATE, MainScreenAction.RECOVER_MOOD, MainScreenAction.RACE, MainScreenAction.REST)) {
+            assertFalse(
+                shouldAdvanceTrackblazerTurnCounters(
+                    actionExecuted = true,
+                    action = action,
+                    energyRecoveryFailed = false,
+                    turnAdvanced = false,
+                ),
+                "unadvanced $action must not advance megaphone or shop counters",
+            )
+        }
+
+        // Verify Trackblazer.executeAction propagates Campaign.bLastActionTurnAdvanced on delegated branches and clears it on tick
+        // so recursive RECOVER_MOOD -> TRAIN ticks once and failed delegated actions do not tick.
+        val tbSource = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/Trackblazer.kt")
+        val recoverBody = tbSource.substringAfter("override fun recoverMood(").substringBefore("override fun handleRecreationDate(")
+        assertTrue(recoverBody.contains("applyTrackblazerMoodRecovery("), "Trackblazer.recoverMood must gate consecutiveRaceCount reset on recovery success")
+
+        val execBody = tbSource.substringAfter("override fun executeAction(action: MainScreenAction").substringBefore("override fun onRaceWin()")
+        assertEquals(
+            2,
+            Regex("turnAdvancedThisAction = bLastActionTurnAdvanced").findAll(execBody).count(),
+            "both delegated super.executeAction branches (forcedWit and else) must sync turnAdvancedThisAction from bLastActionTurnAdvanced",
+        )
+        assertTrue(
+            execBody.substringAfter("if (shouldAdvanceTrackblazerTurnCounters(").contains("bLastActionTurnAdvanced = false"),
+            "consuming a counter tick must clear bLastActionTurnAdvanced so recursive RECOVER_MOOD -> TRAIN never double-ticks",
+        )
+
+        val campaignSource = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt")
+        val baseExecBody = campaignSource.substringAfter("open fun executeAction(action: MainScreenAction").substringBefore("private val careerLogStartIndex")
+        assertTrue(baseExecBody.contains("bLastActionTurnAdvanced = false"), "Campaign.executeAction resets bLastActionTurnAdvanced on entry")
+        assertTrue(baseExecBody.contains("bLastActionTurnAdvanced = outcome.turnAdvanced"))
+        assertTrue(baseExecBody.contains("bLastActionTurnAdvanced = turnAdvanced"))
+        assertTrue(baseExecBody.contains("bLastActionTurnAdvanced = rested"))
+        assertTrue(baseExecBody.contains("bLastActionTurnAdvanced = true"))
+        assertTrue(baseExecBody.contains("bLastActionTurnAdvanced = started"))
+    }
+
     private fun source(relative: String): String {
         var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
         while (dir != null) {

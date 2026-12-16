@@ -474,9 +474,16 @@ class Trackblazer(game: Game) : Campaign(game) {
     }
 
     override fun recoverMood(sourceBitmap: Bitmap?, targetMood: Mood): Boolean {
-        MessageLog.i(TAG, "[TRACKBLAZER] Resetting $consecutiveRaceCount consecutive race counts due to mood recovery.")
-        consecutiveRaceCount = 0
-        return super.recoverMood(sourceBitmap, targetMood)
+        val (recovered, updatedCount) =
+            applyTrackblazerMoodRecovery(
+                currentConsecutiveRaceCount = consecutiveRaceCount,
+                performRecovery = { super.recoverMood(sourceBitmap, targetMood) },
+                onReset = { previous ->
+                    MessageLog.i(TAG, "[TRACKBLAZER] Resetting $previous consecutive race counts due to mood recovery.")
+                },
+            )
+        consecutiveRaceCount = updatedCount
+        return recovered
     }
 
     /** Recreation budget: keeps one rec for Senior-year mood by gating energy-recovery calls; mood-recovery calls always pass. */
@@ -1003,7 +1010,9 @@ class Trackblazer(game: Game) : Campaign(game) {
                 when (action) {
                     MainScreenAction.TRAIN -> {
                         if (bForcedWitTraining) {
-                            super.executeAction(action, bIsScheduledRaceDay)
+                            super.executeAction(action, bIsScheduledRaceDay).also {
+                                turnAdvancedThisAction = bLastActionTurnAdvanced
+                            }
                         } else {
                             MessageLog.i(TAG, "[TRACKBLAZER] Decision made to train.")
                             StatusBoard.action("training", null)
@@ -1011,20 +1020,24 @@ class Trackblazer(game: Game) : Campaign(game) {
                             bHasCheckedDateThisTurn = false
                             // This fast path skips super.executeAction, so rearm the base CareerState here (also covers the virtual RECOVER_MOOD -> TRAIN redispatch).
                             if (advanced) armCareerStateForNewTurn()
+                            bLastActionTurnAdvanced = advanced
                             turnAdvancedThisAction = advanced
                             true
                         }
                     }
 
                     else -> {
-                        super.executeAction(action, bIsScheduledRaceDay)
+                        super.executeAction(action, bIsScheduledRaceDay).also {
+                            turnAdvancedThisAction = bLastActionTurnAdvanced
+                        }
                     }
                 }
 
-            // A failed energy recovery or an unadvanced training pass did not end the turn, so the megaphone and shop counters keep their turn.
+            // A failed energy recovery or an unadvanced action did not end the turn, so the megaphone and shop counters keep their turn.
             if (shouldAdvanceTrackblazerTurnCounters(result, action, energyRecoveryFailedThisAction, turnAdvancedThisAction)) {
-                // Consume the turn-advance latch so recursive executeAction(RECOVER_MOOD -> TRAIN) never ticks counters twice.
+                // Consume both turn-advance latches so recursive executeAction(RECOVER_MOOD -> TRAIN) never ticks counters twice.
                 turnAdvancedThisAction = false
+                bLastActionTurnAdvanced = false
                 // Turn is over, decrement megaphone counter at most once per real turn.
                 val updated = megaphoneTurnTracker.tick(trainee.megaphoneTurnCounter, date.day, fromMandatoryRace = false)
                 if (updated != null) {
@@ -2896,6 +2909,21 @@ internal fun shouldAdvanceTrackblazerTurnCounters(
     energyRecoveryFailed: Boolean,
     turnAdvanced: Boolean,
 ): Boolean = actionExecuted && action != MainScreenAction.NONE && !energyRecoveryFailed && turnAdvanced
+
+/**
+ * Resets Trackblazer's consecutive race streak on mood recovery only when the recovery actually
+ * succeeded, so a missed Recreation tap never clears the streak.
+ */
+internal fun applyTrackblazerMoodRecovery(
+    currentConsecutiveRaceCount: Int,
+    performRecovery: () -> Boolean,
+    onReset: (Int) -> Unit = {},
+): Pair<Boolean, Int> {
+    val recovered = performRecovery()
+    if (!recovered) return false to currentConsecutiveRaceCount
+    onReset(currentConsecutiveRaceCount)
+    return true to 0
+}
 
 /**
  * Trackblazer's item-aware mood recovery decision: returns `null` when item use is stopped for

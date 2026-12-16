@@ -3446,6 +3446,9 @@ abstract class Campaign(game: Game) : Task(game) {
     /** Whether the last [executeAction] TRAIN call actually advanced the turn (from [Training.handleTrainingWithOutcome]). */
     protected var bLastTrainingTurnAdvanced = false
 
+    /** Whether the last [executeAction] call (of any action kind) actually advanced the game turn. */
+    protected var bLastActionTurnAdvanced = false
+
     /**
      * Infirmary buttons for the active scenario's career screen, first match wins. Grand Concert draws a smaller pill that only its own template finds,
      * while its summer camp shows the standard-size one, so the stock template stays as the fallback. Resolved per access because the scenario is live game state.
@@ -5346,6 +5349,7 @@ abstract class Campaign(game: Game) : Task(game) {
      * @return True if the action was executed successfully, false otherwise.
      */
     open fun executeAction(action: MainScreenAction, bIsScheduledRaceDay: Boolean): Boolean {
+        bLastActionTurnAdvanced = false
         StatusBoard.action(
             when (action) {
                 MainScreenAction.RACE -> "race"
@@ -5361,6 +5365,7 @@ abstract class Campaign(game: Game) : Task(game) {
             MessageLog.i(TAG, "[INFO] Executing forced Wit training as requested by pre-summer logic.")
             val outcome = training.handleTrainingWithOutcome(StatName.WIT)
             bLastTrainingTurnAdvanced = outcome.turnAdvanced
+            bLastActionTurnAdvanced = outcome.turnAdvanced
             bForcedWitTraining = false
             bHasCheckedDateThisTurn = false
             // Shadow-only: forced-Wit training advances to a new decision turn; rearm the CareerState build latch.
@@ -5382,6 +5387,7 @@ abstract class Campaign(game: Game) : Task(game) {
                     }
                     turnAdvanced = fallback.turnAdvanced
                 }
+                bLastActionTurnAdvanced = turnAdvanced
                 // Always re-evaluate the same turn (a failed race must pick another action); rearm CareerState only when the race or its fallback advanced it.
                 bHasCheckedDateThisTurn = false
                 careerStateLatch.armForNewTurnIf(turnAdvanced)
@@ -5391,6 +5397,7 @@ abstract class Campaign(game: Game) : Task(game) {
                 MessageLog.i(TAG, "[INFO] Decision made to train.")
                 val outcome = training.handleTrainingWithOutcome()
                 bLastTrainingTurnAdvanced = outcome.turnAdvanced
+                bLastActionTurnAdvanced = outcome.turnAdvanced
                 bHasCheckedDateThisTurn = false
                 careerStateLatch.armForNewTurnIf(outcome.turnAdvanced) // shadow-only: training advances the turn
             }
@@ -5398,6 +5405,7 @@ abstract class Campaign(game: Game) : Task(game) {
             MainScreenAction.REST -> {
                 // RACE/TRAIN (most turns) need no fresh screenshot here; capture only for REST/RECOVER_MOOD.
                 val rested = recoverEnergy(game.imageUtils.getSourceBitmap())
+                bLastActionTurnAdvanced = rested
                 bHasCheckedDateThisTurn = false
                 careerStateLatch.armForNewTurnIf(rested) // shadow-only: resting advances the turn
             }
@@ -5411,6 +5419,7 @@ abstract class Campaign(game: Game) : Task(game) {
                 // recovery (buttons missing from a mid-transition screenshot) spin on the same screenshot forever.
                 bHasCheckedDateThisTurn = false
                 if (recovered) {
+                    bLastActionTurnAdvanced = true
                     forcedTargetMood = null
                     // Shadow-only: a successful recovery advances the turn; a failed one re-dispatches to TRAIN, which rearms.
                     careerStateLatch.armForNewTurn()
@@ -5425,6 +5434,7 @@ abstract class Campaign(game: Game) : Task(game) {
             MainScreenAction.DATE -> {
                 MessageLog.i(TAG, "[INFO] Decision made to perform a scheduled recreation outing.")
                 val started = handleRecreationDate(recoverMoodIfCompleted = false, allowFinalOuting = allowFinalOutingNow(), doDateRecreation = true)
+                bLastActionTurnAdvanced = started
                 if (!started) {
                     // Backing out (held final, no selectable rows) does not advance the turn; latch it or decideNextAction re-picks DATE and reopens the dialog forever.
                     recreationAttemptFailedThisTurn = true
