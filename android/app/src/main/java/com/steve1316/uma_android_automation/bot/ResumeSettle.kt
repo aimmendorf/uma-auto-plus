@@ -208,6 +208,46 @@ internal fun <T> confirmValidatedSkillListExitResult(
     return if (clickOk(frame)) SkillListExitConfirmResult.CONFIRMED else SkillListExitConfirmResult.FAILED_OR_STOPPED
 }
 
+internal data class SkillListLearnDialogRead(
+    val bannerVisible: Boolean,
+    val dialogTitle: String?,
+    val isGrandConcertLesson: Boolean,
+    val hasLearn: Boolean,
+    val hasCancel: Boolean,
+) {
+    val isConfirmedLearnDialog: Boolean
+        get() =
+            bannerVisible &&
+                dialogTitle.equals("Confirmation", ignoreCase = true) &&
+                !isGrandConcertLesson &&
+                hasLearn &&
+                hasCancel
+}
+
+/**
+ * Validates the Skill List Learn confirmation dialog ("Confirmation", Learn + Cancel, not a Grand
+ * Concert lesson prompt) on one fresh capture and dispatches Learn on that same frame only when
+ * still running and in foreground.
+ */
+internal fun <T> confirmValidatedSkillListLearn(
+    isStopped: () -> Boolean,
+    capture: () -> T,
+    inspect: (T) -> SkillListLearnDialogRead,
+    clickLearn: (T) -> Boolean,
+    ownUiInFront: () -> Boolean = { OwnUiForeground.resumed },
+    waitForGame: () -> Boolean = { OwnUiForeground.waitForGame() },
+): Boolean {
+    if (isStopped()) return false
+    waitForGame()
+    if (isStopped() || ownUiInFront()) return false
+    val frame = capture()
+    if (isStopped() || ownUiInFront()) return false
+    val read = inspect(frame)
+    if (isStopped() || ownUiInFront()) return false
+    if (!read.isConfirmedLearnDialog) return false
+    return clickLearn(frame)
+}
+
 /** Formats the settle press log truthfully, avoiding "Reset then Back" when Reset was not found. */
 internal fun resumeSettleActionLabel(action: ResumeSettleAction, resetPressed: Boolean): String =
     when (action) {

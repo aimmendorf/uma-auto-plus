@@ -1,5 +1,6 @@
 package com.steve1316.uma_android_automation.bot
 
+import android.graphics.Bitmap
 import android.os.SystemClock
 import android.util.Log
 import com.steve1316.automation_library.utils.BotService
@@ -11,6 +12,7 @@ import com.steve1316.uma_android_automation.SessionTally
 import com.steve1316.uma_android_automation.StartModule
 import com.steve1316.uma_android_automation.bot.campaigns.GrandConcert
 import com.steve1316.uma_android_automation.components.ButtonCancel
+import com.steve1316.uma_android_automation.components.ButtonLearn
 import com.steve1316.uma_android_automation.components.ButtonOk
 import com.steve1316.uma_android_automation.components.ButtonRaceRecommendationsCenterStage
 import com.steve1316.uma_android_automation.components.ButtonRetry
@@ -483,7 +485,43 @@ open class DialogHandler(val game: Game) {
                     game.wait(0.8)
                     return DialogHandlerResult.Handled(dialog)
                 }
-                dialog.ok(game.imageUtils)
+                val learned =
+                    confirmValidatedSkillListLearn(
+                        isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
+                        capture = { game.imageUtils.getSourceBitmap() },
+                        inspect = { freshBitmap ->
+                            val bannerUp = DialogUtils.check(game.imageUtils, sourceBitmap = freshBitmap)
+                            val title =
+                                if (bannerUp) {
+                                    try {
+                                        DialogUtils.getTitle(game.imageUtils, freshBitmap, logOnMiss = false)
+                                    } catch (e: InterruptedException) {
+                                        throw e
+                                    } catch (_: Exception) {
+                                        null
+                                    }
+                                } else {
+                                    null
+                                }
+                            SkillListLearnDialogRead(
+                                bannerVisible = bannerUp,
+                                dialogTitle = title,
+                                isGrandConcertLesson = grandConcertLessonConfirmationShowing(freshBitmap),
+                                hasLearn = bannerUp && ButtonLearn.check(game.imageUtils, sourceBitmap = freshBitmap),
+                                hasCancel = bannerUp && ButtonCancel.check(game.imageUtils, sourceBitmap = freshBitmap),
+                            )
+                        },
+                        clickLearn = { validatedBitmap ->
+                            ButtonLearn.clickValidated(
+                                imageUtils = game.imageUtils,
+                                sourceBitmap = validatedBitmap,
+                                isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
+                            )
+                        },
+                    )
+                if (!learned) {
+                    return DialogHandlerResult.Unhandled(dialog)
+                }
 
                 // This dialog takes longer to close than others. Add an extra delay to make sure we don't skip anything.
                 game.wait(1.0)
@@ -553,9 +591,9 @@ open class DialogHandler(val game: Game) {
         MessageLog.i(TAG, "[DIALOG] ${dialog.title}: tapped OK. Waiting up to ${Game.LOADING_HARD_LIMIT_MS / 60_000} minutes for the game data, tapping nothing.")
     }
 
-    private fun grandConcertLessonConfirmationShowing(): Boolean {
+    private fun grandConcertLessonConfirmationShowing(sourceBitmap: Bitmap? = null): Boolean {
         if (!GrandConcert.isGrandConcert(game.scenario)) return false
-        val bitmap = game.imageUtils.getSourceBitmap()
+        val bitmap = sourceBitmap ?: game.imageUtils.getSourceBitmap()
         if (!isMappedSurface(bitmap.width, bitmap.height)) return false
         return grandConcertLessonConfirmationPresent(SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }, bitmap.width, bitmap.height)
     }
