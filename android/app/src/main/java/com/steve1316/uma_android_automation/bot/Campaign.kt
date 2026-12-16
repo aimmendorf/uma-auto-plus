@@ -1086,10 +1086,26 @@ internal fun findEarliestTriggeredStopAtDate(
     currentDay: Int,
     initialTurn: Int,
     dateReadFresh: Boolean,
-): ParsedStopAtDate? =
-    parseAndSortStopAtDates(stopAtDates).firstOrNull {
-        shouldStopAtDate(currentDay, it.targetDay, initialTurn, dateReadFresh)
+    inferredFromPreDebut: Boolean = false,
+    onInvalidFormat: (String) -> Unit = {},
+    onInvalidComponents: (String) -> Unit = {},
+    onContinuedPastInferred: (ParsedStopAtDate) -> Unit = {},
+): ParsedStopAtDate? {
+    val parsedTargets =
+        parseAndSortStopAtDates(
+            stopAtDates,
+            onInvalidFormat = onInvalidFormat,
+            onInvalidComponents = onInvalidComponents,
+        )
+    for (target in parsedTargets) {
+        if (shouldStopAtDate(currentDay, target.targetDay, initialTurn, dateReadFresh)) {
+            return target
+        } else if (inferredFromPreDebut && target.targetDay in initialTurn..currentDay) {
+            onContinuedPastInferred(target)
+        }
     }
+    return null
+}
 
 /**
  * Completes the post-Recreation-tap step inside [Campaign.recoverMood]. Preserves in-game skip
@@ -3459,30 +3475,34 @@ abstract class Campaign(game: Game) : Task(game) {
             )
         }
 
-        val parsedTargets =
-            parseAndSortStopAtDates(
-                stopAtDates,
+        val triggered =
+            findEarliestTriggeredStopAtDate(
+                stopAtDates = stopAtDates,
+                currentDay = date.day,
+                initialTurn = stopAtDateInitialTurnNumber,
+                dateReadFresh = dateReadFresh,
+                inferredFromPreDebut = inferredFromPreDebut,
                 onInvalidFormat = { MessageLog.e(TAG, "[ERROR] checkStopAtDate:: Invalid Stop at Date format for '$it'. Expected 'YEAR MONTH PHASE'") },
                 onInvalidComponents = { MessageLog.e(TAG, "[ERROR] checkStopAtDate:: Invalid Stop at Date components for '$it'.") },
+                onContinuedPastInferred = { (stopAtDate, targetDay) ->
+                    MessageLog.i(
+                        TAG,
+                        "[DATE] Continuing past Stop at Date '$stopAtDate' (Turn $targetDay): inferred resume turn <= $stopAtDateInitialTurnNumber from $observedPreDebutTurns pre-debut turn(s) before Turn ${date.day} is not provably before the target.",
+                    )
+                },
             )
-        for ((stopAtDate, targetDay) in parsedTargets) {
-            if (shouldStopAtDate(date.day, targetDay, stopAtDateInitialTurnNumber, dateReadFresh)) {
-                val stopMessage = stopAtDateNotificationMessage(stopAtDate, targetDay, date.day, exactTurnKnown = date.lastUpdateDayExact)
-                val actualTurnLabel =
-                    when {
-                        date.lastUpdateDayExact -> "Turn ${date.day}"
-                        date.day >= 73 -> "the finals (exact turn unreadable)"
-                        else -> "Pre-Debut (exact turn unreadable)"
-                    }
-                MessageLog.v(TAG, "\n[END] Reached target date: $stopAtDate (target Turn $targetDay, stopped on $actualTurnLabel). $stopMessage")
-                game.notificationMessage = stopMessage
-                return true
-            } else if (inferredFromPreDebut && targetDay in stopAtDateInitialTurnNumber..date.day) {
-                MessageLog.i(
-                    TAG,
-                    "[DATE] Continuing past Stop at Date '$stopAtDate' (Turn $targetDay): inferred resume turn <= $stopAtDateInitialTurnNumber from $observedPreDebutTurns pre-debut turn(s) before Turn ${date.day} is not provably before the target.",
-                )
-            }
+        if (triggered != null) {
+            val (stopAtDate, targetDay) = triggered
+            val stopMessage = stopAtDateNotificationMessage(stopAtDate, targetDay, date.day, exactTurnKnown = date.lastUpdateDayExact)
+            val actualTurnLabel =
+                when {
+                    date.lastUpdateDayExact -> "Turn ${date.day}"
+                    date.day >= 73 -> "the finals (exact turn unreadable)"
+                    else -> "Pre-Debut (exact turn unreadable)"
+                }
+            MessageLog.v(TAG, "\n[END] Reached target date: $stopAtDate (target Turn $targetDay, stopped on $actualTurnLabel). $stopMessage")
+            game.notificationMessage = stopMessage
+            return true
         }
 
         return false

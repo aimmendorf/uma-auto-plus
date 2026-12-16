@@ -1328,9 +1328,22 @@ class GrandConcertCycleTest {
             "retrospective stop at Turn 12 for a passed pre-debut target must report passing the date truthfully: $message",
         )
 
+        val continuedPast = mutableListOf<String>()
+        val noneTriggered =
+            com.steve1316.uma_android_automation.bot.findEarliestTriggeredStopAtDate(
+                stopAtDates = listOf("JUNIOR APRIL EARLY"),
+                currentDay = 12,
+                initialTurn = 7,
+                dateReadFresh = true,
+                inferredFromPreDebut = true,
+                onContinuedPastInferred = { continuedPast.add(it.raw) },
+            )
+        assertEquals(null, noneTriggered, "target equal to inferred initial turn is not provably after resume")
+        assertEquals(listOf("JUNIOR APRIL EARLY"), continuedPast)
+
         val campaignSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt")
         val checkBody = method(campaignSrc, "open fun checkStopAtDate(")
-        assertTrue(checkBody.contains("parseAndSortStopAtDates("), "Campaign.checkStopAtDate must evaluate targets in ascending targetDay order")
+        assertTrue(checkBody.contains("findEarliestTriggeredStopAtDate("), "Campaign.checkStopAtDate must delegate target evaluation to findEarliestTriggeredStopAtDate")
     }
 
     @Test
