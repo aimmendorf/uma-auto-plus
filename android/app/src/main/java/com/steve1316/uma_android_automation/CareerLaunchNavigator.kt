@@ -9,8 +9,9 @@ import com.steve1316.automation_library.utils.BotService
 import com.steve1316.automation_library.utils.MessageLog
 import com.steve1316.automation_library.utils.MyAccessibilityService
 import com.steve1316.automation_library.utils.SettingsHelper
+import com.steve1316.uma_android_automation.bot.SkillListExitConfirmResult
 import com.steve1316.uma_android_automation.bot.SkillListExitDialogRead
-import com.steve1316.uma_android_automation.bot.confirmValidatedSkillListExit
+import com.steve1316.uma_android_automation.bot.confirmValidatedSkillListExitResult
 import com.steve1316.uma_android_automation.bot.CareerFinalizeGate
 import com.steve1316.uma_android_automation.bot.ConnectionOutageBudget
 import com.steve1316.uma_android_automation.bot.OwnUiForeground
@@ -1042,13 +1043,6 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
 
         internal const val MAX_OSCILLATION_TRANSITIONS = 6
 
-        internal fun shouldConfirmSkillListExitDialog(
-            bannerVisible: Boolean,
-            dialogTitle: String?,
-            hasOk: Boolean,
-            hasCancel: Boolean,
-        ): Boolean = bannerVisible && hasOk && hasCancel && dialogTitle.equals("Confirm", ignoreCase = true)
-
         internal fun shouldRefusePostRunSkillList(
             finalizeToHomeMode: Boolean,
             followsFinishedCareer: Boolean,
@@ -1091,12 +1085,13 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             clickBack: () -> Boolean,
             onBackSucceeded: () -> Unit = {},
             waitAfterBack: () -> Unit,
-            confirmExitDialog: () -> Boolean,
+            confirmExitDialog: () -> SkillListExitConfirmResult,
             waitAfterConfirm: () -> Unit,
             onBackFailed: () -> Unit = {},
         ): Boolean {
             if (isStopped()) return false
             if (clickReset()) {
+                if (isStopped()) return false
                 waitAfterReset()
             }
             if (isStopped()) return false
@@ -1104,9 +1099,15 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 onBackSucceeded()
                 waitAfterBack()
                 if (isStopped()) return false
-                confirmExitDialog()
-                if (!isStopped()) waitAfterConfirm()
-                return true
+                return when (confirmExitDialog()) {
+                    SkillListExitConfirmResult.NO_DIALOG -> !isStopped()
+                    SkillListExitConfirmResult.CONFIRMED -> {
+                        if (isStopped()) return false
+                        waitAfterConfirm()
+                        !isStopped()
+                    }
+                    SkillListExitConfirmResult.FAILED_OR_STOPPED -> false
+                }
             }
             onBackFailed()
             if (!isStopped()) waitAfterBack()
@@ -6207,18 +6208,22 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             exitSkillList = {
                 val bitmap = iu.getSourceBitmap()
                 MessageLog.i(TAG, "[NAV] Mid-career Skill List detected; resetting pending picks and backing out to the training menu.")
-                executeSkillListExit(
-                    isStopped = { shouldAbortSkillListExitAfterReset(BotService.isRunning, StartModule.queueStopRequested) },
-                    clickReset = { ButtonReset.click(iu, sourceBitmap = bitmap) },
-                    waitAfterReset = { waitSafe(0.5) },
-                    clickBack = { ButtonBack.click(iu) },
-                    waitAfterBack = { waitSafe(1.0) },
-                    confirmExitDialog = { confirmSkillListExitDialogIfPresent() },
-                    waitAfterConfirm = { waitSafe(0.5) },
-                    onBackFailed = {
-                        MessageLog.w(TAG, "[NAV] ButtonBack click failed on mid-career Skill List; re-detecting without pressing Confirm.")
-                    },
-                )
+                val exited =
+                    executeSkillListExit(
+                        isStopped = { shouldAbortSkillListExitAfterReset(BotService.isRunning, StartModule.queueStopRequested) },
+                        clickReset = { ButtonReset.click(iu, sourceBitmap = bitmap) },
+                        waitAfterReset = { waitSafe(0.5) },
+                        clickBack = { ButtonBack.click(iu) },
+                        waitAfterBack = { waitSafe(1.0) },
+                        confirmExitDialog = { confirmSkillListExitDialogIfPresent() },
+                        waitAfterConfirm = { waitSafe(0.5) },
+                        onBackFailed = {
+                            MessageLog.w(TAG, "[NAV] ButtonBack click failed on mid-career Skill List; re-detecting without pressing Confirm.")
+                        },
+                    )
+                if (!exited) {
+                    MessageLog.w(TAG, "[NAV] Mid-career Skill List exit did not complete; re-detecting.")
+                }
                 TransitionResult.Continue
             },
         )
@@ -6228,8 +6233,8 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
      * navigator just pressed Back on a verified Skill List screen, so unconfirmed picks or unspent
      * SP never trap Back -> Confirm -> Cancel -> SkillList in an oscillation loop.
      */
-    private fun confirmSkillListExitDialogIfPresent(): Boolean =
-        confirmValidatedSkillListExit(
+    private fun confirmSkillListExitDialogIfPresent(): SkillListExitConfirmResult =
+        confirmValidatedSkillListExitResult(
             isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
             capture = { iu.getSourceBitmap() },
             inspect = { postBackBitmap ->
@@ -6362,21 +6367,25 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 }
             }
             MessageLog.w(TAG, "[NAV] SkillList screen detected during POST_RUN_RESULTS. Resetting pending picks and backing out via ButtonBack.")
-            executeSkillListExit(
-                isStopped = { shouldAbortSkillListExitAfterReset(BotService.isRunning, StartModule.queueStopRequested) },
-                clickReset = { ButtonReset.click(iu, sourceBitmap = bitmap) },
-                waitAfterReset = { waitSafe(0.5) },
-                clickBack = { ButtonBack.click(iu) },
-                onBackSucceeded = {
-                    lastPostRunLabel = "skill_list_back"
-                },
-                waitAfterBack = { waitSafe(1.0) },
-                confirmExitDialog = { confirmSkillListExitDialogIfPresent() },
-                waitAfterConfirm = { waitSafe(0.5) },
-                onBackFailed = {
-                    MessageLog.w(TAG, "[NAV] ButtonBack click failed on SkillList screen; re-detecting without pressing Confirm on a stale capture.")
-                },
-            )
+            val exited =
+                executeSkillListExit(
+                    isStopped = { shouldAbortSkillListExitAfterReset(BotService.isRunning, StartModule.queueStopRequested) },
+                    clickReset = { ButtonReset.click(iu, sourceBitmap = bitmap) },
+                    waitAfterReset = { waitSafe(0.5) },
+                    clickBack = { ButtonBack.click(iu) },
+                    onBackSucceeded = {
+                        lastPostRunLabel = "skill_list_back"
+                    },
+                    waitAfterBack = { waitSafe(1.0) },
+                    confirmExitDialog = { confirmSkillListExitDialogIfPresent() },
+                    waitAfterConfirm = { waitSafe(0.5) },
+                    onBackFailed = {
+                        MessageLog.w(TAG, "[NAV] ButtonBack click failed on SkillList screen; re-detecting without pressing Confirm on a stale capture.")
+                    },
+                )
+            if (!exited) {
+                MessageLog.w(TAG, "[NAV] Post-run Skill List exit did not complete; re-detecting.")
+            }
             return TransitionResult.Continue
         }
 
