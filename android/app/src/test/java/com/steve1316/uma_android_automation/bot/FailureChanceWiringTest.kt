@@ -56,9 +56,9 @@ class FailureChanceWiringTest {
     fun `a single-training tile with an unread failure chance is left out and goes no further`() {
         val skip = between(training, "                if (result.failureChance == -1) {", "                // For Risky Training")
         val record = skip.indexOf("skippedTrainingMap[statName] = result.toSkippedOption(SKIP_UNREADABLE_FAILURE_CHANCE)")
-        val leave = skip.indexOf("continue", record)
+        val leave = skip.indexOf("return@runTrainingFacilityScan true", record)
         assertTrue(record >= 0 && leave > record, "the unread tile must be recorded as skipped and then left")
-        assertTrue(skip.substring(leave).trimStart().removePrefix("continue").trim().startsWith("}"), "nothing may run between the skip and the end of its block")
+        assertTrue(skip.substring(leave).trimStart().removePrefix("return@runTrainingFacilityScan true").trim().startsWith("}"), "nothing may run between the skip and the end of its block")
     }
 
     private fun kotlinFile(relative: String): String {
