@@ -1117,12 +1117,12 @@ internal fun completeMoodRecreationStep(
     if (clickTraineeRow()) {
         onTraineeClicked()
         waitForLoading()
-        return !traineeRowStillOpen()
+        return !traineeRowStillOpen() && !dialogStillOpen() && !stillOnMainScreen()
     }
     val okClicked = clickConfirmOk()
     waitForLoading()
     if (okClicked) {
-        return !dialogStillOpen() && !traineeRowStillOpen()
+        return !dialogStillOpen() && !traineeRowStillOpen() && !stillOnMainScreen()
     }
     if (traineeRowStillOpen() || dialogStillOpen() || stillOnMainScreen()) {
         return false
@@ -1132,22 +1132,39 @@ internal fun completeMoodRecreationStep(
 
 /**
  * Fallback trainee recreation inside [Campaign.handleRecreationDate] when the date chain is
- * already completed or unselectable. Returns true only if the trainee tap lands and closes the
- * picker; otherwise cancels the popup and returns false.
+ * already completed or unselectable. Returns true only if the trainee tap lands, closes the
+ * popup, and leaves the Main screen; otherwise cancels the popup and returns false.
  */
 internal fun completeFallbackTraineeRecreation(
     clickTraineeRow: () -> Boolean,
     waitForLoading: () -> Unit,
     traineeRowStillOpen: () -> Boolean,
     clickCancel: () -> Boolean,
+    dialogStillOpen: () -> Boolean = { false },
+    stillOnMainScreen: () -> Boolean = { false },
 ): Boolean {
     if (clickTraineeRow()) {
         waitForLoading()
-        if (!traineeRowStillOpen()) return true
+        if (!traineeRowStillOpen() && !dialogStillOpen() && !stillOnMainScreen()) return true
     }
     clickCancel()
     waitForLoading()
     return false
+}
+
+/**
+ * Taps a partner date row inside Choose Recreation Partner and verifies the tap succeeded,
+ * closed the partner dialog, and left the Main screen.
+ */
+internal fun completePartnerDateTap(
+    tapRow: () -> Boolean,
+    waitForLoading: () -> Unit,
+    partnerDialogStillOpen: () -> Boolean,
+    stillOnMainScreen: () -> Boolean,
+): Boolean {
+    if (!tapRow()) return false
+    waitForLoading()
+    return !partnerDialogStillOpen() && !stillOnMainScreen()
 }
 
 /**
@@ -4101,6 +4118,8 @@ abstract class Campaign(game: Game) : Task(game) {
                         waitForLoading = { game.waitForLoading() },
                         traineeRowStillOpen = { LabelRecreationUmamusume.check(game.imageUtils) },
                         clickCancel = { ButtonCancel.click(game.imageUtils) },
+                        dialogStillOpen = { DialogUtils.check(game.imageUtils) },
+                        stillOnMainScreen = { checkMainScreen() },
                     )
                 } else {
                     MessageLog.i(TAG, "[RECREATION_DATE] Mood does not require recovery. Moving on...")
@@ -4117,15 +4136,23 @@ abstract class Campaign(game: Game) : Task(game) {
 
                     if (!doDateRecreation) {
                         // The schedule drives the date chain, so an opportunistic recovery recreation goes to the trainee (normal recreation) and leaves the chain alone.
-                        if (LabelRecreationUmamusume.click(game.imageUtils)) {
+                        val startedTrainee =
+                            completeFallbackTraineeRecreation(
+                                clickTraineeRow = { LabelRecreationUmamusume.click(game.imageUtils) },
+                                waitForLoading = { game.waitForLoading() },
+                                traineeRowStillOpen = { LabelRecreationUmamusume.check(game.imageUtils) },
+                                clickCancel = { cancelPartnerDialog() },
+                                dialogStillOpen = { DialogUtils.check(game.imageUtils) },
+                                stillOnMainScreen = { checkMainScreen() },
+                            )
+                        if (startedTrainee) {
                             MessageLog.v(TAG, "[RECREATION_DATE] Recreating with the trainee (normal recreation), leaving the date chain for the schedule.")
-                            game.waitForLoading()
                             true
                         } else {
-                            // The trainee option was not found, so back out of the partner dialog rather than leave it open to desync the next turn.
+                            // The trainee option was not found or did not start an outing; partner dialog was cancelled above.
                             MessageLog.w(TAG, "[WARN] handleRecreationDate:: Could not find the trainee recreation option. Backing out of the partner dialog.")
                             recreationAttemptFailedThisTurn = true
-                            cancelPartnerDialog()
+                            false
                         }
                     } else {
                         // Authoritative chain position (e.g. "3/4"), correct even after a restart or manual play.
@@ -4142,9 +4169,15 @@ abstract class Campaign(game: Game) : Task(game) {
                             )
                             recreationDateCompleted = true
                             recreationChainComplete = true
-                            if (recoverMoodIfCompleted && LabelRecreationUmamusume.click(game.imageUtils)) {
-                                game.waitForLoading()
-                                true
+                            if (recoverMoodIfCompleted) {
+                                completeFallbackTraineeRecreation(
+                                    clickTraineeRow = { LabelRecreationUmamusume.click(game.imageUtils) },
+                                    waitForLoading = { game.waitForLoading() },
+                                    traineeRowStillOpen = { LabelRecreationUmamusume.check(game.imageUtils) },
+                                    clickCancel = { cancelPartnerDialog() },
+                                    dialogStillOpen = { DialogUtils.check(game.imageUtils) },
+                                    stillOnMainScreen = { checkMainScreen() },
+                                )
                             } else {
                                 cancelPartnerDialog()
                             }
@@ -4164,10 +4197,20 @@ abstract class Campaign(game: Game) : Task(game) {
                                     listBottomRightComponent = IconDialogScrollListBottomRight,
                                     onEntry = { _, entry ->
                                         MessageLog.i(TAG, "[INFO] Found entry: $entry at ${entry.bbox.cx}, ${entry.bbox.cy}")
-                                        game.tap(entry.bbox.cx.toDouble(), entry.bbox.cy.toDouble())
-                                        game.waitForLoading()
-                                        dateRowTapped = true
-                                        true
+                                        val startedPartnerDate =
+                                            completePartnerDateTap(
+                                                tapRow = { game.tryTap(entry.bbox.cx.toDouble(), entry.bbox.cy.toDouble()) },
+                                                waitForLoading = { game.waitForLoading() },
+                                                partnerDialogStillOpen = {
+                                                    DialogUtils.getDialog(game.imageUtils)?.name == "choose_recreation_partner" ||
+                                                        LabelRecreationUmamusume.check(game.imageUtils)
+                                                },
+                                                stillOnMainScreen = { checkMainScreen() },
+                                            )
+                                        if (startedPartnerDate) {
+                                            dateRowTapped = true
+                                        }
+                                        startedPartnerDate
                                     },
                                 )
 
@@ -4212,6 +4255,8 @@ abstract class Campaign(game: Game) : Task(game) {
                                 waitForLoading = { game.waitForLoading() },
                                 traineeRowStillOpen = { LabelRecreationUmamusume.check(game.imageUtils) },
                                 clickCancel = { ButtonCancel.click(game.imageUtils) },
+                                dialogStillOpen = { DialogUtils.check(game.imageUtils) },
+                                stillOnMainScreen = { checkMainScreen() },
                             )
                         } else {
                             ButtonCancel.click(game.imageUtils)
