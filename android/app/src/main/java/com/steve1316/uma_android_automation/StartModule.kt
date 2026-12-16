@@ -3977,10 +3977,10 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         Thread.interrupted()
                         queueStopRequested = true
                     } finally {
-                        coldStartProbeState = coldStartNavigator?.lastHomeProbeState
-                        coldStartProbeQuickModeDialog = coldStartNavigator?.lastHomeProbeQuickModeDialog == true
                         coldStartNavigator?.close()
                     }
+                    coldStartProbeState = coldStartNavigator?.lastHomeProbeState
+                    coldStartProbeQuickModeDialog = coldStartNavigator?.lastHomeProbeQuickModeDialog == true
                 }
 
                 // True when the previous run left its career in the slot (not finished), so the next
