@@ -236,12 +236,15 @@ internal fun <P> dispatchValidatedComponentClick(
     waitForGame: () -> Boolean,
     findPoint: () -> P?,
     performTap: (P) -> Boolean,
+    foregroundGeneration: () -> Long = { 0L },
+    expectedGeneration: Long? = null,
 ): Boolean {
-    if (isStopped() || ownUiInFront()) return false
+    val startGen = expectedGeneration ?: foregroundGeneration()
+    if (isStopped() || ownUiInFront() || foregroundGeneration() != startGen) return false
     val point = findPoint() ?: return false
-    if (isStopped() || ownUiInFront()) return false
+    if (isStopped() || ownUiInFront() || foregroundGeneration() != startGen) return false
     if (waitForGame()) return false
-    if (isStopped()) return false
+    if (isStopped() || ownUiInFront() || foregroundGeneration() != startGen) return false
     return performTap(point)
 }
 
@@ -453,6 +456,7 @@ interface ComponentInterface : BaseComponentInterface {
         region: IntArray? = null,
         taps: Int = 1,
         confidence: Double? = null,
+        expectedGeneration: Long? = null,
     ): Boolean =
         dispatchValidatedComponentClick(
             isStopped = isStopped,
@@ -464,6 +468,8 @@ interface ComponentInterface : BaseComponentInterface {
             performTap = { point ->
                 tapDispatched(point.x, point.y, template.path, taps = taps)
             },
+            foregroundGeneration = { OwnUiForeground.generation() },
+            expectedGeneration = expectedGeneration,
         )
 }
 

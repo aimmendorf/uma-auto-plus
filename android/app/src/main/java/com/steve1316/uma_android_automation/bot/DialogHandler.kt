@@ -485,10 +485,14 @@ open class DialogHandler(val game: Game) {
                     game.wait(0.8)
                     return DialogHandlerResult.Handled(dialog)
                 }
+                var learnCaptureGen = 0L
                 val learned =
                     confirmValidatedSkillListLearn(
                         isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
-                        capture = { game.imageUtils.getSourceBitmap() },
+                        capture = {
+                            learnCaptureGen = OwnUiForeground.generation()
+                            game.imageUtils.getSourceBitmap()
+                        },
                         inspect = { freshBitmap ->
                             val bannerUp = DialogUtils.check(game.imageUtils, sourceBitmap = freshBitmap)
                             val title =
@@ -516,6 +520,7 @@ open class DialogHandler(val game: Game) {
                                 imageUtils = game.imageUtils,
                                 sourceBitmap = validatedBitmap,
                                 isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
+                                expectedGeneration = learnCaptureGen,
                             )
                         },
                     )
@@ -528,9 +533,13 @@ open class DialogHandler(val game: Game) {
             }
 
             "skill_list_confirm_exit" -> {
+                var exitCaptureGen = 0L
                 confirmValidatedSkillListExit(
                     isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
-                    capture = { game.imageUtils.getSourceBitmap() },
+                    capture = {
+                        exitCaptureGen = OwnUiForeground.generation()
+                        game.imageUtils.getSourceBitmap()
+                    },
                     inspect = { freshBitmap ->
                         val bannerUp = DialogUtils.check(game.imageUtils, sourceBitmap = freshBitmap)
                         val title =
@@ -557,6 +566,7 @@ open class DialogHandler(val game: Game) {
                             imageUtils = game.imageUtils,
                             sourceBitmap = validatedBitmap,
                             isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
+                            expectedGeneration = exitCaptureGen,
                         )
                     },
                 )

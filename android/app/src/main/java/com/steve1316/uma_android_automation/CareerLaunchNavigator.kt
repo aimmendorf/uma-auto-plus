@@ -3841,6 +3841,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         } else if (step !is BetweenRunDialogStep.AcceptDataDownload) {
             MessageLog.i(TAG, "[NAV] ${dialog.title} dialog between runs; dismissing it.")
         }
+        val captureGen = com.steve1316.uma_android_automation.bot.OwnUiForeground.generation()
         val bitmap = iu.getSourceBitmap()
         val bannerUp = DialogUtils.check(iu, sourceBitmap = bitmap)
         val currentTitle =
@@ -3876,6 +3877,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                             imageUtils = iu,
                             sourceBitmap = bitmap,
                             isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
+                            expectedGeneration = captureGen,
                         )
                     } else {
                         button.click(iu, sourceBitmap = bitmap)
@@ -6768,10 +6770,14 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
      * navigator just pressed Back on a verified Skill List screen, so unconfirmed picks or unspent
      * SP never trap Back -> Confirm -> Cancel -> SkillList in an oscillation loop.
      */
-    private fun confirmSkillListExitDialogIfPresent(): SkillListExitConfirmResult =
-        confirmValidatedSkillListExitResult(
+    private fun confirmSkillListExitDialogIfPresent(): SkillListExitConfirmResult {
+        var captureGen = 0L
+        return confirmValidatedSkillListExitResult(
             isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
-            capture = { iu.getSourceBitmap() },
+            capture = {
+                captureGen = com.steve1316.uma_android_automation.bot.OwnUiForeground.generation()
+                iu.getSourceBitmap()
+            },
             inspect = { postBackBitmap ->
                 val bannerUp = DialogUtils.check(iu, sourceBitmap = postBackBitmap)
                 val title =
@@ -6799,9 +6805,11 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                     imageUtils = iu,
                     sourceBitmap = validatedBitmap,
                     isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
+                    expectedGeneration = captureGen,
                 )
             },
         )
+    }
 
     private fun handlePostRunResults(): TransitionResult {
         // Cold-start Trainee Select liveness: during the trainee-selection window a POST_RUN_RESULTS
