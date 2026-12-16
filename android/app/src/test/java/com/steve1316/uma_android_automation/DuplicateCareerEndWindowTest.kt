@@ -375,4 +375,82 @@ class DuplicateCareerEndWindowTest {
             ),
         )
     }
+
+    @Test
+    fun `launching resume guard catches Home navigation Continue Career, unreadable fan counts, and last-run PHASE_LAUNCHING`() {
+        val creditedRun1 =
+            com.steve1316.uma_android_automation.bot.CareerEndKey(
+                trainee = "Oguri Cap",
+                scenario = "URA Finale",
+                fans = 120_000,
+                atMs = 1_000L,
+                creditedRun = 1,
+            )
+
+        // Home probe saw HOME_SCREEN, then Home navigation hit Continue Career / CAREER_NOT_FINISHED under PHASE_LAUNCHING.
+        assertTrue(
+            StartModule.shouldHaltUnfinishedPriorCareerOnLaunchingResume(
+                resumedFromLaunchingRun = 1,
+                savedCareerEndKey = creditedRun1,
+                probeState = CareerLaunchNavigator.LaunchScreenState.HOME_SCREEN,
+                probeQuickModeDialog = false,
+                coldStartUnfinishedCareerDetected = true,
+            ),
+            "Home navigation hitting Continue Career under PHASE_LAUNCHING must halt instead of playing under the next slot",
+        )
+
+        // Unreadable final fan count left savedCareerEndKey null, but lastCreditedRun recorded run 1.
+        assertTrue(
+            StartModule.shouldHaltUnfinishedPriorCareerOnLaunchingResume(
+                resumedFromLaunchingRun = 1,
+                savedCareerEndKey = null,
+                probeState = CareerLaunchNavigator.LaunchScreenState.MID_CAREER_SKILL_SCREEN,
+                probeQuickModeDialog = false,
+                lastCreditedRun = 1,
+            ),
+            "unreadable fan count must still trigger launching-resume guard via lastCreditedRun",
+        )
+        assertFalse(
+            StartModule.shouldHaltUnfinishedPriorCareerOnLaunchingResume(
+                resumedFromLaunchingRun = 1,
+                savedCareerEndKey = null,
+                probeState = CareerLaunchNavigator.LaunchScreenState.MID_CAREER_SKILL_SCREEN,
+                probeQuickModeDialog = false,
+                lastCreditedRun = null,
+            ),
+            "non-credited skipped run with neither key nor lastCreditedRun must not trigger credit revocation",
+        )
+
+        // Last-run PHASE_LAUNCHING with active credit must probe the game instead of treating the queue as complete.
+        assertTrue(
+            StartModule.shouldProbeLastRunLaunchingResume(
+                savedPhase = StartModule.PHASE_LAUNCHING,
+                savedCurrentRun = 3,
+                totalRuns = 3,
+                isMiscMode = false,
+                savedCareerEndKey = creditedRun1.copy(creditedRun = 3),
+                lastCreditedRun = 3,
+            ),
+        )
+        assertTrue(
+            StartModule.shouldProbeLastRunLaunchingResume(
+                savedPhase = StartModule.PHASE_LAUNCHING,
+                savedCurrentRun = 3,
+                totalRuns = 3,
+                isMiscMode = false,
+                savedCareerEndKey = null,
+                lastCreditedRun = 3,
+            ),
+        )
+        assertFalse(
+            StartModule.shouldProbeLastRunLaunchingResume(
+                savedPhase = StartModule.PHASE_LAUNCHING,
+                savedCurrentRun = 3,
+                totalRuns = 3,
+                isMiscMode = false,
+                savedCareerEndKey = null,
+                lastCreditedRun = null,
+            ),
+        )
+    }
 }
