@@ -94,6 +94,7 @@ internal fun hasUnsettledResumeCommitDialog(screen: ResumeScreen): Boolean =
         screen.dialogTitle in TURN_COMMIT_DIALOG_TITLES ||
         (screen.dialogTitle == "Purchase Alarm Clock" && !screen.allowAlarmClockPurchase) ||
         (screen.dialogTitle == "Confirmation" && screen.learn) ||
+        (screen.dialogTitle.equals("Confirm", ignoreCase = true) && screen.ok && screen.cancel) ||
         (screen.grandConcertDialog && screen.dialogTitle in GRAND_CONCERT_LESSON_DIALOG_TITLES)
 
 /** True when [screen] proves an active in-progress career is already occupying the slot. */

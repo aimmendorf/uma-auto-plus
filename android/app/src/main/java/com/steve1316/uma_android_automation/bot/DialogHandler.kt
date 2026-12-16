@@ -2,6 +2,7 @@ package com.steve1316.uma_android_automation.bot
 
 import android.os.SystemClock
 import android.util.Log
+import com.steve1316.automation_library.utils.BotService
 import com.steve1316.automation_library.utils.DiscordUtils
 import com.steve1316.automation_library.utils.MessageLog
 import com.steve1316.automation_library.utils.SettingsHelper
@@ -9,6 +10,7 @@ import com.steve1316.uma_android_automation.MainActivity
 import com.steve1316.uma_android_automation.SessionTally
 import com.steve1316.uma_android_automation.StartModule
 import com.steve1316.uma_android_automation.bot.campaigns.GrandConcert
+import com.steve1316.uma_android_automation.components.ButtonCancel
 import com.steve1316.uma_android_automation.components.ButtonOk
 import com.steve1316.uma_android_automation.components.ButtonRaceRecommendationsCenterStage
 import com.steve1316.uma_android_automation.components.ButtonRetry
@@ -487,7 +489,38 @@ open class DialogHandler(val game: Game) {
             }
 
             "skill_list_confirm_exit" -> {
-                dialog.ok(game.imageUtils)
+                confirmValidatedSkillListExit(
+                    isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
+                    capture = { game.imageUtils.getSourceBitmap() },
+                    inspect = { freshBitmap ->
+                        val bannerUp = DialogUtils.check(game.imageUtils, sourceBitmap = freshBitmap)
+                        val title =
+                            if (bannerUp) {
+                                try {
+                                    DialogUtils.getTitle(game.imageUtils, freshBitmap, logOnMiss = false)
+                                } catch (e: InterruptedException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    null
+                                }
+                            } else {
+                                null
+                            }
+                        SkillListExitDialogRead(
+                            bannerVisible = bannerUp,
+                            dialogTitle = title,
+                            hasOk = bannerUp && ButtonOk.check(game.imageUtils, sourceBitmap = freshBitmap),
+                            hasCancel = bannerUp && ButtonCancel.check(game.imageUtils, sourceBitmap = freshBitmap),
+                        )
+                    },
+                    clickOk = { validatedBitmap ->
+                        ButtonOk.clickValidated(
+                            imageUtils = game.imageUtils,
+                            sourceBitmap = validatedBitmap,
+                            isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
+                        )
+                    },
+                )
             }
 
             "skills_learned" -> {

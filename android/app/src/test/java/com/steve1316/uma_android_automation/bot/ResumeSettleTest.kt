@@ -1443,6 +1443,78 @@ class ResumeSettleTest {
             )
         }
 
+        @Test
+        fun `cancelAndExitSkillList respects stop and Back failure, DialogHandler validates Confirm exit, and ResumeSettle flags failed Confirm exit`() {
+            // 1. cancelAndExitSkillList skips drainDialogs when Back click fails.
+            var drainCalls = 0
+            val exitedOnFailedBack =
+                com.steve1316.uma_android_automation.types.cancelAndExitSkillList(
+                    maxAttempts = 2,
+                    clickReset = { true },
+                    clickBack = { false },
+                    drainDialogs = { drainCalls++ },
+                    waitAfterReset = {},
+                    waitAfterBack = {},
+                    waitSettle = {},
+                    isStillOnSkillList = { true },
+                )
+            assertFalse(exitedOnFailedBack)
+            assertEquals(0, drainCalls, "failed Back must not drain dialogs blindly")
+
+            // 2. cancelAndExitSkillList stops before Reset/Back when stop is requested.
+            var resetCalls = 0
+            var backCalls = 0
+            var stopped = true
+            val exitedOnStop =
+                com.steve1316.uma_android_automation.types.cancelAndExitSkillList(
+                    maxAttempts = 2,
+                    clickReset = {
+                        resetCalls++
+                        true
+                    },
+                    clickBack = {
+                        backCalls++
+                        true
+                    },
+                    drainDialogs = { drainCalls++ },
+                    waitAfterReset = {},
+                    waitAfterBack = {},
+                    waitSettle = {},
+                    isStillOnSkillList = { true },
+                    isStopped = { stopped },
+                )
+            assertFalse(exitedOnStop)
+            assertEquals(0, resetCalls, "stop before Reset must not click Reset")
+            assertEquals(0, backCalls, "stop before Reset must not click Back")
+
+            // 3. DialogHandler "skill_list_confirm_exit" validates on a single frame via confirmValidatedSkillListExit + clickValidated (never bare dialog.ok).
+            val dialogHandler = source("bot/DialogHandler.kt")
+            val exitBranch = dialogHandler.substringAfter("\"skill_list_confirm_exit\" ->").substringBefore("\"skills_learned\" ->")
+            assertTrue(exitBranch.contains("confirmValidatedSkillListExit("), "DialogHandler must validate Confirm exit on a single capture")
+            assertTrue(exitBranch.contains("ButtonOk.clickValidated("), "DialogHandler must use clickValidated for skill_list_confirm_exit")
+            assertFalse(exitBranch.contains("dialog.ok("), "DialogHandler must never use unvalidated dialog.ok on skill_list_confirm_exit")
+
+            // 4. Failed CONFIRM_DISCARD_EXIT inside runPostResumeSettle returns RESUME_DIALOG_UNSETTLED instead of falling through to DialogHandler.
+            val screens =
+                ArrayDeque(
+                    listOf(
+                        ResumeScreen(midCareerSkillList = true, back = true),
+                        ResumeScreen(dialogTitle = "Confirm", ok = true, cancel = true),
+                        ResumeScreen(dialogTitle = "Confirm", ok = true, cancel = true),
+                    ),
+                )
+            val err =
+                runPostResumeSettle(
+                    readScreen = { if (screens.size > 1) screens.removeFirst() else screens.first() },
+                    press = { step -> step.action != ResumeSettleAction.CONFIRM_DISCARD_EXIT },
+                    settle = {},
+                    onTrainingMenu = { false },
+                    onTrainingSelection = { false },
+                    backOutFromTrainingSelection = { false },
+                )
+            assertEquals("RESUME_DIALOG_UNSETTLED", err?.reasonKey, "rejected Confirm exit OK must stop with RESUME_DIALOG_UNSETTLED instead of falling through")
+        }
+
         private fun source(relative: String): String = File(kotlinRoot(), relative).readText().replace("\r\n", "\n")
 
         private fun kotlinRoot(): File {
