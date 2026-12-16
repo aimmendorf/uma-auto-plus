@@ -139,12 +139,24 @@ private fun endingText(end: SessionEnd, r: JSONObject): ReportText {
                 "You paused the queue after run $reached of $total." + (if (resumable) " Start continues with run ${reached + 1}." else "") + runNotes(r),
                 if (resumable) pressStart(true).replaceFirstChar { it.uppercase() } else null,
             )
-        SessionEnd.STOP_ON_ERROR ->
-            ReportText(
-                haltTitle(resumable),
-                "Run $reached ${runErrorPhrase(lastCode)}${if (lastRetried) " again after a retry" else ""}, and Stop Queue on Error is on.",
-                pressStart(resumable).replaceFirstChar { it.uppercase() },
-            )
+        SessionEnd.STOP_ON_ERROR -> {
+            val hasSpecificReason = !r.optBoolean("errorPosted") && (key.isNotEmpty() || r.optString("reasonScreen").trim().isNotEmpty())
+            if (hasSpecificReason) {
+                val why = keyText(key, r)
+                val phrase = if (lastCode == "TASK_RESULT_QUEUE_NAVIGATION_FAILED") "stopped" else runErrorPhrase(lastCode)
+                ReportText(
+                    haltTitle(resumable),
+                    "Run $reached $phrase${if (lastRetried) " again after a retry" else ""}, and Stop Queue on Error is on: ${why.reason}",
+                    why.next(resumable),
+                )
+            } else {
+                ReportText(
+                    haltTitle(resumable),
+                    "Run $reached ${runErrorPhrase(lastCode)}${if (lastRetried) " again after a retry" else ""}, and Stop Queue on Error is on.",
+                    pressStart(resumable).replaceFirstChar { it.uppercase() },
+                )
+            }
+        }
         SessionEnd.FIRST_SNAPSHOT_MISSING, SessionEnd.NEXT_SNAPSHOT_MISSING ->
             ReportText(
                 haltTitle(resumable),

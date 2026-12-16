@@ -570,6 +570,72 @@ class QueueReportTest {
         }
 
         @Test
+        fun `queued in-flight run errors keep their specific reasonKey and reasonScreen under both STOP_ON_ERROR and RUN_HALTED`() {
+            val stuckError =
+                com.steve1316.uma_android_automation.bot.TaskResult.Error(
+                    code = com.steve1316.uma_android_automation.bot.TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED,
+                    message = "Stuck on mid-career skill screen.",
+                    reasonKey = "STUCK_ON_SCREEN",
+                    reasonScreen = "MID_CAREER_SKILL_SCREEN",
+                    careerStarted = true,
+                )
+
+            val stopOnErrorLedger =
+                ledger(queueEnabled = true).apply {
+                    haltEnd = SessionEnd.STOP_ON_ERROR
+                    haltRun = 1
+                    haltCareerInFlight = true
+                    reasonKey = StartModule.stopOnErrorReasonKey(stuckError)
+                    StartModule.applyInFlightRunErrorContext(this, stuckError)
+                }
+            stopOnErrorLedger.addRun(RunRecord(1, 1_100L, 2_000L, stuckError.code.name, null, null, null, null))
+            val stopOnErrorReport = stopOnErrorLedger.report(classifySessionEnd(stopOnErrorLedger.facts(false, false, true, true)), 2_100L)
+            assertEquals(SessionEnd.STOP_ON_ERROR, stopOnErrorReport.kind)
+            assertEquals("STUCK_ON_SCREEN", stopOnErrorReport.reasonKey)
+            assertEquals("MID_CAREER_SKILL_SCREEN", stopOnErrorReport.toJson().getString("reasonScreen"))
+            val stopOnErrorText = queueReportText(stopOnErrorReport.toJson())
+            assertTrue(stopOnErrorText.reason.contains("the mid-career Learn skills screen"), stopOnErrorText.reason)
+            assertTrue(stopOnErrorText.nextAction!!.startsWith("Open the game and clear the screen it stopped on"), stopOnErrorText.nextAction)
+
+            val runHaltedLedger =
+                ledger(queueEnabled = true).apply {
+                    haltEnd = SessionEnd.RUN_HALTED
+                    haltRun = 1
+                    haltCareerInFlight = true
+                    reasonKey = StartModule.inFlightCareerErrorReasonKey(stuckError)
+                    StartModule.applyInFlightRunErrorContext(this, stuckError)
+                }
+            runHaltedLedger.addRun(RunRecord(1, 1_100L, 2_000L, stuckError.code.name, null, null, null, null))
+            val runHaltedReport = runHaltedLedger.report(classifySessionEnd(runHaltedLedger.facts(false, false, true, true)), 2_100L)
+            assertEquals(SessionEnd.RUN_HALTED, runHaltedReport.kind)
+            assertEquals("STUCK_ON_SCREEN", runHaltedReport.reasonKey)
+            assertEquals("MID_CAREER_SKILL_SCREEN", runHaltedReport.toJson().getString("reasonScreen"))
+            val runHaltedText = queueReportText(runHaltedReport.toJson())
+            assertTrue(runHaltedText.reason.contains("the mid-career Learn skills screen"), runHaltedText.reason)
+
+            val genericError =
+                com.steve1316.uma_android_automation.bot.TaskResult.Error(
+                    code = com.steve1316.uma_android_automation.bot.TaskResultCode.TASK_RESULT_CONNECTION_ERROR,
+                    message = "Connection error.",
+                    careerStarted = true,
+                )
+            assertEquals("CAREER_RUN_ERROR", StartModule.inFlightCareerErrorReasonKey(genericError))
+            assertEquals("", StartModule.stopOnErrorReasonKey(genericError))
+
+            val crashLedger =
+                ledger(queueEnabled = true).apply {
+                    haltEnd = SessionEnd.STOP_ON_ERROR
+                    haltRun = 1
+                    errorPosted = true
+                    reasonKey = "STUCK_ON_SCREEN"
+                    reasonScreen = "MID_CAREER_SKILL_SCREEN"
+                }
+            crashLedger.addRun(RunRecord(1, 1_100L, 2_000L, "TASK_RESULT_UNHANDLED_EXCEPTION", null, null, null, null))
+            val crashText = queueReportText(crashLedger.report(classifySessionEnd(crashLedger.facts(false, false, true, true)), 2_100L).toJson())
+            assertEquals("Run 1 ended with an unexpected error, and Stop Queue on Error is on.", crashText.reason)
+        }
+
+        @Test
         fun `a dead session's report is built from the same snapshot the session kept open`() {
             val l =
                 ledger(queueEnabled = true).apply {
