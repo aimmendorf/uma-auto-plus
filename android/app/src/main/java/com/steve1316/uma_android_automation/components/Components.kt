@@ -179,13 +179,20 @@ interface BaseComponentInterface {
      */
     fun tap(x: Double, y: Double, imageName: String? = null, taps: Int = 1): Boolean {
         OwnUiForeground.waitForGame()
-        return dispatchTapAndRecord(
+        return tapDispatched(x, y, imageName, taps = taps)
+    }
+
+    /**
+     * Dispatches a tap without waiting for own UI. Callers must already have guarded against
+     * own UI (either via [tap] or by aborting on hold in [dispatchValidatedComponentClick]).
+     */
+    fun tapDispatched(x: Double, y: Double, imageName: String? = null, taps: Int = 1): Boolean =
+        dispatchTapAndRecord(
             dispatch = { MyAccessibilityService.getInstance().tapCanonical(x, y, imageName, taps = taps) },
             onDispatched = {
                 ProgressTracker.noteAction()
             },
         )
-    }
 }
 
 /**
@@ -455,7 +462,7 @@ interface ComponentInterface : BaseComponentInterface {
                 findImageWithBitmap(imageUtils = imageUtils, region = region, sourceBitmap = sourceBitmap, confidence = confidence ?: template.confidence)
             },
             performTap = { point ->
-                tap(point.x, point.y, template.path, taps = taps)
+                tapDispatched(point.x, point.y, template.path, taps = taps)
             },
         )
 }

@@ -45,7 +45,7 @@ class OwnUiInputGuardTest {
         @Test
         fun `the tap chokepoints guard before dispatching`() {
             val game = sourceFile("bot/Game.kt").readText().replace("\r\n", "\n")
-            val gameTap = game.substringAfter("fun tap(x: Double, y: Double, imageName: String? = null, taps: Int = 1, ignoreWaiting: Boolean = false) {\n")
+            val gameTap = game.substringAfter("fun tap(x: Double, y: Double, imageName: String? = null, taps: Int = 1, ignoreWaiting: Boolean = false): Boolean {\n")
             assertTrue(gameTap.trimStart().startsWith("OwnUiForeground.waitForGame()"), "Game.tap guards before its run check and dispatch")
 
             val coordinate = sourceFile("bot/CoordinateTap.kt").readText().replace("\r\n", "\n").substringAfter("fun tap(service: MyAccessibilityService,")
@@ -53,7 +53,11 @@ class OwnUiInputGuardTest {
             assertTrue(coordinate.indexOf("val live =") < coordinate.indexOf("live.tapCanonical("))
 
             val components = sourceFile("components/Components.kt").readText().replace("\r\n", "\n")
-            assertTrue(components.contains("OwnUiForeground.waitForGame()\n        val tapped = MyAccessibilityService.getInstance().tapCanonical(x, y, imageName, taps = taps)"))
+            assertTrue(components.contains("OwnUiForeground.waitForGame()\n        return tapDispatched(x, y, imageName, taps = taps)"))
+            val clickValidated = components.substringAfter("fun clickValidated(").substringBefore("override fun find(")
+            assertTrue(clickValidated.contains("dispatchValidatedComponentClick("))
+            assertTrue(clickValidated.contains("waitForGame = { OwnUiForeground.waitForGame() }"))
+            assertTrue(clickValidated.contains("tapDispatched(point.x, point.y, template.path, taps = taps)"))
         }
 
         @Test
@@ -84,6 +88,7 @@ class OwnUiInputGuardTest {
             mapOf(
                 "bot/Game.kt gestureUtils.tapCanonical" to "Game.tap's own dispatch; the guard opens the function",
                 "bot/CoordinateTap.kt live.tapCanonical" to "the service is re-read after the guard in CoordinateTap.tap",
+                "components/Components.kt MyAccessibilityService.getInstance().tapCanonical" to "BaseComponentInterface.tapDispatched; callers guard via OwnUiForeground.waitForGame() in tap() or abort on hold in dispatchValidatedComponentClick()",
                 "utils/CanonicalScreen.kt MyAccessibilityService.tapCanonical" to "the helper's declaration; every call site is scanned",
                 "utils/CanonicalScreen.kt MyAccessibilityService.swipeCanonical" to "the helper's declaration; every call site is scanned",
                 "utils/OwnInputProbe.kt service.dispatchGesture" to "taps the probe's own overlay window by design; recovery code that acts first",
