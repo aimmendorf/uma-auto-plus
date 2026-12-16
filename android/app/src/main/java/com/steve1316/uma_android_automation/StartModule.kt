@@ -809,6 +809,26 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                 runsCareerFinalizeForScenario(scenario) &&
                 runLeftCareerInFlight(result, enteredWithCareerInFlight)
 
+        internal fun inFlightCareerErrorReasonKey(runError: TaskResult.Error?): String {
+            val specific = runError?.reasonKey?.trim().orEmpty()
+            if (specific.isNotEmpty()) return specific
+            val reasonKey = "CAREER_RUN_ERROR"
+            return reasonKey
+        }
+
+        internal fun stopOnErrorReasonKey(runError: TaskResult.Error?): String =
+            runError?.reasonKey?.trim().orEmpty()
+
+        internal fun applyInFlightRunErrorContext(
+            ledger: SessionLedger,
+            runError: TaskResult.Error?,
+        ) {
+            if (runError == null) return
+            if (runError.reasonScreen.isNotBlank()) ledger.reasonScreen = runError.reasonScreen
+            if (runError.reasonTrainee.isNotBlank()) ledger.reasonTrainee = runError.reasonTrainee
+            if (runError.reasonOutfit.isNotBlank()) ledger.reasonOutfit = runError.reasonOutfit
+        }
+
         /**
          * True when run [runIndex] entered with a career already in the game's slot, including a
          * fresh queue started while the game was already mid-career ([coldStartConfirmedCareer] on
@@ -3961,6 +3981,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                                 queueHaltReason = "run $i stopped because its taps changed nothing and could not be repaired ($accessibilityKey)"
                                 ledger.haltEnd = SessionEnd.RUN_HALTED
                                 ledger.reasonKey = accessibilityKey
+                                applyInFlightRunErrorContext(ledger, runError)
                                 queueHaltResultCode = effectiveResult.code.name
                                 queueHaltRun = i
                                 queueHaltCareerInFlight =
@@ -3985,6 +4006,8 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                                 MessageLog.e(TAG, "[QUEUE] Run $i ended with ${effectiveResult.code}. Stopping queue (stopOnError=true).")
                                 queueHaltReason = "run $i ended with ${effectiveResult.code} and stopOnError is on"
                                 ledger.haltEnd = SessionEnd.STOP_ON_ERROR
+                                ledger.reasonKey = stopOnErrorReasonKey(runError)
+                                applyInFlightRunErrorContext(ledger, runError)
                                 queueHaltResultCode = effectiveResult.code.name
                                 queueHaltRun = i
                                 queueHaltCareerInFlight = runLeftCareerInFlight(effectiveResult, enteredWithCareerInFlight)
@@ -3997,7 +4020,8 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                                     )
                                     queueHaltReason = "run $i ended with ${effectiveResult.code} while its career is still in progress"
                                     ledger.haltEnd = SessionEnd.RUN_HALTED
-                                    ledger.reasonKey = "CAREER_RUN_ERROR"
+                                    ledger.reasonKey = inFlightCareerErrorReasonKey(runError)
+                                    applyInFlightRunErrorContext(ledger, runError)
                                     queueHaltResultCode = effectiveResult.code.name
                                     queueHaltRun = i
                                     queueHaltCareerInFlight = true

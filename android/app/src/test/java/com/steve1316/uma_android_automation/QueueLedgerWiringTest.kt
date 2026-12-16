@@ -108,7 +108,7 @@ class QueueLedgerWiringTest {
                     "ledger.reasonKey = \"CAREER_NOT_FINISHED\"",
                     "ledger.reasonKey = accessibilityKey",
                     "ledger.reasonKey = \"GAME_LOADING_STALLED\"",
-                    "ledger.reasonKey = \"CAREER_RUN_ERROR\"",
+                    "ledger.reasonKey = inFlightCareerErrorReasonKey(runError)",
                 )
             val sites = Regex(Regex.escape("ledger.haltEnd = SessionEnd.RUN_HALTED")).findAll(session).toList()
             assertEquals(5, sites.size, "all five RUN_HALTED sites")

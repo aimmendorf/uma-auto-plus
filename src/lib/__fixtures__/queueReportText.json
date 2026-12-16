@@ -2821,6 +2821,54 @@
                 "reason": "The bot stopped the run: an open turn-committing dialog in the resumed career could not be dismissed, so the bot stopped before confirming it. The career is kept.",
                 "nextAction": "Close that dialog in the game, then press Start in UMA Auto+."
             }
+        },
+        {
+            "name": "stop on error: stuck on a known screen keeps the screen wording",
+            "report": {
+                "kind": "STOP_ON_ERROR",
+                "queueEnabled": true,
+                "totalRuns": 3,
+                "completedRuns": 0,
+                "runReached": 1,
+                "resumable": true,
+                "reasonKey": "STUCK_ON_SCREEN",
+                "reasonScreen": "MID_CAREER_SKILL_SCREEN",
+                "runs": [
+                    {
+                        "run": 1,
+                        "resultCode": "TASK_RESULT_QUEUE_NAVIGATION_FAILED"
+                    }
+                ]
+            },
+            "text": {
+                "title": "Queue paused",
+                "reason": "Run 1 stopped, and Stop Queue on Error is on: it got stuck on the mid-career Learn skills screen and could not move past it.",
+                "nextAction": "Open the game and clear the screen it stopped on, then press Start in UMA Auto+ within 24 hours, with Run Queue on and the same number of runs, to continue the queue."
+            }
+        },
+        {
+            "name": "run halted: in-flight career error with specific screen preserves the screen wording",
+            "report": {
+                "kind": "RUN_HALTED",
+                "queueEnabled": true,
+                "totalRuns": 3,
+                "completedRuns": 0,
+                "runReached": 1,
+                "resumable": true,
+                "reasonKey": "STUCK_ON_SCREEN",
+                "reasonScreen": "MID_CAREER_SKILL_SCREEN",
+                "runs": [
+                    {
+                        "run": 1,
+                        "resultCode": "TASK_RESULT_QUEUE_NAVIGATION_FAILED"
+                    }
+                ]
+            },
+            "text": {
+                "title": "Queue paused",
+                "reason": "The queue stopped during run 1 of 3: it got stuck on the mid-career Learn skills screen and could not move past it.",
+                "nextAction": "Open the game and clear the screen it stopped on, then press Start in UMA Auto+ within 24 hours, with Run Queue on and the same number of runs, to continue the queue."
+            }
         }
     ]
 }
