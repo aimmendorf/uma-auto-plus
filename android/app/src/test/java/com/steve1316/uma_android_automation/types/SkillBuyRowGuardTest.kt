@@ -223,5 +223,107 @@ class SkillBuyRowGuardTest {
             assertEquals(1, case4Confirms, "Confirm must not be required again after purchase dialogs already ran")
             assertEquals(2, case4Backs)
         }
+
+        @Test
+        fun `confirmAndExitSkillList blocks Back on empty drain, requires skills_learned to skip Confirm, honours stop, and cancelAndExitSkillList rejects failed Back`() {
+            // 1. Accepted Confirm + rejected Learn (empty drain) must NEVER tap Back or commit.
+            var backsOnEmptyDrain = 0
+            val emptyDrainResult =
+                confirmAndExitSkillList(
+                    maxAttempts = 3,
+                    clickConfirm = { true },
+                    waitAfterConfirm = {},
+                    drainDialogs = { emptyList() },
+                    clickBack = {
+                        backsOnEmptyDrain++
+                        true
+                    },
+                    waitAfterBack = {},
+                    waitSettle = {},
+                    isStillOnSkillList = { false },
+                )
+            assertFalse(emptyDrainResult, "empty purchase dialog drain must not commit")
+            assertEquals(0, backsOnEmptyDrain, "empty purchase dialog drain must never reach Back")
+
+            // 2. Seeing skill_list_confirmation without skills_learned must NOT mark purchases committed on retry.
+            var confirmCount = 0
+            var drainCount = 0
+            val confirmationOnlyRetry =
+                confirmAndExitSkillList(
+                    maxAttempts = 2,
+                    clickConfirm = {
+                        confirmCount++
+                        true
+                    },
+                    waitAfterConfirm = {},
+                    drainDialogs = {
+                        drainCount++
+                        if (drainCount == 1) listOf("skill_list_confirmation") else emptyList()
+                    },
+                    clickBack = { false },
+                    waitAfterBack = {},
+                    waitSettle = {},
+                    isStillOnSkillList = { true },
+                )
+            assertFalse(confirmationOnlyRetry)
+            assertEquals(2, confirmCount, "skill_list_confirmation alone must not skip Confirm on retry")
+
+            // 3. Stop raised before Back prevents tapping Back in confirmAndExitSkillList.
+            var stopped = false
+            var backsAfterStop = 0
+            val stoppedResult =
+                confirmAndExitSkillList(
+                    maxAttempts = 2,
+                    clickConfirm = { true },
+                    waitAfterConfirm = {},
+                    drainDialogs = {
+                        stopped = true
+                        listOf("skills_learned")
+                    },
+                    clickBack = {
+                        backsAfterStop++
+                        true
+                    },
+                    waitAfterBack = {},
+                    waitSettle = {},
+                    isStillOnSkillList = { false },
+                    isStopped = { stopped },
+                )
+            assertFalse(stoppedResult)
+            assertEquals(0, backsAfterStop, "stop raised before Back must suppress Back tap")
+
+            // 4. cancelAndExitSkillList must never return true when Back click was rejected, even if two visibility probes miss.
+            var cancelBacks = 0
+            val failedBackCancel =
+                cancelAndExitSkillList(
+                    maxAttempts = 2,
+                    clickReset = { true },
+                    clickBack = {
+                        cancelBacks++
+                        false
+                    },
+                    drainDialogs = {},
+                    waitAfterReset = {},
+                    waitAfterBack = {},
+                    waitSettle = {},
+                    isStillOnSkillList = { false },
+                )
+            assertFalse(failedBackCancel, "rejected Back in cancelAndExitSkillList must never report exited")
+            assertEquals(2, cancelBacks)
+
+            // 5. confirmAndExit uses a dialog-free isStillOnSkillList check that treats any visible dialog banner as still on screen.
+            var dir: java.io.File? = java.io.File(System.getProperty("user.dir") ?: ".").absoluteFile
+            var skillListFile: java.io.File? = null
+            repeat(8) {
+                val f = java.io.File(dir, "android/app/src/main/java/com/steve1316/uma_android_automation/types/SkillList.kt")
+                if (f.isFile) skillListFile = f
+                dir = dir?.parentFile
+            }
+            val src = skillListFile!!.readText().replace("\r\n", "\n")
+            val confirmFn = src.substringAfter("fun confirmAndExit(): Boolean {").substringBefore("fun cancelAndExit(): Boolean {")
+            assertFalse(confirmFn.contains("isStillOnSkillList = { checkSkillListScreen() }"), "confirmAndExit must not call dialog-dismissing checkSkillListScreen inside isStillOnSkillList")
+            assertTrue(confirmFn.contains("isSkillListScreenVisible(b) || DialogUtils.check(game.imageUtils, sourceBitmap = b)"))
+            assertTrue(confirmFn.contains("isStopped = {"))
+        }
     }
 }

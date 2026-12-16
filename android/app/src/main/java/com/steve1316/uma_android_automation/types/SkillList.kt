@@ -747,11 +747,13 @@ internal fun cancelAndExitSkillList(
         if (isStopped()) return false
         val backClicked = clickBack()
         if (isStopped()) return false
-        if (backClicked) {
-            waitAfterBack()
-            if (isStopped()) return false
-            drainDialogs()
+        if (!backClicked) {
+            if (attempt < attempts) onRetry(attempt)
+            continue
         }
+        waitAfterBack()
+        if (isStopped()) return false
+        drainDialogs()
         if (isStopped()) return false
         waitSettle()
         if (!isStillOnSkillList()) {
@@ -1184,6 +1186,7 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
                     val names = mutableListOf<String>()
                     var rounds = 0
                     while (rounds < 4) {
+                        if (!BotService.isRunning || StartModule.queueStopRequested || StartModule.queueSkipRequested || Thread.currentThread().isInterrupted) break
                         val res = campaign.handleDialogs()
                         if (res !is DialogHandlerResult.Handled) break
                         names.add(res.dialog.name)
@@ -1195,7 +1198,11 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
                 clickBack = { ButtonBack.click(game.imageUtils) },
                 waitAfterBack = { game.wait(1.0, skipWaitingForLoading = true) },
                 waitSettle = { game.wait(0.5, skipWaitingForLoading = true) },
-                isStillOnSkillList = { checkSkillListScreen() },
+                isStillOnSkillList = {
+                    val b = game.imageUtils.getSourceBitmap()
+                    isSkillListScreenVisible(b) || DialogUtils.check(game.imageUtils, sourceBitmap = b)
+                },
+                isStopped = { !BotService.isRunning || StartModule.queueStopRequested || StartModule.queueSkipRequested || Thread.currentThread().isInterrupted },
                 onConfirmMissing = { attempt ->
                     MessageLog.w(TAG, "[WARN] confirmAndExit:: Confirm button not found or rejected on attempt $attempt; retrying without pressing Back.")
                 },
@@ -2372,35 +2379,54 @@ internal fun confirmAndExitSkillList(
     onUnsavedExitDialog: (Int) -> Unit = {},
     onRetry: (Int) -> Unit = {},
     onSucceeded: (Int) -> Unit = {},
+    isStopped: () -> Boolean = { false },
 ): Boolean {
     var purchasesCommittedOnEarlierAttempt = false
     for (attempt in 1..maxAttempts) {
+        if (isStopped()) return false
         if (!purchasesCommittedOnEarlierAttempt) {
             if (!clickConfirm()) {
                 onConfirmMissing(attempt)
                 waitAfterConfirm()
                 continue
             }
+            if (isStopped()) return false
             waitAfterConfirm()
+            if (isStopped()) return false
             val purchaseDialogs = drainDialogs()
-            if (purchaseDialogs.any { it == "skill_list_confirmation" || it == "skills_learned" }) {
+            if (isStopped()) return false
+            if (purchaseDialogs.contains("skills_learned")) {
                 purchasesCommittedOnEarlierAttempt = true
+            } else if (!purchaseDialogs.contains("skill_list_confirmation")) {
+                onRetry(attempt)
+                continue
             }
         } else {
             drainDialogs()
+            if (isStopped()) return false
         }
 
-        clickBack()
+        if (isStopped()) return false
+        val backClicked = clickBack()
+        if (isStopped()) return false
+        if (!backClicked) {
+            onRetry(attempt)
+            continue
+        }
         waitAfterBack()
+        if (isStopped()) return false
         val postBackDialogs = drainDialogs()
+        if (isStopped()) return false
         if (postBackDialogs.contains("skill_list_confirm_exit")) {
             onUnsavedExitDialog(attempt)
             return false
         }
         waitSettle()
+        if (isStopped()) return false
 
         if (!isStillOnSkillList()) {
             waitSettle()
+            if (isStopped()) return false
             if (!isStillOnSkillList()) {
                 onSucceeded(attempt)
                 return true
