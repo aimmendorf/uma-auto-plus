@@ -1304,6 +1304,36 @@ class GrandConcertCycleTest {
     }
 
     @Test
+    fun `stop at date triggers the earliest crossed target regardless of list order and reports passed targets truthfully`() {
+        val unsorted = listOf("JUNIOR JUNE LATE", "JUNIOR APRIL EARLY", "JUNIOR MAY EARLY")
+        val earliest =
+            com.steve1316.uma_android_automation.bot.findEarliestTriggeredStopAtDate(
+                stopAtDates = unsorted,
+                currentDay = 12,
+                initialTurn = 6,
+                dateReadFresh = true,
+            )
+        assertEquals("JUNIOR APRIL EARLY", earliest?.raw)
+        assertEquals(7, earliest?.targetDay)
+
+        val message =
+            com.steve1316.uma_android_automation.bot.stopAtDateNotificationMessage(
+                stopAtDate = earliest!!.raw,
+                targetDay = earliest.targetDay,
+                currentDay = 12,
+                exactTurnKnown = true,
+            )
+        assertTrue(
+            message.contains("after passing the specified date") && message.contains("JUNIOR APRIL EARLY"),
+            "retrospective stop at Turn 12 for a passed pre-debut target must report passing the date truthfully: $message",
+        )
+
+        val campaignSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt")
+        val checkBody = method(campaignSrc, "open fun checkStopAtDate(")
+        assertTrue(checkBody.contains("parseAndSortStopAtDates("), "Campaign.checkStopAtDate must evaluate targets in ascending targetDay order")
+    }
+
+    @Test
     fun `failed mood recreation picker or confirmation returns false without arming turn tracking`() {
         val backtracker = com.steve1316.uma_android_automation.bot.InexactPreDebutStopBacktracker()
         val latch = com.steve1316.uma_android_automation.bot.CareerStateTurnLatch { backtracker.noteTurnAdvanced() }

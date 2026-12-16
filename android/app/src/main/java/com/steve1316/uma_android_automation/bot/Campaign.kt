@@ -1035,6 +1035,62 @@ internal fun shouldDeferStopAtDateForInexactPreDebut(
     preDebutTurnReliable: Boolean,
 ): Boolean = !dayExact && day <= 12 && !preDebutTurnReliable
 
+internal data class ParsedStopAtDate(
+    val raw: String,
+    val targetDay: Int,
+)
+
+/**
+ * Parses configured Stop at Date strings and returns them sorted ascending by [ParsedStopAtDate.targetDay]
+ * so the earliest crossed target always triggers first regardless of list order.
+ */
+internal fun parseAndSortStopAtDates(
+    stopAtDates: List<String>,
+    onInvalidFormat: (String) -> Unit = {},
+    onInvalidComponents: (String) -> Unit = {},
+): List<ParsedStopAtDate> =
+    stopAtDates
+        .mapNotNull { stopAtDate ->
+            val parts = stopAtDate.split(" ")
+            if (parts.size != 3) {
+                onInvalidFormat(stopAtDate)
+                return@mapNotNull null
+            }
+            val targetYear =
+                try {
+                    DateYear.valueOf(parts[0].uppercase())
+                } catch (_: IllegalArgumentException) {
+                    null
+                }
+            val targetMonth =
+                try {
+                    DateMonth.valueOf(parts[1].uppercase())
+                } catch (_: IllegalArgumentException) {
+                    null
+                }
+            val targetPhase =
+                try {
+                    DatePhase.valueOf(parts[2].uppercase())
+                } catch (_: IllegalArgumentException) {
+                    null
+                }
+            if (targetYear == null || targetMonth == null || targetPhase == null) {
+                onInvalidComponents(stopAtDate)
+                return@mapNotNull null
+            }
+            ParsedStopAtDate(raw = stopAtDate, targetDay = GameDate.toDay(targetYear, targetMonth, targetPhase))
+        }.sortedBy { it.targetDay }
+
+internal fun findEarliestTriggeredStopAtDate(
+    stopAtDates: List<String>,
+    currentDay: Int,
+    initialTurn: Int,
+    dateReadFresh: Boolean,
+): ParsedStopAtDate? =
+    parseAndSortStopAtDates(stopAtDates).firstOrNull {
+        shouldStopAtDate(currentDay, it.targetDay, initialTurn, dateReadFresh)
+    }
+
 /**
  * Completes the post-Recreation-tap step inside [Campaign.recoverMood]. Preserves in-game skip
  * confirmation (neither trainee picker nor OK dialog appears and Main is left immediately), while
@@ -3380,39 +3436,13 @@ abstract class Campaign(game: Game) : Task(game) {
             )
         }
 
-        for (stopAtDate in stopAtDates) {
-            val parts = stopAtDate.split(" ")
-            if (parts.size != 3) {
-                MessageLog.e(TAG, "[ERROR] checkStopAtDate:: Invalid Stop at Date format for '$stopAtDate'. Expected 'YEAR MONTH PHASE'")
-                continue
-            }
-
-            val targetYear =
-                try {
-                    DateYear.valueOf(parts[0].uppercase())
-                } catch (_: IllegalArgumentException) {
-                    null
-                }
-            val targetMonth =
-                try {
-                    DateMonth.valueOf(parts[1].uppercase())
-                } catch (_: IllegalArgumentException) {
-                    null
-                }
-            val targetPhase =
-                try {
-                    DatePhase.valueOf(parts[2].uppercase())
-                } catch (_: IllegalArgumentException) {
-                    null
-                }
-
-            if (targetYear == null || targetMonth == null || targetPhase == null) {
-                MessageLog.e(TAG, "[ERROR] checkStopAtDate:: Invalid Stop at Date components for '$stopAtDate'.")
-                continue
-            }
-
-            val targetDay = GameDate.toDay(targetYear, targetMonth, targetPhase)
-
+        val parsedTargets =
+            parseAndSortStopAtDates(
+                stopAtDates,
+                onInvalidFormat = { MessageLog.e(TAG, "[ERROR] checkStopAtDate:: Invalid Stop at Date format for '$it'. Expected 'YEAR MONTH PHASE'") },
+                onInvalidComponents = { MessageLog.e(TAG, "[ERROR] checkStopAtDate:: Invalid Stop at Date components for '$it'.") },
+            )
+        for ((stopAtDate, targetDay) in parsedTargets) {
             if (shouldStopAtDate(date.day, targetDay, stopAtDateInitialTurnNumber, dateReadFresh)) {
                 val stopMessage = stopAtDateNotificationMessage(stopAtDate, targetDay, date.day, exactTurnKnown = date.lastUpdateDayExact)
                 val actualTurnLabel =
