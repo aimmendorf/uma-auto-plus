@@ -13,6 +13,7 @@ import com.steve1316.uma_android_automation.components.ButtonOk
 import com.steve1316.uma_android_automation.components.ButtonTraining
 import com.steve1316.uma_android_automation.components.ButtonTrainingWit
 import com.steve1316.uma_android_automation.components.ComponentInterface
+import com.steve1316.uma_android_automation.components.DialogUtils
 import com.steve1316.uma_android_automation.components.IconStatSkillHint
 import com.steve1316.uma_android_automation.components.IconTrainingHeaderGuts
 import com.steve1316.uma_android_automation.components.IconTrainingHeaderPower
@@ -843,9 +844,28 @@ class Training(private val game: Game, private val campaign: Campaign) {
         }
 
         /**
+         * Returns false for purchase or age-check dialogs so the training warning OK path can
+         * never confirm an unrelated Carat/purchase prompt.
+         */
+        internal fun isSafeTrainingWarningDialogTitle(title: String?): Boolean =
+            title == null || (!title.contains("Purchase", ignoreCase = true) && !title.contains("Age", ignoreCase = true))
+
+        /**
+         * Looks up the analyzed training for rainbow over-buffer allowance tracking, checking the
+         * live [trainingMap], [skippedTrainingMap], and [lastSnapshot] preserved across a post-item
+         * [clearAnalysisCache].
+         */
+        internal fun lookupTrainingForAllowance(
+            selected: StatName,
+            trainingMap: Map<StatName, TrainingOption>,
+            skippedTrainingMap: Map<StatName, TrainingOption>,
+            lastSnapshot: Map<StatName, TrainingOption>,
+        ): TrainingOption? = trainingMap[selected] ?: skippedTrainingMap[selected] ?: lastSnapshot[selected]
+
+        /**
          * Executes a training click and dismisses any scheduled-race warning OK popup before
          * committing turn-consumption side effects. If a warning OK is visible and its click is
-         * rejected, invokes [onFailed] and returns false without committing.
+         * rejected or the warning remains open, invokes [onFailed] and returns false without committing.
          */
         internal fun executeTrainingWithWarningDismissal(
             clickButton: () -> Boolean,
@@ -856,6 +876,8 @@ class Training(private val game: Game, private val campaign: Campaign) {
             waitForLoading: () -> Unit,
             onCommitted: () -> Unit,
             onFailed: (warningOkFailed: Boolean) -> Unit = {},
+            waitAfterWarningOk: () -> Unit = {},
+            isWarningStillOpen: () -> Boolean = { false },
         ): Boolean {
             if (!clickButton()) {
                 onFailed(false)
@@ -863,9 +885,17 @@ class Training(private val game: Game, private val campaign: Campaign) {
             }
             waitForWarningDialog()
             checkStopBeforeWarning()
-            if (warningOkVisible() && !clickWarningOk()) {
-                onFailed(true)
-                return false
+            if (warningOkVisible()) {
+                if (!clickWarningOk()) {
+                    onFailed(true)
+                    return false
+                }
+                waitAfterWarningOk()
+                checkStopBeforeWarning()
+                if (isWarningStillOpen()) {
+                    onFailed(true)
+                    return false
+                }
             }
             waitForLoading()
             onCommitted()
@@ -2619,8 +2649,14 @@ class Training(private val game: Game, private val campaign: Campaign) {
     /**
      * Clears the current training analysis results from the cache.
      */
+    /** Last non-empty analyzed trainings preserved across a post-item [clearAnalysisCache] so allowance commit still finds them. */
+    private var lastAnalyzedTrainingSnapshot: Map<StatName, TrainingOption> = emptyMap()
+
     fun clearAnalysisCache() {
         Log.d(TAG, "[DEBUG] clearAnalysisCache:: Clearing the training analysis cache.")
+        if (trainingMap.isNotEmpty() || skippedTrainingMap.isNotEmpty()) {
+            lastAnalyzedTrainingSnapshot = skippedTrainingMap.toMap() + trainingMap.toMap()
+        }
         cachedAnalysisResults = null
         cachedIgnoreFailureChance = false
         cachedSpeedOverLimit = false
@@ -3302,13 +3338,25 @@ class Training(private val game: Game, private val campaign: Campaign) {
                     } else {
                         MessageLog.v(TAG, "[TRAINING] There is not enough energy for training to be done but the setting to train Wit during the Finale is enabled. Forcing Wit training...")
                     }
-                    // Directly attempt to tap Wit training.
+                    // Directly attempt to tap Wit training, handling any scheduled-race warning dialog.
                     checkTrainingNotStopped { isTrainingStopRequested(BotService.isRunning, StartModule.queueStopRequested, StartModule.queueSkipRequested, Thread.currentThread().isInterrupted) }
+                    var forcedWitWarningFailed = false
                     val forcedWitClicked =
-                        executeTrainingClick(
+                        executeTrainingWithWarningDismissal(
                             clickButton = { forcedFinaleWitButton(game.scenario).click(game.imageUtils, taps = 3) },
-                            onClicked = {
-                                game.waitForLoading()
+                            waitForWarningDialog = { game.wait(game.dialogWaitDelay) },
+                            checkStopBeforeWarning = {
+                                checkTrainingNotStopped { isTrainingStopRequested(BotService.isRunning, StartModule.queueStopRequested, StartModule.queueSkipRequested, Thread.currentThread().isInterrupted) }
+                            },
+                            warningOkVisible = {
+                                ButtonOk.check(game.imageUtils, region = game.imageUtils.regionMiddle) &&
+                                    isSafeTrainingWarningDialogTitle(DialogUtils.getTitle(game.imageUtils, logOnMiss = false))
+                            },
+                            clickWarningOk = { ButtonOk.click(game.imageUtils, region = game.imageUtils.regionMiddle) },
+                            waitAfterWarningOk = { game.wait(game.dialogWaitDelay) },
+                            isWarningStillOpen = { ButtonOk.check(game.imageUtils, region = game.imageUtils.regionMiddle) },
+                            waitForLoading = { game.waitForLoading() },
+                            onCommitted = {
                                 MessageLog.v(TAG, "[TRAINING] Successfully forced Wit training during the Finale instead of recovering energy.")
                                 firstTrainingCheck = false
                                 executedTraining = StatName.WIT
@@ -3330,8 +3378,11 @@ class Training(private val game: Game, private val campaign: Campaign) {
                                     )
                                 }
                             },
+                            onFailed = { warnFailed -> forcedWitWarningFailed = warnFailed },
                         )
-                    if (!forcedWitClicked) {
+                    if (!forcedWitClicked && forcedWitWarningFailed) {
+                        MessageLog.w(TAG, "[WARN] handleTraining:: Could not dismiss scheduled-race warning OK for forced Finale Wit; leaving dialog open without resting.")
+                    } else if (!forcedWitClicked) {
                         MessageLog.w(TAG, "[WARN] handleTraining:: Could not find Wit training button. Falling back to recovering energy...")
                         checkTrainingNotStopped { isTrainingStopRequested(BotService.isRunning, StartModule.queueStopRequested, StartModule.queueSkipRequested, Thread.currentThread().isInterrupted) }
                         ButtonBack.click(game.imageUtils)
@@ -3463,7 +3514,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
             MessageLog.v(TAG, "[TRAINING] Executing the $trainingSelected Training.\n")
 
             // Snapshot the analyzed training before clicking; consume any one-time over-buffer rainbow allowance only if the tap succeeds.
-            val training = trainingMap[trainingSelected]
+            val training = lookupTrainingForAllowance(trainingSelected, trainingMap, skippedTrainingMap, lastAnalyzedTrainingSnapshot)
             val trainingButtons: Map<StatName, ComponentInterface> = trainingButtonsForScenario()
 
             // These values are hardcoded and exhaustive. A KeyError would be a programmer error.
@@ -3476,8 +3527,13 @@ class Training(private val game: Game, private val campaign: Campaign) {
                     checkStopBeforeWarning = {
                         checkTrainingNotStopped { isTrainingStopRequested(BotService.isRunning, StartModule.queueStopRequested, StartModule.queueSkipRequested, Thread.currentThread().isInterrupted) }
                     },
-                    warningOkVisible = { ButtonOk.check(game.imageUtils, region = game.imageUtils.regionMiddle) },
+                    warningOkVisible = {
+                        ButtonOk.check(game.imageUtils, region = game.imageUtils.regionMiddle) &&
+                            isSafeTrainingWarningDialogTitle(DialogUtils.getTitle(game.imageUtils, logOnMiss = false))
+                    },
                     clickWarningOk = { ButtonOk.click(game.imageUtils, region = game.imageUtils.regionMiddle) },
+                    waitAfterWarningOk = { game.wait(game.dialogWaitDelay) },
+                    isWarningStillOpen = { ButtonOk.check(game.imageUtils, region = game.imageUtils.regionMiddle) },
                     waitForLoading = { game.waitForLoading() },
                     onCommitted = {
                         if (training != null) {
@@ -3510,6 +3566,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
 
         // Now reset the Training maps and analysis cache.
         clearAnalysisCache()
+        lastAnalyzedTrainingSnapshot = emptyMap()
         return executed
     }
 }

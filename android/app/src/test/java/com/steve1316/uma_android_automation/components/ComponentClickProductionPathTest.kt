@@ -327,7 +327,7 @@ class ComponentClickProductionPathTest {
         assertTrue(handleBody.contains("finalizeTrainingExecution("))
         assertTrue(handleBody.contains("execute = { executeTraining(trainingSelected) }"))
         assertTrue(handleBody.contains("if (executionOutcome.turnAdvanced)"))
-        assertTrue(handleBody.contains("executeTrainingClick("))
+        assertTrue(handleBody.contains("executeTrainingWithWarningDismissal("))
         assertTrue(handleBody.contains("clickButton = { forcedFinaleWitButton(game.scenario).click(game.imageUtils, taps = 3) }"))
     }
 
