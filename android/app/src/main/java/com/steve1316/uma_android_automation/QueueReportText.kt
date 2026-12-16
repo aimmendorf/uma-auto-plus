@@ -540,15 +540,22 @@ private val SINGLE_RUN_REASON_OVERRIDES: Map<String, KeyText> =
 private fun singleRunKeyText(key: String, r: JSONObject): KeyText = SINGLE_RUN_REASON_OVERRIDES[key] ?: keyText(key, r)
 
 private fun keyText(key: String, r: JSONObject): KeyText =
-    namedOutfit(key, r)?.let { (trainee, outfit) ->
-        val fix =
-            if (r.optBoolean("reasonRotation")) {
-                "Pick the $trainee ($outfit) preset for this trainee under Rotate Trainees in Run Queue Settings"
-            } else {
-                "Apply the $trainee ($outfit) preset on Home"
-            }
-        KeyText("$trainee is on your roster only as $outfit, which has its own preset.", fix)
-    } ?: turnStopText(key, r) ?: stuckScreenText(key, r) ?: REPORT_REASON_KEYS[key] ?: STUCK_TEXT
+    if (key == "RESUME_DIALOG_UNSETTLED" && r.has("careerInFlight") && !r.optBoolean("careerInFlight")) {
+        KeyText(
+            "an open turn-committing dialog could not be dismissed before starting, so the bot stopped without confirming it.",
+            "Close that dialog in the game",
+        )
+    } else {
+        namedOutfit(key, r)?.let { (trainee, outfit) ->
+            val fix =
+                if (r.optBoolean("reasonRotation")) {
+                    "Pick the $trainee ($outfit) preset for this trainee under Rotate Trainees in Run Queue Settings"
+                } else {
+                    "Apply the $trainee ($outfit) preset on Home"
+                }
+            KeyText("$trainee is on your roster only as $outfit, which has its own preset.", fix)
+        } ?: turnStopText(key, r) ?: stuckScreenText(key, r) ?: REPORT_REASON_KEYS[key] ?: STUCK_TEXT
+    }
 
 /** Plain-English names for [CareerLaunchNavigator.LaunchScreenState] values when the between-run navigator halts stuck on a screen. */
 internal val STUCK_SCREEN_LABELS: Map<String, String> =
