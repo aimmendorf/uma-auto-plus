@@ -179,10 +179,31 @@ interface BaseComponentInterface {
      */
     fun tap(x: Double, y: Double, imageName: String? = null, taps: Int = 1): Boolean {
         OwnUiForeground.waitForGame()
-        val tapped = MyAccessibilityService.getInstance().tapCanonical(x, y, imageName, taps = taps)
-        ProgressTracker.noteAction()
-        return tapped
+        return tapDispatched(x, y, imageName, taps = taps)
     }
+
+    fun tapDispatched(x: Double, y: Double, imageName: String? = null, taps: Int = 1): Boolean =
+        dispatchTapAndRecord(
+            dispatch = { MyAccessibilityService.getInstance().tapCanonical(x, y, imageName, taps = taps) },
+            onDispatched = {
+                ProgressTracker.noteAction()
+            },
+        )
+}
+
+/**
+ * Runs [dispatch] and invokes [onDispatched] only when the tap gesture was actually accepted,
+ * so rejected taps while accessibility is dead do not inflate action counts or freeze detection.
+ */
+internal inline fun dispatchTapAndRecord(
+    dispatch: () -> Boolean,
+    onDispatched: () -> Unit,
+): Boolean {
+    val tapped = dispatch()
+    if (tapped) {
+        onDispatched()
+    }
+    return tapped
 }
 
 /**
@@ -437,9 +458,7 @@ interface ComponentInterface : BaseComponentInterface {
                 findImageWithBitmap(imageUtils = imageUtils, region = region, sourceBitmap = sourceBitmap, confidence = confidence ?: template.confidence)
             },
             performTap = { point ->
-                val tapped = MyAccessibilityService.getInstance().tapCanonical(point.x, point.y, template.path, taps = taps)
-                if (tapped) ProgressTracker.noteAction()
-                tapped
+                tapDispatched(point.x, point.y, template.path, taps = taps)
             },
         )
 }
