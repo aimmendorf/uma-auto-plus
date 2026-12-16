@@ -3840,6 +3840,13 @@ abstract class Campaign(game: Game) : Task(game) {
     /** A training spent the turn, so failed recoveries before it are no longer in a row. */
     internal fun clearUnmovedEnergyRecoveries() = unmovedEnergyRecoveries.clear()
 
+    override fun onRecoveryDialogCompletedTurn(dialogName: String) {
+        invalidateDateAfterTurnAdvance()
+        careerStateLatch.armForNewTurn()
+        unmovedEnergyRecoveries.clear()
+        MessageLog.i(TAG, "[DIALOG] Reconciled turn advance after recovery dialog \"$dialogName\" completed.")
+    }
+
     /** Reads the date into a scratch object so the turn-start date-change check still sees the change. */
     private fun turnMovedSince(
         day: Int,

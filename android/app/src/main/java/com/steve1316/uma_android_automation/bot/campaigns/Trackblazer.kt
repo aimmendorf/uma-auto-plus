@@ -1038,30 +1038,43 @@ class Trackblazer(game: Game) : Campaign(game) {
                 // Consume both turn-advance latches so recursive executeAction(RECOVER_MOOD -> TRAIN) never ticks counters twice.
                 turnAdvancedThisAction = false
                 bLastActionTurnAdvanced = false
-                // Turn is over, decrement megaphone counter at most once per real turn.
-                val updated = megaphoneTurnTracker.tick(trainee.megaphoneTurnCounter, date.day, fromMandatoryRace = false)
-                if (updated != null) {
-                    trainee.megaphoneTurnCounter = updated
-                    MessageLog.i(TAG, "[TRACKBLAZER] Megaphone duration reduced. Turns remaining: ${trainee.megaphoneTurnCounter}.")
-                }
-
-                // Increment the shop check counter if it is active.
-                if (shopCheckCounter > 0) {
-                    shopCheckCounter++
-                    if (shopCheckCounter >= shopCheckFrequency) {
-                        MessageLog.i(TAG, "[TRACKBLAZER] Shop check frequency reached ($shopCheckCounter / $shopCheckFrequency). Shop check will be performed on main screen.")
-                        bShouldCheckShop = true
-                        shopCheckCounter = 0
-                    } else {
-                        MessageLog.i(TAG, "[TRACKBLAZER] Shop check counter: $shopCheckCounter / $shopCheckFrequency. Next check in ${shopCheckFrequency - shopCheckCounter} day(s).")
-                    }
-                }
+                advanceEndOfTurnCounters()
             }
 
             return result
         } finally {
             megaphoneTurnTracker.endAction()
         }
+    }
+
+    private fun advanceEndOfTurnCounters() {
+        // Turn is over, decrement megaphone counter at most once per real turn.
+        val updated = megaphoneTurnTracker.tick(trainee.megaphoneTurnCounter, date.day, fromMandatoryRace = false)
+        if (updated != null) {
+            trainee.megaphoneTurnCounter = updated
+            MessageLog.i(TAG, "[TRACKBLAZER] Megaphone duration reduced. Turns remaining: ${trainee.megaphoneTurnCounter}.")
+        }
+
+        // Increment the shop check counter if it is active.
+        if (shopCheckCounter > 0) {
+            shopCheckCounter++
+            if (shopCheckCounter >= shopCheckFrequency) {
+                MessageLog.i(TAG, "[TRACKBLAZER] Shop check frequency reached ($shopCheckCounter / $shopCheckFrequency). Shop check will be performed on main screen.")
+                bShouldCheckShop = true
+                shopCheckCounter = 0
+            } else {
+                MessageLog.i(TAG, "[TRACKBLAZER] Shop check counter: $shopCheckCounter / $shopCheckFrequency. Next check in ${shopCheckFrequency - shopCheckCounter} day(s).")
+            }
+        }
+    }
+
+    override fun onRecoveryDialogCompletedTurn(dialogName: String) {
+        super.onRecoveryDialogCompletedTurn(dialogName)
+        if (consecutiveRaceCount > 0) {
+            MessageLog.i(TAG, "[TRACKBLAZER] Resetting $consecutiveRaceCount consecutive race counts after recovery dialog \"$dialogName\" completed.")
+            consecutiveRaceCount = 0
+        }
+        advanceEndOfTurnCounters()
     }
 
     override fun onRaceWin() {

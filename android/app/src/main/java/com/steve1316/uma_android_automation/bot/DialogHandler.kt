@@ -113,6 +113,15 @@ class ConnectionOutageBudget(private val now: () -> Long = { SystemClock.elapsed
 open class DialogHandler(val game: Game) {
     private var dataDownloadOkMisses = 0
 
+    /** Name of a turn-advancing recovery dialog whose confirm tap succeeded during the current [handleDialogs] call. */
+    private var lastConfirmedRecoveryDialogName: String? = null
+
+    internal fun consumeConfirmedRecoveryDialogName(): String? {
+        val name = lastConfirmedRecoveryDialogName
+        lastConfirmedRecoveryDialogName = null
+        return name
+    }
+
     companion object {
         private val TAG: String = "[${MainActivity.loggerTag}]${this::class.simpleName}"
     }
@@ -135,6 +144,7 @@ open class DialogHandler(val game: Game) {
      * @return The [DialogHandlerResult] for this operation.
      */
     open fun handleDialogs(dialog: DialogInterface? = null, args: Map<String, Any> = mapOf()): DialogHandlerResult {
+        lastConfirmedRecoveryDialogName = null
         val bShouldWait = args["bShouldWait"] as? Boolean ?: false
         val bShouldWaitForLoading = args["bShouldWaitForLoading"] as? Boolean ?: false
         if (bShouldWait || bShouldWaitForLoading) {
@@ -412,29 +422,20 @@ open class DialogHandler(val game: Game) {
                 dialog.ok(game.imageUtils)
             }
 
-            "recreation" -> {
+            "recreation", "rest", "rest_and_recreation" -> {
                 // Two dialogs share the "Recreation" title: the classic confirmation and the Pal-card partner picker,
                 // which has no OK button (the clicks below silently no-op and the campaign loops). With partner rows
                 // visible, take the trainee outing: always selectable, unlike the Pal row, dark once its event chain completes.
-                if (LabelRecreationUmamusume.check(game.imageUtils)) {
-                    if (!LabelRecreationUmamusume.click(game.imageUtils)) {
-                        dialog.close(game.imageUtils)
-                    }
-                    game.waitForLoading()
-                } else {
-                    Checkbox.click(game.imageUtils)
-                    dialog.ok(game.imageUtils)
-                }
-            }
-
-            "rest" -> {
-                Checkbox.click(game.imageUtils)
-                dialog.ok(game.imageUtils)
-            }
-
-            "rest_and_recreation" -> {
-                // Does not have a checkbox unlike the other rest patterns.
-                dialog.ok(game.imageUtils)
+                lastConfirmedRecoveryDialogName =
+                    handleRecoveryDialogAction(
+                        dialogName = dialog.name,
+                        hasTraineeRow = { LabelRecreationUmamusume.check(game.imageUtils) },
+                        clickTraineeRow = { LabelRecreationUmamusume.click(game.imageUtils) },
+                        clickCheckbox = { Checkbox.click(game.imageUtils) },
+                        clickOk = { dialog.ok(game.imageUtils) },
+                        clickClose = { dialog.close(game.imageUtils) },
+                        waitForLoading = { game.waitForLoading() },
+                    )
             }
 
             "scheduled_races" -> {
@@ -613,3 +614,42 @@ open class DialogHandler(val game: Game) {
         }
     }
 }
+
+/**
+ * Executes a turn-advancing recovery dialog action ("rest", "recreation", "rest_and_recreation")
+ * and returns the dialog name only when the confirming tap succeeded (never on close/cancel or failed click).
+ */
+internal fun handleRecoveryDialogAction(
+    dialogName: String,
+    hasTraineeRow: () -> Boolean,
+    clickTraineeRow: () -> Boolean,
+    clickCheckbox: () -> Boolean,
+    clickOk: () -> Boolean,
+    clickClose: () -> Boolean,
+    waitForLoading: () -> Unit,
+): String? =
+    when (dialogName) {
+        "recreation" -> {
+            if (hasTraineeRow()) {
+                val confirmed = clickTraineeRow()
+                if (!confirmed) clickClose()
+                waitForLoading()
+                if (confirmed) dialogName else null
+            } else {
+                clickCheckbox()
+                if (clickOk()) dialogName else null
+            }
+        }
+
+        "rest" -> {
+            clickCheckbox()
+            if (clickOk()) dialogName else null
+        }
+
+        "rest_and_recreation" -> {
+            // Does not have a checkbox unlike the other rest patterns.
+            if (clickOk()) dialogName else null
+        }
+
+        else -> null
+    }
