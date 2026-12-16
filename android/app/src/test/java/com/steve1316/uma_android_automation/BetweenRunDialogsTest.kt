@@ -692,7 +692,7 @@ class BetweenRunDialogsTest {
             )
             val isOnHomeFn = body(navigator, "fun isOnHomeScreen(")
             assertTrue(
-                isOnHomeFn.contains("val state = detectScreenState(deepHomeProbe = true)"),
+                isOnHomeFn.contains("val state = detectScreenState(deepHomeProbe = true, allowSharedRaceControls = false)"),
                 "isOnHomeScreen must delegate to detectScreenState(deepHomeProbe = true) so Home guards stay slider-independent",
             )
             val dialogSrc = source("$main/components/Dialog.kt")
