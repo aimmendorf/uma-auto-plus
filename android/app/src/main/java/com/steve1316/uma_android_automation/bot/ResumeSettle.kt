@@ -243,37 +243,48 @@ internal fun executeResumeSettlePress(
 ): Boolean {
     if (isStopped()) return false
     var resetPressed = false
-    val effectiveAction =
-        if (step.action == ResumeSettleAction.RESET_AND_BACK) {
-            resetPressed = clickReset()
-            if (isStopped()) {
-                resumeSettlePressLog(step, resetPressed, pressed = false)?.let(onLog)
-                return false
-            }
-            if (resetPressed) {
-                waitAfterReset()
+    var logged = false
+    try {
+        val effectiveAction =
+            if (step.action == ResumeSettleAction.RESET_AND_BACK) {
+                resetPressed = clickReset()
                 if (isStopped()) {
+                    logged = true
                     resumeSettlePressLog(step, resetPressed, pressed = false)?.let(onLog)
                     return false
                 }
+                if (resetPressed) {
+                    waitAfterReset()
+                    if (isStopped()) {
+                        logged = true
+                        resumeSettlePressLog(step, resetPressed, pressed = false)?.let(onLog)
+                        return false
+                    }
+                }
+                ResumeSettleAction.BACK
+            } else {
+                step.action
             }
-            ResumeSettleAction.BACK
-        } else {
-            step.action
+        if (isStopped()) {
+            logged = true
+            resumeSettlePressLog(step, resetPressed, pressed = false)?.let(onLog)
+            return false
         }
-    if (isStopped()) {
-        resumeSettlePressLog(step, resetPressed, pressed = false)?.let(onLog)
-        return false
+        val pressed =
+            when (effectiveAction) {
+                ResumeSettleAction.CANCEL -> clickCancel()
+                ResumeSettleAction.BACK -> clickBack()
+                ResumeSettleAction.CONFIRM_DISCARD_EXIT -> confirmDiscardExit()
+                ResumeSettleAction.RESET_AND_BACK -> false
+            }
+        logged = true
+        resumeSettlePressLog(step, resetPressed, pressed)?.let(onLog)
+        return pressed
+    } finally {
+        if (resetPressed && !logged) {
+            resumeSettlePressLog(step, resetPressed, pressed = false)?.let(onLog)
+        }
     }
-    val pressed =
-        when (effectiveAction) {
-            ResumeSettleAction.CANCEL -> clickCancel()
-            ResumeSettleAction.BACK -> clickBack()
-            ResumeSettleAction.CONFIRM_DISCARD_EXIT -> confirmDiscardExit()
-            ResumeSettleAction.RESET_AND_BACK -> false
-        }
-    resumeSettlePressLog(step, resetPressed, pressed)?.let(onLog)
-    return pressed
 }
 
 internal fun unsettledResumeErrorOnSkipInterrupt(

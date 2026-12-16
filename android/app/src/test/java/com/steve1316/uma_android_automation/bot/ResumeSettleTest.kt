@@ -1490,6 +1490,94 @@ class ResumeSettleTest {
             assertTrue(game.contains("unsettledStartupResumeResult("), "Game.start must route startup unsettled dialogs through unsettledStartupResumeResult")
         }
 
+        @Test
+        fun `stop interrupting post-Reset wait logs Pressed Reset but Back was not pressed before rethrowing`() {
+            val midCareerSkillList = ResumeScreen(midCareerSkillList = true, back = true)
+            val logs = mutableListOf<String>()
+            var backCalls = 0
+            var stopped = false
+
+            // Production path: runPostResumeSettle -> executeResumeSettlePress, interrupted inside waitAfterReset (game.wait(0.5)).
+            var caught: InterruptedException? = null
+            try {
+                runPostResumeSettle(
+                    readScreen = { midCareerSkillList },
+                    press = { step ->
+                        executeResumeSettlePress(
+                            step = step,
+                            isStopped = { stopped },
+                            clickCancel = { false },
+                            clickReset = { true },
+                            waitAfterReset = {
+                                stopped = true
+                                throw InterruptedException("user stop during post-Reset wait")
+                            },
+                            clickBack = {
+                                backCalls++
+                                true
+                            },
+                            confirmDiscardExit = { false },
+                            onLog = { logs.add(it) },
+                        )
+                    },
+                    settle = {},
+                    onTrainingMenu = { false },
+                    onTrainingSelection = { false },
+                    backOutFromTrainingSelection = { false },
+                    skipRequested = { false },
+                    stopRequested = { stopped },
+                )
+            } catch (e: InterruptedException) {
+                caught = e
+            }
+            assertTrue(caught != null, "InterruptedException from waitAfterReset must still propagate")
+            assertEquals(0, backCalls, "Back must not be tapped after stop interrupts waitAfterReset")
+            assertEquals(
+                listOf("[INFO] Bot started on the mid-career Skill List. Pressed Reset, but Back was not pressed."),
+                logs,
+                "interrupting after Reset must still record that Reset was pressed without Back",
+            )
+
+            // Negative case: Reset did NOT land before interrupt inside Back -> must not emit false Reset log.
+            val noResetLogs = mutableListOf<String>()
+            var caughtNoReset: InterruptedException? = null
+            try {
+                executeResumeSettlePress(
+                    step = resumeSettleStep(midCareerSkillList)!!,
+                    isStopped = { false },
+                    clickCancel = { false },
+                    clickReset = { false },
+                    waitAfterReset = {},
+                    clickBack = { throw InterruptedException("user stop during Back") },
+                    confirmDiscardExit = { false },
+                    onLog = { noResetLogs.add(it) },
+                )
+            } catch (e: InterruptedException) {
+                caughtNoReset = e
+            }
+            assertTrue(caughtNoReset != null)
+            assertTrue(noResetLogs.isEmpty(), "must not log Pressed Reset when Reset did not succeed")
+
+            // Normal completion: Reset and Back both succeed -> single success log, no duplicate Reset-only line.
+            val normalLogs = mutableListOf<String>()
+            val pressed =
+                executeResumeSettlePress(
+                    step = resumeSettleStep(midCareerSkillList)!!,
+                    isStopped = { false },
+                    clickCancel = { false },
+                    clickReset = { true },
+                    waitAfterReset = {},
+                    clickBack = { true },
+                    confirmDiscardExit = { false },
+                    onLog = { normalLogs.add(it) },
+                )
+            assertTrue(pressed)
+            assertEquals(
+                listOf("[INFO] Bot started on the mid-career Skill List. Pressed Reset then Back so the campaign decides again from the training menu."),
+                normalLogs,
+            )
+        }
+
         private fun source(relative: String): String = File(kotlinRoot(), relative).readText().replace("\r\n", "\n")
 
         private fun kotlinRoot(): File {
