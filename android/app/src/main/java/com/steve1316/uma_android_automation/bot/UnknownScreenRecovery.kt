@@ -59,20 +59,39 @@ internal object OwnUiForeground {
     private const val GAME_REFOCUS_MS = 1_000L
 
     /** Called before every bot tap and swipe: holds it while our screen is in front so it lands on the game. True when it held. */
-    fun waitForGame(): Boolean {
-        if (!resumed) return false
-        MessageLog.i(TAG, "[MISC] UMA Auto+ is in front of the game; waiting for the game before tapping.")
-        waitWhileOwnUi(
+    fun waitForGame(): Boolean =
+        waitForGameForeground(
             ownUiInFront = { resumed },
             stopRequested = { !BotService.isRunning || StartModule.queueStopRequested || StartModule.queueSkipRequested },
             step = {
                 Game.heartbeat()
                 Thread.sleep(100L)
             },
+            refocusWait = { Thread.sleep(GAME_REFOCUS_MS) },
+            onWaitStart = {
+                MessageLog.i(TAG, "[MISC] UMA Auto+ is in front of the game; waiting for the game before tapping.")
+            },
         )
-        Thread.sleep(GAME_REFOCUS_MS)
-        return true
-    }
+}
+
+/**
+ * Waits while [ownUiInFront] and pauses via [refocusWait] for the game window to regain focus,
+ * checking [stopRequested] both during the wait and immediately after [refocusWait] so a stop
+ * raised during refocus never proceeds into a tap.
+ */
+internal fun waitForGameForeground(
+    ownUiInFront: () -> Boolean,
+    stopRequested: () -> Boolean,
+    step: () -> Unit,
+    refocusWait: () -> Unit,
+    onWaitStart: () -> Unit = {},
+): Boolean {
+    if (!ownUiInFront()) return false
+    onWaitStart()
+    waitWhileOwnUi(ownUiInFront, stopRequested, step)
+    refocusWait()
+    if (stopRequested()) throw InterruptedException("Stopped while waiting for the game to refocus.")
+    return true
 }
 
 /** Runs [step] while [ownUiInFront], throwing [InterruptedException] once [stopRequested]; true when it waited. */

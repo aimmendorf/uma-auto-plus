@@ -6645,7 +6645,11 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             },
             clickOk = { validatedBitmap ->
                 MessageLog.i(TAG, "[NAV] Skill List exit confirmation ('Confirm') appeared after Back; clicking OK to exit without buying skills.")
-                ButtonOk.click(iu, sourceBitmap = validatedBitmap)
+                ButtonOk.clickValidated(
+                    imageUtils = iu,
+                    sourceBitmap = validatedBitmap,
+                    isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
+                )
             },
         )
 
