@@ -1278,4 +1278,44 @@ class DuplicateCareerEndWindowTest {
         assertTrue(startSrc.contains("ledger.phase = if (launchingPriorRunCreditedNow) StartModule.PHASE_LAUNCHING else StartModule.PHASE_CAREER"))
         assertTrue(startSrc.contains("tryPersistPhaseCareerOnce("))
     }
+
+    @Test
+    fun `navigator handleState refuses unfinished career states under cold-start guard and StartModule hands off refuseUnfinishedPriorCareer`() {
+        // Behavioral proof through private handleState() on an allocated navigator:
+        // with refuseUnfinishedCareerOnColdStart=true and no real career launch, handleState() must immediately
+        // return TransitionResult.Failed(reasonKey = "CAREER_NOT_FINISHED") without invoking any screen handler.
+        val unsafeClass = Class.forName("sun.misc.Unsafe")
+        val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+        val nav = unsafeClass.getMethod("allocateInstance", Class::class.java).invoke(theUnsafe, CareerLaunchNavigator::class.java) as CareerLaunchNavigator
+        nav.refuseUnfinishedCareerOnColdStart = true
+        val handleStateMethod =
+            CareerLaunchNavigator::class.java.getDeclaredMethod(
+                "handleState",
+                CareerLaunchNavigator.LaunchScreenState::class.java,
+                Boolean::class.javaPrimitiveType,
+                Boolean::class.javaPrimitiveType,
+            ).apply { isAccessible = true }
+        for (state in listOf(
+            CareerLaunchNavigator.LaunchScreenState.ACTIVE_TRAINING_MENU,
+            CareerLaunchNavigator.LaunchScreenState.CONTINUE_CAREER_DIALOG,
+            CareerLaunchNavigator.LaunchScreenState.PURCHASE_ALARM_CLOCK_DIALOG,
+            CareerLaunchNavigator.LaunchScreenState.TRAINING_SELECTION_SCREEN,
+            CareerLaunchNavigator.LaunchScreenState.MID_CAREER_SKILL_SCREEN,
+        )) {
+            val result = handleStateMethod.invoke(nav, state, false, false)
+            assertEquals("Failed", result.javaClass.simpleName, "handleState($state) must refuse unfinished career under cold-start guard")
+            val reasonKey = result.javaClass.getMethod("getReasonKey").invoke(result)
+            assertEquals("CAREER_NOT_FINISHED", reasonKey, "handleState($state) must return CAREER_NOT_FINISHED")
+        }
+
+        // StartModule hands off nextRunRefuseUnfinishedPriorCareer from loop -> runSingleGame -> Game.
+        val startSrc = startModuleSrc()
+        val loop = startSrc.substringAfter("for (i in startFromRun..totalRuns) {")
+        val handoffIdx = loop.indexOf("nextRunRefuseUnfinishedPriorCareer = launchingPriorRunCreditedNow")
+        val runIdx = loop.indexOf("var result = runSingleGame()")
+        assertTrue(handoffIdx in 0 until runIdx, "loop must pass launchingPriorRunCreditedNow into nextRunRefuseUnfinishedPriorCareer before runSingleGame()")
+        val runSingle = startSrc.substringAfter("private fun runSingleGame(").substringBefore("private fun runQueue(")
+        assertTrue(runSingle.contains("val refuseUnfinishedPriorCareer = nextRunRefuseUnfinishedPriorCareer.also { nextRunRefuseUnfinishedPriorCareer = false }"))
+        assertTrue(runSingle.contains("Game(context, selection, careerInFlight, careerLaunched, scenarioPicked, refuseUnfinishedPriorCareer, onNewCareerLaunched)"))
+    }
 }

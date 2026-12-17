@@ -897,4 +897,44 @@ class ComponentClickProductionPathTest {
             OwnUiForeground.resumed = prevOwnUi
         }
     }
+
+    @Test
+    fun `BaseComponentInterface tap returns false without dispatching after an OwnUiForeground hold`() {
+        var dispatched = 0
+        val component =
+            object : ComponentInterface {
+                override val template: Template = Template("components/next")
+
+                override fun tapDispatched(x: Double, y: Double, imageName: String?, taps: Int): Boolean {
+                    dispatched++
+                    return true
+                }
+            }
+        val prevOwnUi = OwnUiForeground.resumed
+        val prevRunning = com.steve1316.automation_library.utils.BotService.isRunning
+        val prevStop = com.steve1316.uma_android_automation.StartModule.queueStopRequested
+        try {
+            com.steve1316.automation_library.utils.BotService.isRunning = true
+            com.steve1316.uma_android_automation.StartModule.queueStopRequested = false
+            OwnUiForeground.resumed = true
+            val releaser =
+                Thread {
+                    Thread.sleep(60)
+                    OwnUiForeground.resumed = false
+                }
+            releaser.start()
+            val result = component.tap(540.0, 960.0)
+            releaser.join(2000)
+            assertFalse(result, "tap() must return false when OwnUiForeground.waitForGame() held for our own UI")
+            assertEquals(0, dispatched, "tap() must never dispatch a gesture after an own-UI foreground hold")
+
+            val normalResult = component.tap(540.0, 960.0)
+            assertTrue(normalResult, "tap() dispatches normally when game is in front")
+            assertEquals(1, dispatched)
+        } finally {
+            OwnUiForeground.resumed = prevOwnUi
+            com.steve1316.automation_library.utils.BotService.isRunning = prevRunning
+            com.steve1316.uma_android_automation.StartModule.queueStopRequested = prevStop
+        }
+    }
 }

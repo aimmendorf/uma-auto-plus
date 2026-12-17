@@ -2175,6 +2175,29 @@ class ResumeSettleTest {
             assertEquals(0, settleBackCalls, "Back must never be tapped in resume settle after a foreground-aborted Reset")
         }
 
+        @Test
+        fun `handleMidCareerSkillScreen verifies Full Stats, no dialog banner, and ButtonLog before exiting`() {
+            val navSrc = source("CareerLaunchNavigator.kt")
+            val midCareer =
+                navSrc
+                    .substringAfter("private fun handleMidCareerSkillScreen(): TransitionResult =")
+                    .substringBefore("private fun confirmSkillListExitDialogIfPresent()")
+            val verifyIdx = midCareer.indexOf("isVerifiedSkillListHandlerFrame(")
+            val logCheckIdx = midCareer.indexOf("&& ButtonLog.check(iu, sourceBitmap = bitmap)")
+            val bailIdx = midCareer.indexOf("if (!stillMidCareerSkillList) {")
+            val continueIdx = midCareer.indexOf("TransitionResult.Continue", bailIdx)
+            val exitIdx = midCareer.indexOf("executeSkillListExit(")
+            assertTrue(
+                verifyIdx in 0 until logCheckIdx &&
+                    logCheckIdx < bailIdx &&
+                    bailIdx < continueIdx &&
+                    continueIdx < exitIdx,
+                "handleMidCareerSkillScreen must verify Full Stats, no dialog banner, and ButtonLog and return Continue before executeSkillListExit",
+            )
+            assertTrue(midCareer.contains("hasFullStats = ButtonSkillListFullStats.check(iu, sourceBitmap = bitmap)"))
+            assertTrue(midCareer.contains("hasDialogBanner = DialogUtils.check(iu, sourceBitmap = bitmap)"))
+        }
+
         private fun source(relative: String): String = File(kotlinRoot(), relative).readText().replace("\r\n", "\n")
 
         private fun kotlinRoot(): File {
