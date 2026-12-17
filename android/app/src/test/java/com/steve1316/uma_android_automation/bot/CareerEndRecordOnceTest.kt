@@ -381,7 +381,7 @@ class CareerEndRecordOnceTest {
             assertTrue(resolverBody.contains("duplicateCareerEndInterruptResult(stopRequested, skipRequested, queueStopReason)"), "Stop/Skip in duplicate window must be handled inside resolver")
             assertTrue(resolverBody.contains("applyRotationForRun(rotation, runIndex, reuseLastLaunchSetup)"), "rotation slot must be reapplied before launching replacement career")
             assertTrue(resolverBody.contains("reapplyLiveRotationSlot(runIndex)"), "live rotation slot must be reapplied before replacement runSingleGame")
-            assertTrue(resolverBody.contains("attachCareerEndSparks(ledger, runIndex - 1, seqAfterInitialDuplicate)"), "sparks must attach after duplicate finalize navigation")
+            assertTrue(resolverBody.contains("attachCareerEndSparks(ledger, owner, seqAfterInitialDuplicate)"), "sparks must attach to credited owner after duplicate finalize navigation")
             assertTrue(resolverBody.contains("val leftCareer = navigationLeftCareer(careerExpected = true, navResult)"), "failed duplicate finalize must report in-flight truth via navigationLeftCareer")
             assertTrue(resolverBody.contains("reasonScreen = \"CAREER_COMPLETE_DIALOG\""), "second-duplicate error must report reasonScreen")
             assertTrue(loopSrc.contains("dupExitKind == DuplicateExitKind.MISSING_SNAPSHOT"), "missing snapshot in resolver halts as NEXT_SNAPSHOT_MISSING")

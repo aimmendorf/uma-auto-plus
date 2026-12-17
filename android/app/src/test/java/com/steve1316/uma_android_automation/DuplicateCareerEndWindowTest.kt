@@ -1011,4 +1011,53 @@ class DuplicateCareerEndWindowTest {
         }
         assertTrue(campaignSrc!!.contains("isUnkeyedPriorCareerEndDuplicate(lastCreditedRun, StartModule.queueCurrentRun, game.careerLaunched, completed, enableRunQueue)"))
     }
+
+    @Test
+    fun `duplicate sparks attach to exact credited owner run and revocation updates ledger currentRun`() {
+        val creditedRun1 =
+            com.steve1316.uma_android_automation.bot.CareerEndKey(
+                trainee = "Oguri Cap",
+                scenario = "URA Finale",
+                fans = 120_000,
+                atMs = 1_000L,
+                credited = true,
+                creditedRun = 1,
+            )
+        // Run 1 credited, Run 2 skipped, Run 3 hits Run 1's leftover end screen -> sparks belong to Run 1, never Run 2.
+        assertEquals(
+            1,
+            StartModule.creditedOwnerRunForDuplicate(currentRun = 3, savedCareerEndKey = creditedRun1, lastCreditedRun = 1),
+        )
+        // Prior session's rebased key (creditedRun = 0) must never attach sparks to a current-session run.
+        assertEquals(
+            null,
+            StartModule.creditedOwnerRunForDuplicate(currentRun = 2, savedCareerEndKey = creditedRun1.copy(creditedRun = 0), lastCreditedRun = null),
+        )
+        // Unkeyed prior credited run uses lastCreditedRun.
+        assertEquals(
+            1,
+            StartModule.creditedOwnerRunForDuplicate(currentRun = 3, savedCareerEndKey = null, lastCreditedRun = 1),
+        )
+
+        // Revocation updates ledger.currentRun so a process death after revocation reports the revoked run, not the skipped/subsequent run.
+        val ledger =
+            SessionLedger("sess-revoke-cur", 1_000L, "1.10.3", 10).apply {
+                queueEnabled = true
+                totalRuns = 3
+                currentRun = 3
+                completedRuns = 1
+                phase = StartModule.PHASE_LAUNCHING
+            }
+        ledger.currentRun = 1
+        ledger.completedRuns = 0
+        ledger.phase = StartModule.PHASE_CAREER
+        assertEquals(1, ledger.openJson().getInt("currentRun"))
+
+        val startSrc = startModuleSrc()
+        val haltBody = startSrc.substringAfter("fun haltCareerNotFinished(run: Int) {").substringBefore("\n                }\n")
+        assertTrue(haltBody.indexOf("ledger.currentRun = run") in 0 until haltBody.indexOf("QueueLedger.refreshOpenSession("))
+        val dupRevoke = startSrc.substringAfter("if (priorRunToRevoke != null) {").substringBefore("} else {")
+        assertTrue(dupRevoke.indexOf("ledger.currentRun = priorRunToRevoke") in 0 until dupRevoke.indexOf("QueueLedger.refreshOpenSession("))
+        assertTrue(startSrc.contains("dupSparksOwnerRun?.let { owner -> attachCareerEndSparks(ledger, owner, seqAfterInitialDuplicate) }"))
+    }
 }

@@ -205,6 +205,7 @@ abstract class Task(game: Game) : DialogHandler(game) {
                 isDialogBannerVisible = { DialogUtils.check(game.imageUtils) },
                 pendingState = pendingRecoveryDialog,
                 onHandled = onHandled,
+                onBannerStillVisible = { game.wait(0.5) },
                 onRecoveryDialogCompletedTurn = ::onRecoveryDialogCompletedTurn,
             )
         } finally {
@@ -434,6 +435,7 @@ internal fun runHandleAllDialogsLoop(
     isDialogBannerVisible: () -> Boolean = { false },
     pendingState: PendingRecoveryDialog = PendingRecoveryDialog(),
     onHandled: ((DialogInterface) -> Unit)? = null,
+    onBannerStillVisible: () -> Unit = {},
     onRecoveryDialogCompletedTurn: (String) -> Unit = {},
 ): Boolean {
     var bWasDialogHandled = false
@@ -462,9 +464,14 @@ internal fun runHandleAllDialogsLoop(
     }
 
     val pendingName = pendingState.name
-    if (dialogResult is DialogHandlerResult.NoDialogDetected && pendingName != null && !isDialogBannerVisible()) {
-        pendingState.name = null
-        onRecoveryDialogCompletedTurn(pendingName)
+    if (dialogResult is DialogHandlerResult.NoDialogDetected && pendingName != null) {
+        if (!isDialogBannerVisible()) {
+            pendingState.name = null
+            onRecoveryDialogCompletedTurn(pendingName)
+        } else {
+            onBannerStillVisible()
+            return true
+        }
     }
 
     return bWasDialogHandled

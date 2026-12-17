@@ -1006,6 +1006,18 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
         internal fun advancesQueuePhaseOnSkip(resultCode: TaskResultCode, careerInSlot: Boolean): Boolean =
             resultCode == TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE && !careerInSlot
 
+        internal fun creditedOwnerRunForDuplicate(
+            currentRun: Int,
+            savedCareerEndKey: CareerEndKey?,
+            lastCreditedRun: Int?,
+        ): Int? {
+            if (savedCareerEndKey != null) {
+                val owner = savedCareerEndKey.takeIf { it.credited }?.creditedRun ?: return null
+                return owner.takeIf { it in 1 until currentRun }
+            }
+            return lastCreditedRun?.takeIf { it in 1 until currentRun } ?: (currentRun - 1).takeIf { it >= 1 }
+        }
+
         internal fun priorRunForDuplicateCareerNotFinished(
             dupExitKind: DuplicateExitKind,
             reasonKey: String,
@@ -3384,9 +3396,15 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                 reportCareerInFlight = true,
             )
         }
+        val dupSparksOwnerRun =
+            creditedOwnerRunForDuplicate(
+                currentRun = runIndex,
+                savedCareerEndKey = parseCareerEndKey(queueStateValue(context, CAREER_END_KEY_SETTING)),
+                lastCreditedRun = queueStateValue(context, LAST_CREDITED_RUN_SETTING)?.toIntOrNull(),
+            )
         val priorCareerComplete = true
         val navResult = navigateWithDeadline(slotReuse, previousCareerComplete = priorCareerComplete, careerInFlight = true)
-        if (runIndex > 1) attachCareerEndSparks(ledger, runIndex - 1, seqAfterInitialDuplicate)
+        dupSparksOwnerRun?.let { owner -> attachCareerEndSparks(ledger, owner, seqAfterInitialDuplicate) }
         if (isOverlayStop(BotService.isRunning, queueStopReason, lastRunPostedException)) {
             queueStopRequested = true
         }
@@ -4072,6 +4090,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     lastCareerFinished = false
                     if (completedRuns > 0) completedRuns--
                     ledger.completedRuns = completedRuns
+                    ledger.currentRun = run
                     ledger.phase = StartModule.PHASE_CAREER
                     clearPersistedCareerEndCredit(context, currentRunCareerEndKey, run)
                     ledger.markFinishLost(run)?.let {
@@ -4612,6 +4631,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                             val revokedCompletedRuns = (completedRuns - 1).coerceAtLeast(0)
                             completedRuns = revokedCompletedRuns
                             ledger.completedRuns = revokedCompletedRuns
+                            ledger.currentRun = priorRunToRevoke
                             ledger.phase = StartModule.PHASE_CAREER
                             clearPersistedCareerEndCredit(context, savedDupKey, priorRunToRevoke)
                             ledger.markFinishLost(priorRunToRevoke)?.let {

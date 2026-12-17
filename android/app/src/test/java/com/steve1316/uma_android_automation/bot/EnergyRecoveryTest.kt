@@ -1100,6 +1100,30 @@ class EnergyRecoveryTest {
         }
 
         @Test
+        fun `pending recovery dialog with banner still visible returns true and waits instead of falling through`() {
+            val pending = PendingRecoveryDialog(name = "rest")
+            val reconciled = mutableListOf<String>()
+            var waited = 0
+            val handled =
+                runHandleAllDialogsLoop(
+                    timeoutMs = 5000,
+                    handleOne = { DialogHandlerResult.NoDialogDetected },
+                    consumeConfirmedRecoveryDialogName = { null },
+                    isDialogBannerVisible = { true },
+                    pendingState = pending,
+                    onBannerStillVisible = { waited++ },
+                    onRecoveryDialogCompletedTurn = { reconciled.add(it) },
+                )
+            assertTrue(handled, "must return true so Campaign.process does not act on top of a visible recovery dialog banner")
+            assertEquals(1, waited, "must pause briefly while the recovery dialog banner is still visible")
+            assertEquals("rest", pending.name)
+            assertTrue(reconciled.isEmpty())
+
+            val taskSrc = sourceFile("bot/Task.kt").readText().replace("\r\n", "\n")
+            assertTrue(taskSrc.contains("onBannerStillVisible = { game.wait(0.5) }"))
+        }
+
+        @Test
         fun `dismissPartnerDialog taps Cancel only once when the first Cancel already returns to the Main screen`() {
             var dialogDepth = 1
             var cancels = 0
