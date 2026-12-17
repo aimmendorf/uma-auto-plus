@@ -496,8 +496,8 @@ class EnergyRecoveryTest {
             val openPartnerDialogCase =
                 campaign.substringAfter("\"choose_recreation_partner\" -> {").substringBefore("\"continue_career\" -> {")
             assertTrue(
-                openPartnerDialogCase.contains("cancelPartnerDialog()"),
-                "Campaign.handleDialogs must close both layers via cancelPartnerDialog so tryHandleAllDialogs never hits Recreation",
+                openPartnerDialogCase.contains("cancelPartnerDialogConfirmed()"),
+                "Campaign.handleDialogs must close both layers via cancelPartnerDialogConfirmed so tryHandleAllDialogs never hits Recreation",
             )
             assertFalse(
                 openPartnerDialogCase.contains("result.dialog.close("),
@@ -1424,6 +1424,60 @@ class EnergyRecoveryTest {
     }
 
     private fun sourceFile(relative: String): File = File(kotlinRoot(), relative).also { require(it.isFile) { "missing ${it.path}" } }
+
+    @Test
+    fun `missed partner cancel does not clear pending recovery and unclosed Event Progress dialog reports cleanup failure`() {
+        // 1. Missed Cancel on Choose Recreation Partner must return false so pending recovery is not wrongly cancelled.
+        assertFalse(
+            cancelPartnerDialogConfirmed(
+                clickCancel = { false },
+                waitAfterCancel = {},
+                isOuterRecreationOpen = { true },
+                isPartnerPickerOpen = { true },
+                maxAttemptsPerLayer = 2,
+            ),
+            "missed Cancel clicks must not confirm partner-dialog dismissal",
+        )
+        // Successful Cancel that closes both layers returns true.
+        var pickerOpen = true
+        var outerOpen = true
+        assertTrue(
+            cancelPartnerDialogConfirmed(
+                clickCancel = {
+                    if (pickerOpen) {
+                        pickerOpen = false
+                    } else {
+                        outerOpen = false
+                    }
+                    true
+                },
+                waitAfterCancel = {},
+                isOuterRecreationOpen = { outerOpen },
+                isPartnerPickerOpen = { pickerOpen },
+            ),
+            "verified dismissal of both layers must return true",
+        )
+
+        // 2. Event Progress outing cleanup whose Cancel and Close both miss reports cleanup failure.
+        var cleanupFailedCalls = 0
+        val counted =
+            completeEventProgressDateOuting(
+                dialogStillOpen = { true },
+                stillOnMainScreen = { true },
+                closeOpenDialog = { false },
+                onCleanupFailed = { cleanupFailedCalls++ },
+            )
+        assertFalse(counted)
+        assertEquals(1, cleanupFailedCalls, "unclosed dialog after Event Progress cleanup must invoke onCleanupFailed")
+
+        // 3. Production wiring in Campaign.kt gates markRecoveryDialogCancelled on cancelPartnerDialogConfirmed()
+        // and blocks fallback Rest and Recreation when a dialog remains visible.
+        val campaignSrc = sourceFile("bot/Campaign.kt").readText().replace("\r\n", "\n")
+        assertTrue(campaignSrc.contains("if (cancelPartnerDialogConfirmed()) {\n                    markRecoveryDialogCancelled(\"recreation\")"))
+        assertTrue(campaignSrc.contains("if (DialogUtils.check(game.imageUtils, sourceBitmap = bitmap)) {"))
+        assertTrue(campaignSrc.contains("if (dateAvailable && DialogUtils.check(game.imageUtils, sourceBitmap = recreationBitmap)) {"))
+        assertTrue(campaignSrc.contains("!DialogUtils.check(game.imageUtils)"))
+    }
 
     private fun kotlinRoot(): File {
         var dir: File? = File(System.getProperty("user.dir") ?: ".")

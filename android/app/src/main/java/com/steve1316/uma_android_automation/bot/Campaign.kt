@@ -1198,13 +1198,17 @@ internal fun completeEventProgressDateOuting(
     dialogStillOpen: () -> Boolean,
     stillOnMainScreen: () -> Boolean,
     closeOpenDialog: () -> Boolean,
+    onCleanupFailed: () -> Unit = {},
 ): Boolean {
     val dialogOpen = dialogStillOpen()
     if (shouldCountEventProgressDateOuting(dialogStillOpen = { dialogOpen }, stillOnMainScreen = stillOnMainScreen)) {
         return true
     }
     if (dialogOpen) {
-        closeOpenDialog()
+        val closed = closeOpenDialog()
+        if (!closed || dialogStillOpen()) {
+            onCleanupFailed()
+        }
     }
     return false
 }
@@ -2755,8 +2759,9 @@ abstract class Campaign(game: Game) : Task(game) {
                 // a single Cancel exposes the outer popup on the next tryHandleAllDialogs() pass,
                 // where DialogHandler would tap the trainee outing and spend the turn.
                 MessageLog.i(TAG, "[RECREATION_DATE] Choose Recreation Partner dialog left open. Closing it.")
-                cancelPartnerDialog()
-                markRecoveryDialogCancelled("recreation")
+                if (cancelPartnerDialogConfirmed()) {
+                    markRecoveryDialogCancelled("recreation")
+                }
             }
 
             "continue_career" -> {
@@ -3880,25 +3885,30 @@ abstract class Campaign(game: Game) : Task(game) {
                     }
                 },
                 rest = {
-                    val button =
-                        when {
-                            ButtonRest.click(game.imageUtils, sourceBitmap = bitmap) -> "rest"
-                            ButtonRestAndRecreation.click(game.imageUtils, sourceBitmap = bitmap) -> "Summer rest"
-                            else -> null
-                        }
-                    if (button == null) {
-                        MessageLog.w(TAG, "[WARN] recoverEnergy:: No Rest button found.")
-                        // Nothing was tapped, so a move proven now is the outing's event.
-                        via = "outing event"
+                    if (DialogUtils.check(game.imageUtils, sourceBitmap = bitmap)) {
+                        MessageLog.w(TAG, "[WARN] recoverEnergy:: Dialog is still open after recreation attempt; skipping fallback Rest.")
                         false
                     } else {
-                        via = button
-                        ButtonOk.click(game.imageUtils, region = game.imageUtils.regionMiddle)
-                        // Another OK tap for the possibility of a scheduled race warning popup.
-                        game.wait(game.dialogWaitDelay)
-                        ButtonOk.click(game.imageUtils, region = game.imageUtils.regionMiddle)
-                        game.waitForLoading()
-                        true
+                        val button =
+                            when {
+                                ButtonRest.click(game.imageUtils, sourceBitmap = bitmap) -> "rest"
+                                ButtonRestAndRecreation.click(game.imageUtils, sourceBitmap = bitmap) -> "Summer rest"
+                                else -> null
+                            }
+                        if (button == null) {
+                            MessageLog.w(TAG, "[WARN] recoverEnergy:: No Rest button found.")
+                            // Nothing was tapped, so a move proven now is the outing's event.
+                            via = "outing event"
+                            false
+                        } else {
+                            via = button
+                            ButtonOk.click(game.imageUtils, region = game.imageUtils.regionMiddle)
+                            // Another OK tap for the possibility of a scheduled race warning popup.
+                            game.wait(game.dialogWaitDelay)
+                            ButtonOk.click(game.imageUtils, region = game.imageUtils.regionMiddle)
+                            game.waitForLoading()
+                            true
+                        }
                     }
                 },
                 raceDay = { IconRaceDayRibbon.check(game.imageUtils) },
@@ -4030,7 +4040,10 @@ abstract class Campaign(game: Game) : Task(game) {
                         sourceBitmap
                     }
                 val clicked =
-                    if (recreationButtons.none { it.click(game.imageUtils, sourceBitmap = recreationBitmap) }) {
+                    if (dateAvailable && DialogUtils.check(game.imageUtils, sourceBitmap = recreationBitmap)) {
+                        MessageLog.w(TAG, "[MOOD] Dialog is still open after recreation date attempt; skipping fallback recreation.")
+                        false
+                    } else if (recreationButtons.none { it.click(game.imageUtils, sourceBitmap = recreationBitmap) }) {
                         ButtonRestAndRecreation.click(game.imageUtils, sourceBitmap = recreationBitmap)
                     } else {
                         true
@@ -4150,6 +4163,17 @@ abstract class Campaign(game: Game) : Task(game) {
      *
      * @return Always false, so a caller can return it directly as the "did not start an outing" result.
      */
+    private fun cancelPartnerDialogConfirmed(): Boolean =
+        cancelPartnerDialogConfirmed(
+            clickCancel = { ButtonCancel.click(game.imageUtils, tries = 3) },
+            waitAfterCancel = {
+                game.waitForLoading()
+                game.wait(game.dialogWaitDelay)
+            },
+            isOuterRecreationOpen = { LabelRecreationUmamusume.check(game.imageUtils, tries = 3) },
+            isPartnerPickerOpen = { DialogUtils.getDialog(game.imageUtils)?.name == "choose_recreation_partner" },
+        )
+
     private fun cancelPartnerDialog(): Boolean =
         dismissPartnerDialog(
             clickCancel = { ButtonCancel.click(game.imageUtils, tries = 3) },
@@ -4346,12 +4370,15 @@ abstract class Campaign(game: Game) : Task(game) {
                             dialogStillOpen = { DialogUtils.check(game.imageUtils) },
                             stillOnMainScreen = { checkMainScreen() },
                             closeOpenDialog = {
-                                cancelPartnerDialog()
-                                if (DialogUtils.check(game.imageUtils)) {
+                                val cancelled = cancelPartnerDialogConfirmed()
+                                if (!cancelled && DialogUtils.check(game.imageUtils)) {
                                     ButtonClose.click(game.imageUtils)
                                     game.waitForLoading()
                                 }
-                                true
+                                !DialogUtils.check(game.imageUtils)
+                            },
+                            onCleanupFailed = {
+                                MessageLog.w(TAG, "[RECREATION_DATE] Dialog remained open after Event Progress cleanup.")
                             },
                         )
                     ) {
