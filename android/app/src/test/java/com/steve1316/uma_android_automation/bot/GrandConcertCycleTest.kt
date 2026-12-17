@@ -1750,7 +1750,72 @@ class GrandConcertCycleTest {
         val onEntryEnd = dateBody.substringAfter("val startedPartnerDate =").substringBefore("if (bResult && dateRowTapped)")
         assertFalse(onEntryEnd.contains("\n                                        startedPartnerDate\n"), "onEntry must stop ScrollList after one row tap attempt")
         assertTrue(onEntryEnd.contains("\n                                        true\n"), "onEntry must return true after the first row tap attempt")
-        assertTrue(dateBody.contains("shouldCountEventProgressDateOuting("))
+        assertTrue(dateBody.contains("completeEventProgressDateOuting("))
+    }
+
+    @Test
+    fun `Event Progress outing failure closes open dialog before fallback recovery can run`() {
+        var dialogOpen = true
+        var closeCalls = 0
+        var restSawOpenDialog = false
+        val unmoved = UnmovedEnergyRecoveries()
+
+        val recovered =
+            recoverEnergyAndConfirmTurn(
+                day = 15,
+                unmoved = unmoved,
+                tryOuting = {
+                    com.steve1316.uma_android_automation.bot.completeEventProgressDateOuting(
+                        dialogStillOpen = { dialogOpen },
+                        stillOnMainScreen = { false },
+                        closeOpenDialog = {
+                            closeCalls++
+                            dialogOpen = false
+                            true
+                        },
+                    )
+                },
+                rest = {
+                    restSawOpenDialog = dialogOpen
+                    !dialogOpen
+                },
+                raceDay = { false },
+                turnMoved = { true },
+                warn = {},
+                reopenFrozenGame = { false },
+                stop = { throw AssertionError("unexpected stop: $it") },
+            )
+
+        assertTrue(recovered)
+        assertEquals(1, closeCalls, "open dialog after failed Event Progress tap must be closed")
+        assertFalse(restSawOpenDialog, "fallback Rest must never execute while the dialog is still open")
+
+        // When no dialog is open but the screen stayed on Main, return false without clicking Close/Cancel.
+        var unexpectedClose = 0
+        assertFalse(
+            com.steve1316.uma_android_automation.bot.completeEventProgressDateOuting(
+                dialogStillOpen = { false },
+                stillOnMainScreen = { true },
+                closeOpenDialog = {
+                    unexpectedClose++
+                    true
+                },
+            ),
+        )
+        assertEquals(0, unexpectedClose)
+
+        // When both dialog closed and Main screen left, return true without closing.
+        assertTrue(
+            com.steve1316.uma_android_automation.bot.completeEventProgressDateOuting(
+                dialogStillOpen = { false },
+                stillOnMainScreen = { false },
+                closeOpenDialog = {
+                    unexpectedClose++
+                    true
+                },
+            ),
+        )
+        assertEquals(0, unexpectedClose)
     }
 
     /** One declaration: up to the blank line that follows it. */

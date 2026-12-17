@@ -130,10 +130,26 @@ open class DialogHandler(val game: Game) {
         return
     }
 
+    /** Name of a turn-advancing recovery dialog explicitly cancelled/closed during the current [handleDialogs] call. */
+    private var lastCancelledRecoveryDialogName: String? = null
+
     internal fun consumeConfirmedRecoveryDialogName(): String? {
         val name = lastConfirmedRecoveryDialogName
         lastConfirmedRecoveryDialogName = null
         return name
+    }
+
+    internal fun consumeCancelledRecoveryDialogName(): String? {
+        val name = lastCancelledRecoveryDialogName
+        lastCancelledRecoveryDialogName = null
+        return name
+    }
+
+    protected fun markRecoveryDialogCancelled(dialogName: String) {
+        lastCancelledRecoveryDialogName = dialogName
+        if (pendingRecoveryDialog.name == dialogName) {
+            pendingRecoveryDialog.name = null
+        }
     }
 
     companion object {
@@ -159,6 +175,7 @@ open class DialogHandler(val game: Game) {
      */
     open fun handleDialogs(dialog: DialogInterface? = null, args: Map<String, Any> = mapOf()): DialogHandlerResult {
         lastConfirmedRecoveryDialogName = null
+        lastCancelledRecoveryDialogName = null
         val bShouldWait = args["bShouldWait"] as? Boolean ?: false
         val bShouldWaitForLoading = args["bShouldWaitForLoading"] as? Boolean ?: false
         if (bShouldWait || bShouldWaitForLoading) {
@@ -463,6 +480,7 @@ open class DialogHandler(val game: Game) {
                         clickOk = { dialog.ok(game.imageUtils) },
                         clickClose = { dialog.close(game.imageUtils) },
                         waitForLoading = { game.waitForLoading() },
+                        onCancelled = { markRecoveryDialogCancelled(it) },
                     )
             }
 
@@ -709,12 +727,13 @@ internal fun handleRecoveryDialogAction(
     clickOk: () -> Boolean,
     clickClose: () -> Boolean,
     waitForLoading: () -> Unit,
+    onCancelled: (String) -> Unit = {},
 ): String? =
     when (dialogName) {
         "recreation" -> {
             if (hasTraineeRow()) {
                 val confirmed = clickTraineeRow()
-                if (!confirmed) clickClose()
+                if (!confirmed && clickClose()) onCancelled(dialogName)
                 waitForLoading()
                 if (confirmed) dialogName else null
             } else {

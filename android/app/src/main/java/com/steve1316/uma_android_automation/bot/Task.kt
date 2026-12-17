@@ -201,6 +201,7 @@ abstract class Task(game: Game) : DialogHandler(game) {
                 timeoutMs = timeoutMs,
                 handleOne = { handleDialogs() },
                 consumeConfirmedRecoveryDialogName = ::consumeConfirmedRecoveryDialogName,
+                consumeCancelledRecoveryDialogName = ::consumeCancelledRecoveryDialogName,
                 isDialogBannerVisible = { DialogUtils.check(game.imageUtils) },
                 pendingState = pendingRecoveryDialog,
                 onHandled = onHandled,
@@ -429,6 +430,7 @@ internal fun runHandleAllDialogsLoop(
     nowMs: () -> Long = { System.currentTimeMillis() },
     handleOne: () -> DialogHandlerResult,
     consumeConfirmedRecoveryDialogName: () -> String?,
+    consumeCancelledRecoveryDialogName: () -> String? = { null },
     isDialogBannerVisible: () -> Boolean = { false },
     pendingState: PendingRecoveryDialog = PendingRecoveryDialog(),
     onHandled: ((DialogInterface) -> Unit)? = null,
@@ -446,6 +448,10 @@ internal fun runHandleAllDialogsLoop(
         val confirmedName = consumeConfirmedRecoveryDialogName()
         if (confirmedName != null) {
             pendingState.name = confirmedName
+        }
+        val cancelledName = consumeCancelledRecoveryDialogName()
+        if (cancelledName != null && pendingState.name == cancelledName) {
+            pendingState.name = null
         }
         onHandled?.invoke(dialogResult.dialog)
         bWasDialogHandled = true
