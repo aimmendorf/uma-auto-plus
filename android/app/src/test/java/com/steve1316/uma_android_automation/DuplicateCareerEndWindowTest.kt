@@ -181,7 +181,7 @@ class DuplicateCareerEndWindowTest {
         val loop = src.substringAfter("for (i in startFromRun..totalRuns) {").substringBefore("ledger.completedRuns = completedRuns")
         assertTrue(loop.contains("currentRunCareerEndKey = if (lastCareerEndSeq != careerEndSeqBeforeRun) lastCareerEndKey else null"))
         assertTrue(loop.contains("markPersistedCareerEndCredited(context, i, currentRunCareerEndKey)"))
-        assertTrue(loop.contains("val priorCareerAlreadyCredited = careerEndKeyAlreadyCredited(savedCareerEndKey, i, resumedQueue)"))
+        assertTrue(loop.contains("val priorCareerAlreadyCredited = careerEndKeyAlreadyCredited(savedCareerEndKey, i, resumedQueue, savedLastCredited)"))
         val finalizeHaltIdx = loop.indexOf("dupExitKind == DuplicateExitKind.FINALIZE_FAILED")
         val whenIdx = loop.indexOf("when (effectiveResult.code) {")
         assertTrue(finalizeHaltIdx in 0 until whenIdx, "resolver finalize failure must halt with run i pending BEFORE stopOnError branching")
@@ -801,5 +801,101 @@ class DuplicateCareerEndWindowTest {
             finalizeBranch.indexOf("phase = PHASE_LAUNCHING, completedRuns = completedRuns") in 0 until finalizeBranch.indexOf("navigateWithDeadline("),
             "FINALIZE_TO_HOME must persist PHASE_LAUNCHING before navigateWithDeadline",
         )
+    }
+
+    @Test
+    fun `unreadable-fans prior credited career is caught by lastCreditedRun and invalidates SparkRerollGate on duplicate finalization`() {
+        // 1. Run 1 finished with unreadable fans so careerEndKey is null, while lastCreditedRun=1 was persisted.
+        // Run 2 re-enters Run 1's end screen without launching a new career.
+        assertTrue(
+            com.steve1316.uma_android_automation.bot.isUnkeyedPriorCareerEndDuplicate(
+                lastCreditedRun = 1,
+                currentRun = 2,
+                careerLaunched = false,
+                completed = true,
+                enableRunQueue = true,
+            ),
+        )
+        assertTrue(
+            careerEndKeyAlreadyCredited(
+                saved = null,
+                currentRun = 2,
+                resumedQueue = true,
+                lastCreditedRun = 1,
+            ),
+        )
+        assertTrue(
+            StartModule.isDuplicateCareerEndCredit(
+                resultCode = TaskResultCode.TASK_RESULT_COMPLETE,
+                careerEndSeqBeforeRun = 10L,
+                careerEndSeqAfterRun = 11L,
+                alreadyRecorded = true,
+                priorCareerAlreadyCredited = true,
+            ),
+        )
+
+        // 2. Negative controls: freshly launched Run 2, same run 1 (before PHASE_LAUNCHING), queue disabled, or cleared lastCreditedRun.
+        assertFalse(
+            com.steve1316.uma_android_automation.bot.isUnkeyedPriorCareerEndDuplicate(
+                lastCreditedRun = 1,
+                currentRun = 2,
+                careerLaunched = true,
+                completed = true,
+                enableRunQueue = true,
+            ),
+        )
+        assertFalse(
+            com.steve1316.uma_android_automation.bot.isUnkeyedPriorCareerEndDuplicate(
+                lastCreditedRun = 1,
+                currentRun = 1,
+                careerLaunched = false,
+                completed = true,
+                enableRunQueue = true,
+            ),
+        )
+        assertFalse(
+            com.steve1316.uma_android_automation.bot.isUnkeyedPriorCareerEndDuplicate(
+                lastCreditedRun = 1,
+                currentRun = 2,
+                careerLaunched = false,
+                completed = true,
+                enableRunQueue = false,
+            ),
+        )
+        assertFalse(
+            careerEndKeyAlreadyCredited(
+                saved = null,
+                currentRun = 1,
+                resumedQueue = true,
+                lastCreditedRun = 1,
+            ),
+        )
+        assertFalse(
+            careerEndKeyAlreadyCredited(
+                saved = null,
+                currentRun = 2,
+                resumedQueue = true,
+                lastCreditedRun = null,
+            ),
+        )
+
+        // 3. Production wiring: Campaign checks isUnkeyedPriorCareerEndDuplicate, StartModule passes LAST_CREDITED_RUN_SETTING,
+        // and resolveDuplicateCareerEndCredit invalidates SparkRerollGate before finalizing the prior credited career.
+        val startModule = startModuleSrc()
+        val dupResolver = startModule.substringAfter("private fun resolveDuplicateCareerEndCredit(").substringBefore("\n    private fun rotationTraineeFor(")
+        val invalidateAt = dupResolver.indexOf("SparkRerollGate.invalidate(")
+        val navAt = dupResolver.indexOf("navigateWithDeadline(")
+        assertTrue(invalidateAt in 0 until navAt, "resolveDuplicateCareerEndCredit must invalidate SparkRerollGate before finalizing")
+        assertTrue(startModule.contains("careerEndKeyAlreadyCredited(savedCareerEndKey, i, resumedQueue, savedLastCredited)"))
+        assertTrue(startModule.contains("careerEndKeyAlreadyCredited(savedKeyAfterRetry, i, resumedQueue, savedLastCreditedAfterRetry)"))
+
+        var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
+        var campaignSrc: String? = null
+        repeat(8) {
+            val f = File(dir, "android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt")
+            if (f.isFile) campaignSrc = f.readText().replace("\r\n", "\n")
+            dir = dir?.parentFile
+        }
+        assertTrue(campaignSrc!!.contains("isUnkeyedPriorCareerEndDuplicate(lastCreditedRun, StartModule.queueCurrentRun, game.careerLaunched, completed, enableRunQueue)"))
     }
 }
