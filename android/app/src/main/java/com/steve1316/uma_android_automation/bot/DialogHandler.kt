@@ -381,6 +381,11 @@ open class DialogHandler(val game: Game) {
                 //   - "Always"       -> always spend.
                 // Falls back to "Never" for unknown policies or if race grade is somehow unavailable
                 // (e.g., misc tasks where this dialog shouldn't fire anyway).
+                if (game.task !is Campaign) {
+                    MessageLog.i(TAG, "[DIALOG] Purchase Alarm Clock reached a non-career task; closing without spending Carats.")
+                    dialog.close(game.imageUtils)
+                    return DialogHandlerResult.Handled(dialog)
+                }
                 val disableRaceRetries = SettingsHelper.getBooleanSetting("racing", "disableRaceRetries", false)
                 val policy = SettingsHelper.getStringSetting("racing", "alarmClockPolicy", "Never")
                 val grade = (game.task as? Campaign)?.getActiveRaceGradeForAlarmClock()
@@ -494,6 +499,9 @@ open class DialogHandler(val game: Game) {
 
             // Skill List Dialogs.
             "skill_list_confirmation" -> {
+                if (game.task !is Campaign) {
+                    return DialogHandlerResult.Unhandled(dialog)
+                }
                 // Only the lesson spend loop, after its verify-before-Learn gate, may press a Grand Concert lesson Learn.
                 if (grandConcertLessonConfirmationShowing()) {
                     MessageLog.w(TAG, "[GRAND_CONCERT] A lesson Learn dialog reached the generic dialog handler. Cancelling it; only the lesson spend loop learns.")

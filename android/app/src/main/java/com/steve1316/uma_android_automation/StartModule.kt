@@ -4479,12 +4479,21 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         // queue above.
                         val runFinished = effectiveResult.code == TaskResultCode.TASK_RESULT_COMPLETE
                         var careerFinished = completedCareerForScenario(effectiveResult.code, runScenario)
-                        if (runFinished) {
+                        val deferLaunchingBeforeMisc =
+                            betweenRunNavigationMode(careerFinished, !runsCareerFinalizeForScenario(peekNextRunScenario(rotation, i + 1))) ==
+                                BetweenRunNavigationMode.FINALIZE_CAREER_BEFORE_MISC
+                        fun persistLaunchingPhase() {
                             saveQueueState(context, active = true, currentRun = i, totalRuns = totalRuns, phase = PHASE_LAUNCHING, completedRuns = completedRuns)
                             ledger.phase = StartModule.PHASE_LAUNCHING
+                            ledger.completedRuns = completedRuns
+                            QueueLedger.refreshOpenSession(context, ledger.sessionId, ledger.openJson())
                         }
-                        ledger.completedRuns = completedRuns
-                        QueueLedger.refreshOpenSession(context, ledger.sessionId, ledger.openJson())
+                        if (runFinished && !deferLaunchingBeforeMisc) {
+                            persistLaunchingPhase()
+                        } else {
+                            ledger.completedRuns = completedRuns
+                            QueueLedger.refreshOpenSession(context, ledger.sessionId, ledger.openJson())
+                        }
                         var careerInSlot = runLeftCareerInFlight(effectiveResult, enteredWithCareerInFlight)
                         previousRunLeftCareer = careerInSlot
 
@@ -4520,6 +4529,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                                     }
                                     break
                                 }
+                                if (deferLaunchingBeforeMisc) persistLaunchingPhase()
                                 if (runsDailyExtrasAfterFinalize(runScenario)) runDailyExtrasAfterCareer()
                             }
                             stoppedAfterCareerRun = i
@@ -4565,6 +4575,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                             sendQueueProgressEvent(i, totalRuns, "navigating")
                             if (!finalizeCareerBeforeMisc()) break
                             careerFinalizedBeforeSwap = true
+                            if (deferLaunchingBeforeMisc) persistLaunchingPhase()
                         }
 
                         // Trainee rotation: swap to the next run's trainee (settings + select mode)

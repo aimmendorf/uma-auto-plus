@@ -1767,6 +1767,82 @@ class ResumeSettleTest {
             )
         }
 
+        @Test
+        fun `misc tasks never spend Carats on Purchase Alarm Clock or confirm Skill List Learn and career-to-misc defers PHASE_LAUNCHING until finalized`() {
+            // 1. Behavioral test through real DialogHandler.handleDialogs() with a non-Campaign (misc) task:
+            // Purchase Alarm Clock must close with zero OK taps, and Skill List Learn must return Unhandled with zero Learn taps.
+            assertTrue(Racing.alarmClockPurchaseAllowed("Always", null, false, false), "precondition: Racing.alarmClockPurchaseAllowed allows Always with null grade")
+            val unsafeClass = Class.forName("sun.misc.Unsafe")
+            val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+            val game = unsafeClass.getMethod("allocateInstance", Class::class.java).invoke(theUnsafe, Game::class.java) as Game
+            val handler = DialogHandler(game)
+            val dummyImageUtils =
+                unsafeClass.getMethod("allocateInstance", Class::class.java)
+                    .invoke(theUnsafe, com.steve1316.uma_android_automation.utils.CustomImageUtils::class.java)
+                    as com.steve1316.uma_android_automation.utils.CustomImageUtils
+            Game::class.java.getDeclaredField("imageUtils").apply {
+                isAccessible = true
+                set(game, dummyImageUtils)
+            }
+            var alarmOkCalls = 0
+            var alarmCloseCalls = 0
+            val fakeAlarmDialog =
+                object : com.steve1316.uma_android_automation.components.DialogInterface {
+                    override val name: String = "purchase_alarm_clock"
+                    override val title: String = "Purchase Alarm Clock"
+                    override val buttons: List<com.steve1316.uma_android_automation.components.BaseComponentInterface> = emptyList()
+                    override val closeButton: com.steve1316.uma_android_automation.components.BaseComponentInterface? = null
+                    override val okButton: com.steve1316.uma_android_automation.components.BaseComponentInterface? = null
+
+                    override fun ok(imageUtils: com.steve1316.uma_android_automation.utils.CustomImageUtils, tries: Int): Boolean {
+                        alarmOkCalls++
+                        return true
+                    }
+
+                    override fun close(imageUtils: com.steve1316.uma_android_automation.utils.CustomImageUtils, tries: Int): Boolean {
+                        alarmCloseCalls++
+                        return true
+                    }
+                }
+            val alarmResult = handler.handleDialogs(dialog = fakeAlarmDialog)
+            assertTrue(alarmResult is DialogHandlerResult.Handled, "non-Campaign Purchase Alarm Clock must close and return Handled")
+            assertEquals(0, alarmOkCalls, "non-Campaign task must never press OK on Purchase Alarm Clock")
+            assertEquals(1, alarmCloseCalls, "non-Campaign task must close Purchase Alarm Clock")
+
+            val learnResult = handler.handleDialogs(dialog = com.steve1316.uma_android_automation.components.DialogSkillListConfirmation)
+            assertTrue(learnResult is DialogHandlerResult.Unhandled, "non-Campaign task must return Unhandled on skill_list_confirmation")
+
+            // 2. Career-to-misc transition defers saving PHASE_LAUNCHING until career finalization reaches Home,
+            // persisting before Daily Extras on stop-after-career and immediately after finalizeCareerBeforeMisc().
+            val startSrc = source("StartModule.kt")
+            val launchNext = startSrc.substringAfter("if (postCareerAction == PostCareerAction.LAUNCH_NEXT) {")
+            assertTrue(
+                launchNext.contains("if (runFinished && !deferLaunchingBeforeMisc)"),
+                "career-to-misc transition must gate the initial PHASE_LAUNCHING save on !deferLaunchingBeforeMisc",
+            )
+            val stopAfterBlock =
+                launchNext
+                    .substringAfter("if (runFinished && stopAfterCareerRequested) {")
+                    .substringBefore("fun finalizeCareerBeforeMisc(): Boolean {")
+            val stopFinalizeBreakIdx = stopAfterBlock.indexOf("break")
+            val stopPersistIdx = stopAfterBlock.indexOf("if (deferLaunchingBeforeMisc) persistLaunchingPhase()")
+            val stopDailyExtrasIdx = stopAfterBlock.indexOf("runDailyExtrasAfterCareer()")
+            assertTrue(
+                stopFinalizeBreakIdx in 0 until stopPersistIdx && stopPersistIdx < stopDailyExtrasIdx,
+                "stop-after-career before misc must persist PHASE_LAUNCHING after reaching Home and before runDailyExtrasAfterCareer()",
+            )
+            val beforeMiscBlock =
+                launchNext
+                    .substringAfter("if (betweenRunNavigationMode(careerFinished, peekedNextIsMisc) == BetweenRunNavigationMode.FINALIZE_CAREER_BEFORE_MISC) {")
+                    .substringBefore("val nextReuse = applyRotationForRun(")
+            val finalizeBreakIdx = beforeMiscBlock.indexOf("if (!finalizeCareerBeforeMisc()) break")
+            val beforeMiscPersistIdx = beforeMiscBlock.indexOf("if (deferLaunchingBeforeMisc) persistLaunchingPhase()")
+            assertTrue(
+                finalizeBreakIdx in 0 until beforeMiscPersistIdx,
+                "career-to-misc transition must persist PHASE_LAUNCHING right after finalizeCareerBeforeMisc() reaches Home",
+            )
+        }
+
         private fun source(relative: String): String = File(kotlinRoot(), relative).readText().replace("\r\n", "\n")
 
         private fun kotlinRoot(): File {
