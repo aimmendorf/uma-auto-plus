@@ -819,4 +819,109 @@ class DuplicateCareerEndWindowTest {
             ),
         )
     }
+
+    @Test
+    fun `final-run FINALIZE_TO_HOME persists PHASE_LAUNCHING, keeps unresolved records, and last-run probe handles loading, legacy keys, rotation slots, and stops`() {
+        val creditedRun3 =
+            com.steve1316.uma_android_automation.bot.CareerEndKey(
+                trainee = "Oguri Cap",
+                scenario = "URA Finale",
+                fans = 120_000,
+                atMs = 1_000L,
+                credited = true,
+                creditedRun = 3,
+            )
+
+        // 1. After saving PHASE_LAUNCHING(3, completed=3) before FINALIZE_TO_HOME, a crash routes into the last-run probe (next > totalRuns), never replaying run 3.
+        val plan = StartModule.resumePlanFor(StartModule.PHASE_LAUNCHING, currentRun = 3, savedCompletedRuns = 3)
+        assertEquals(4, plan.startFromRun)
+        assertTrue(
+            StartModule.shouldProbeLastRunLaunchingResume(
+                savedPhase = StartModule.PHASE_LAUNCHING,
+                savedCurrentRun = 3,
+                totalRuns = 3,
+                isMiscMode = false,
+                savedCareerEndKey = creditedRun3,
+                lastCreditedRun = 3,
+            ),
+        )
+        // Non-CAREER_NOT_FINISHED final finalize failure must NOT be cleared by post-loop cleanup.
+        assertFalse(
+            StartModule.shouldClearQueueStateAfterLoop(finalFinalizeUnresolved = true, keepsResumeRecord = false),
+            "unresolved final-run finalize must keep the saved PHASE_LAUNCHING record for next Start's probe",
+        )
+        assertTrue(StartModule.shouldClearQueueStateAfterLoop(finalFinalizeUnresolved = false, keepsResumeRecord = false))
+
+        // 2. Last-run probe keeps the queue on GAME_LOADING / UNKNOWN / null / CAREER_SUMMARY instead of clearing as NOTHING_TO_RESUME.
+        for (unresolvedState in listOf(
+            null,
+            CareerLaunchNavigator.LaunchScreenState.GAME_LOADING,
+            CareerLaunchNavigator.LaunchScreenState.TITLE_SCREEN,
+            CareerLaunchNavigator.LaunchScreenState.UNKNOWN,
+            CareerLaunchNavigator.LaunchScreenState.CAREER_SUMMARY,
+        )) {
+            assertEquals(
+                StartModule.Companion.LastRunProbeDecision.KEEP_QUEUE_UNRESOLVED,
+                StartModule.classifyLastRunLaunchingProbe(
+                    probeHome = false,
+                    homeInProgress = false,
+                    probeState = unresolvedState,
+                    probeQuickModeDialog = false,
+                    savedCurrentRun = 3,
+                    savedCareerEndKey = creditedRun3,
+                    lastCreditedRun = 3,
+                ),
+                "unresolved state $unresolvedState must keep the saved queue instead of clearing it",
+            )
+        }
+        assertEquals(
+            StartModule.Companion.LastRunProbeDecision.CLEAR_COMPLETE,
+            StartModule.classifyLastRunLaunchingProbe(
+                probeHome = true,
+                homeInProgress = false,
+                probeState = CareerLaunchNavigator.LaunchScreenState.HOME_SCREEN,
+                probeQuickModeDialog = false,
+                savedCurrentRun = 3,
+                savedCareerEndKey = creditedRun3,
+                lastCreditedRun = 3,
+            ),
+        )
+        assertEquals(
+            StartModule.Companion.LastRunProbeDecision.HALT_CAREER_NOT_FINISHED,
+            StartModule.classifyLastRunLaunchingProbe(
+                probeHome = false,
+                homeInProgress = false,
+                probeState = CareerLaunchNavigator.LaunchScreenState.ACTIVE_TRAINING_MENU,
+                probeQuickModeDialog = false,
+                savedCurrentRun = 3,
+                savedCareerEndKey = creditedRun3,
+                lastCreditedRun = 3,
+            ),
+        )
+
+        // 3. Rotation slot scenario lookup prefers the resumed slot over stale general.scenario.
+        assertEquals(
+            "URA Finale",
+            StartModule.resolveLastRunScenarioForProbe(rotationEnabled = true, liveScenario = "Daily Races", slotScenario = "URA Finale"),
+        )
+        assertEquals(
+            "Daily Races",
+            StartModule.resolveLastRunScenarioForProbe(rotationEnabled = false, liveScenario = "Daily Races", slotScenario = "URA Finale"),
+        )
+
+        // 4. Wiring in StartModule.kt: legacy migration runs before shouldProbeLastRunLaunchingResume,
+        // probeNav catches InterruptedException on bot stop, and FINALIZE_TO_HOME saves PHASE_LAUNCHING before navigation.
+        val startModule = startModuleSrc()
+        val nextGtTotal = startModule.substringAfter("if (next > totalRuns) {").substringBefore("val (resumeLog, resumeNote)")
+        assertTrue(
+            nextGtTotal.indexOf("migratePersistedLegacyCareerEndKeyForLaunchingResume(") in 0 until nextGtTotal.indexOf("shouldProbeLastRunLaunchingResume("),
+            "legacy 4-field key must migrate before shouldProbeLastRunLaunchingResume",
+        )
+        assertTrue(nextGtTotal.contains("catch (_: InterruptedException)"), "last-run probe must catch bot-stop InterruptedException")
+        val finalizeBranch = startModule.substringAfter("} else if (postCareerAction == PostCareerAction.FINALIZE_TO_HOME) {").substringBefore("if (postCareerAction == PostCareerAction.LAUNCH_NEXT)")
+        assertTrue(
+            finalizeBranch.indexOf("phase = PHASE_LAUNCHING, completedRuns = completedRuns") in 0 until finalizeBranch.indexOf("navigateWithDeadline("),
+            "FINALIZE_TO_HOME must persist PHASE_LAUNCHING before navigateWithDeadline",
+        )
+    }
 }
