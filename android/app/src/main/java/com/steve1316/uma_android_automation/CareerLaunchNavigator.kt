@@ -1387,6 +1387,13 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
          * `ButtonLog` may run Reset/Back; an unfinished career-end Learn screen is refused with zero
          * taps so its skill plan is never skipped.
          */
+        internal fun isVerifiedSkillListHandlerFrame(
+            hasFullStats: Boolean,
+            hasDialogBanner: Boolean,
+            hasSkillPointsLabel: Boolean,
+            requireSkillPointsLabel: Boolean,
+        ): Boolean = hasFullStats && !hasDialogBanner && (!requireSkillPointsLabel || hasSkillPointsLabel)
+
         internal fun classifyPostRunSkillList(
             finalizeToHomeMode: Boolean,
             followsFinishedCareer: Boolean,
@@ -2614,7 +2621,17 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             val reopen = tempGame?.reopenGame(attempt = 2) ?: return null
             if (reopen == GameReopen.NOT_DISPATCHED) return null
             MessageLog.w(TAG, "[NAV] The game stopped responding (the bot's own taps still reach the screen): ${reopenOutcomeWords(reopen)}. Starting this launch over.")
-            return startLaunchOver(reuseLastLaunchSetup, finalizeToHome, singleRunTrainee, singleRunTraineeExcludes, previousCareerComplete, resumeInProgressCareer, coldStartOnHome, careerInFlight)
+            return startLaunchOver(
+                reuseLastLaunchSetup = reuseLastLaunchSetup,
+                finalizeToHome = finalizeToHome,
+                singleRunTrainee = singleRunTrainee,
+                singleRunTraineeExcludes = singleRunTraineeExcludes,
+                previousCareerComplete = previousCareerComplete,
+                resumeInProgressCareer = resumeInProgressCareer,
+                coldStartOnHome = coldStartOnHome,
+                preservePendingLaunchTransaction = preservePendingLaunchTransaction,
+                careerInFlight = careerInFlight,
+            )
         }
 
         for (attempt in 0 until MAX_DETECTION_ATTEMPTS) {
@@ -2910,14 +2927,15 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                             MessageLog.w(TAG, "[NAV] No screen recognised after $unknownLimit attempts, with no career in progress. Relaunching the game once and starting this launch over.")
                             if (tempGame?.restartGame() == true) {
                                 return startLaunchOver(
-                                    reuseLastLaunchSetup,
-                                    finalizeToHome,
-                                    singleRunTrainee,
-                                    singleRunTraineeExcludes,
-                                    previousCareerComplete,
-                                    resumeInProgressCareer,
-                                    coldStartOnHome,
-                                    careerInFlight,
+                                    reuseLastLaunchSetup = reuseLastLaunchSetup,
+                                    finalizeToHome = finalizeToHome,
+                                    singleRunTrainee = singleRunTrainee,
+                                    singleRunTraineeExcludes = singleRunTraineeExcludes,
+                                    previousCareerComplete = previousCareerComplete,
+                                    resumeInProgressCareer = resumeInProgressCareer,
+                                    coldStartOnHome = coldStartOnHome,
+                                    preservePendingLaunchTransaction = preservePendingLaunchTransaction,
+                                    careerInFlight = careerInFlight,
                                 )
                             }
                             return gameUnrecoverable(currentState, "The game could not be relaunched after $unknownLimit unrecognised screens.")
@@ -3038,14 +3056,15 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 }
                 is TransitionResult.StartLaunchOver -> {
                     return startLaunchOver(
-                        reuseLastLaunchSetup,
-                        finalizeToHome,
-                        singleRunTrainee,
-                        singleRunTraineeExcludes,
-                        previousCareerComplete,
-                        resumeInProgressCareer,
-                        coldStartOnHome,
-                        careerInFlight,
+                        reuseLastLaunchSetup = reuseLastLaunchSetup,
+                        finalizeToHome = finalizeToHome,
+                        singleRunTrainee = singleRunTrainee,
+                        singleRunTraineeExcludes = singleRunTraineeExcludes,
+                        previousCareerComplete = previousCareerComplete,
+                        resumeInProgressCareer = resumeInProgressCareer,
+                        coldStartOnHome = coldStartOnHome,
+                        preservePendingLaunchTransaction = preservePendingLaunchTransaction,
+                        careerInFlight = careerInFlight,
                     )
                 }
                 is TransitionResult.Failed -> {
@@ -3094,10 +3113,21 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         previousCareerComplete: Boolean,
         resumeInProgressCareer: Boolean,
         coldStartOnHome: Boolean,
+        preservePendingLaunchTransaction: Boolean,
         careerInFlight: Boolean,
     ): NavigationResult {
         restartingLaunch = true
-        return navigate(reuseLastLaunchSetup, finalizeToHome, singleRunTrainee, singleRunTraineeExcludes, previousCareerComplete, resumeInProgressCareer, coldStartOnHome, careerInFlight)
+        return navigate(
+            reuseLastLaunchSetup = reuseLastLaunchSetup,
+            finalizeToHome = finalizeToHome,
+            singleRunTrainee = singleRunTrainee,
+            singleRunTraineeExcludes = singleRunTraineeExcludes,
+            previousCareerComplete = previousCareerComplete,
+            resumeInProgressCareer = resumeInProgressCareer,
+            coldStartOnHome = coldStartOnHome,
+            preservePendingLaunchTransaction = preservePendingLaunchTransaction,
+            careerInFlight = careerInFlight,
+        )
     }
 
     /** Taps that still reach the screen mean the game stopped responding, not that the bot's input died. */
@@ -6868,24 +6898,37 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             },
             exitSkillList = {
                 val bitmap = iu.getSourceBitmap()
-                MessageLog.i(TAG, "[NAV] Mid-career Skill List detected; resetting pending picks and backing out to the training menu.")
-                val exited =
-                    executeSkillListExit(
-                        isStopped = { shouldAbortSkillListExitAfterReset(BotService.isRunning, StartModule.queueStopRequested) },
-                        clickReset = { ButtonReset.click(iu, sourceBitmap = bitmap) },
-                        waitAfterReset = { waitSafe(0.5) },
-                        clickBack = { ButtonBack.click(iu) },
-                        waitAfterBack = { waitSafe(1.0) },
-                        confirmExitDialog = { confirmSkillListExitDialogIfPresent() },
-                        waitAfterConfirm = { waitSafe(0.5) },
-                        onBackFailed = {
-                            MessageLog.w(TAG, "[NAV] ButtonBack click failed on mid-career Skill List; re-detecting without pressing Confirm.")
-                        },
-                    )
-                if (!exited) {
-                    MessageLog.w(TAG, "[NAV] Mid-career Skill List exit did not complete; re-detecting.")
+                val stillMidCareerSkillList =
+                    isVerifiedSkillListHandlerFrame(
+                        hasFullStats = ButtonSkillListFullStats.check(iu, sourceBitmap = bitmap),
+                        hasDialogBanner = DialogUtils.check(iu, sourceBitmap = bitmap),
+                        hasSkillPointsLabel = true,
+                        requireSkillPointsLabel = false,
+                    ) && ButtonLog.check(iu, sourceBitmap = bitmap)
+                if (!stillMidCareerSkillList) {
+                    MessageLog.w(TAG, "[NAV] Mid-career Skill List changed or became covered before exit; re-detecting without tapping Reset or Back.")
+                    waitSafe(0.5)
+                    TransitionResult.Continue
+                } else {
+                    MessageLog.i(TAG, "[NAV] Mid-career Skill List detected; resetting pending picks and backing out to the training menu.")
+                    val exited =
+                        executeSkillListExit(
+                            isStopped = { shouldAbortSkillListExitAfterReset(BotService.isRunning, StartModule.queueStopRequested) },
+                            clickReset = { ButtonReset.click(iu, sourceBitmap = bitmap) },
+                            waitAfterReset = { waitSafe(0.5) },
+                            clickBack = { ButtonBack.click(iu) },
+                            waitAfterBack = { waitSafe(1.0) },
+                            confirmExitDialog = { confirmSkillListExitDialogIfPresent() },
+                            waitAfterConfirm = { waitSafe(0.5) },
+                            onBackFailed = {
+                                MessageLog.w(TAG, "[NAV] ButtonBack click failed on mid-career Skill List; re-detecting without pressing Confirm.")
+                            },
+                        )
+                    if (!exited) {
+                        MessageLog.w(TAG, "[NAV] Mid-career Skill List exit did not complete; re-detecting.")
+                    }
+                    TransitionResult.Continue
                 }
-                TransitionResult.Continue
             },
         )
 
@@ -6940,6 +6983,20 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         hasLog: Boolean = ButtonLog.check(iu, sourceBitmap = bitmap),
         sourceStateName: String,
     ): TransitionResult {
+        val verifiedSkillList =
+            isVerifiedSkillListHandlerFrame(
+                hasFullStats = ButtonSkillListFullStats.check(iu, sourceBitmap = bitmap),
+                hasDialogBanner = DialogUtils.check(iu, sourceBitmap = bitmap),
+                hasSkillPointsLabel =
+                    LabelSkillListScreenSkillPoints.check(iu, sourceBitmap = bitmap, confidence = 0.60) ||
+                        LabelSkillListScreenSkillPointsV2.check(iu, sourceBitmap = bitmap, confidence = 0.60),
+                requireSkillPointsLabel = sourceStateName == "CAREER_END_SKILL_SCREEN",
+            )
+        if (!verifiedSkillList) {
+            MessageLog.w(TAG, "[NAV] SkillList frame changed or became covered before $sourceStateName handler ran; re-detecting without tapping Reset or Back.")
+            waitSafe(0.5)
+            return TransitionResult.Continue
+        }
         when (classifyPostRunSkillList(finalizeToHomeMode, followsFinishedCareer, hasLog, newCareerLaunched = newCareerLaunched)) {
             PostRunSkillListAction.REFUSE_MISC_RECOVERY ->
                 return TransitionResult.Failed(

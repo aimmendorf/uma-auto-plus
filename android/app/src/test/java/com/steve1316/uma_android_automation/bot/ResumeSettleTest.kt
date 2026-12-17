@@ -1,5 +1,6 @@
 package com.steve1316.uma_android_automation.bot
 
+import com.steve1316.uma_android_automation.CareerLaunchNavigator
 import com.steve1316.uma_android_automation.utils.FixturePng
 import com.steve1316.uma_android_automation.utils.SparkPixelSampler
 import com.steve1316.uma_android_automation.utils.grandConcertLessonConfirmationPresent
@@ -1904,6 +1905,70 @@ class ResumeSettleTest {
                 "shared skill-list handler must pass newCareerLaunched, never careerLaunchInitiated",
             )
             assertFalse(helper.contains("careerLaunchInitiated"))
+        }
+
+        @Test
+        fun `career-end skill list handler refuses replaced or covered frames before tapping Reset or Back`() {
+            assertFalse(
+                CareerLaunchNavigator.isVerifiedSkillListHandlerFrame(
+                    hasFullStats = false,
+                    hasDialogBanner = false,
+                    hasSkillPointsLabel = true,
+                    requireSkillPointsLabel = true,
+                ),
+                "replacement frame without Full Stats must not exit",
+            )
+            assertFalse(
+                CareerLaunchNavigator.isVerifiedSkillListHandlerFrame(
+                    hasFullStats = true,
+                    hasDialogBanner = true,
+                    hasSkillPointsLabel = true,
+                    requireSkillPointsLabel = true,
+                ),
+                "covered frame with a dialog banner must not tap Reset or Back",
+            )
+            assertFalse(
+                CareerLaunchNavigator.isVerifiedSkillListHandlerFrame(
+                    hasFullStats = true,
+                    hasDialogBanner = false,
+                    hasSkillPointsLabel = false,
+                    requireSkillPointsLabel = true,
+                ),
+                "CAREER_END_SKILL_SCREEN without Skill Points label must not tap Reset or Back",
+            )
+            assertTrue(
+                CareerLaunchNavigator.isVerifiedSkillListHandlerFrame(
+                    hasFullStats = true,
+                    hasDialogBanner = false,
+                    hasSkillPointsLabel = true,
+                    requireSkillPointsLabel = true,
+                ),
+            )
+            assertTrue(
+                CareerLaunchNavigator.isVerifiedSkillListHandlerFrame(
+                    hasFullStats = true,
+                    hasDialogBanner = false,
+                    hasSkillPointsLabel = false,
+                    requireSkillPointsLabel = false,
+                ),
+            )
+
+            val navSrc = source("CareerLaunchNavigator.kt")
+            val postRunSkill =
+                navSrc
+                    .substringAfter("private fun handlePostRunOrCareerEndSkillList(")
+                    .substringBefore("private fun handlePostRunResults(): TransitionResult {")
+            val verifyIdx = postRunSkill.indexOf("isVerifiedSkillListHandlerFrame(")
+            val exitIdx = postRunSkill.indexOf("executeSkillListExit(")
+            assertTrue(verifyIdx in 0 until exitIdx, "handlePostRunOrCareerEndSkillList must verify the recaptured frame before executeSkillListExit")
+            val midCareerSkill =
+                navSrc
+                    .substringAfter("private fun handleMidCareerSkillScreen(): TransitionResult =")
+                    .substringBefore("private fun confirmSkillListExitDialogIfPresent()")
+            assertTrue(
+                midCareerSkill.indexOf("isVerifiedSkillListHandlerFrame(") in 0 until midCareerSkill.indexOf("executeSkillListExit("),
+                "handleMidCareerSkillScreen must verify the recaptured frame before executeSkillListExit",
+            )
         }
 
         private fun source(relative: String): String = File(kotlinRoot(), relative).readText().replace("\r\n", "\n")

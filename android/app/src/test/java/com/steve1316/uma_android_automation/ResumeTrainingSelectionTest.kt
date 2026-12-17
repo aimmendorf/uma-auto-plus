@@ -129,8 +129,60 @@ class ResumeTrainingSelectionTest {
             )
             assertTrue(body(navigator, "private fun handleTapToContinue(").contains("careerInFlightMode || careerResumed) && IconTrainingEventHorseshoe.check("))
             assertTrue(navigator.contains("isLaunchQuickModePrompt(resumeInProgressCareerMode || careerInFlightMode || careerResumed, skipToggleAlreadyDone, previousCareerScreensAhead)"))
-            // A launch that starts over from the title screen keeps it.
-            assertTrue(body(navigator, "private fun startLaunchOver(").contains("resumeInProgressCareer, coldStartOnHome, careerInFlight)"))
+            // A launch that starts over from the title screen keeps both preservePendingLaunchTransaction and careerInFlight by name.
+            val startOverBody = body(navigator, "private fun startLaunchOver(")
+            assertTrue(startOverBody.contains("preservePendingLaunchTransaction = preservePendingLaunchTransaction,"))
+            assertTrue(startOverBody.contains("careerInFlight = careerInFlight,"))
+        }
+
+        @Test
+        fun `startLaunchOver forwards careerInFlight and preservePendingLaunchTransaction to navigate without positional swap`() {
+            val startOverMethod =
+                CareerLaunchNavigator::class.java.declaredMethods.single { it.name == "startLaunchOver" }
+            val navigateMethod =
+                CareerLaunchNavigator::class.java.declaredMethods.single { it.name == "navigate" && it.parameterCount == 9 }
+            assertEquals(
+                navigateMethod.parameterTypes.toList(),
+                startOverMethod.parameterTypes.toList(),
+                "startLaunchOver must accept the exact same 9 parameter types as navigate()",
+            )
+
+            // Execute the real startLaunchOver -> navigate path on an allocated navigator with BotService stopped
+            // so navigate() binds careerInFlightMode and LaunchTransactionGate then exits immediately before Android calls.
+            val unsafeClass = Class.forName("sun.misc.Unsafe")
+            val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+            val nav = unsafeClass.getMethod("allocateInstance", Class::class.java).invoke(theUnsafe, CareerLaunchNavigator::class.java) as CareerLaunchNavigator
+            CareerLaunchNavigator::class.java.getDeclaredField("borrowExcludedCharacters").apply {
+                isAccessible = true
+                set(nav, mutableSetOf<String>())
+            }
+            val prevRunning = com.steve1316.automation_library.utils.BotService.isRunning
+            try {
+                com.steve1316.automation_library.utils.BotService.isRunning = false
+                startOverMethod.isAccessible = true
+                // Passing preservePendingLaunchTransaction=false and careerInFlight=true must bind careerInFlightMode=true.
+                runCatching {
+                    startOverMethod.invoke(
+                        nav,
+                        false, // reuseLastLaunchSetup
+                        false, // finalizeToHome
+                        "", // singleRunTrainee
+                        "", // singleRunTraineeExcludes
+                        false, // previousCareerComplete
+                        false, // resumeInProgressCareer
+                        false, // coldStartOnHome
+                        false, // preservePendingLaunchTransaction
+                        true, // careerInFlight
+                    )
+                }
+                val inFlightField = CareerLaunchNavigator::class.java.getDeclaredField("careerInFlightMode").apply { isAccessible = true }
+                assertTrue(
+                    inFlightField.getBoolean(nav),
+                    "startLaunchOver(careerInFlight = true) must bind careerInFlightMode = true inside navigate()",
+                )
+            } finally {
+                com.steve1316.automation_library.utils.BotService.isRunning = prevRunning
+            }
         }
 
         @Test
