@@ -843,10 +843,6 @@ class DuplicateCareerEndWindowTest {
         val closeBlock = gameSrc!!.substringAfter("readNavCareerStarted = { navigator.careerStartTapped || navigator.careerResumed },").substringBefore("if (interruptedError != null)")
         assertTrue(closeBlock.contains("if (navigator.careerStartTapped && navigator.hasExportedCareerLaunch()) {") && closeBlock.contains("onNewCareerLaunched()"))
         assertFalse(closeBlock.contains("careerLaunched = true"), "close block must not mutate careerLaunched before shouldRefuseUnfinishedPriorCareerNavResult")
-
-        val startSrc = startModuleSrc()
-        val dupFailBlock = startSrc.substringAfter("if (!navResult.success) {\n            logNavigationFailure(navResult)").substringBefore("val leftCareer =")
-        assertTrue(dupFailBlock.contains("if (navResult.careerLaunched)") && dupFailBlock.contains("onReplacementCareerLaunched?.invoke()"))
     }
 
     @Test
@@ -989,5 +985,40 @@ class DuplicateCareerEndWindowTest {
             ),
             "zero credit evidence must never infer a run to revoke",
         )
+    }
+
+    @Test
+    fun `Start Career tap clears prior active credit so failed or interrupted navigation before training menu keeps run 1 credit`() {
+        // After run 1 completed and run 2 tapped Start Career (clearing prior credit), a timeout/stop/crash
+        // leaves PHASE_LAUNCHING(1) with cleared credit: restart resumes run 2 on its training screen without revoking run 1.
+        assertFalse(
+            StartModule.isPriorLaunchingRunCredited(priorRun = 1, savedCareerEndKey = null, lastCreditedRun = null),
+        )
+        assertFalse(
+            StartModule.shouldHaltUnfinishedPriorCareerOnLaunchingResume(
+                resumedFromLaunchingRun = 1,
+                savedCareerEndKey = null,
+                probeState = CareerLaunchNavigator.LaunchScreenState.ACTIVE_TRAINING_MENU,
+                probeQuickModeDialog = false,
+                lastCreditedRun = null,
+            ),
+            "restart on run 2 training screen after Start Career cleared run 1 credit must not revoke run 1",
+        )
+        val plan = StartModule.resumePlanFor(StartModule.PHASE_LAUNCHING, currentRun = 1, savedCompletedRuns = 1)
+        assertEquals(2, plan.startFromRun)
+        assertEquals(1, plan.priorCompletedRuns)
+
+        var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
+        var navSrc: String? = null
+        repeat(8) {
+            val f = File(dir, "android/app/src/main/java/com/steve1316/uma_android_automation/CareerLaunchNavigator.kt")
+            if (f.isFile) navSrc = f.readText().replace("\r\n", "\n")
+            dir = dir?.parentFile
+        }
+        val preRun = navSrc!!.substringAfter("private fun handlePreRunConfirmation(): TransitionResult {").substringBefore("\n    /**")
+        val tappedIdx = preRun.indexOf("careerStartTapped = true")
+        val clearIdx = preRun.indexOf("StartModule.clearPersistedCareerEndKey(context)")
+        val waitIdx = preRun.indexOf("waitSafe(3.0)")
+        assertTrue(tappedIdx in 0 until clearIdx && clearIdx < waitIdx, "handlePreRunConfirmation must clear prior credit right after Start Career tap")
     }
 }

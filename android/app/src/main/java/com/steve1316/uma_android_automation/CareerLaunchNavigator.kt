@@ -11703,6 +11703,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
 
         if (ButtonStartCareer.click(iu) || ButtonStartCareerOffset.click(iu) || ButtonStartCareerRight.click(iu)) {
             careerStartTapped = true
+            runCatching { StartModule.clearPersistedCareerEndKey(context) }
             publishLaunchDeckObservation(launchDeck)
             waitSafe(3.0)
             // Check for a second "Start Career!" confirmation screen.

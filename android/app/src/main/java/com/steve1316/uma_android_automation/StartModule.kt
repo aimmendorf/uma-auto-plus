@@ -3056,10 +3056,6 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
         }
         if (!navResult.success) {
             logNavigationFailure(navResult)
-            if (navResult.careerLaunched) {
-                runCatching { clearPersistedCareerEndKey(context) }
-                onReplacementCareerLaunched?.invoke()
-            }
             val leftCareer = navigationLeftCareer(careerExpected = true, navResult)
             val (baseline, inFlight) =
                 duplicateCareerEndBaselineAndInFlight(
