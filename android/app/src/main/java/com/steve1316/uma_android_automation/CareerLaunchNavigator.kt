@@ -3730,6 +3730,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             GrandConcert.supportsScreen(bitmap.width, bitmap.height) &&
             grandConcertCareerCompleteScreenPresent(SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }, bitmap.width, bitmap.height)
         ) {
+            if (!allowSharedRaceControls) return LaunchScreenState.CAREER_SUMMARY
             MessageLog.i(TAG, "[NAV] Grand Concert Complete Career screen -> ACTIVE_TRAINING_MENU (the campaign's Lessons drain owns it).")
             return LaunchScreenState.ACTIVE_TRAINING_MENU
         }
@@ -4627,7 +4628,14 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         return wordmark(iu.getSourceBitmap())
     }
 
-    internal fun isHomeCareerInProgress(): Boolean = homeShowsCareerInProgress()
+    internal fun isHomeCareerInProgress(): Boolean =
+        try {
+            homeShowsCareerInProgress()
+        } catch (e: InterruptedException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
 
     /** The career the bot finished is still in the slot: stop without tapping, so Start finishes it under its own run. */
     private fun careerNotFinished(transition: String): TransitionResult.Failed {
