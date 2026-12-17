@@ -181,7 +181,7 @@ class DuplicateCareerEndWindowTest {
         val loop = src.substringAfter("for (i in startFromRun..totalRuns) {").substringBefore("ledger.completedRuns = completedRuns")
         assertTrue(loop.contains("currentRunCareerEndKey = if (lastCareerEndSeq != careerEndSeqBeforeRun) lastCareerEndKey else null"))
         assertTrue(loop.contains("markPersistedCareerEndCredited(context, i, currentRunCareerEndKey)"))
-        assertTrue(loop.contains("val priorCareerAlreadyCredited = careerEndKeyAlreadyCredited(savedCareerEndKey, i, resumedQueue, savedLastCredited)"))
+        assertTrue(loop.contains("val priorCareerAlreadyCredited = careerEndKeyAlreadyCredited(savedCareerEndKey, i, resumedQueue)"))
         val finalizeHaltIdx = loop.indexOf("dupExitKind == DuplicateExitKind.FINALIZE_FAILED")
         val whenIdx = loop.indexOf("when (effectiveResult.code) {")
         assertTrue(finalizeHaltIdx in 0 until whenIdx, "resolver finalize failure must halt with run i pending BEFORE stopOnError branching")
@@ -795,24 +795,66 @@ class DuplicateCareerEndWindowTest {
     }
 
     @Test
-    fun `unreadable-fans prior credited career is caught by lastCreditedRun and invalidates SparkRerollGate on duplicate finalization`() {
-        // 1. Run 1 finished with unreadable fans so careerEndKey is null, while lastCreditedRun=1 was persisted.
-        // Run 2 re-enters Run 1's end screen without launching a new career.
-        assertTrue(
-            com.steve1316.uma_android_automation.bot.isUnkeyedPriorCareerEndDuplicate(
-                lastCreditedRun = 1,
-                currentRun = 2,
+    fun `resumed distinct career is never suppressed as a duplicate by prior credit and exact duplicate invalidates SparkRerollGate`() {
+        val careerAKey =
+            com.steve1316.uma_android_automation.bot.CareerEndKey(
+                trainee = "Oguri Cap",
+                scenario = "URA Finale",
+                fans = 120_000,
+                atMs = 1_000L,
+                credited = true,
+                creditedRun = 1,
+            )
+        // 1. Resumed career B (careerLaunched = false) with different trainee/scenario/fans is NOT a duplicate of career A.
+        assertFalse(
+            com.steve1316.uma_android_automation.bot.careerEndAlreadyRecorded(
+                saved = careerAKey,
+                trainee = "Silence Suzuka",
+                scenario = "URA Finale",
+                fans = 95_000,
                 careerLaunched = false,
                 completed = true,
-                enableRunQueue = true,
+                nowMs = 60_000L,
+            ),
+            "a distinct resumed career B must never be suppressed as a duplicate of prior career A",
+        )
+        // 2. Resumed career with unreadable fans or no prior key is NOT suppressed as a duplicate (restores 1.10.1 behaviour).
+        assertFalse(
+            com.steve1316.uma_android_automation.bot.careerEndAlreadyRecorded(
+                saved = null,
+                trainee = "Silence Suzuka",
+                scenario = "URA Finale",
+                fans = -1,
+                careerLaunched = false,
+                completed = true,
+                nowMs = 60_000L,
             ),
         )
-        assertTrue(
+        assertFalse(
             careerEndKeyAlreadyCredited(
                 saved = null,
                 currentRun = 2,
                 resumedQueue = true,
-                lastCreditedRun = 1,
+            ),
+            "null saved key must not mark run 2 as an already-credited duplicate",
+        )
+        // 3. Exact same career A re-entered without launching IS still caught as a duplicate and invalidates SparkRerollGate.
+        assertTrue(
+            com.steve1316.uma_android_automation.bot.careerEndAlreadyRecorded(
+                saved = careerAKey,
+                trainee = "Oguri Cap",
+                scenario = "URA Finale",
+                fans = 120_000,
+                careerLaunched = false,
+                completed = true,
+                nowMs = 60_000L,
+            ),
+        )
+        assertTrue(
+            careerEndKeyAlreadyCredited(
+                saved = careerAKey,
+                currentRun = 2,
+                resumedQueue = true,
             ),
         )
         assertTrue(
@@ -825,60 +867,15 @@ class DuplicateCareerEndWindowTest {
             ),
         )
 
-        // 2. Negative controls: freshly launched Run 2, same run 1 (before PHASE_LAUNCHING), queue disabled, or cleared lastCreditedRun.
-        assertFalse(
-            com.steve1316.uma_android_automation.bot.isUnkeyedPriorCareerEndDuplicate(
-                lastCreditedRun = 1,
-                currentRun = 2,
-                careerLaunched = true,
-                completed = true,
-                enableRunQueue = true,
-            ),
-        )
-        assertFalse(
-            com.steve1316.uma_android_automation.bot.isUnkeyedPriorCareerEndDuplicate(
-                lastCreditedRun = 1,
-                currentRun = 1,
-                careerLaunched = false,
-                completed = true,
-                enableRunQueue = true,
-            ),
-        )
-        assertFalse(
-            com.steve1316.uma_android_automation.bot.isUnkeyedPriorCareerEndDuplicate(
-                lastCreditedRun = 1,
-                currentRun = 2,
-                careerLaunched = false,
-                completed = true,
-                enableRunQueue = false,
-            ),
-        )
-        assertFalse(
-            careerEndKeyAlreadyCredited(
-                saved = null,
-                currentRun = 1,
-                resumedQueue = true,
-                lastCreditedRun = 1,
-            ),
-        )
-        assertFalse(
-            careerEndKeyAlreadyCredited(
-                saved = null,
-                currentRun = 2,
-                resumedQueue = true,
-                lastCreditedRun = null,
-            ),
-        )
-
-        // 3. Production wiring: Campaign checks isUnkeyedPriorCareerEndDuplicate, StartModule passes LAST_CREDITED_RUN_SETTING,
-        // and resolveDuplicateCareerEndCredit invalidates SparkRerollGate before finalizing the prior credited career.
+        // 4. Production wiring: Campaign uses only identity-matched careerEndAlreadyRecorded (no unkeyed fallback),
+        // StartModule uses keyed careerEndKeyAlreadyCredited, and resolveDuplicateCareerEndCredit invalidates SparkRerollGate.
         val startModule = startModuleSrc()
         val dupResolver = startModule.substringAfter("private fun resolveDuplicateCareerEndCredit(").substringBefore("\n    private fun rotationTraineeFor(")
         val invalidateAt = dupResolver.indexOf("SparkRerollGate.invalidate(")
         val navAt = dupResolver.indexOf("navigateWithDeadline(")
         assertTrue(invalidateAt in 0 until navAt, "resolveDuplicateCareerEndCredit must invalidate SparkRerollGate before finalizing")
-        assertTrue(startModule.contains("careerEndKeyAlreadyCredited(savedCareerEndKey, i, resumedQueue, savedLastCredited)"))
-        assertTrue(startModule.contains("careerEndKeyAlreadyCredited(savedKeyAfterRetry, i, resumedQueue, savedLastCreditedAfterRetry)"))
+        assertTrue(startModule.contains("careerEndKeyAlreadyCredited(savedCareerEndKey, i, resumedQueue)"))
+        assertTrue(startModule.contains("careerEndKeyAlreadyCredited(savedKeyAfterRetry, i, resumedQueue)"))
 
         var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
         var campaignSrc: String? = null
@@ -887,7 +884,8 @@ class DuplicateCareerEndWindowTest {
             if (f.isFile) campaignSrc = f.readText().replace("\r\n", "\n")
             dir = dir?.parentFile
         }
-        assertTrue(campaignSrc!!.contains("isUnkeyedPriorCareerEndDuplicate(lastCreditedRun, StartModule.queueCurrentRun, game.careerLaunched, completed, enableRunQueue)"))
+        assertFalse(campaignSrc!!.contains("isUnkeyedPriorCareerEndDuplicate"))
+        assertTrue(campaignSrc!!.contains("if (careerEndAlreadyRecorded(recordedKey, resolvedName, scenarioToken, trainee.fans, game.careerLaunched, completed, nowMs))"))
     }
 
     @Test
