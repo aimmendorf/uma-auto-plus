@@ -121,6 +121,19 @@ internal fun reportedFinaleCounts(
     }
 
 /**
+ * True when an unkeyed completed career-end screen (e.g. final fan OCR failed on the prior run so no
+ * [CareerEndKey] was written) was re-entered without launching a new career while a prior run in this
+ * queue was already credited via `lastCreditedRun`.
+ */
+internal fun isUnkeyedPriorCareerEndDuplicate(
+    lastCreditedRun: Int?,
+    currentRun: Int,
+    careerLaunched: Boolean,
+    completed: Boolean,
+    enableRunQueue: Boolean,
+): Boolean = enableRunQueue && !careerLaunched && completed && lastCreditedRun != null && lastCreditedRun in 1 until currentRun
+
+/**
  * True when this completed career end, which this run did not launch, is the career last recorded: a restart or a lost Finish
  * re-enters the same end screen. Same trainee, scenario and readable final fans within [CAREER_END_KEY_MAX_AGE_MS].
  */
@@ -232,11 +245,15 @@ internal fun careerEndKeyAlreadyCredited(
     saved: CareerEndKey?,
     currentRun: Int,
     resumedQueue: Boolean,
+    lastCreditedRun: Int? = null,
 ): Boolean {
-    if (saved == null || !saved.credited) return false
-    if (!resumedQueue) return true
-    val creditedRun = saved.creditedRun ?: return true
-    return creditedRun < currentRun
+    if (saved != null && saved.credited) {
+        if (!resumedQueue) return true
+        val creditedRun = saved.creditedRun ?: return true
+        if (creditedRun < currentRun) return true
+    }
+    if (lastCreditedRun != null && lastCreditedRun in 1 until currentRun) return true
+    return false
 }
 
 /** -1 (unknown) until a turn-start read succeeded: before that the trainee still holds its starting 120 or a copied skill-list value. */

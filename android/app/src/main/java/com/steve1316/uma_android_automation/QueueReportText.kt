@@ -240,7 +240,7 @@ internal fun runWords(run: RunRecord): String? {
     if (run.finishLost) return singleRunKeyText(CAREER_NOT_FINISHED, JSONObject()).reason.replaceFirstChar { it.uppercase() }
     val key = run.reasonKey ?: return runWords(run.resultCode)
     val skipped = run.resultCode == "TASK_RESULT_SKIPPED_BY_QUEUE"
-    val why = keyText(key, runRecordJson(run).put("reasonRotation", skipped))
+    val why = keyText(key, runRecordJson(run).put("reasonRotation", skipped).put("careerInFlight", false))
     return (if (skipped) "The run was skipped: " else "The run could not start: ") + why.reason
 }
 

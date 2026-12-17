@@ -473,7 +473,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
          */
         const val PHASE_CAREER = "career"
         const val PHASE_LAUNCHING = "launching"
-        private const val LAST_CREDITED_RUN_SETTING = "lastCreditedRun"
+        internal const val LAST_CREDITED_RUN_SETTING = "lastCreditedRun"
 
         /**
          * Load the persisted queue state, if any, and return it only if it represents a
@@ -2011,7 +2011,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
          * doesn't know the loop counter).
          */
         @Volatile
-        private var queueCurrentRun: Int = 1
+        internal var queueCurrentRun: Int = 1
 
         /**
          * Rotation slot index of the previously launched run this session, or -1 before the first run.
@@ -3330,6 +3330,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
         if (!isDuplicateCareerEndCredit(initialResult.code, careerEndSeqBeforeRun, lastCareerEndSeq, lastCareerEndAlreadyRecorded, priorCareerAlreadyCredited)) {
             return DuplicateCareerEndResolution(initialResult, careerEndSeqBeforeRun, initialCareerInFlight)
         }
+        SparkRerollGate.invalidate("duplicate career-end screen on run $runIndex")
         val seqAfterInitialDuplicate = lastCareerEndSeq
         if (rotation.enabled && (rotationCursorOffset != rotationCursorBeforeRun || rotationPrevIndex != rotationPrevIndexBeforeRun || rotationResyncPrevIndex != rotationResyncPrevIndexBeforeRun)) {
             rotationCursorOffset = rotationCursorBeforeRun
@@ -4359,7 +4360,8 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     var dupReportCareerInFlight = false
                     if (enableRunQueue && !launchingPriorCareerUnfinished) {
                         val savedCareerEndKey = parseCareerEndKey(queueStateValue(context, CAREER_END_KEY_SETTING))
-                        val priorCareerAlreadyCredited = careerEndKeyAlreadyCredited(savedCareerEndKey, i, resumedQueue)
+                        val savedLastCredited = queueStateValue(context, LAST_CREDITED_RUN_SETTING)?.toIntOrNull()
+                        val priorCareerAlreadyCredited = careerEndKeyAlreadyCredited(savedCareerEndKey, i, resumedQueue, savedLastCredited)
                         val dupResolution =
                             resolveDuplicateCareerEndCredit(
                                 runIndex = i,
@@ -4425,7 +4427,8 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         if (isOverlayStop(BotService.isRunning, queueStopReason, lastRunPostedException)) queueStopRequested = true
                         if (enableRunQueue && !duplicateResolvedOnFirstAttempt) {
                             val savedKeyAfterRetry = parseCareerEndKey(queueStateValue(context, CAREER_END_KEY_SETTING))
-                            val priorCreditedAfterRetry = careerEndKeyAlreadyCredited(savedKeyAfterRetry, i, resumedQueue)
+                            val savedLastCreditedAfterRetry = queueStateValue(context, LAST_CREDITED_RUN_SETTING)?.toIntOrNull()
+                            val priorCreditedAfterRetry = careerEndKeyAlreadyCredited(savedKeyAfterRetry, i, resumedQueue, savedLastCreditedAfterRetry)
                             val dupAfterRetry =
                                 resolveDuplicateCareerEndCredit(
                                     runIndex = i,

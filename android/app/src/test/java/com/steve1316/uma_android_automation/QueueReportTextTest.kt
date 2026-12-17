@@ -930,6 +930,27 @@ class QueueReportTextTest {
             assertTrue(runHaltedText.body.contains("stopped responding to taps"), runHaltedText.body)
             assertFalse(runHaltedText.body.contains("got stuck on"), runHaltedText.body)
         }
+
+        @Test
+        fun `runWords passes careerInFlight false so pre-career RESUME_DIALOG_UNSETTLED matches session report wording`() {
+            val preCareerRunWords =
+                runWords(
+                    RunRecord(
+                        run = 1,
+                        startedAt = 1_000L,
+                        endedAt = 1_500L,
+                        resultCode = "TASK_RESULT_QUEUE_NAVIGATION_FAILED",
+                        trainee = null,
+                        scenario = null,
+                        outcome = null,
+                        turn = null,
+                        reasonKey = "RESUME_DIALOG_UNSETTLED",
+                    ),
+                )
+            assertTrue(preCareerRunWords != null && preCareerRunWords.contains("before starting"), preCareerRunWords)
+            assertFalse(preCareerRunWords!!.contains("resumed career"), preCareerRunWords)
+            assertFalse(preCareerRunWords.contains("The career is kept"), preCareerRunWords)
+        }
     }
 
     @Nested
