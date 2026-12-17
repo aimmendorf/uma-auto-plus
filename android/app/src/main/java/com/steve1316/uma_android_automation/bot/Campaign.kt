@@ -1181,6 +1181,26 @@ internal fun shouldCountEventProgressDateOuting(
 ): Boolean = !dialogStillOpen() && !stillOnMainScreen()
 
 /**
+ * Verifies an Event Progress date tap closed any open dialog and left the Main screen. If a dialog
+ * stayed open, closes it before returning false so fallback recovery or training never clicks on top
+ * of the open dialog.
+ */
+internal fun completeEventProgressDateOuting(
+    dialogStillOpen: () -> Boolean,
+    stillOnMainScreen: () -> Boolean,
+    closeOpenDialog: () -> Boolean,
+): Boolean {
+    val dialogOpen = dialogStillOpen()
+    if (shouldCountEventProgressDateOuting(dialogStillOpen = { dialogOpen }, stillOnMainScreen = stillOnMainScreen)) {
+        return true
+    }
+    if (dialogOpen) {
+        closeOpenDialog()
+    }
+    return false
+}
+
+/**
  * Stops before the finals when a fresh date read shows the run reached turn 72 (or reached a Finale
  * screen after unread turn-72 race-day reads) from an earlier turn, so resuming on turn 72+ continues cleanly.
  */
@@ -2681,6 +2701,7 @@ abstract class Campaign(game: Game) : Task(game) {
                 // where DialogHandler would tap the trainee outing and spend the turn.
                 MessageLog.i(TAG, "[RECREATION_DATE] Choose Recreation Partner dialog left open. Closing it.")
                 cancelPartnerDialog()
+                markRecoveryDialogCancelled("recreation")
             }
 
             "continue_career" -> {
@@ -4224,9 +4245,17 @@ abstract class Campaign(game: Game) : Task(game) {
                             false
                         }
                     } else if (
-                        shouldCountEventProgressDateOuting(
+                        completeEventProgressDateOuting(
                             dialogStillOpen = { DialogUtils.check(game.imageUtils) },
                             stillOnMainScreen = { checkMainScreen() },
+                            closeOpenDialog = {
+                                cancelPartnerDialog()
+                                if (DialogUtils.check(game.imageUtils)) {
+                                    ButtonClose.click(game.imageUtils)
+                                    game.waitForLoading()
+                                }
+                                true
+                            },
                         )
                     ) {
                         recreationOutingsStarted++

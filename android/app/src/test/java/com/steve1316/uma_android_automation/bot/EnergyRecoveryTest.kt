@@ -885,6 +885,139 @@ class EnergyRecoveryTest {
         }
 
         @Test
+        fun `explicit recovery dialog cancel clears pending confirmation while fading retry keeps it`() {
+            // 1. Pass 1 confirms "recreation", Pass 2 sees it still open and closes it via clickClose -> must NOT reconcile.
+            val cancelPending = PendingRecoveryDialog()
+            val cancelReconciled = mutableListOf<String>()
+            var lastConfirmed: String? = null
+            var lastCancelled: String? = null
+            var step = 0
+            runHandleAllDialogsLoop(
+                timeoutMs = 5000,
+                handleOne = {
+                    when (step++) {
+                        0 -> {
+                            lastConfirmed =
+                                handleRecoveryDialogAction(
+                                    dialogName = "recreation",
+                                    hasTraineeRow = { true },
+                                    clickTraineeRow = { true },
+                                    clickCheckbox = { false },
+                                    clickOk = { false },
+                                    clickClose = { false },
+                                    waitForLoading = {},
+                                    onCancelled = { lastCancelled = it },
+                                )
+                            DialogHandlerResult.Handled(com.steve1316.uma_android_automation.components.DialogRecreation)
+                        }
+                        1 -> {
+                            lastConfirmed =
+                                handleRecoveryDialogAction(
+                                    dialogName = "recreation",
+                                    hasTraineeRow = { true },
+                                    clickTraineeRow = { false },
+                                    clickCheckbox = { false },
+                                    clickOk = { false },
+                                    clickClose = { true },
+                                    waitForLoading = {},
+                                    onCancelled = { lastCancelled = it },
+                                )
+                            DialogHandlerResult.Handled(com.steve1316.uma_android_automation.components.DialogRecreation)
+                        }
+                        else -> DialogHandlerResult.NoDialogDetected
+                    }
+                },
+                consumeConfirmedRecoveryDialogName = { lastConfirmed.also { lastConfirmed = null } },
+                consumeCancelledRecoveryDialogName = { lastCancelled.also { lastCancelled = null } },
+                isDialogBannerVisible = { false },
+                pendingState = cancelPending,
+                onRecoveryDialogCompletedTurn = { cancelReconciled.add(it) },
+            )
+            assertTrue(cancelReconciled.isEmpty(), "explicit close cancel must clear pending recovery confirmation")
+            assertEquals(null, cancelPending.name)
+
+            // 2. Choose Recreation Partner cancel also clears pending "recreation" confirmation.
+            val partnerPending = PendingRecoveryDialog(name = "recreation")
+            val partnerReconciled = mutableListOf<String>()
+            var partnerStep = 0
+            var partnerCancelled: String? = null
+            runHandleAllDialogsLoop(
+                timeoutMs = 5000,
+                handleOne = {
+                    if (partnerStep++ == 0) {
+                        partnerCancelled = "recreation"
+                        DialogHandlerResult.Handled(com.steve1316.uma_android_automation.components.DialogChooseRecreationPartner)
+                    } else {
+                        DialogHandlerResult.NoDialogDetected
+                    }
+                },
+                consumeConfirmedRecoveryDialogName = { null },
+                consumeCancelledRecoveryDialogName = { partnerCancelled.also { partnerCancelled = null } },
+                isDialogBannerVisible = { false },
+                pendingState = partnerPending,
+                onRecoveryDialogCompletedTurn = { partnerReconciled.add(it) },
+            )
+            assertTrue(partnerReconciled.isEmpty(), "choose_recreation_partner cancel must clear pending recreation confirmation")
+            assertEquals(null, partnerPending.name)
+
+            // 3. Positive control: fading dialog after real confirmation where clickClose misses (button gone) still reconciles once.
+            val fadePending = PendingRecoveryDialog()
+            val fadeReconciled = mutableListOf<String>()
+            var fadeConfirmed: String? = null
+            var fadeCancelled: String? = null
+            var fadeStep = 0
+            runHandleAllDialogsLoop(
+                timeoutMs = 5000,
+                handleOne = {
+                    when (fadeStep++) {
+                        0 -> {
+                            fadeConfirmed =
+                                handleRecoveryDialogAction(
+                                    dialogName = "recreation",
+                                    hasTraineeRow = { true },
+                                    clickTraineeRow = { true },
+                                    clickCheckbox = { false },
+                                    clickOk = { false },
+                                    clickClose = { false },
+                                    waitForLoading = {},
+                                    onCancelled = { fadeCancelled = it },
+                                )
+                            DialogHandlerResult.Handled(com.steve1316.uma_android_automation.components.DialogRecreation)
+                        }
+                        1 -> {
+                            fadeConfirmed =
+                                handleRecoveryDialogAction(
+                                    dialogName = "recreation",
+                                    hasTraineeRow = { true },
+                                    clickTraineeRow = { false },
+                                    clickCheckbox = { false },
+                                    clickOk = { false },
+                                    clickClose = { false },
+                                    waitForLoading = {},
+                                    onCancelled = { fadeCancelled = it },
+                                )
+                            DialogHandlerResult.Handled(com.steve1316.uma_android_automation.components.DialogRecreation)
+                        }
+                        else -> DialogHandlerResult.NoDialogDetected
+                    }
+                },
+                consumeConfirmedRecoveryDialogName = { fadeConfirmed.also { fadeConfirmed = null } },
+                consumeCancelledRecoveryDialogName = { fadeCancelled.also { fadeCancelled = null } },
+                isDialogBannerVisible = { false },
+                pendingState = fadePending,
+                onRecoveryDialogCompletedTurn = { fadeReconciled.add(it) },
+            )
+            assertEquals(listOf("recreation"), fadeReconciled, "fading dialog where Close did not fire must still reconcile once")
+
+            val taskSrc = sourceFile("bot/Task.kt").readText().replace("\r\n", "\n")
+            val dialogSrc = sourceFile("bot/DialogHandler.kt").readText().replace("\r\n", "\n")
+            val campaignSrc = sourceFile("bot/Campaign.kt").readText().replace("\r\n", "\n")
+            assertTrue(taskSrc.contains("consumeCancelledRecoveryDialogName = ::consumeCancelledRecoveryDialogName"))
+            assertTrue(dialogSrc.contains("onCancelled = { markRecoveryDialogCancelled(it) }"))
+            assertTrue(campaignSrc.contains("markRecoveryDialogCancelled(\"recreation\")"))
+        }
+
+        @Test
         fun `dismissPartnerDialog taps Cancel only once when the first Cancel already returns to the Main screen`() {
             var dialogDepth = 1
             var cancels = 0
