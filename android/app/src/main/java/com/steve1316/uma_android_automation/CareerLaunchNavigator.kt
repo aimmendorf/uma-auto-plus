@@ -1539,13 +1539,15 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             confirmExitDialog: () -> SkillListExitConfirmResult,
             waitAfterConfirm: () -> Unit,
             onBackFailed: () -> Unit = {},
+            foregroundGeneration: () -> Long = { OwnUiForeground.generation() },
         ): Boolean {
             if (isStopped()) return false
+            val startGen = foregroundGeneration()
             if (clickReset()) {
-                if (isStopped()) return false
+                if (isStopped() || foregroundGeneration() != startGen) return false
                 waitAfterReset()
             }
-            if (isStopped()) return false
+            if (isStopped() || foregroundGeneration() != startGen) return false
             if (clickBack()) {
                 onBackSucceeded()
                 waitAfterBack()

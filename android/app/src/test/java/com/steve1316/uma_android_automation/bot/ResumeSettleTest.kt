@@ -2127,6 +2127,54 @@ class ResumeSettleTest {
             )
         }
 
+        @Test
+        fun `foreground change during Reset aborts skill-list exit and resume settle before pressing Back`() {
+            var gen = 5L
+            var navBackCalls = 0
+            val navExited =
+                CareerLaunchNavigator.executeSkillListExit(
+                    isStopped = { false },
+                    clickReset = {
+                        gen++
+                        false
+                    },
+                    waitAfterReset = {},
+                    clickBack = {
+                        navBackCalls++
+                        true
+                    },
+                    waitAfterBack = {},
+                    confirmExitDialog = { SkillListExitConfirmResult.NO_DIALOG },
+                    waitAfterConfirm = {},
+                    foregroundGeneration = { gen },
+                )
+            assertFalse(navExited, "executeSkillListExit must abort when foreground changed during Reset")
+            assertEquals(0, navBackCalls, "Back must never be tapped after a foreground-aborted Reset")
+
+            var settleGen = 9L
+            var settleBackCalls = 0
+            val settleStep = ResumeSettleStep(ResumeSettleAction.RESET_AND_BACK, "Skill List")
+            val settlePressed =
+                executeResumeSettlePress(
+                    step = settleStep,
+                    isStopped = { false },
+                    clickCancel = { false },
+                    clickReset = {
+                        settleGen++
+                        false
+                    },
+                    waitAfterReset = {},
+                    clickBack = {
+                        settleBackCalls++
+                        true
+                    },
+                    confirmDiscardExit = { false },
+                    foregroundGeneration = { settleGen },
+                )
+            assertFalse(settlePressed, "executeResumeSettlePress must abort when foreground changed during Reset")
+            assertEquals(0, settleBackCalls, "Back must never be tapped in resume settle after a foreground-aborted Reset")
+        }
+
         private fun source(relative: String): String = File(kotlinRoot(), relative).readText().replace("\r\n", "\n")
 
         private fun kotlinRoot(): File {

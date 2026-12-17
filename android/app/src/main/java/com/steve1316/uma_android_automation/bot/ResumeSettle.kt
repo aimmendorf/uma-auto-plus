@@ -299,6 +299,7 @@ internal fun executeResumeSettlePress(
     confirmDiscardExit: () -> Boolean,
     onLog: (String) -> Unit = {},
     resetTapStarted: () -> Boolean = { true },
+    foregroundGeneration: () -> Long = { OwnUiForeground.generation() },
 ): Boolean {
     if (isStopped()) return false
     var resetPressed = false
@@ -307,6 +308,7 @@ internal fun executeResumeSettlePress(
     try {
         val effectiveAction =
             if (step.action == ResumeSettleAction.RESET_AND_BACK) {
+                val startGen = foregroundGeneration()
                 resetPressed =
                     try {
                         clickReset()
@@ -314,14 +316,14 @@ internal fun executeResumeSettlePress(
                         resetInterrupted = true
                         throw e
                     }
-                if (isStopped()) {
+                if (isStopped() || foregroundGeneration() != startGen) {
                     logged = true
                     resumeSettlePressLog(step, resetPressed, pressed = false)?.let(onLog)
                     return false
                 }
                 if (resetPressed) {
                     waitAfterReset()
-                    if (isStopped()) {
+                    if (isStopped() || foregroundGeneration() != startGen) {
                         logged = true
                         resumeSettlePressLog(step, resetPressed, pressed = false)?.let(onLog)
                         return false
