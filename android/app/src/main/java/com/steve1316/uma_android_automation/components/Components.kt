@@ -180,7 +180,7 @@ interface BaseComponentInterface {
      * @param taps The number of taps.
      */
     fun tap(x: Double, y: Double, imageName: String? = null, taps: Int = 1): Boolean {
-        OwnUiForeground.waitForGame()
+        if (OwnUiForeground.waitForGame()) return false
         return tapDispatched(x, y, imageName, taps = taps)
     }
 
@@ -214,14 +214,24 @@ internal inline fun dispatchTapAndRecord(
 
 /**
  * Dispatches a component click after template lookup, returning false and skipping [afterTap] when
- * either lookup missed or the underlying tap gesture was rejected.
+ * lookup missed, own UI entered or flickered across lookup (generation changed), or the underlying
+ * tap gesture was rejected. Waits for the game to return to foreground before returning false when
+ * own UI is still in front so callers do not spin tightly while our UI is open.
  */
 internal fun <P> dispatchComponentClick(
     point: P?,
     performTap: (P) -> Boolean,
     afterTap: () -> Unit = {},
+    startGeneration: Long? = null,
+    currentGeneration: () -> Long = { OwnUiForeground.generation() },
+    ownUiInFront: () -> Boolean = { OwnUiForeground.resumed },
+    waitForGame: () -> Boolean = { OwnUiForeground.waitForGame() },
 ): Boolean {
     if (point == null) return false
+    if (startGeneration != null && (ownUiInFront() || currentGeneration() != startGeneration)) {
+        if (ownUiInFront()) waitForGame()
+        return false
+    }
     if (!performTap(point)) return false
     afterTap()
     return true
@@ -437,13 +447,18 @@ interface ComponentInterface : BaseComponentInterface {
     }
 
     override fun click(imageUtils: CustomImageUtils, region: IntArray?, sourceBitmap: Bitmap?, tries: Int, taps: Int, confidence: Double?): Boolean {
+        val startGen = OwnUiForeground.generation()
         val point =
             if (sourceBitmap == null) {
                 find(imageUtils = imageUtils, region = region ?: template.region, tries = tries, confidence = confidence ?: template.confidence).first
             } else {
                 findImageWithBitmap(imageUtils = imageUtils, region = region, sourceBitmap = sourceBitmap, confidence = confidence ?: template.confidence)
             }
-        return dispatchComponentClick(point, { point -> tap(point.x, point.y, template.path, taps = taps) })
+        return dispatchComponentClick(
+            point = point,
+            performTap = { point -> tap(point.x, point.y, template.path, taps = taps) },
+            startGeneration = startGen,
+        )
     }
 
     /**
@@ -468,7 +483,7 @@ interface ComponentInterface : BaseComponentInterface {
                     findImageWithBitmap(imageUtils = imageUtils, region = region, sourceBitmap = sourceBitmap, confidence = confidence ?: template.confidence)
                 }
             },
-            performTap = { point -> tapDispatched(point.x, point.y, template.path, taps = taps) },
+            performTap = { point -> tap(point.x, point.y, template.path, taps = taps) },
         )
 
     /**
@@ -524,6 +539,7 @@ interface ButtonInterface : ComponentInterface {
         handleDialogs: ((dialog: DialogInterface?, args: Map<String, Any>) -> DialogHandlerResult)? = null,
         bTriggersLoading: Boolean = false,
     ): Boolean {
+        val startGen = OwnUiForeground.generation()
         val point =
             if (sourceBitmap == null) {
                 find(imageUtils = imageUtils, region = region ?: template.region, tries = tries, confidence = confidence ?: template.confidence).first
@@ -544,6 +560,7 @@ interface ButtonInterface : ComponentInterface {
                     )
                 }
             },
+            startGeneration = startGen,
         )
     }
 }
@@ -665,6 +682,7 @@ interface ComplexComponentInterface : BaseComponentInterface {
     }
 
     override fun click(imageUtils: CustomImageUtils, region: IntArray?, sourceBitmap: Bitmap?, tries: Int, taps: Int, confidence: Double?): Boolean {
+        val startGen = OwnUiForeground.generation()
         var resultTemplate: Template? = null
         var resultPoint: Point? = null
         for (template in templates) {
@@ -697,7 +715,11 @@ interface ComplexComponentInterface : BaseComponentInterface {
             return false
         }
 
-        return dispatchComponentClick(resultPoint, { tap(it.x, it.y, resultTemplate.path, taps = taps) })
+        return dispatchComponentClick(
+            point = resultPoint,
+            performTap = { tap(it.x, it.y, resultTemplate.path, taps = taps) },
+            startGeneration = startGen,
+        )
     }
 }
 
@@ -726,16 +748,28 @@ internal fun isGestureAborted(): Boolean =
         Thread.currentThread().isInterrupted
 
 /**
- * Looks up a click target and dispatches it only when [isStopped] stays false before lookup and
- * again right before tap dispatch.
+ * Looks up a click target and dispatches it only when [isStopped] stays false and foreground
+ * generation stays unchanged before lookup and again right before tap dispatch.
  */
 internal fun <P> dispatchStopCheckedComponentClick(
     isStopped: () -> Boolean,
     findPoint: () -> P?,
     performTap: (P) -> Boolean,
+    currentGeneration: () -> Long = { OwnUiForeground.generation() },
+    ownUiInFront: () -> Boolean = { OwnUiForeground.resumed },
+    waitForGame: () -> Boolean = { OwnUiForeground.waitForGame() },
 ): Boolean {
     if (isStopped()) return false
+    if (ownUiInFront()) {
+        waitForGame()
+        return false
+    }
+    val startGen = currentGeneration()
     val point = findPoint() ?: return false
     if (isStopped()) return false
+    if (ownUiInFront() || currentGeneration() != startGen) {
+        if (ownUiInFront()) waitForGame()
+        return false
+    }
     return performTap(point)
 }

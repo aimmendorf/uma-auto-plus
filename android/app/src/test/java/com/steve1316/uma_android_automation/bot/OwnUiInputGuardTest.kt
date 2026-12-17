@@ -53,7 +53,7 @@ class OwnUiInputGuardTest {
             assertTrue(coordinate.indexOf("val live =") < coordinate.indexOf("live.tapCanonical("))
 
             val components = sourceFile("components/Components.kt").readText().replace("\r\n", "\n")
-            assertTrue(components.contains("OwnUiForeground.waitForGame()\n        return tapDispatched(x, y, imageName, taps = taps)"))
+            assertTrue(components.contains("if (OwnUiForeground.waitForGame()) return false\n        return tapDispatched(x, y, imageName, taps = taps)"))
             val clickValidated = components.substringAfter("fun clickValidated(").substringBefore("override fun find(")
             assertTrue(clickValidated.contains("dispatchValidatedComponentClick("))
             assertTrue(clickValidated.contains("waitForGame = { OwnUiForeground.waitForGame() }"))

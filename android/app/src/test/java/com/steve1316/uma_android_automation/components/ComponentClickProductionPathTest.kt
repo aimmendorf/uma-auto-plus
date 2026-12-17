@@ -251,6 +251,100 @@ class ComponentClickProductionPathTest {
     }
 
     @Test
+    fun `plain component click aborts on foreground generation change and Skip aborts Learn confirmation`() {
+        val imageUtils = allocate(CustomImageUtils::class.java)
+        val bitmap = allocate(Bitmap::class.java)
+        var tapCount = 0
+        var onLookup: () -> Unit = {}
+
+        val plain =
+            object : ComponentInterface {
+                override val template: Template = Template("components/cancel")
+
+                override fun find(imageUtils: CustomImageUtils, region: IntArray?, tries: Int, confidence: Double?): Pair<Point?, Bitmap> =
+                    Pair(Point(310.0, 1200.0), bitmap)
+
+                override fun findImageWithBitmap(imageUtils: CustomImageUtils, sourceBitmap: Bitmap, region: IntArray?, confidence: Double?): Point? {
+                    onLookup()
+                    return Point(310.0, 1200.0)
+                }
+
+                override fun tapDispatched(x: Double, y: Double, imageName: String?, taps: Int): Boolean {
+                    tapCount++
+                    return true
+                }
+            }
+
+        val prevOwnUi = OwnUiForeground.resumed
+        val prevRunning = com.steve1316.automation_library.utils.BotService.isRunning
+        val prevStop = com.steve1316.uma_android_automation.StartModule.queueStopRequested
+        val prevSkip = com.steve1316.uma_android_automation.StartModule.queueSkipRequested
+        try {
+            // 1. Plain ComponentInterface.click aborts with zero tap when own UI flickers during lookup.
+            OwnUiForeground.resumed = false
+            onLookup = {
+                OwnUiForeground.resumed = true
+                OwnUiForeground.resumed = false
+            }
+            assertFalse(plain.click(imageUtils, sourceBitmap = bitmap), "plain click must abort when foreground generation changed during lookup")
+            assertEquals(0, tapCount)
+
+            // Normal click with unchanged generation succeeds.
+            onLookup = {}
+            assertTrue(plain.click(imageUtils, sourceBitmap = bitmap))
+            assertEquals(1, tapCount)
+
+            // 2. Generation mismatch in dispatchComponentClick aborts without tapping.
+            assertFalse(
+                dispatchComponentClick(
+                    point = Point(310.0, 1200.0),
+                    performTap = {
+                        tapCount++
+                        true
+                    },
+                    startGeneration = 10L,
+                    currentGeneration = { 11L },
+                    ownUiInFront = { false },
+                ),
+            )
+            assertEquals(1, tapCount)
+
+            // 3. queueSkipRequested raised during Skill List Learn inspection aborts Learn via isGestureAborted.
+            com.steve1316.automation_library.utils.BotService.isRunning = true
+            com.steve1316.uma_android_automation.StartModule.queueStopRequested = false
+            com.steve1316.uma_android_automation.StartModule.queueSkipRequested = false
+            OwnUiForeground.resumed = false
+            var learnTaps = 0
+            val learnConfirmed =
+                com.steve1316.uma_android_automation.bot.confirmValidatedSkillListLearn(
+                    isStopped = ::isGestureAborted,
+                    capture = { bitmap },
+                    inspect = {
+                        com.steve1316.uma_android_automation.StartModule.queueSkipRequested = true
+                        com.steve1316.uma_android_automation.bot.SkillListLearnDialogRead(
+                            bannerVisible = true,
+                            dialogTitle = "Confirmation",
+                            isGrandConcertLesson = false,
+                            hasLearn = true,
+                            hasCancel = true,
+                        )
+                    },
+                    clickLearn = {
+                        learnTaps++
+                        true
+                    },
+                )
+            assertFalse(learnConfirmed, "Skip raised during Learn inspection must abort Learn")
+            assertEquals(0, learnTaps)
+        } finally {
+            OwnUiForeground.resumed = prevOwnUi
+            com.steve1316.automation_library.utils.BotService.isRunning = prevRunning
+            com.steve1316.uma_android_automation.StartModule.queueStopRequested = prevStop
+            com.steve1316.uma_android_automation.StartModule.queueSkipRequested = prevSkip
+        }
+    }
+
+    @Test
     fun `navigator, startup settle, and dialog handler wire Skill List exit OK through clickValidated on the validated frame`() {
         val navigator = mainSource("CareerLaunchNavigator.kt")
         val confirmNav = methodBody(navigator, "    private fun confirmSkillListExitDialogIfPresent(): SkillListExitConfirmResult {")
