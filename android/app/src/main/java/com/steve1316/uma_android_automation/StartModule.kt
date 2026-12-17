@@ -4414,8 +4414,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     var dupReportCareerInFlight = false
                     if (enableRunQueue && !launchingPriorCareerUnfinished) {
                         val savedCareerEndKey = parseCareerEndKey(queueStateValue(context, CAREER_END_KEY_SETTING))
-                        val savedLastCredited = queueStateValue(context, LAST_CREDITED_RUN_SETTING)?.toIntOrNull()
-                        val priorCareerAlreadyCredited = careerEndKeyAlreadyCredited(savedCareerEndKey, i, resumedQueue, savedLastCredited)
+                        val priorCareerAlreadyCredited = careerEndKeyAlreadyCredited(savedCareerEndKey, i, resumedQueue)
                         val dupResolution =
                             resolveDuplicateCareerEndCredit(
                                 runIndex = i,
@@ -4489,8 +4488,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                                 (result as? TaskResult.Error)?.reasonKey == "CAREER_NOT_FINISHED"
                         if (enableRunQueue && !duplicateResolvedOnFirstAttempt && !launchingPriorCareerUnfinished) {
                             val savedKeyAfterRetry = parseCareerEndKey(queueStateValue(context, CAREER_END_KEY_SETTING))
-                            val savedLastCreditedAfterRetry = queueStateValue(context, LAST_CREDITED_RUN_SETTING)?.toIntOrNull()
-                            val priorCreditedAfterRetry = careerEndKeyAlreadyCredited(savedKeyAfterRetry, i, resumedQueue, savedLastCreditedAfterRetry)
+                            val priorCreditedAfterRetry = careerEndKeyAlreadyCredited(savedKeyAfterRetry, i, resumedQueue)
                             val dupAfterRetry =
                                 resolveDuplicateCareerEndCredit(
                                     runIndex = i,

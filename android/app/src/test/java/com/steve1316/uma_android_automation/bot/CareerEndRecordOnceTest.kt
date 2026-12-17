@@ -365,7 +365,7 @@ class CareerEndRecordOnceTest {
                 careerEndAlreadyRecorded(clearedAfterLaunch, "King Halo", "Grandmasters", fans = 120_000, careerLaunched = false, completed = true, nowMs = 90_000L),
                 "a newly launched career that retried mid-run must not collide with run 1's cleared careerEndKey",
             )
-            assertTrue(startSrc.contains("careerEndKeyAlreadyCredited(savedCareerEndKey, i, resumedQueue, savedLastCredited)"))
+            assertTrue(startSrc.contains("careerEndKeyAlreadyCredited(savedCareerEndKey, i, resumedQueue)"))
             assertTrue(
                 startSrc.contains(
                     "isDuplicateCareerEndCredit(initialResult.code, careerEndSeqBeforeRun, lastCareerEndSeq, lastCareerEndAlreadyRecorded, priorCareerAlreadyCredited)",
