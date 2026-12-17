@@ -156,6 +156,10 @@ class ResumeTrainingSelectionTest {
                 isAccessible = true
                 set(nav, mutableSetOf<String>())
             }
+            CareerLaunchNavigator::class.java.getDeclaredField("legacyPostAutoSelectState").apply {
+                isAccessible = true
+                set(nav, LegacyPostAutoSelectState())
+            }
             val prevRunning = com.steve1316.automation_library.utils.BotService.isRunning
             try {
                 com.steve1316.automation_library.utils.BotService.isRunning = false
