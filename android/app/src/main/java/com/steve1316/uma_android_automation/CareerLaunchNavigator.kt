@@ -1532,14 +1532,25 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
          * navigation, marks the career as resumed and in flight on legitimate resumes, and runs the
          * Skill List exit action.
          */
+        internal fun isUnfinishedCareerStateForColdStartGuard(state: LaunchScreenState): Boolean =
+            state == LaunchScreenState.ACTIVE_TRAINING_MENU ||
+                state == LaunchScreenState.CONTINUE_CAREER_DIALOG ||
+                state == LaunchScreenState.PURCHASE_ALARM_CLOCK_DIALOG ||
+                state == LaunchScreenState.TRAINING_SELECTION_SCREEN ||
+                state == LaunchScreenState.MID_CAREER_SKILL_SCREEN
+
         internal fun stepMidCareerSkillScreen(
             followsFinishedCareer: Boolean,
             newCareerLaunched: Boolean,
             onCareerNotFinished: () -> TransitionResult,
             onCareerResumedInFlight: () -> Unit,
             exitSkillList: () -> TransitionResult,
+            refuseUnfinishedCareerOnColdStart: Boolean = false,
+            careerStartTapped: Boolean = false,
         ): TransitionResult {
-            if (careerStillInSlotAfterFinish(followsFinishedCareer, newCareerLaunched) { true }) {
+            if (careerStillInSlotAfterFinish(followsFinishedCareer, newCareerLaunched) { true } ||
+                (refuseUnfinishedCareerOnColdStart && !newCareerLaunched && !careerStartTapped)
+            ) {
                 return onCareerNotFinished()
             }
             onCareerResumedInFlight()
@@ -3803,6 +3814,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             success = true,
             lastDetectedState = lastDetectedState,
             careerResumed = careerResumed,
+            careerStartTapped = careerStartTapped,
             careerLaunched = exportsCareerLaunched(careerLaunchInitiated, careerLaunchScreenSeen),
             scenarioPicked = launchPickedScenario(careerLaunchInitiated, scenarioSelectAdvanced),
             pickedScenario = launchPickedScenarioName(careerLaunchInitiated, scenarioSelectAdvanced, scenarioSelectPickedName),
@@ -3830,6 +3842,9 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             val reasonRotation: Boolean = false,
         ) : TransitionResult()
     }
+
+    private fun refusesUnfinishedCareerNow(): Boolean =
+        refuseUnfinishedCareerOnColdStart && !newCareerLaunched && !careerStartTapped
 
     /**
      * Dispatches to the appropriate handler for the detected screen state.
@@ -3867,6 +3882,9 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         if (state != LaunchScreenState.LEGACY_SELECT_SCREEN && state != LaunchScreenState.UNKNOWN) {
             awaitingLegacyAutoSelect = false
             pendingLegacyConfirmAutoSelectDialog = false
+        }
+        if (refusesUnfinishedCareerNow() && isUnfinishedCareerStateForColdStartGuard(state)) {
+            return careerNotFinished("${state.name} -> (the career is still in progress)")
         }
         return when (state) {
             LaunchScreenState.ACTIVE_TRAINING_MENU ->
@@ -4448,7 +4466,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         if (careerStillInSlotAfterFinish(followsFinishedCareer, newCareerLaunched) { true }) {
             return careerNotFinished("CONTINUE_CAREER_DIALOG -> (the career is still in progress)")
         }
-        if (refuseUnfinishedCareerOnColdStart && !newCareerLaunched) {
+        if (refusesUnfinishedCareerNow()) {
             return careerNotFinished("CONTINUE_CAREER_DIALOG -> (the career is still in progress)")
         }
         if (finalizeToHomeMode) {
@@ -4509,6 +4527,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             newCareerLaunched = newCareerLaunched,
             finalizeToHomeMode = finalizeToHomeMode,
             refuseUnfinishedCareerOnColdStart = refuseUnfinishedCareerOnColdStart,
+            careerStartTapped = careerStartTapped,
             onCareerNotFinished = { careerNotFinished("PURCHASE_ALARM_CLOCK_DIALOG -> (the career is still in progress)") },
             onCareerResumedInFlight = {
                 careerResumed = true
@@ -4523,9 +4542,10 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         onCareerNotFinished: () -> TransitionResult.Failed,
         onCareerResumedInFlight: () -> Unit,
         refuseUnfinishedCareerOnColdStart: Boolean = false,
+        careerStartTapped: Boolean = false,
     ): TransitionResult {
         if (careerStillInSlotAfterFinish(followsFinishedCareer, newCareerLaunched) { true } ||
-            (refuseUnfinishedCareerOnColdStart && !newCareerLaunched)
+            (refuseUnfinishedCareerOnColdStart && !newCareerLaunched && !careerStartTapped)
         ) {
             return onCareerNotFinished()
         }
@@ -6891,6 +6911,8 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         stepMidCareerSkillScreen(
             followsFinishedCareer = followsFinishedCareer,
             newCareerLaunched = newCareerLaunched,
+            refuseUnfinishedCareerOnColdStart = refuseUnfinishedCareerOnColdStart,
+            careerStartTapped = careerStartTapped,
             onCareerNotFinished = { careerNotFinished("MID_CAREER_SKILL_SCREEN -> (the career is still in progress)") },
             onCareerResumedInFlight = {
                 careerResumed = true
@@ -7329,6 +7351,9 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         ) {
             MessageLog.i(TAG, "[NAV] [HOME] Dialog, title screen, or outing overlay appeared over Home; re-detecting before tapping CAREER.")
             return TransitionResult.Continue
+        }
+        if (refusesUnfinishedCareerNow() && homeShowsCareerInProgress()) {
+            return careerNotFinished("HOME_SCREEN -> (the career is still in progress)")
         }
 
         // Detector 1: Full career_home template (lowered confidence 0.6)
