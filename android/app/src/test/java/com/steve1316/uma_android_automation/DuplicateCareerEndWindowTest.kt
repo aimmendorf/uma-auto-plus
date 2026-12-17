@@ -366,7 +366,7 @@ class DuplicateCareerEndWindowTest {
 
     @Test
     fun `duplicate finalize CAREER_NOT_FINISHED revokes prior credit and PHASE_LAUNCHING resume on mid-career screen halts before settle`() {
-        // Duplicate finalize failure with CAREER_NOT_FINISHED identifies the prior credited run to revoke.
+        // Duplicate finalize failure with CAREER_NOT_FINISHED identifies the prior credited run from actual credit evidence.
         assertEquals(
             1,
             StartModule.priorRunForDuplicateCareerNotFinished(
@@ -374,6 +374,7 @@ class DuplicateCareerEndWindowTest {
                 reasonKey = "CAREER_NOT_FINISHED",
                 resumedFromLaunchingRun = 1,
                 currentRun = 2,
+                lastCreditedRun = 1,
             ),
         )
         assertEquals(
@@ -383,6 +384,7 @@ class DuplicateCareerEndWindowTest {
                 reasonKey = "CAREER_NOT_FINISHED",
                 resumedFromLaunchingRun = null,
                 currentRun = 3,
+                lastCreditedRun = 2,
             ),
         )
         assertEquals(
@@ -1183,5 +1185,44 @@ class DuplicateCareerEndWindowTest {
         }
         val hasReal = CareerLaunchNavigator::class.java.getDeclaredMethod("hasRealCareerLaunch").apply { isAccessible = true }
         assertFalse(hasReal.invoke(nav) as Boolean, "hasRealCareerLaunch must not treat bare TAP_TO_CONTINUE newCareerLaunched as a real launch")
+    }
+
+    @Test
+    fun `duplicate CAREER_NOT_FINISHED revokes the most recently credited run over an older key and never revokes without credit evidence`() {
+        val keyedRun1 =
+            com.steve1316.uma_android_automation.bot.CareerEndKey(
+                trainee = "Oguri Cap",
+                scenario = "URA Finale",
+                fans = 120_000,
+                atMs = 1_000L,
+                credited = true,
+                creditedRun = 1,
+            )
+        // Run 1 credited with a key, Run 2 credited without a key (lastCreditedRun = 2), duplicate in Run 3 -> revokes Run 2, leaving Run 1 untouched.
+        assertEquals(
+            2,
+            StartModule.priorRunForDuplicateCareerNotFinished(
+                dupExitKind = StartModule.Companion.DuplicateExitKind.FINALIZE_FAILED,
+                reasonKey = "CAREER_NOT_FINISHED",
+                resumedFromLaunchingRun = 2,
+                currentRun = 3,
+                savedCareerEndKey = keyedRun1,
+                lastCreditedRun = 2,
+            ),
+            "newer unkeyed lastCreditedRun=2 must be revoked instead of older keyed run 1",
+        )
+        // Neither source holds active credit -> no revocation (never infer currentRun - 1 or resumedFromLaunchingRun).
+        assertEquals(
+            null,
+            StartModule.priorRunForDuplicateCareerNotFinished(
+                dupExitKind = StartModule.Companion.DuplicateExitKind.FINALIZE_FAILED,
+                reasonKey = "CAREER_NOT_FINISHED",
+                resumedFromLaunchingRun = 2,
+                currentRun = 3,
+                savedCareerEndKey = null,
+                lastCreditedRun = null,
+            ),
+            "zero credit evidence must never infer a run to revoke",
+        )
     }
 }
