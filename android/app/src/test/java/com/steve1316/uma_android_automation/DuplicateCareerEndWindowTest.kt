@@ -769,9 +769,9 @@ class DuplicateCareerEndWindowTest {
                 navResult = NavigationResult(success = true, careerLaunched = false, careerStartTapped = true, careerResumed = true),
             ),
         )
-        // Un-launched CINEMATIC_INTRO, TAP_TO_CONTINUE, and bare QUICK_MODE_PROMPT (without Quick Mode dialog) are refused under cold-start guard.
-        assertTrue(CareerLaunchNavigator.isUnfinishedCareerStateForColdStartGuard(CareerLaunchNavigator.LaunchScreenState.CINEMATIC_INTRO))
-        assertTrue(CareerLaunchNavigator.isUnfinishedCareerStateForColdStartGuard(CareerLaunchNavigator.LaunchScreenState.TAP_TO_CONTINUE))
+        // Bare QUICK_MODE_PROMPT (without Quick Mode dialog) is refused; CINEMATIC_INTRO and TAP_TO_CONTINUE match the launching-resume probe (not refused).
+        assertFalse(CareerLaunchNavigator.isUnfinishedCareerStateForColdStartGuard(CareerLaunchNavigator.LaunchScreenState.CINEMATIC_INTRO))
+        assertFalse(CareerLaunchNavigator.isUnfinishedCareerStateForColdStartGuard(CareerLaunchNavigator.LaunchScreenState.TAP_TO_CONTINUE))
         assertTrue(CareerLaunchNavigator.isUnfinishedCareerStateForColdStartGuard(CareerLaunchNavigator.LaunchScreenState.QUICK_MODE_PROMPT, quickModeDialogPresent = false))
         assertFalse(CareerLaunchNavigator.isUnfinishedCareerStateForColdStartGuard(CareerLaunchNavigator.LaunchScreenState.QUICK_MODE_PROMPT, quickModeDialogPresent = true))
         // Retry re-arms launching resume guard and duplicate replacement launch persists PHASE_CAREER.
@@ -1123,5 +1123,65 @@ class DuplicateCareerEndWindowTest {
         val guardIdx = gcBlock.indexOf("if (!allowSharedRaceControls) return LaunchScreenState.CAREER_SUMMARY")
         val activeIdx = gcBlock.indexOf("return LaunchScreenState.ACTIVE_TRAINING_MENU")
         assertTrue(guardIdx in 0 until activeIdx, "isOnHomeScreen probe must return CAREER_SUMMARY on Grand Concert Complete Career")
+    }
+
+    @Test
+    fun `cold-start refusal matches launching-resume probe on CINEMATIC_INTRO and TAP_TO_CONTINUE and bare pill after Home does not disable refusal`() {
+        val creditedRun1 =
+            com.steve1316.uma_android_automation.bot.CareerEndKey(
+                trainee = "Oguri Cap",
+                scenario = "URA Finale",
+                fans = 120_000,
+                atMs = 1_000L,
+                credited = true,
+                creditedRun = 1,
+            )
+        // 1. Every LaunchScreenState agrees between navigator cold-start refusal and StartModule launching-resume probe.
+        for (state in CareerLaunchNavigator.LaunchScreenState.entries) {
+            for (quickModeDialog in listOf(false, true)) {
+                val navRefuses = CareerLaunchNavigator.isUnfinishedCareerStateForColdStartGuard(state, quickModeDialogPresent = quickModeDialog)
+                val probeHalts =
+                    StartModule.shouldHaltUnfinishedPriorCareerOnLaunchingResume(
+                        resumedFromLaunchingRun = 1,
+                        savedCareerEndKey = creditedRun1,
+                        probeState = state,
+                        probeQuickModeDialog = quickModeDialog,
+                        lastCreditedRun = 1,
+                    )
+                assertEquals(probeHalts, navRefuses, "cold-start refusal and launching-resume probe must agree on $state (quickModeDialog=$quickModeDialog)")
+            }
+        }
+        // 2. A bare TAP_TO_CONTINUE pill after Home sets newCareerLaunched but NOT careerLaunchScreenSeen,
+        // so hasRealCareerLaunch() / hasExportedCareerLaunch() must remain false (must not disable refusal).
+        val latchAfterBarePill =
+            applyLaunchStateLatch(
+                detectedState = CareerLaunchNavigator.LaunchScreenState.TAP_TO_CONTINUE,
+                rosterSelectionPending = false,
+                finalizeToHomeMode = false,
+                launchFlowEntered = true,
+                current = LaunchLatchUpdate(),
+            )
+        assertFalse(
+            exportsCareerLaunched(latchAfterBarePill.careerLaunchInitiated, latchAfterBarePill.careerLaunchScreenSeen),
+            "bare TAP_TO_CONTINUE pill after Home must not export a real career launch",
+        )
+        // Invoke private hasRealCareerLaunch() on a navigator in that latched state via reflection.
+        val unsafeClass = Class.forName("sun.misc.Unsafe")
+        val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+        val nav = unsafeClass.getMethod("allocateInstance", Class::class.java).invoke(theUnsafe, CareerLaunchNavigator::class.java) as CareerLaunchNavigator
+        CareerLaunchNavigator::class.java.getDeclaredField("newCareerLaunched").apply {
+            isAccessible = true
+            setBoolean(nav, latchAfterBarePill.newCareerLaunched)
+        }
+        CareerLaunchNavigator::class.java.getDeclaredField("careerLaunchInitiated").apply {
+            isAccessible = true
+            setBoolean(nav, latchAfterBarePill.careerLaunchInitiated)
+        }
+        CareerLaunchNavigator::class.java.getDeclaredField("careerLaunchScreenSeen").apply {
+            isAccessible = true
+            setBoolean(nav, latchAfterBarePill.careerLaunchScreenSeen)
+        }
+        val hasReal = CareerLaunchNavigator::class.java.getDeclaredMethod("hasRealCareerLaunch").apply { isAccessible = true }
+        assertFalse(hasReal.invoke(nav) as Boolean, "hasRealCareerLaunch must not treat bare TAP_TO_CONTINUE newCareerLaunched as a real launch")
     }
 }

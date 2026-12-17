@@ -1560,8 +1560,6 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 state == LaunchScreenState.PURCHASE_ALARM_CLOCK_DIALOG ||
                 state == LaunchScreenState.TRAINING_SELECTION_SCREEN ||
                 state == LaunchScreenState.MID_CAREER_SKILL_SCREEN ||
-                state == LaunchScreenState.CINEMATIC_INTRO ||
-                state == LaunchScreenState.TAP_TO_CONTINUE ||
                 (state == LaunchScreenState.QUICK_MODE_PROMPT && !quickModeDialogPresent)
 
         internal fun stepMidCareerSkillScreen(
@@ -3876,8 +3874,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         ) : TransitionResult()
     }
 
-    private fun hasRealCareerLaunch(): Boolean =
-        newCareerLaunched || exportsCareerLaunched(careerLaunchInitiated, careerLaunchScreenSeen)
+    private fun hasRealCareerLaunch(): Boolean = hasExportedCareerLaunch()
 
     private fun refusesUnfinishedCareerNow(): Boolean =
         refuseUnfinishedCareerOnColdStart && !hasRealCareerLaunch()
