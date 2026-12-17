@@ -4275,6 +4275,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                             }
                         }
                         TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE -> {
+                            queueSkipRequested = false
                             MessageLog.i(TAG, "[QUEUE] Run $i was skipped; it is not counted as a finished career.")
                         }
                         TaskResultCode.TASK_RESULT_BREAKPOINT_REACHED -> {

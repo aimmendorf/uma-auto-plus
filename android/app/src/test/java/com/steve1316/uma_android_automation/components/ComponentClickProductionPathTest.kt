@@ -382,6 +382,62 @@ class ComponentClickProductionPathTest {
     }
 
     @Test
+    fun `post-skip between-run navigation clears queueSkipRequested and dispatches validated dialog taps`() {
+        val prevRunning = com.steve1316.automation_library.utils.BotService.isRunning
+        val prevStop = com.steve1316.uma_android_automation.StartModule.queueStopRequested
+        val prevSkip = com.steve1316.uma_android_automation.StartModule.queueSkipRequested
+        val prevOwnUi = OwnUiForeground.resumed
+        try {
+            com.steve1316.automation_library.utils.BotService.isRunning = true
+            com.steve1316.uma_android_automation.StartModule.queueStopRequested = false
+            com.steve1316.uma_android_automation.StartModule.queueSkipRequested = true
+            OwnUiForeground.resumed = false
+
+            // Between-run navigation stop predicate does NOT abort on queueSkipRequested, so validated dialog taps still dispatch.
+            var tapped = 0
+            val dispatched =
+                dispatchValidatedComponentClick(
+                    isStopped = {
+                        !com.steve1316.automation_library.utils.BotService.isRunning ||
+                            com.steve1316.uma_android_automation.StartModule.queueStopRequested ||
+                            Thread.currentThread().isInterrupted
+                    },
+                    ownUiInFront = { false },
+                    waitForGame = { false },
+                    findPoint = { Point(540.0, 1200.0) },
+                    performTap = {
+                        tapped++
+                        true
+                    },
+                )
+            assertTrue(dispatched, "between-run validated dialog tap must dispatch even if queueSkipRequested was set")
+            assertEquals(1, tapped)
+
+            // Production wiring: StartModule resets queueSkipRequested in TASK_RESULT_SKIPPED_BY_QUEUE before LAUNCH_NEXT,
+            // and CareerLaunchNavigator's between-run dialog/unmatched/results handlers do not pass ::isGestureAborted.
+            val startSrc = mainSource("StartModule.kt")
+            val skippedBranch = startSrc.substringAfter("TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE -> {").substringBefore("TaskResultCode.TASK_RESULT_BREAKPOINT_REACHED")
+            assertTrue(skippedBranch.contains("queueSkipRequested = false"), "TASK_RESULT_SKIPPED_BY_QUEUE must clear queueSkipRequested before post-skip navigation")
+
+            val navSrc = mainSource("CareerLaunchNavigator.kt")
+            for (sig in listOf(
+                "    private fun handleBetweenRunDialog(): TransitionResult {",
+                "    private fun handleUnmatchedConfirmDialog(): TransitionResult {",
+                "    private fun handlePostRunResults(): TransitionResult {",
+            )) {
+                val body = methodBody(navSrc, sig)
+                assertFalse(body.contains("isStopped = ::isGestureAborted"), "$sig must not abort validated taps on queueSkipRequested")
+                assertTrue(body.contains("StartModule.queueStopRequested"), "$sig must still honor queueStopRequested")
+            }
+        } finally {
+            OwnUiForeground.resumed = prevOwnUi
+            com.steve1316.automation_library.utils.BotService.isRunning = prevRunning
+            com.steve1316.uma_android_automation.StartModule.queueStopRequested = prevStop
+            com.steve1316.uma_android_automation.StartModule.queueSkipRequested = prevSkip
+        }
+    }
+
+    @Test
     fun `navigator, startup settle, and dialog handler wire Skill List exit OK through clickValidated on the validated frame`() {
         val navigator = mainSource("CareerLaunchNavigator.kt")
         val confirmNav = methodBody(navigator, "    private fun confirmSkillListExitDialogIfPresent(): SkillListExitConfirmResult {")

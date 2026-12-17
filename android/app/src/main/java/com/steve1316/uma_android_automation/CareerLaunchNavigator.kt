@@ -3667,7 +3667,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                     button.clickValidated(
                         imageUtils = iu,
                         sourceBitmap = bitmap,
-                        isStopped = ::isGestureAborted,
+                        isStopped = { !BotService.isRunning || StartModule.queueStopRequested || Thread.currentThread().isInterrupted },
                         expectedGeneration = captureGen,
                     )
                 },
@@ -3964,7 +3964,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                     ButtonCancel.clickValidated(
                         imageUtils = iu,
                         sourceBitmap = bitmap,
-                        isStopped = ::isGestureAborted,
+                        isStopped = { !BotService.isRunning || StartModule.queueStopRequested || Thread.currentThread().isInterrupted },
                         expectedGeneration = captureGen,
                     )
                 },
@@ -6817,7 +6817,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                     ButtonOk.clickValidated(
                         imageUtils = iu,
                         sourceBitmap = bitmap,
-                        isStopped = ::isGestureAborted,
+                        isStopped = { !BotService.isRunning || StartModule.queueStopRequested || Thread.currentThread().isInterrupted },
                         expectedGeneration = captureGen,
                     )
                 }
