@@ -2965,15 +2965,15 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         // career with ~1150 SP unspent.
         val skillLabelConfidence = 0.60
         if (ButtonSkillListFullStats.check(iu, sourceBitmap = bitmap)) {
-            if (ButtonLog.check(iu, sourceBitmap = bitmap)) {
-                if (!DialogUtils.check(iu, sourceBitmap = bitmap)) {
+            if (!DialogUtils.check(iu, sourceBitmap = bitmap)) {
+                if (ButtonLog.check(iu, sourceBitmap = bitmap)) {
                     return LaunchScreenState.MID_CAREER_SKILL_SCREEN
+                } else if (
+                    LabelSkillListScreenSkillPoints.check(iu, sourceBitmap = bitmap, confidence = skillLabelConfidence) ||
+                        LabelSkillListScreenSkillPointsV2.check(iu, sourceBitmap = bitmap, confidence = skillLabelConfidence)
+                ) {
+                    return LaunchScreenState.CAREER_END_SKILL_SCREEN
                 }
-            } else if (
-                LabelSkillListScreenSkillPoints.check(iu, sourceBitmap = bitmap, confidence = skillLabelConfidence) ||
-                    LabelSkillListScreenSkillPointsV2.check(iu, sourceBitmap = bitmap, confidence = skillLabelConfidence)
-            ) {
-                return LaunchScreenState.CAREER_END_SKILL_SCREEN
             }
         }
 

@@ -1843,6 +1843,31 @@ class ResumeSettleTest {
             )
         }
 
+        @Test
+        fun `career-end skill list under a dialog banner is kept out of CAREER_END_SKILL_SCREEN so the dialog handler runs`() {
+            assertFalse(
+                CareerLaunchNavigator.isVerifiedSkillListHandlerFrame(
+                    hasFullStats = true,
+                    hasDialogBanner = true,
+                    hasSkillPointsLabel = true,
+                    requireSkillPointsLabel = true,
+                ),
+                "a covered career-end skill list frame is rejected by handlePostRunOrCareerEndSkillList",
+            )
+            val navSrc = source("CareerLaunchNavigator.kt")
+            val detectSkillBlock =
+                navSrc
+                    .substringAfter("val skillLabelConfidence = 0.60")
+                    .substringBefore("LabelScenarioSelectHeader.check(")
+            val dialogCheckIdx = detectSkillBlock.indexOf("if (!DialogUtils.check(iu, sourceBitmap = bitmap)) {")
+            val logCheckIdx = detectSkillBlock.indexOf("if (ButtonLog.check(iu, sourceBitmap = bitmap)) {")
+            val careerEndIdx = detectSkillBlock.indexOf("return LaunchScreenState.CAREER_END_SKILL_SCREEN")
+            assertTrue(
+                dialogCheckIdx in 0 until logCheckIdx && logCheckIdx < careerEndIdx,
+                "DialogUtils.check must gate both MID_CAREER_SKILL_SCREEN and CAREER_END_SKILL_SCREEN so a covering dialog falls through instead of looping Continue",
+            )
+        }
+
         private fun source(relative: String): String = File(kotlinRoot(), relative).readText().replace("\r\n", "\n")
 
         private fun kotlinRoot(): File {
