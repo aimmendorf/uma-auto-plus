@@ -255,8 +255,18 @@ internal fun analyzeSkillEvolutionFrame(
     ocrBlocks: List<EvolutionOcrBlock>,
     listTopY: Int,
     listBottomY: Int,
+    dontEvolveTemplatePoints: List<Pair<Double, Double>> = emptyList(),
 ): Pair<List<EvolutionBlockOption>, List<DontEvolveRow>> {
-    val result = analyzeSkillEvolutionFrameDetailed(sampler, width, height, ocrBlocks, listTopY, listBottomY)
+    val result =
+        analyzeSkillEvolutionFrameDetailed(
+            sampler,
+            width,
+            height,
+            ocrBlocks,
+            listTopY,
+            listBottomY,
+            dontEvolveTemplatePoints = dontEvolveTemplatePoints,
+        )
     return result.blocks to result.dontEvolveRows
 }
 
@@ -267,6 +277,7 @@ internal fun analyzeSkillEvolutionFrameDetailed(
     ocrBlocks: List<EvolutionOcrBlock>,
     listTopY: Int,
     listBottomY: Int,
+    dontEvolveTemplatePoints: List<Pair<Double, Double>> = emptyList(),
 ): SkillEvolutionFrameAnalysis {
     if (width <= 0 || height <= 0 || listTopY >= listBottomY) {
         return SkillEvolutionFrameAnalysis(emptyList(), emptyList(), hasClippedBlock = false)
@@ -353,6 +364,21 @@ internal fun analyzeSkillEvolutionFrameDetailed(
                 selected = isEvolutionRadioSelected(sampler, width, height, anchoredTapX, cy),
             )
     }
+    // Supplement OCR with direct template matches for the "Don't evolve" label (center ~287px at 1080p,
+    // 220px wide, so left edge is ~110px left of center and radio circle sits ~70px further left).
+    for ((px, py) in dontEvolveTemplatePoints.sortedBy { it.second }) {
+        val cy = py.roundToInt()
+        if (cy !in top..bottom) continue
+        if (rawDontEvolveRows.any { abs(it.tapY - cy) < dedupeGap }) continue
+        val anchoredTapX = (px - 180.0 * scale).coerceIn(minRadioX, maxRadioX)
+        rawDontEvolveRows +=
+            DontEvolveRow(
+                tapX = anchoredTapX,
+                tapY = cy.toDouble(),
+                selected = isEvolutionRadioSelected(sampler, width, height, anchoredTapX, cy),
+            )
+    }
+    rawDontEvolveRows.sortBy { it.tapY }
 
     // 4. Pair each green arrow band with the first pink evolution card directly underneath it.
     val maxArrowGap = max(60, (240 * scale).roundToInt())
@@ -459,8 +485,9 @@ internal fun analyzeSkillEvolutionFrameDetailed(
 
 /**
  * Drives the post-career Skill Evolution dialog: selects the first evolution option for every
- * evolvable skill (scrolling as needed), confirms once Confirm enables, and handles any follow-up
- * confirmation dialog. Falls back to selecting "Don't evolve" when evolution options cannot be read.
+ * evolvable skill (scrolling as needed) when [evolveSkills] is true, or "Don't evolve" for every
+ * skill when false, confirms once Confirm enables, and handles any follow-up confirmation dialog.
+ * Falls back to selecting "Don't evolve" when evolution options cannot be read.
  */
 internal object SkillEvolutionRunner {
     private const val MAX_SCROLLS = 6
@@ -468,15 +495,23 @@ internal object SkillEvolutionRunner {
     // 0.8s initial pause + 19 * 0.5s = 10.3s max wait for server response after Confirm.
     private const val FOLLOW_UP_POLLS = 19
 
-    fun resolve(device: SkillEvolutionDevice, log: (String) -> Unit): SkillEvolutionOutcome {
-        var fallbackMode = false
-        var fallbackLogged = false
+    fun resolve(
+        device: SkillEvolutionDevice,
+        evolveSkills: Boolean = true,
+        log: (String) -> Unit,
+    ): SkillEvolutionOutcome {
+        var fallbackMode = !evolveSkills
+        var fallbackLogged = !evolveSkills
         var scrollsDone = 0
         var staleScrolls = 0
         var lastScrollSignature = ""
         var lastTapY: Double? = null
         var repeatsAtSameY = 0
         var anyEvolutionScroll = false
+
+        if (!evolveSkills) {
+            log("[CAREER_END] Skill Evolution: Evolve Skills On Completion is off; selecting \"Don't evolve\".")
+        }
 
         fun switchToFallback() {
             if (fallbackMode) return
@@ -502,10 +537,10 @@ internal object SkillEvolutionRunner {
                 return SkillEvolutionOutcome.Failed("Skill Evolution Confirm button could not be tapped.")
             }
             log(
-                if (isFallback) {
-                    "[CAREER_END] Skill Evolution: tapped Confirm (fallback)."
-                } else {
-                    "[CAREER_END] Skill Evolution: tapped Confirm."
+                when {
+                    isFallback -> "[CAREER_END] Skill Evolution: tapped Confirm (fallback)."
+                    !evolveSkills -> "[CAREER_END] Skill Evolution: tapped Confirm (\"Don't evolve\")."
+                    else -> "[CAREER_END] Skill Evolution: tapped Confirm."
                 },
             )
             device.waitSeconds(0.8)
@@ -542,7 +577,7 @@ internal object SkillEvolutionRunner {
             }
 
             if (frame.confirmEnabled) {
-                return confirmAndHandleFollowUp(fallbackMode)
+                return confirmAndHandleFollowUp(isFallback = evolveSkills && fallbackMode)
             }
 
             if (!fallbackMode) {
@@ -599,7 +634,7 @@ internal object SkillEvolutionRunner {
                 continue
             }
 
-            // Fallback mode: select "Don't evolve" only for blocks without an existing selection.
+            // Fallback or explicit "Don't evolve" mode: select "Don't evolve" for blocks without a selection.
             val unselectedFallback = frame.dontEvolveRows.firstOrNull { !it.selected && !it.blockAlreadySelected }
             if (unselectedFallback != null) {
                 if (lastTapY != null && abs(lastTapY!! - unselectedFallback.tapY) <= 15.0) {
@@ -609,11 +644,13 @@ internal object SkillEvolutionRunner {
                     repeatsAtSameY = 1
                 }
                 if (repeatsAtSameY > 2) {
-                    return SkillEvolutionOutcome.Failed("Skill Evolution fallback tap did not select \"Don't evolve\".")
+                    val modeLabel = if (evolveSkills) "fallback " else ""
+                    return SkillEvolutionOutcome.Failed("Skill Evolution ${modeLabel}tap did not select \"Don't evolve\".")
                 }
                 if (device.shouldStop()) return SkillEvolutionOutcome.LeftDialog
                 if (device.pressOption(unselectedFallback.tapX, unselectedFallback.tapY, "skill_evolution_dont_evolve")) {
-                    log("[CAREER_END] Skill Evolution: selected \"Don't evolve\" (fallback).")
+                    val suffix = if (evolveSkills) " (fallback)" else ""
+                    log("[CAREER_END] Skill Evolution: selected \"Don't evolve\"$suffix.")
                 }
                 staleScrolls = 0
                 device.waitSeconds(0.6)
@@ -628,7 +665,8 @@ internal object SkillEvolutionRunner {
                     staleScrolls = 0
                 }
                 if (staleScrolls >= 2) {
-                    return SkillEvolutionOutcome.Failed("Skill Evolution dialog could not enable Confirm after fallback scroll.")
+                    val modeLabel = if (evolveSkills) "fallback " else ""
+                    return SkillEvolutionOutcome.Failed("Skill Evolution dialog could not enable Confirm after ${modeLabel}scroll.")
                 }
                 if (device.shouldStop()) return SkillEvolutionOutcome.LeftDialog
                 device.scrollDown()

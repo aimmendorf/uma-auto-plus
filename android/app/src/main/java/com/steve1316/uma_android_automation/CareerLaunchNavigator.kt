@@ -4181,10 +4181,12 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
 
     /**
      * SKILL_EVOLUTION_DIALOG: selects the first evolution option for every evolvable skill (scrolling
-     * if needed), confirms once Confirm enables, and handles any follow-up confirmation dialog.
+     * if needed) when Evolve Skills On Completion is enabled, or "Don't evolve" for every skill when
+     * disabled, confirms once Confirm enables, and handles any follow-up confirmation dialog.
      * Falls back to "Don't evolve" if evolution options cannot be read.
      */
     private fun handleSkillEvolutionDialog(): TransitionResult {
+        val evolveSkills = SettingsHelper.getBooleanSetting("runQueue", "evolveSkillsOnCompletion", true)
         val device =
             object : SkillEvolutionDevice {
                 override fun captureFrame(): SkillEvolutionFrame {
@@ -4215,7 +4217,17 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                                 EvolutionOcrBlock(top = b.top + listTopY, bottom = b.bottom + listTopY, left = b.left, text = b.text)
                             }
                         } ?: emptyList()
-                    val analysis = analyzeSkillEvolutionFrameDetailed(sampler, bitmap.width, bitmap.height, ocrBlocks, listTopY, listBottomY)
+                    val dontEvolvePoints = LabelSkillDontEvolve.findAll(iu, sourceBitmap = bitmap).map { it.x to it.y }
+                    val analysis =
+                        analyzeSkillEvolutionFrameDetailed(
+                            sampler,
+                            bitmap.width,
+                            bitmap.height,
+                            ocrBlocks,
+                            listTopY,
+                            listBottomY,
+                            dontEvolveTemplatePoints = dontEvolvePoints,
+                        )
                     val blocks = analysis.blocks
                     val dontEvolveRows = analysis.dontEvolveRows
                     val sig =
@@ -4278,7 +4290,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 override fun shouldStop(): Boolean = !BotService.isRunning || StartModule.queueStopRequested
             }
 
-        return when (val outcome = SkillEvolutionRunner.resolve(device) { MessageLog.i(TAG, it) }) {
+        return when (val outcome = SkillEvolutionRunner.resolve(device, evolveSkills = evolveSkills) { MessageLog.i(TAG, it) }) {
             SkillEvolutionOutcome.Confirmed,
             SkillEvolutionOutcome.FallbackConfirmed,
             SkillEvolutionOutcome.LeftDialog,
