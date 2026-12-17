@@ -846,4 +846,47 @@ class DuplicateCareerEndWindowTest {
         val dupFailBlock = startSrc.substringAfter("if (!navResult.success) {\n            logNavigationFailure(navResult)").substringBefore("val leftCareer =")
         assertTrue(dupFailBlock.contains("if (navResult.careerLaunched)") && dupFailBlock.contains("onReplacementCareerLaunched?.invoke()"))
     }
+
+    @Test
+    fun `Grand Concert Complete Career home probe classifies as CAREER_SUMMARY without revoking credit and isHomeCareerInProgress catches capture errors`() {
+        val creditedRun1 =
+            com.steve1316.uma_android_automation.bot.CareerEndKey(
+                trainee = "Oguri Cap",
+                scenario = "Grand Concert",
+                fans = 120_000,
+                atMs = 1_000L,
+                credited = true,
+                creditedRun = 1,
+            )
+        // CAREER_SUMMARY keeps positive career signal for fresh cold starts while never triggering unfinished-career credit revocation.
+        assertTrue(CareerLaunchNavigator.isPositiveCareerSignalState(CareerLaunchNavigator.LaunchScreenState.CAREER_SUMMARY))
+        assertFalse(
+            StartModule.shouldHaltUnfinishedPriorCareerOnLaunchingResume(
+                resumedFromLaunchingRun = 1,
+                savedCareerEndKey = creditedRun1,
+                probeState = CareerLaunchNavigator.LaunchScreenState.CAREER_SUMMARY,
+                probeQuickModeDialog = false,
+                lastCreditedRun = 1,
+            ),
+            "Grand Concert Complete Career probe state CAREER_SUMMARY must never revoke prior run credit",
+        )
+
+        // Behavioral check: capture failure inside isHomeCareerInProgress() returns false instead of escaping to ENDED_WITH_ERROR.
+        val unsafeClass = Class.forName("sun.misc.Unsafe")
+        val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+        val nav = unsafeClass.getMethod("allocateInstance", Class::class.java).invoke(theUnsafe, CareerLaunchNavigator::class.java) as CareerLaunchNavigator
+        assertFalse(nav.isHomeCareerInProgress(), "non-interrupt capture exception in isHomeCareerInProgress must return false")
+
+        var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
+        var navSrc: String? = null
+        repeat(8) {
+            val f = File(dir, "android/app/src/main/java/com/steve1316/uma_android_automation/CareerLaunchNavigator.kt")
+            if (f.isFile) navSrc = f.readText().replace("\r\n", "\n")
+            dir = dir?.parentFile
+        }
+        val gcBlock = navSrc!!.substringAfter("grandConcertCareerCompleteScreenPresent(").substringBefore("if (ButtonCompleteCareer.check(")
+        val guardIdx = gcBlock.indexOf("if (!allowSharedRaceControls) return LaunchScreenState.CAREER_SUMMARY")
+        val activeIdx = gcBlock.indexOf("return LaunchScreenState.ACTIVE_TRAINING_MENU")
+        assertTrue(guardIdx in 0 until activeIdx, "isOnHomeScreen probe must return CAREER_SUMMARY on Grand Concert Complete Career")
+    }
 }
