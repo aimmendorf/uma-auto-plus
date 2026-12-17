@@ -737,7 +737,7 @@ class ResumeSettleTest {
         fun `the settle presses only Cancel, Back, Reset, or gated Skill List exit OK`() {
             val press = game.substringAfter("private fun pressResumeSettle(step: ResumeSettleStep): Boolean =").substringBefore("\n    /**")
             assertTrue(press.contains("executeResumeSettlePress("), "pressResumeSettle must delegate to executeResumeSettlePress with stop checks")
-            assertTrue(press.contains("isStopped = { !BotService.isRunning || StartModule.queueStopRequested }"))
+            assertTrue(press.contains("isStopped = ::isGestureAborted"))
             assertEquals(3, Regex("""\.click\(""").findAll(press).count())
             assertEquals(1, Regex("""\.clickValidated\(""").findAll(press).count())
             assertTrue(press.contains("clickCancel = { ButtonCancel.click(imageUtils) }"))

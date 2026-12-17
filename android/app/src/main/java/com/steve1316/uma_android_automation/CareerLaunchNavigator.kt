@@ -12,6 +12,7 @@ import com.steve1316.automation_library.utils.SettingsHelper
 import com.steve1316.uma_android_automation.bot.SkillListExitConfirmResult
 import com.steve1316.uma_android_automation.bot.SkillListExitDialogRead
 import com.steve1316.uma_android_automation.bot.confirmValidatedSkillListExitResult
+import com.steve1316.uma_android_automation.components.isGestureAborted
 import com.steve1316.uma_android_automation.bot.CareerFinalizeGate
 import com.steve1316.uma_android_automation.bot.ConnectionOutageBudget
 import com.steve1316.uma_android_automation.bot.OwnUiForeground
@@ -3596,16 +3597,12 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 step.taps,
                 find = { it.check(iu, sourceBitmap = bitmap) },
                 tap = { button ->
-                    if (button === ButtonOk) {
-                        button.clickValidated(
-                            imageUtils = iu,
-                            sourceBitmap = bitmap,
-                            isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
-                            expectedGeneration = captureGen,
-                        )
-                    } else {
-                        button.click(iu, sourceBitmap = bitmap)
-                    }
+                    button.clickValidated(
+                        imageUtils = iu,
+                        sourceBitmap = bitmap,
+                        isStopped = ::isGestureAborted,
+                        expectedGeneration = captureGen,
+                    )
                 },
             )
         if (attempt.buttonFound) dialogTappedOnThisScreen = true
@@ -3870,6 +3867,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
      * (Purchase Daily Race Ticket, Purchase Alarm Clock, etc.) cannot spend Carats.
      */
     private fun handleUnmatchedConfirmDialog(): TransitionResult {
+        val captureGen = OwnUiForeground.generation()
         val bitmap = iu.getSourceBitmap()
         val bannerUp = DialogUtils.check(iu, sourceBitmap = bitmap)
         val title =
@@ -3895,7 +3893,14 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             attemptDialogButtons(
                 listOf(ButtonCancel),
                 find = { ButtonCancel.check(iu, sourceBitmap = bitmap) },
-                tap = { ButtonCancel.click(iu, sourceBitmap = bitmap) },
+                tap = {
+                    ButtonCancel.clickValidated(
+                        imageUtils = iu,
+                        sourceBitmap = bitmap,
+                        isStopped = ::isGestureAborted,
+                        expectedGeneration = captureGen,
+                    )
+                },
             )
         if (attempt.buttonFound) dialogTappedOnThisScreen = true
         if (attempt.tapped) {
@@ -6479,7 +6484,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
     private fun confirmSkillListExitDialogIfPresent(): SkillListExitConfirmResult {
         var captureGen = 0L
         return confirmValidatedSkillListExitResult(
-            isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
+            isStopped = ::isGestureAborted,
             capture = {
                 captureGen = com.steve1316.uma_android_automation.bot.OwnUiForeground.generation()
                 iu.getSourceBitmap()
@@ -6510,7 +6515,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 ButtonOk.clickValidated(
                     imageUtils = iu,
                     sourceBitmap = validatedBitmap,
-                    isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
+                    isStopped = ::isGestureAborted,
                     expectedGeneration = captureGen,
                 )
             },
@@ -6583,6 +6588,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         lastPostRunLabel = null
         rosterLivenessExpectation()?.let { return it }
 
+        val captureGen = OwnUiForeground.generation()
         val bitmap = iu.getSourceBitmap()
 
         // "Rewards Collected": tap its Close by geometry, because the template cascade below
@@ -6695,7 +6701,12 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 }
                 okPoint != null -> {
                     clickedButton = "OK"
-                    ButtonOk.click(iu, sourceBitmap = bitmap)
+                    ButtonOk.clickValidated(
+                        imageUtils = iu,
+                        sourceBitmap = bitmap,
+                        isStopped = ::isGestureAborted,
+                        expectedGeneration = captureGen,
+                    )
                 }
                 ButtonConfirm.check(iu, sourceBitmap = bitmap) -> {
                     clickedButton = "Confirm"

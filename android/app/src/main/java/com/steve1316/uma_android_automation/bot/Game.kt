@@ -39,6 +39,7 @@ import com.steve1316.uma_android_automation.components.ButtonLog
 import com.steve1316.uma_android_automation.components.ButtonOk
 import com.steve1316.uma_android_automation.components.ButtonRaceListFullStats
 import com.steve1316.uma_android_automation.components.ButtonReset
+import com.steve1316.uma_android_automation.components.isGestureAborted
 import com.steve1316.uma_android_automation.components.ButtonRest
 import com.steve1316.uma_android_automation.components.ButtonSkillListFullStats
 import com.steve1316.uma_android_automation.components.ButtonTraining
@@ -828,7 +829,7 @@ class Game(
     private fun pressResumeSettle(step: ResumeSettleStep): Boolean =
         executeResumeSettlePress(
             step = step,
-            isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
+            isStopped = ::isGestureAborted,
             clickCancel = { ButtonCancel.click(imageUtils) },
             clickReset = { ButtonReset.click(imageUtils) },
             waitAfterReset = { wait(0.5) },
@@ -836,7 +837,7 @@ class Game(
             confirmDiscardExit = {
                 var captureGen = 0L
                 confirmValidatedSkillListExit(
-                    isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
+                    isStopped = ::isGestureAborted,
                     capture = {
                         captureGen = OwnUiForeground.generation()
                         imageUtils.getSourceBitmap()
@@ -866,7 +867,7 @@ class Game(
                         ButtonOk.clickValidated(
                             imageUtils = imageUtils,
                             sourceBitmap = validatedBitmap,
-                            isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
+                            isStopped = ::isGestureAborted,
                             expectedGeneration = captureGen,
                         )
                     },

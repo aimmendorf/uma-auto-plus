@@ -6,7 +6,9 @@ package com.steve1316.uma_android_automation.components
 
 import android.graphics.Bitmap
 import androidx.core.graphics.createBitmap
+import com.steve1316.automation_library.utils.BotService
 import com.steve1316.automation_library.utils.MyAccessibilityService
+import com.steve1316.uma_android_automation.StartModule
 import com.steve1316.uma_android_automation.bot.DialogHandler
 import com.steve1316.uma_android_automation.bot.DialogHandlerResult
 import com.steve1316.uma_android_automation.bot.OwnUiForeground
@@ -178,7 +180,7 @@ interface BaseComponentInterface {
      * @param taps The number of taps.
      */
     fun tap(x: Double, y: Double, imageName: String? = null, taps: Int = 1): Boolean {
-        OwnUiForeground.waitForGame()
+        if (OwnUiForeground.waitForGame()) return false
         return tapDispatched(x, y, imageName, taps = taps)
     }
 
@@ -214,12 +216,31 @@ internal inline fun dispatchTapAndRecord(
  * Dispatches a component click after template lookup, returning false and skipping [afterTap] when
  * either lookup missed or the underlying tap gesture was rejected.
  */
+/**
+ * True when any user stop, queue skip, service shutdown, or thread interrupt has requested
+ * aborting pending component gestures before dispatch.
+ */
+internal fun isGestureAborted(): Boolean =
+    !BotService.isRunning ||
+        StartModule.queueStopRequested ||
+        StartModule.queueSkipRequested ||
+        Thread.currentThread().isInterrupted
+
+/**
+ * Dispatches a component click after template lookup, returning false and skipping [afterTap] when
+ * lookup missed, own UI entered or flickered across lookup (generation changed), or the underlying
+ * tap gesture was rejected.
+ */
 internal fun <P> dispatchComponentClick(
     point: P?,
     performTap: (P) -> Boolean,
     afterTap: () -> Unit = {},
+    startGeneration: Long? = null,
+    currentGeneration: () -> Long = { OwnUiForeground.generation() },
+    ownUiInFront: () -> Boolean = { OwnUiForeground.resumed },
 ): Boolean {
     if (point == null) return false
+    if (startGeneration != null && (ownUiInFront() || currentGeneration() != startGeneration)) return false
     if (!performTap(point)) return false
     afterTap()
     return true
@@ -435,13 +456,18 @@ interface ComponentInterface : BaseComponentInterface {
     }
 
     override fun click(imageUtils: CustomImageUtils, region: IntArray?, sourceBitmap: Bitmap?, tries: Int, taps: Int, confidence: Double?): Boolean {
+        val startGen = OwnUiForeground.generation()
         val point =
             if (sourceBitmap == null) {
                 find(imageUtils = imageUtils, region = region ?: template.region, tries = tries, confidence = confidence ?: template.confidence).first
             } else {
                 findImageWithBitmap(imageUtils = imageUtils, region = region, sourceBitmap = sourceBitmap, confidence = confidence ?: template.confidence)
             }
-        return dispatchComponentClick(point, { point -> tap(point.x, point.y, template.path, taps = taps) })
+        return dispatchComponentClick(
+            point = point,
+            performTap = { point -> tap(point.x, point.y, template.path, taps = taps) },
+            startGeneration = startGen,
+        )
     }
 
     /**
@@ -497,6 +523,7 @@ interface ButtonInterface : ComponentInterface {
         handleDialogs: ((dialog: DialogInterface?, args: Map<String, Any>) -> DialogHandlerResult)? = null,
         bTriggersLoading: Boolean = false,
     ): Boolean {
+        val startGen = OwnUiForeground.generation()
         val point =
             if (sourceBitmap == null) {
                 find(imageUtils = imageUtils, region = region ?: template.region, tries = tries, confidence = confidence ?: template.confidence).first
@@ -517,6 +544,7 @@ interface ButtonInterface : ComponentInterface {
                     )
                 }
             },
+            startGeneration = startGen,
         )
     }
 }
@@ -638,6 +666,7 @@ interface ComplexComponentInterface : BaseComponentInterface {
     }
 
     override fun click(imageUtils: CustomImageUtils, region: IntArray?, sourceBitmap: Bitmap?, tries: Int, taps: Int, confidence: Double?): Boolean {
+        val startGen = OwnUiForeground.generation()
         var resultTemplate: Template? = null
         var resultPoint: Point? = null
         for (template in templates) {
@@ -670,7 +699,11 @@ interface ComplexComponentInterface : BaseComponentInterface {
             return false
         }
 
-        return dispatchComponentClick(resultPoint, { tap(it.x, it.y, resultTemplate.path, taps = taps) })
+        return dispatchComponentClick(
+            point = resultPoint,
+            performTap = { tap(it.x, it.y, resultTemplate.path, taps = taps) },
+            startGeneration = startGen,
+        )
     }
 }
 

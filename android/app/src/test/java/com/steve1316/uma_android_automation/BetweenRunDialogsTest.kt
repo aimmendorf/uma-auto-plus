@@ -755,7 +755,7 @@ class BetweenRunDialogsTest {
         @Test
         fun `the handler presses only the step's taps and stops on a failure`() {
             val handler = body(navigator, "private fun handleBetweenRunDialog(")
-            assertEquals(listOf("button.click(iu, sourceBitmap = bitmap)"), Regex("[\\w.]+\\.click\\([^)]*\\)").findAll(handler).map { it.value }.toList())
+            assertEquals(emptyList<String>(), Regex("[\\w.]+\\.click\\([^)]*\\)").findAll(handler).map { it.value }.toList())
             assertTrue(handler.contains("attemptDialogButtons(\n                step.taps,"))
             assertTrue(handler.contains("button.clickValidated("))
             assertTrue(handler.contains("if (attempt.buttonFound) dialogTappedOnThisScreen = true"))
@@ -1117,12 +1117,12 @@ class BetweenRunDialogsTest {
             assertTrue(navigator.contains("LaunchScreenState.UNMATCHED_CONFIRM_DIALOG -> handleUnmatchedConfirmDialog()"))
 
             val unmatchedHandler = body(navigator, "private fun handleUnmatchedConfirmDialog(")
-            assertTrue(unmatchedHandler.contains("ButtonCancel.click(iu"), "UNMATCHED_CONFIRM_DIALOG must dismiss with Cancel")
+            assertTrue(unmatchedHandler.contains("ButtonCancel.clickValidated("), "UNMATCHED_CONFIRM_DIALOG must dismiss with validated Cancel")
             assertFalse(unmatchedHandler.contains("ButtonOk"), "UNMATCHED_CONFIRM_DIALOG must never touch ButtonOk")
 
             val postRunHandler = body(navigator, "private fun handlePostRunResults(")
             val unmatchedGuardIdx = postRunHandler.indexOf("return handleUnmatchedConfirmDialog()")
-            val okClickIdx = postRunHandler.indexOf("ButtonOk.click(iu, sourceBitmap = bitmap)")
+            val okClickIdx = postRunHandler.indexOf("ButtonOk.clickValidated(")
             assertTrue(unmatchedGuardIdx in 0 until okClickIdx, "handlePostRunResults must guard against unmatched OK+Cancel dialogs before clicking OK")
         }
 
@@ -1141,7 +1141,7 @@ class BetweenRunDialogsTest {
 
             val postRunHandler = body(navigator, "private fun handlePostRunResults(")
             val guardIdx = postRunHandler.indexOf("evaluatePostRunResultsOkGuard(")
-            val okClickIdx = postRunHandler.indexOf("ButtonOk.click(iu, sourceBitmap = bitmap)")
+            val okClickIdx = postRunHandler.indexOf("ButtonOk.clickValidated(")
             assertTrue(guardIdx in 0 until okClickIdx, "handlePostRunResults must guard against quit dialog before clicking OK")
         }
 
@@ -1294,7 +1294,7 @@ class BetweenRunDialogsTest {
             val unmatched = body(navigator, "private fun handleUnmatchedConfirmDialog(")
             assertTrue(
                 unmatched.indexOf("BetweenRunDialog.forTitle(title) == BetweenRunDialog.PURCHASE_ALARM_CLOCK") in
-                    0 until unmatched.indexOf("ButtonCancel.click(iu"),
+                    0 until unmatched.indexOf("ButtonCancel.clickValidated("),
                 "handleUnmatchedConfirmDialog must hand recognized Purchase Alarm Clock to handlePurchaseAlarmClockDialog before Cancel",
             )
             val postRun = body(navigator, "private fun handlePostRunResults(")
