@@ -934,14 +934,9 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             lastCreditedRun: Int? = null,
         ): Int? {
             if (dupExitKind != DuplicateExitKind.FINALIZE_FAILED || reasonKey != "CAREER_NOT_FINISHED") return null
-            if (savedCareerEndKey != null && savedCareerEndKey.credited) {
-                return savedCareerEndKey.creditedRun?.takeIf { it in 1 until currentRun }
-            }
-            if (savedCareerEndKey != null) {
-                return lastCreditedRun?.takeIf { it in 1 until currentRun }
-            }
-            val fallback = lastCreditedRun ?: resumedFromLaunchingRun ?: (currentRun - 1).takeIf { it >= 1 }
-            return fallback?.takeIf { it in 1 until currentRun }
+            val keyedRun = savedCareerEndKey?.takeIf { it.credited }?.creditedRun?.takeIf { it in 1 until currentRun }
+            val unkeyedRun = lastCreditedRun?.takeIf { it in 1 until currentRun }
+            return listOfNotNull(keyedRun, unkeyedRun).maxOrNull()
         }
 
         internal fun preservesDuplicateCareerNotFinishedOverInterrupt(
