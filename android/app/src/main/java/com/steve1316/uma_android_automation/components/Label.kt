@@ -482,3 +482,18 @@ object LabelHomeShopDailyBadge : ComponentInterface {
 object LabelDailySalesPrompt : ComponentInterface {
     override val template = Template("components/label/daily_sales_prompt", region = Region.bottomHalf)
 }
+
+/** "Ready to evolve!" ribbon on a Skills list row: an unlearned gold skill whose evolution conditions are met. */
+object LabelSkillReadyToEvolve : ComponentInterface {
+    override val template = Template("components/label/skill_ready_to_evolve")
+}
+
+/** "Evolvable" ribbon on a Skills list row: that gold skill after it is learned. */
+object LabelSkillEvolvable : ComponentInterface {
+    override val template = Template("components/label/skill_evolvable")
+}
+
+/** "Don't evolve" row label in the career-end Skill Evolution dialog, one per evolvable skill. */
+object LabelSkillDontEvolve : ComponentInterface {
+    override val template = Template("components/label/skill_dont_evolve")
+}

@@ -9,6 +9,7 @@ import com.steve1316.uma_android_automation.bot.campaigns.GrandConcert
 import com.steve1316.uma_android_automation.types.Aptitude
 import com.steve1316.uma_android_automation.types.RunningStyle
 import com.steve1316.uma_android_automation.types.SkillData
+import com.steve1316.uma_android_automation.types.SkillEvolveState
 import com.steve1316.uma_android_automation.types.SkillList
 import com.steve1316.uma_android_automation.types.SkillListEntry
 import com.steve1316.uma_android_automation.types.SkillScanUnnamedHistory
@@ -120,6 +121,7 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
                                 bEnableBuyInheritedUniqueSkills = planData.optBoolean("enableBuyInheritedUniqueSkills", false),
                                 bEnableBuyNegativeSkills = planData.optBoolean("enableBuyNegativeSkills", false),
                                 skillNames = skillNames,
+                                bBuyReadyToEvolve = planData.optBoolean("buyReadyToEvolve", true),
                             )
                     } catch (e: Exception) {
                         // Skip just this entry: one bad plan must not empty ALL plans.
@@ -176,6 +178,7 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
      * @property bEnableBuyInheritedUniqueSkills Whether to purchase inherited unique skills.
      * @property bEnableBuyNegativeSkills Whether to purchase negative (blue) skills.
      * @property skillNames The list of specific skill names to purchase as part of this plan.
+     * @property bBuyReadyToEvolve Whether to buy gold skills marked "Ready to evolve!" before other skills.
      */
     data class SkillPlanSettings(
         val bIsEnabled: Boolean,
@@ -183,6 +186,7 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
         val bEnableBuyInheritedUniqueSkills: Boolean,
         val bEnableBuyNegativeSkills: Boolean,
         val skillNames: List<String>,
+        val bBuyReadyToEvolve: Boolean = true,
     )
 
     companion object {
@@ -198,6 +202,7 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
          * @property isInheritedUnique Whether this is an inherited unique skill.
          * @property isUserPlanned Whether this skill is in the user's plan.
          * @property communityTier The community tier ranking (lower is better, null = unranked).
+         * @property isReadyToEvolve Whether the Skills list marks this gold skill "Ready to evolve!".
          */
         data class SkillCandidate(
             val name: String,
@@ -207,6 +212,7 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
             val isInheritedUnique: Boolean = false,
             val isUserPlanned: Boolean = false,
             val communityTier: Int? = null,
+            val isReadyToEvolve: Boolean = false,
         ) {
             /** The ratio of rank gained to price. Higher is better. */
             val evaluationPointRatio: Double
@@ -676,7 +682,7 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
         /**
          * Pure calculation function that determines which skills to buy using the common strategy.
          *
-         * Buys in order: negative skills, inherited unique skills, then user-planned skills,
+         * Buys in order: ready-to-evolve gold skills, negative skills, inherited unique skills, then user-planned skills,
          * respecting the budget and enabled flags.
          *
          * @param candidates All available skill candidates.
@@ -692,6 +698,18 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
             val result = mutableListOf<Pair<String, Int>>()
             var remaining = budget
             val bought = mutableSetOf<String>()
+
+            // Phase 0: Gold skills marked Ready to evolve. Buying one unlocks its evolution at career end.
+            if (settings.bBuyReadyToEvolve) {
+                for (skill in candidates.filter { it.isReadyToEvolve }) {
+                    if (skill.name in bought) continue
+                    if (skill.price <= remaining) {
+                        result.add(skill.name to skill.price)
+                        remaining -= skill.price
+                        bought.add(skill.name)
+                    }
+                }
+            }
 
             // Phase 1: Negative skills
             if (settings.bEnableBuyNegativeSkills) {
@@ -855,6 +873,29 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
     // //////////////////////////////////////////////////////////////////////////////////////////////////
 
     /**
+     * Retrieve available gold skills marked "Ready to evolve!" on the Skills list.
+     * Buying one unlocks its evolution at the end of the career.
+     */
+    private fun getReadyToEvolveSkills(skillPlanSettings: SkillPlanSettings, skillList: SkillList, skillsToBuy: List<String>, availableSkillPoints: Int): Map<String, Int> {
+        if (!skillPlanSettings.bBuyReadyToEvolve) {
+            return emptyMap()
+        }
+        val result: MutableMap<String, Int> = mutableMapOf()
+        var remainingSkillPoints = availableSkillPoints
+        for ((name, entry) in skillList.getAvailableSkills()) {
+            if (name in skillsToBuy || name in result || name in skillList.deadTapSkills) {
+                continue
+            }
+            if (entry.bIsAvailable && entry.evolveState == SkillEvolveState.READY && entry.screenPrice <= remainingSkillPoints) {
+                result[name] = entry.screenPrice
+                remainingSkillPoints -= entry.screenPrice
+                entry.buy()
+            }
+        }
+        return result.toMap()
+    }
+
+    /**
      * Retrieve all available negative skills from the skill list.
      *
      * @param skillPlanSettings The [SkillPlanSettings] to follow.
@@ -1010,7 +1051,7 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
     }
 
     /**
-     * Retrieve all available negative, inherited unique, and user-planned skills.
+     * Retrieve all available ready-to-evolve, negative, inherited unique, and user-planned skills.
      *
      * These common skill checks are performed across all spending strategies.
      *
@@ -1022,6 +1063,14 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
      */
     private fun getSkillsToBuyCommon(skillPlanSettings: SkillPlanSettings, skillList: SkillList, skillsToBuy: List<String>, availableSkillPoints: Int): Map<String, Int> {
         val result: MutableMap<String, Int> = mutableMapOf()
+
+        result +=
+            getReadyToEvolveSkills(
+                skillPlanSettings = skillPlanSettings,
+                skillList = skillList,
+                skillsToBuy = skillsToBuy,
+                availableSkillPoints = availableSkillPoints,
+            )
 
         result +=
             getNegativeSkills(
@@ -1918,7 +1967,8 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
             skillPlanSettings.skillNames.isEmpty() &&
             skillPlanSettings.strategy == SpendingStrategy.DEFAULT &&
             !skillPlanSettings.bEnableBuyInheritedUniqueSkills &&
-            !skillPlanSettings.bEnableBuyNegativeSkills
+            !skillPlanSettings.bEnableBuyNegativeSkills &&
+            !skillPlanSettings.bBuyReadyToEvolve
         ) {
             MessageLog.w(TAG, "[WARN] start:: Skill Plan is empty and no options to purchase any skills are enabled. Aborting...")
             recordSkillSpend(SkillSpendOutcome.EMPTY_PLAN, effectiveTrigger, resolvedPlanKey, skillPlanSettings)
