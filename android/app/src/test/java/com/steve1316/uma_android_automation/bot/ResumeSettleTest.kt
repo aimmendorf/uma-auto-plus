@@ -1,6 +1,7 @@
 package com.steve1316.uma_android_automation.bot
 
 import com.steve1316.uma_android_automation.CareerLaunchNavigator
+import com.steve1316.uma_android_automation.StartModule
 import com.steve1316.uma_android_automation.utils.FixturePng
 import com.steve1316.uma_android_automation.utils.SparkPixelSampler
 import com.steve1316.uma_android_automation.utils.grandConcertLessonConfirmationPresent
@@ -2027,8 +2028,8 @@ class ResumeSettleTest {
         }
 
         @Test
-        fun `misc tasks never spend Carats on Purchase Alarm Clock or confirm Skill List Learn and career-to-misc defers PHASE_LAUNCHING until finalized`() {
-            // 1. Behavioral test through real DialogHandler.handleDialogs() with a non-Campaign (misc) task:
+        fun `misc tasks never spend Carats on Purchase Alarm Clock or confirm Skill List Learn`() {
+            // Behavioral test through real DialogHandler.handleDialogs() with a non-Campaign (misc) task:
             // Purchase Alarm Clock must close with zero OK taps, and Skill List Learn must return Unhandled with zero Learn taps.
             assertTrue(Racing.alarmClockPurchaseAllowed("Always", null, false, false), "precondition: Racing.alarmClockPurchaseAllowed allows Always with null grade")
             val unsafeClass = Class.forName("sun.misc.Unsafe")
@@ -2070,36 +2071,155 @@ class ResumeSettleTest {
 
             val learnResult = handler.handleDialogs(dialog = com.steve1316.uma_android_automation.components.DialogSkillListConfirmation)
             assertTrue(learnResult is DialogHandlerResult.Unhandled, "non-Campaign task must return Unhandled on skill_list_confirmation")
+        }
 
-            // 2. Career-to-misc transition defers saving PHASE_LAUNCHING until career finalization reaches Home,
-            // persisting before Daily Extras on stop-after-career and immediately after finalizeCareerBeforeMisc().
+        @Test
+        fun `career-to-misc failure after Finish resumes at misc run i plus 1 without launching a new career for run i`() {
+            // Session 1: 2-run queue where run 1 is a career ("URA Finale") and run 2 is misc ("Daily Races").
+            val careerScenario = "URA Finale"
+            val miscScenario = "Daily Races"
+            val totalRuns = 2
+            val runIndex = 1
+
+            assertTrue(StartModule.completedCareerForScenario(TaskResultCode.TASK_RESULT_COMPLETE, careerScenario))
+            assertEquals(
+                StartModule.Companion.PostCareerAction.LAUNCH_NEXT,
+                StartModule.decidePostCareerAction(
+                    resultCode = TaskResultCode.TASK_RESULT_COMPLETE,
+                    runIndex = runIndex,
+                    totalRuns = totalRuns,
+                    enableRunQueue = true,
+                    queueStopRequested = false,
+                    botRunning = true,
+                ),
+            )
+            assertFalse(StartModule.runsCareerFinalizeForScenario(miscScenario))
+            assertEquals(
+                StartModule.Companion.BetweenRunNavigationMode.FINALIZE_CAREER_BEFORE_MISC,
+                StartModule.betweenRunNavigationMode(previousCareerFinished = true, nextRunIsMisc = true),
+            )
+
+            // Check whether StartModule persists PHASE_LAUNCHING(1, completedRuns=1) BEFORE
+            // finalizeCareerBeforeMisc() runs, or defers it until after finalization reaches Home.
             val startSrc = source("StartModule.kt")
             val launchNext = startSrc.substringAfter("if (postCareerAction == PostCareerAction.LAUNCH_NEXT) {")
-            assertTrue(
-                launchNext.contains("&& !deferLaunchingBeforeMisc)"),
-                "career-to-misc transition must gate the initial PHASE_LAUNCHING save on !deferLaunchingBeforeMisc",
-            )
-            val stopAfterBlock =
+            val preFinalizeBlock =
                 launchNext
-                    .substringAfter("if (runFinished && stopAfterCareerRequested) {")
-                    .substringBefore("fun finalizeCareerBeforeMisc(): Boolean {")
-            val stopFinalizeBreakIdx = stopAfterBlock.indexOf("break")
-            val stopPersistIdx = stopAfterBlock.indexOf("if (deferLaunchingBeforeMisc) persistLaunchingPhase()")
-            val stopDailyExtrasIdx = stopAfterBlock.indexOf("runDailyExtrasAfterCareer()")
+                    .substringAfter("val runFinished = effectiveResult.code == TaskResultCode.TASK_RESULT_COMPLETE")
+                    .substringBefore("if (betweenRunNavigationMode(careerFinished, peekedNextIsMisc) == BetweenRunNavigationMode.FINALIZE_CAREER_BEFORE_MISC)")
+            val savesLaunchingBeforeFinalize =
+                preFinalizeBlock.contains("saveQueueState(context, active = true, currentRun = i, totalRuns = totalRuns, phase = PHASE_LAUNCHING, completedRuns = completedRuns)") &&
+                    !preFinalizeBlock.contains("deferLaunchingBeforeMisc")
+
+            // Finalize taps Finish, then fails on the post-Finish tail (e.g. stuck on Sparks screen,
+            // not CAREER_NOT_FINISHED), so the queue halts and keeps whatever queueState was last persisted.
+            assertFalse(StartModule.finalFinalizeReachedHome(finalizeSucceeded = false, lastDetectedState = "SPARKS_SCREEN"))
+            val persistedPhase = if (savesLaunchingBeforeFinalize) StartModule.PHASE_LAUNCHING else StartModule.PHASE_CAREER
+            val persistedCompleted = if (savesLaunchingBeforeFinalize) 1 else 0
+
+            // Session 2 (next Start, game now on Home): resolve the resume plan and next scenario.
+            val resumePlan = StartModule.resumePlanFor(persistedPhase, currentRun = runIndex, savedCompletedRuns = persistedCompleted)
+            assertEquals(2, resumePlan.startFromRun, "post-Finish failure before misc must resume at misc run 2, not re-enter career run 1")
+            assertEquals(1, resumePlan.priorCompletedRuns, "completed career run 1 must remain counted")
+
+            val resumedScenario = if (resumePlan.startFromRun == 1) careerScenario else miscScenario
+            val resumedIsMisc = !StartModule.runsCareerFinalizeForScenario(resumedScenario)
+            assertTrue(resumedIsMisc, "resumed run 2 is misc so no new career is launched for run 1")
             assertTrue(
-                stopFinalizeBreakIdx in 0 until stopPersistIdx && stopPersistIdx < stopDailyExtrasIdx,
-                "stop-after-career before misc must persist PHASE_LAUNCHING after reaching Home and before runDailyExtrasAfterCareer()",
+                startSrc.contains("val coldStartNavigator = if (isMiscMode) null else CareerLaunchNavigator(context)"),
+                "misc resume must skip CareerLaunchNavigator cold-start career launch",
             )
-            val beforeMiscBlock =
-                launchNext
-                    .substringAfter("if (betweenRunNavigationMode(careerFinished, peekedNextIsMisc) == BetweenRunNavigationMode.FINALIZE_CAREER_BEFORE_MISC) {")
-                    .substringBefore("val nextReuse = applyRotationForRun(")
-            val finalizeBreakIdx = beforeMiscBlock.indexOf("if (!finalizeCareerBeforeMisc()) break")
-            val beforeMiscPersistIdx = beforeMiscBlock.indexOf("if (deferLaunchingBeforeMisc) persistLaunchingPhase()")
-            assertTrue(
-                finalizeBreakIdx in 0 until beforeMiscPersistIdx,
-                "career-to-misc transition must persist PHASE_LAUNCHING right after finalizeCareerBeforeMisc() reaches Home",
-            )
+            assertFalse(launchNext.contains("deferLaunchingBeforeMisc"), "career-to-misc must not defer PHASE_LAUNCHING save")
+            assertFalse(launchNext.contains("persistLaunchingPhase()"), "deferred persistLaunchingPhase helper must be reverted")
+        }
+
+        @Test
+        fun `misc task started on an unfinalized career blocks Purchase Alarm Clock and Skill List confirm OK`() {
+            // Death before Finish after saving PHASE_LAUNCHING(1, completedRuns=1): next Start resumes
+            // at misc run 2 while the unfinalized career's screens are still open in the game.
+            val resumePlan = StartModule.resumePlanFor(StartModule.PHASE_LAUNCHING, currentRun = 1, savedCompletedRuns = 1)
+            assertEquals(2, resumePlan.startFromRun)
+            assertEquals(1, resumePlan.priorCompletedRuns)
+            assertFalse(StartModule.runsCareerFinalizeForScenario("Daily Races"))
+            assertFalse(StartModule.runsCareerFinalizeForScenario("Team Trials"))
+            assertTrue(Racing.alarmClockPurchaseAllowed("Always", null, false, false), "precondition: Always policy would spend inside a Campaign")
+
+            val unsafeClass = Class.forName("sun.misc.Unsafe")
+            val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+            val allocate = unsafeClass.getMethod("allocateInstance", Class::class.java)
+            val dummyImageUtils =
+                allocate.invoke(theUnsafe, com.steve1316.uma_android_automation.utils.CustomImageUtils::class.java)
+                    as com.steve1316.uma_android_automation.utils.CustomImageUtils
+
+            val miscTaskClasses =
+                listOf(
+                    com.steve1316.uma_android_automation.bot.misc.DailyRaceTask::class.java,
+                    com.steve1316.uma_android_automation.bot.misc.TeamTrialsTask::class.java,
+                )
+            for (taskClass in miscTaskClasses) {
+                val game = allocate.invoke(theUnsafe, Game::class.java) as Game
+                val miscTask = allocate.invoke(theUnsafe, taskClass) as com.steve1316.uma_android_automation.bot.misc.MiscTask
+                Game::class.java.getDeclaredField("imageUtils").apply {
+                    isAccessible = true
+                    set(game, dummyImageUtils)
+                }
+                Game::class.java.getDeclaredField("task").apply {
+                    isAccessible = true
+                    set(game, miscTask)
+                }
+                assertFalse(game.task is Campaign, "${taskClass.simpleName} must not be a Campaign")
+                val handler = DialogHandler(game)
+
+                var alarmOkCalls = 0
+                var alarmCloseCalls = 0
+                val fakeAlarmDialog =
+                    object : com.steve1316.uma_android_automation.components.DialogInterface {
+                        override val name: String = "purchase_alarm_clock"
+                        override val title: String = "Purchase Alarm Clock"
+                        override val buttons: List<com.steve1316.uma_android_automation.components.BaseComponentInterface> = emptyList()
+                        override val closeButton: com.steve1316.uma_android_automation.components.BaseComponentInterface? = null
+                        override val okButton: com.steve1316.uma_android_automation.components.BaseComponentInterface? = null
+
+                        override fun ok(imageUtils: com.steve1316.uma_android_automation.utils.CustomImageUtils, tries: Int): Boolean {
+                            alarmOkCalls++
+                            return true
+                        }
+
+                        override fun close(imageUtils: com.steve1316.uma_android_automation.utils.CustomImageUtils, tries: Int): Boolean {
+                            alarmCloseCalls++
+                            return true
+                        }
+                    }
+                val alarmResult = handler.handleDialogs(dialog = fakeAlarmDialog)
+                assertTrue(alarmResult is DialogHandlerResult.Handled, "${taskClass.simpleName}: Purchase Alarm Clock must close and return Handled")
+                assertEquals(0, alarmOkCalls, "${taskClass.simpleName}: Purchase Alarm Clock must never press OK")
+                assertEquals(1, alarmCloseCalls, "${taskClass.simpleName}: Purchase Alarm Clock must close without spending Carats")
+
+                var skillOkCalls = 0
+                var skillCloseCalls = 0
+                val fakeSkillConfirmDialog =
+                    object : com.steve1316.uma_android_automation.components.DialogInterface {
+                        override val name: String = "skill_list_confirmation"
+                        override val title: String = "Confirmation"
+                        override val buttons: List<com.steve1316.uma_android_automation.components.BaseComponentInterface> = emptyList()
+                        override val closeButton: com.steve1316.uma_android_automation.components.BaseComponentInterface? = null
+                        override val okButton: com.steve1316.uma_android_automation.components.BaseComponentInterface? = null
+
+                        override fun ok(imageUtils: com.steve1316.uma_android_automation.utils.CustomImageUtils, tries: Int): Boolean {
+                            skillOkCalls++
+                            return true
+                        }
+
+                        override fun close(imageUtils: com.steve1316.uma_android_automation.utils.CustomImageUtils, tries: Int): Boolean {
+                            skillCloseCalls++
+                            return true
+                        }
+                    }
+                val skillResult = handler.handleDialogs(dialog = fakeSkillConfirmDialog)
+                assertTrue(skillResult is DialogHandlerResult.Unhandled, "${taskClass.simpleName}: skill_list_confirmation must return Unhandled")
+                assertEquals(0, skillOkCalls, "${taskClass.simpleName}: skill_list_confirmation must never press OK/Learn")
+                assertEquals(0, skillCloseCalls, "${taskClass.simpleName}: skill_list_confirmation must not be acted on by DialogHandler")
+            }
         }
 
         @Test
