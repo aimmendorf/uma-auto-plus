@@ -34,6 +34,36 @@ object CoordinateTap {
         return Pair(jx, jy)
     }
 
+    /**
+     * Returns true only when own UI is not in front and the foreground generation still matches
+     * [captureGeneration], preventing a coordinate fallback from tapping stale coordinates after
+     * a foreground switch caused an earlier template click to abort.
+     */
+    internal fun shouldAllowCoordinateFallback(
+        captureGeneration: Long,
+        currentGeneration: () -> Long = { OwnUiForeground.generation() },
+        ownUiInFront: () -> Boolean = { OwnUiForeground.resumed },
+    ): Boolean = !ownUiInFront() && currentGeneration() == captureGeneration
+
+    /**
+     * Dispatches [tap] only when [shouldAllowCoordinateFallback] still holds for [captureGeneration].
+     * Returns null without tapping when own UI entered or flickered since capture.
+     */
+    fun tapIfForegroundUnchanged(
+        service: MyAccessibilityService,
+        x: Double,
+        y: Double,
+        label: String,
+        captureGeneration: Long,
+        taps: Int = 1,
+    ): Pair<Int, Int>? {
+        if (!shouldAllowCoordinateFallback(captureGeneration)) {
+            if (OwnUiForeground.resumed) OwnUiForeground.waitForGame()
+            return null
+        }
+        return tap(service, x, y, label, taps = taps)
+    }
+
     /** Raw coordinate tap without the post-tap loading wait; use [Game.tapCoordinate] when that wait is needed. */
     fun tap(service: MyAccessibilityService, x: Double, y: Double, label: String, taps: Int = 1): Pair<Int, Int> {
         // A hold can outlast an accessibility rebind, which would leave the passed service dead.

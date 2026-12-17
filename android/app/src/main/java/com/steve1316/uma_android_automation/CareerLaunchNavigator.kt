@@ -5299,14 +5299,21 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             )
         }
         transaction!!.introPassed()
+        val captureGen = OwnUiForeground.generation()
         val bitmap = iu.getSourceBitmap()
         val advanced =
-            ButtonNext.click(iu, sourceBitmap = bitmap) ||
-                ButtonClose.click(iu, sourceBitmap = bitmap) ||
-                ButtonOk.click(iu, sourceBitmap = bitmap)
+            ButtonNext.click(iu, sourceBitmap = bitmap, expectedGeneration = captureGen) ||
+                ButtonClose.click(iu, sourceBitmap = bitmap, expectedGeneration = captureGen) ||
+                ButtonOk.click(iu, sourceBitmap = bitmap, expectedGeneration = captureGen)
         if (!advanced) {
             // The intro's single bottom button sits at a fixed position on the card.
-            CoordinateTap.tap(gestureUtils, SPARK_INTRO_BUTTON_X.toDouble(), gameY(SPARK_INTRO_BUTTON_Y.toDouble(), ScreenBand.DIALOG, bitmap.width, bitmap.height), "spark_intro_advance")
+            CoordinateTap.tapIfForegroundUnchanged(
+                gestureUtils,
+                SPARK_INTRO_BUTTON_X.toDouble(),
+                gameY(SPARK_INTRO_BUTTON_Y.toDouble(), ScreenBand.DIALOG, bitmap.width, bitmap.height),
+                "spark_intro_advance",
+                captureGeneration = captureGen,
+            )
         }
         waitSafe(2.0)
         return TransitionResult.Continue
@@ -6668,6 +6675,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         CoordinateTap.tap(gestureUtils, rowLocation.x + TP_USE_FROM_DRINK_DX, rowLocation.y + TP_USE_FROM_DRINK_DY, "tp_use_button")
         waitSafe(1.2)
 
+        val quantityGen = OwnUiForeground.generation()
         val okLocation = ButtonOk.find(iu).first
         if (okLocation == null) {
             MessageLog.w(TAG, "[NAV] Quantity dialog OK button not found after Use. Re-detecting...")
@@ -6677,9 +6685,19 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         // but an Event Boost (TP Usage x2) career costs 60 - more than one use covers - and
         // Max-filling means fewer restore round-trips across a long unattended chain.
         // Max not found: fall back to a single +30 via the plus button above OK.
-        if (!ButtonMax.click(iu)) {
+        if (!ButtonMax.click(iu, expectedGeneration = quantityGen)) {
+            if (!CoordinateTap.shouldAllowCoordinateFallback(quantityGen)) {
+                if (OwnUiForeground.resumed) OwnUiForeground.waitForGame()
+                return TpRestoreOutcome.NO_QUANTITY_OK
+            }
             MessageLog.w(TAG, "[NAV] Max button not found on the TP quantity popup; falling back to a single +30 use.")
-            CoordinateTap.tap(gestureUtils, okLocation.x + TP_PLUS_FROM_OK_DX, okLocation.y + TP_PLUS_FROM_OK_DY, "tp_plus_one")
+            CoordinateTap.tapIfForegroundUnchanged(
+                gestureUtils,
+                okLocation.x + TP_PLUS_FROM_OK_DX,
+                okLocation.y + TP_PLUS_FROM_OK_DY,
+                "tp_plus_one",
+                captureGeneration = quantityGen,
+            ) ?: return TpRestoreOutcome.NO_QUANTITY_OK
         }
         waitSafe(0.6)
         ButtonOk.click(iu)
@@ -7175,11 +7193,12 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         if (isRewardsCollectedDialog(bitmap)) {
             lastPostRunLabel = "rewards_collected"
             MessageLog.i(TAG, "[NAV] Rewards Collected dialog detected; closing it by geometry (its Close does not template-match).")
-            CoordinateTap.tap(
+            CoordinateTap.tapIfForegroundUnchanged(
                 gestureUtils,
                 (bitmap.width * rewardsCloseFraction[0]).toDouble(),
                 (bitmap.height * rewardsCloseFraction[1]).toDouble(),
                 "nav_rewards_collected_close",
+                captureGeneration = captureGen,
             )
             waitSafe(1.5)
             return TransitionResult.Continue
@@ -7196,16 +7215,19 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         // structural read so it can never fire on another screen.
         if (isEventPointsRewardsScreen(bitmap)) {
             lastPostRunLabel = "event_rewards"
-            if (ButtonNext.click(iu, sourceBitmap = bitmap)) {
+            if (ButtonNext.click(iu, sourceBitmap = bitmap, expectedGeneration = captureGen)) {
                 MessageLog.i(TAG, "[NAV] Event rewards summary detected; clicked Next to advance.")
-            } else {
+            } else if (CoordinateTap.shouldAllowCoordinateFallback(captureGen)) {
                 MessageLog.i(TAG, "[NAV] Event rewards summary detected; Next template missed, tapping its fixed bottom position.")
-                CoordinateTap.tap(
+                CoordinateTap.tapIfForegroundUnchanged(
                     gestureUtils,
                     (bitmap.width * eventRewardsNextFraction[0]).toDouble(),
                     (bitmap.height * eventRewardsNextFraction[1]).toDouble(),
                     "nav_event_rewards_summary_advance",
+                    captureGeneration = captureGen,
                 )
+            } else {
+                if (OwnUiForeground.resumed) OwnUiForeground.waitForGame()
             }
             waitSafe(1.5)
             return TransitionResult.Continue
@@ -7320,8 +7342,14 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             // (observed 2026-07-08 on a Palmer -> next-run hand-off).
             if (isUmamusumeDetailsScreen(bitmap)) {
                 lastPostRunLabel = "details_card"
-                if (!ButtonCloseWide.click(iu, sourceBitmap = bitmap)) {
-                    CoordinateTap.tap(gestureUtils, bitmap.width * 0.5, bitmap.height * 0.86, "umamusume_details_close")
+                if (!ButtonCloseWide.click(iu, sourceBitmap = bitmap, expectedGeneration = captureGen)) {
+                    CoordinateTap.tapIfForegroundUnchanged(
+                        gestureUtils,
+                        bitmap.width * 0.5,
+                        bitmap.height * 0.86,
+                        "umamusume_details_close",
+                        captureGeneration = captureGen,
+                    )
                 }
                 MessageLog.i(TAG, "[NAV] Dismissed the post-career \"Umamusume Details\" summary card to continue the between-run hand-off.")
                 waitSafe(1.5)

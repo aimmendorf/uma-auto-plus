@@ -169,7 +169,7 @@ interface BaseComponentInterface {
      * @param confidence The threshold (0.0, 1.0] to use when performing OCR.
      * @return True if the component was detected and clicked.
      */
-    fun click(imageUtils: CustomImageUtils, region: IntArray? = null, sourceBitmap: Bitmap? = null, tries: Int = 1, taps: Int = 1, confidence: Double? = null): Boolean
+    fun click(imageUtils: CustomImageUtils, region: IntArray? = null, sourceBitmap: Bitmap? = null, tries: Int = 1, taps: Int = 1, confidence: Double? = null, expectedGeneration: Long? = null): Boolean
 
     /**
      * Performs a tap on the screen at the coordinates and then will wait until the game processes the server request and gets a response back.
@@ -446,8 +446,8 @@ interface ComponentInterface : BaseComponentInterface {
         return res > 0
     }
 
-    override fun click(imageUtils: CustomImageUtils, region: IntArray?, sourceBitmap: Bitmap?, tries: Int, taps: Int, confidence: Double?): Boolean {
-        val startGen = OwnUiForeground.generation()
+    override fun click(imageUtils: CustomImageUtils, region: IntArray?, sourceBitmap: Bitmap?, tries: Int, taps: Int, confidence: Double?, expectedGeneration: Long?): Boolean {
+        val startGen = expectedGeneration ?: OwnUiForeground.generation()
         val point =
             if (sourceBitmap == null) {
                 find(imageUtils = imageUtils, region = region ?: template.region, tries = tries, confidence = confidence ?: template.confidence).first
@@ -544,8 +544,9 @@ interface ButtonInterface : ComponentInterface {
         confidence: Double? = null,
         handleDialogs: ((dialog: DialogInterface?, args: Map<String, Any>) -> DialogHandlerResult)? = null,
         bTriggersLoading: Boolean = false,
+        expectedGeneration: Long? = null,
     ): Boolean {
-        val startGen = OwnUiForeground.generation()
+        val startGen = expectedGeneration ?: OwnUiForeground.generation()
         val point =
             if (sourceBitmap == null) {
                 find(imageUtils = imageUtils, region = region ?: template.region, tries = tries, confidence = confidence ?: template.confidence).first
@@ -687,8 +688,8 @@ interface ComplexComponentInterface : BaseComponentInterface {
         return true
     }
 
-    override fun click(imageUtils: CustomImageUtils, region: IntArray?, sourceBitmap: Bitmap?, tries: Int, taps: Int, confidence: Double?): Boolean {
-        val startGen = OwnUiForeground.generation()
+    override fun click(imageUtils: CustomImageUtils, region: IntArray?, sourceBitmap: Bitmap?, tries: Int, taps: Int, confidence: Double?, expectedGeneration: Long?): Boolean {
+        val startGen = expectedGeneration ?: OwnUiForeground.generation()
         var resultTemplate: Template? = null
         var resultPoint: Point? = null
         for (template in templates) {

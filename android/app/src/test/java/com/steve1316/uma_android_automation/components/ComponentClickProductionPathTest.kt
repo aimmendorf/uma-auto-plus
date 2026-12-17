@@ -841,4 +841,60 @@ class ComponentClickProductionPathTest {
         assertTrue(gameSrc.contains("ButtonReset.clickIfNotStopped(imageUtils, isStopped = ::isGestureAborted, onTapStarted = { resetTapStarted = true })"))
         assertTrue(gameSrc.contains("ButtonBack.clickIfNotStopped(imageUtils, isStopped = ::isGestureAborted)"))
     }
+
+    @Test
+    fun `foreground generation change after capture rejects both plain click and coordinate fallback tap`() {
+        val imageUtils = allocate(CustomImageUtils::class.java)
+        val bitmap = allocate(Bitmap::class.java)
+        var tapCount = 0
+        val button =
+            object : ComponentInterface {
+                override val template: Template = Template("components/next")
+
+                override fun find(imageUtils: CustomImageUtils, region: IntArray?, tries: Int, confidence: Double?): Pair<Point?, Bitmap> =
+                    Pair(Point(540.0, 1720.0), bitmap)
+
+                override fun findImageWithBitmap(imageUtils: CustomImageUtils, sourceBitmap: Bitmap, region: IntArray?, confidence: Double?): Point? =
+                    Point(540.0, 1720.0)
+
+                override fun tapDispatched(x: Double, y: Double, imageName: String?, taps: Int): Boolean {
+                    tapCount++
+                    return true
+                }
+            }
+
+        val prevOwnUi = OwnUiForeground.resumed
+        try {
+            OwnUiForeground.resumed = false
+            val captureGen = OwnUiForeground.generation()
+            // Foreground flickers between capture and click/fallback.
+            OwnUiForeground.resumed = true
+            OwnUiForeground.resumed = false
+            assertFalse(
+                button.click(imageUtils, sourceBitmap = bitmap, expectedGeneration = captureGen),
+                "plain click with expectedGeneration must abort when foreground flickered after capture",
+            )
+            assertEquals(0, tapCount)
+            assertFalse(
+                com.steve1316.uma_android_automation.bot.CoordinateTap.shouldAllowCoordinateFallback(captureGen),
+                "coordinate fallback must be refused when foreground generation changed since capture",
+            )
+            val freshGen = OwnUiForeground.generation()
+            assertTrue(
+                com.steve1316.uma_android_automation.bot.CoordinateTap.shouldAllowCoordinateFallback(freshGen),
+                "coordinate fallback stays allowed when foreground is unchanged",
+            )
+            assertTrue(button.click(imageUtils, sourceBitmap = bitmap, expectedGeneration = freshGen))
+            assertEquals(1, tapCount)
+
+            val navSrc = mainSource("CareerLaunchNavigator.kt")
+            assertTrue(navSrc.contains("ButtonNext.click(iu, sourceBitmap = bitmap, expectedGeneration = captureGen)"))
+            assertTrue(navSrc.contains("CoordinateTap.tapIfForegroundUnchanged("))
+            assertTrue(navSrc.contains("\"nav_event_rewards_summary_advance\",\n                    captureGeneration = captureGen"))
+            assertTrue(navSrc.contains("\"umamusume_details_close\",\n                        captureGeneration = captureGen"))
+            assertTrue(navSrc.contains("\"tp_plus_one\",\n                captureGeneration = quantityGen"))
+        } finally {
+            OwnUiForeground.resumed = prevOwnUi
+        }
+    }
 }
