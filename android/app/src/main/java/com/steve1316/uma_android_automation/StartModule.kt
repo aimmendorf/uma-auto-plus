@@ -965,80 +965,6 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                 !navResult.careerLaunched &&
                 (navResult.reasonKey == "CAREER_NOT_FINISHED" || navResult.careerResumed)
 
-        internal enum class LastRunProbeDecision {
-            CLEAR_COMPLETE,
-            HALT_CAREER_NOT_FINISHED,
-            KEEP_QUEUE_UNRESOLVED,
-        }
-
-        internal fun classifyLastRunLaunchingProbe(
-            probeHome: Boolean,
-            homeInProgress: Boolean,
-            probeState: CareerLaunchNavigator.LaunchScreenState?,
-            probeQuickModeDialog: Boolean,
-            savedCurrentRun: Int,
-            savedCareerEndKey: CareerEndKey?,
-            lastCreditedRun: Int?,
-        ): LastRunProbeDecision =
-            when {
-                homeInProgress -> LastRunProbeDecision.HALT_CAREER_NOT_FINISHED
-                probeHome -> LastRunProbeDecision.CLEAR_COMPLETE
-                shouldHaltUnfinishedPriorCareerOnLaunchingResume(
-                    resumedFromLaunchingRun = savedCurrentRun,
-                    savedCareerEndKey = savedCareerEndKey,
-                    probeState = probeState,
-                    probeQuickModeDialog = probeQuickModeDialog,
-                    lastCreditedRun = lastCreditedRun,
-                ) -> LastRunProbeDecision.HALT_CAREER_NOT_FINISHED
-                else -> LastRunProbeDecision.KEEP_QUEUE_UNRESOLVED
-            }
-
-        internal enum class LastRunProbeInterruptAction {
-            BOT_STOP,
-            USER_OR_SERVICE_STOP,
-            HALT_UNRESOLVED,
-        }
-
-        /**
-         * Classifies an [InterruptedException] thrown inside the last-run `PHASE_LAUNCHING` probe so
-         * an unattributed interrupt while the service is still running halts unresolved instead of
-         * falling through to `queueComplete`.
-         */
-        internal fun classifyLastRunProbeInterrupt(
-            queueStopReason: String?,
-            queueStopRequested: Boolean,
-            botRunning: Boolean,
-        ): LastRunProbeInterruptAction =
-            when {
-                queueStopReason != null -> LastRunProbeInterruptAction.BOT_STOP
-                queueStopRequested || !botRunning -> LastRunProbeInterruptAction.USER_OR_SERVICE_STOP
-                else -> LastRunProbeInterruptAction.HALT_UNRESOLVED
-            }
-
-        internal fun shouldClearQueueStateAfterLoop(
-            finalFinalizeUnresolved: Boolean,
-            keepsResumeRecord: Boolean,
-        ): Boolean = !finalFinalizeUnresolved && !keepsResumeRecord
-
-        internal fun resolveLastRunScenarioForProbe(
-            rotationEnabled: Boolean,
-            liveScenario: String,
-            slotScenario: String?,
-        ): String = if (rotationEnabled && !slotScenario.isNullOrBlank()) slotScenario else liveScenario
-
-        internal fun shouldProbeLastRunLaunchingResume(
-            savedPhase: String,
-            savedCurrentRun: Int,
-            totalRuns: Int,
-            isMiscMode: Boolean,
-            savedCareerEndKey: CareerEndKey?,
-            lastCreditedRun: Int?,
-        ): Boolean =
-            savedPhase == PHASE_LAUNCHING &&
-                savedCurrentRun >= totalRuns &&
-                !isMiscMode &&
-                isPriorLaunchingRunCredited(savedCurrentRun, savedCareerEndKey, lastCreditedRun)
-
         /**
          * True when resuming `PHASE_LAUNCHING` after [resumedFromLaunchingRun] whose career credit
          * is still active (either via `careerEndKey` or via [lastCreditedRun] when final fan OCR
@@ -3620,8 +3546,6 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                 var resumedFromLaunchingRun: Int? = null
                 var resumedRotationOffset = 0
                 var coldStartLaunchingCareerNotFinished = false
-                var lastRunProbeUnresolvedScreen: String? = null
-                var finalFinalizeUnresolved = false
 
                 val startFromRun: Int =
                     run {
@@ -3640,91 +3564,6 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         val next = plan.startFromRun
                         priorCompletedRuns = plan.priorCompletedRuns
                         if (next > totalRuns) {
-                            if (saved.phase == PHASE_LAUNCHING) {
-                                migratePersistedLegacyCareerEndKeyForLaunchingResume(
-                                    context,
-                                    savedPhaseWasLaunching = true,
-                                    savedCurrentRun = saved.currentRun,
-                                )
-                            }
-                            val savedKey = parseCareerEndKey(queueStateValue(context, CAREER_END_KEY_SETTING))
-                            val savedLastCredited = queueStateValue(context, LAST_CREDITED_RUN_SETTING)?.toIntOrNull()
-                            val slotScenario =
-                                if (rotation.enabled) {
-                                    rotationSlotScenario(context, rotation.indexForRun(saved.currentRun, saved.rotationOffset))
-                                } else {
-                                    null
-                                }
-                            val lastRunScenario =
-                                resolveLastRunScenarioForProbe(
-                                    rotationEnabled = rotation.enabled,
-                                    liveScenario = SettingsHelper.getStringSetting("general", "scenario"),
-                                    slotScenario = slotScenario,
-                                )
-                            val isMiscMode = !runsCareerFinalizeForScenario(lastRunScenario)
-                            if (!debugDiagnosticArmed &&
-                                shouldProbeLastRunLaunchingResume(
-                                    savedPhase = saved.phase,
-                                    savedCurrentRun = saved.currentRun,
-                                    totalRuns = totalRuns,
-                                    isMiscMode = isMiscMode,
-                                    savedCareerEndKey = savedKey,
-                                    lastCreditedRun = savedLastCredited,
-                                )
-                            ) {
-                                if (rotation.enabled) {
-                                    rotationCursorOffset = saved.rotationOffset
-                                    applyRotationForRun(rotation, saved.currentRun, reuseLastLaunchSetup)
-                                }
-                                val probeNav = CareerLaunchNavigator(context)
-                                val probeHome: Boolean
-                                val homeInProgress: Boolean
-                                try {
-                                    probeHome = probeNav.isOnHomeScreen()
-                                    homeInProgress = probeHome && probeNav.isHomeCareerInProgress()
-                                } catch (_: InterruptedException) {
-                                    Thread.interrupted()
-                                    when (classifyLastRunProbeInterrupt(queueStopReason, queueStopRequested, BotService.isRunning)) {
-                                        LastRunProbeInterruptAction.BOT_STOP -> queueStopRequested = true
-                                        LastRunProbeInterruptAction.USER_OR_SERVICE_STOP -> finalFinalizeUnresolved = true
-                                        LastRunProbeInterruptAction.HALT_UNRESOLVED -> {
-                                            finalFinalizeUnresolved = true
-                                            lastRunProbeUnresolvedScreen = "interrupted"
-                                        }
-                                    }
-                                    resumedQueue = true
-                                    resumedRotationOffset = saved.rotationOffset
-                                    return@run totalRuns + 1
-                                } finally {
-                                    probeNav.close()
-                                }
-                                when (
-                                    classifyLastRunLaunchingProbe(
-                                        probeHome = probeHome,
-                                        homeInProgress = homeInProgress,
-                                        probeState = probeNav.lastHomeProbeState,
-                                        probeQuickModeDialog = probeNav.lastHomeProbeQuickModeDialog,
-                                        savedCurrentRun = saved.currentRun,
-                                        savedCareerEndKey = savedKey,
-                                        lastCreditedRun = savedLastCredited,
-                                    )
-                                ) {
-                                    LastRunProbeDecision.HALT_CAREER_NOT_FINISHED -> {
-                                        resumedFromLaunchingRun = saved.currentRun
-                                        resumedQueue = true
-                                        resumedRotationOffset = saved.rotationOffset
-                                        coldStartLaunchingCareerNotFinished = true
-                                        return@run saved.currentRun
-                                    }
-                                    LastRunProbeDecision.KEEP_QUEUE_UNRESOLVED -> {
-                                        lastRunProbeUnresolvedScreen = reportableNavigationScreen(probeNav.lastHomeProbeState?.name ?: "UNKNOWN")
-                                        resumedQueue = true
-                                        resumedRotationOffset = saved.rotationOffset
-                                        return@run totalRuns + 1
-                                    }
-                                    LastRunProbeDecision.CLEAR_COMPLETE -> Unit
-                                }
-                            }
                             MessageLog.i(
                                 TAG,
                                 "[RESUME] Saved queue was at its last run (${saved.currentRun}/${saved.totalRuns}); nothing to resume. Treating as complete.",
@@ -3817,16 +3656,6 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                 var coldStartConfirmedCareer = false
                 var coldStartProbeState: CareerLaunchNavigator.LaunchScreenState? = null
                 var coldStartProbeQuickModeDialog = false
-                if (lastRunProbeUnresolvedScreen != null) {
-                    queueHaltReason = "last-run finalization resume could not verify Home screen (${lastRunProbeUnresolvedScreen.ifEmpty { "unknown screen" }})"
-                    ledger.haltEnd = SessionEnd.LAUNCH_FAILED_BEFORE_RUN
-                    ledger.reasonKey = "STUCK_ON_SCREEN"
-                    ledger.reasonScreen = lastRunProbeUnresolvedScreen
-                    queueHaltResultCode = TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED.name
-                    queueHaltRun = totalRuns
-                    queueHaltCareerInFlight = false
-                    queueStopRequested = true
-                }
 
                 fun haltSkipping(run: Int, snapshotMissing: Boolean) {
                     if (snapshotMissing) {
@@ -4613,12 +4442,6 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         // trigger CAREER_NOT_FINISHED) or revoke an unrelated career's credit.
                         if (enableRunQueue) clearQueueState(context)
                     } else if (postCareerAction == PostCareerAction.FINALIZE_TO_HOME) {
-                        if (enableRunQueue) {
-                            saveQueueState(context, active = true, currentRun = i, totalRuns = totalRuns, phase = PHASE_LAUNCHING, completedRuns = completedRuns)
-                            ledger.phase = StartModule.PHASE_LAUNCHING
-                            ledger.completedRuns = completedRuns
-                            QueueLedger.refreshOpenSession(context, ledger.sessionId, ledger.openJson())
-                        }
                         MessageLog.i(TAG, "[QUEUE] Career complete. Finishing the career-end flow through to the home screen...")
                         val finishedCareer = completedCareerForScenario(effectiveResult.code, runScenario)
                         val finalizeResult = navigateWithDeadline(reuseLastLaunchSetup, finalizeToHome = true, previousCareerComplete = finishedCareer)
@@ -4634,7 +4457,6 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                             logNavigationFailure(finalizeResult)
                             if (finalizeResult.lastDetectedState != "STOPPED") ledger.finalizeStopKey = finalizeResult.reasonKey
                             if (finalizeResult.lastDetectedState != "STOPPED") ledger.finalizeStopScreen = reportableNavigationScreen(finalizeResult.lastDetectedState).takeIf { it.isNotEmpty() }
-                            if (enableRunQueue) finalFinalizeUnresolved = true
                             if (finalizeResult.reasonKey == "CAREER_NOT_FINISHED") {
                                 lastCareerFinished = false
                                 completedRuns = (completedRuns - 1).coerceAtLeast(0)
@@ -4922,7 +4744,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         // Clear persisted queue state since queue finished normally.
                         val stopReason = queueStopReason
                         val keepRecord = keepsResumeRecordAfterStop(queueStopRequested, stopReason, lastCareerFinished, stopLeftCareer, launchStoppedByPlayer || runLaunchStopped)
-                        if (shouldClearQueueStateAfterLoop(finalFinalizeUnresolved, keepRecord)) clearQueueState(context)
+                        if (!keepRecord) clearQueueState(context)
                         when {
                             queueStopRequested && stopReason != null -> {
                                 // A controlled internal stop rather than a user Stop or failure. stopReason is always

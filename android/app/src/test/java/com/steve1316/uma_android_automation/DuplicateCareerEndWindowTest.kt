@@ -449,37 +449,6 @@ class DuplicateCareerEndWindowTest {
             "non-credited skipped run with neither key nor lastCreditedRun must not trigger credit revocation",
         )
 
-        // Last-run PHASE_LAUNCHING with active credit must probe the game instead of treating the queue as complete.
-        assertTrue(
-            StartModule.shouldProbeLastRunLaunchingResume(
-                savedPhase = StartModule.PHASE_LAUNCHING,
-                savedCurrentRun = 3,
-                totalRuns = 3,
-                isMiscMode = false,
-                savedCareerEndKey = creditedRun1.copy(creditedRun = 3),
-                lastCreditedRun = 3,
-            ),
-        )
-        assertTrue(
-            StartModule.shouldProbeLastRunLaunchingResume(
-                savedPhase = StartModule.PHASE_LAUNCHING,
-                savedCurrentRun = 3,
-                totalRuns = 3,
-                isMiscMode = false,
-                savedCareerEndKey = null,
-                lastCreditedRun = 3,
-            ),
-        )
-        assertFalse(
-            StartModule.shouldProbeLastRunLaunchingResume(
-                savedPhase = StartModule.PHASE_LAUNCHING,
-                savedCurrentRun = 3,
-                totalRuns = 3,
-                isMiscMode = false,
-                savedCareerEndKey = null,
-                lastCreditedRun = null,
-            ),
-        )
         // Older key from run 1 + run 2 credited via lastCreditedRun (unreadable fans): both predicates agree.
         assertTrue(
             StartModule.shouldHaltUnfinishedPriorCareerOnLaunchingResume(
@@ -690,7 +659,7 @@ class DuplicateCareerEndWindowTest {
     }
 
     @Test
-    fun `final-run FINALIZE_TO_HOME persists PHASE_LAUNCHING, keeps unresolved records, and last-run probe handles loading, legacy keys, rotation slots, and stops`() {
+    fun `final-run FINALIZE_TO_HOME keeps PHASE_CAREER during finalization and clears queue state on completion or non-CAREER_NOT_FINISHED end`() {
         val creditedRun3 =
             com.steve1316.uma_android_automation.bot.CareerEndKey(
                 trainee = "Oguri Cap",
@@ -701,97 +670,37 @@ class DuplicateCareerEndWindowTest {
                 creditedRun = 3,
             )
 
-        // 1. After saving PHASE_LAUNCHING(3, completed=3) before FINALIZE_TO_HOME, a crash routes into the last-run probe (next > totalRuns), never replaying run 3.
-        val plan = StartModule.resumePlanFor(StartModule.PHASE_LAUNCHING, currentRun = 3, savedCompletedRuns = 3)
-        assertEquals(4, plan.startFromRun)
-        assertTrue(
-            StartModule.shouldProbeLastRunLaunchingResume(
-                savedPhase = StartModule.PHASE_LAUNCHING,
-                savedCurrentRun = 3,
-                totalRuns = 3,
-                isMiscMode = false,
-                savedCareerEndKey = creditedRun3,
-                lastCreditedRun = 3,
-            ),
-        )
-        // Non-CAREER_NOT_FINISHED final finalize failure must NOT be cleared by post-loop cleanup.
+        // 1. Keeping PHASE_CAREER(3, completed=2) during final-run finalization means a crash before Home resumes
+        // run 3 under its own slot without double-crediting (creditedRun 3 < currentRun 3 is false) and without
+        // invoking a last-run probe that could misclassify Grand Concert Complete Career or fabricate run 4 of 3.
+        val plan = StartModule.resumePlanFor(StartModule.PHASE_CAREER, currentRun = 3, savedCompletedRuns = 2)
+        assertEquals(3, plan.startFromRun)
+        assertEquals(2, plan.priorCompletedRuns)
         assertFalse(
-            StartModule.shouldClearQueueStateAfterLoop(finalFinalizeUnresolved = true, keepsResumeRecord = false),
-            "unresolved final-run finalize must keep the saved PHASE_LAUNCHING record for next Start's probe",
+            careerEndKeyAlreadyCredited(saved = creditedRun3, currentRun = 3, resumedQueue = true),
+            "re-entering the final run's own PHASE_CAREER record must not treat its own end screen as a duplicate",
         )
-        assertTrue(StartModule.shouldClearQueueStateAfterLoop(finalFinalizeUnresolved = false, keepsResumeRecord = false))
-
-        // 2. Last-run probe keeps the queue on GAME_LOADING / UNKNOWN / null / CAREER_SUMMARY instead of clearing as NOTHING_TO_RESUME.
-        for (unresolvedState in listOf(
-            null,
-            CareerLaunchNavigator.LaunchScreenState.GAME_LOADING,
-            CareerLaunchNavigator.LaunchScreenState.TITLE_SCREEN,
-            CareerLaunchNavigator.LaunchScreenState.UNKNOWN,
-            CareerLaunchNavigator.LaunchScreenState.CAREER_SUMMARY,
-        )) {
-            assertEquals(
-                StartModule.Companion.LastRunProbeDecision.KEEP_QUEUE_UNRESOLVED,
-                StartModule.classifyLastRunLaunchingProbe(
-                    probeHome = false,
-                    homeInProgress = false,
-                    probeState = unresolvedState,
-                    probeQuickModeDialog = false,
-                    savedCurrentRun = 3,
-                    savedCareerEndKey = creditedRun3,
-                    lastCreditedRun = 3,
-                ),
-                "unresolved state $unresolvedState must keep the saved queue instead of clearing it",
-            )
-        }
-        assertEquals(
-            StartModule.Companion.LastRunProbeDecision.CLEAR_COMPLETE,
-            StartModule.classifyLastRunLaunchingProbe(
-                probeHome = true,
-                homeInProgress = false,
-                probeState = CareerLaunchNavigator.LaunchScreenState.HOME_SCREEN,
-                probeQuickModeDialog = false,
-                savedCurrentRun = 3,
-                savedCareerEndKey = creditedRun3,
-                lastCreditedRun = 3,
-            ),
-        )
-        assertEquals(
-            StartModule.Companion.LastRunProbeDecision.HALT_CAREER_NOT_FINISHED,
-            StartModule.classifyLastRunLaunchingProbe(
-                probeHome = false,
-                homeInProgress = false,
-                probeState = CareerLaunchNavigator.LaunchScreenState.ACTIVE_TRAINING_MENU,
-                probeQuickModeDialog = false,
-                savedCurrentRun = 3,
-                savedCareerEndKey = creditedRun3,
-                lastCreditedRun = 3,
+        // A completed queue whose non-CAREER_NOT_FINISHED final finalize did not reach Home clears state so SessionEnd.COMPLETED and resumable=false agree with SQLite.
+        assertFalse(
+            StartModule.keepsResumeRecordAfterStop(
+                queueStopRequested = false,
+                botStopReason = null,
+                lastCareerFinished = true,
+                stopLeftCareer = false,
+                launchStopped = false,
             ),
         )
 
-        // 3. Rotation slot scenario lookup prefers the resumed slot over stale general.scenario.
-        assertEquals(
-            "URA Finale",
-            StartModule.resolveLastRunScenarioForProbe(rotationEnabled = true, liveScenario = "Daily Races", slotScenario = "URA Finale"),
-        )
-        assertEquals(
-            "Daily Races",
-            StartModule.resolveLastRunScenarioForProbe(rotationEnabled = false, liveScenario = "Daily Races", slotScenario = "URA Finale"),
-        )
-
-        // 4. Wiring in StartModule.kt: legacy migration runs before shouldProbeLastRunLaunchingResume,
-        // probeNav catches InterruptedException on bot stop, and FINALIZE_TO_HOME saves PHASE_LAUNCHING before navigation.
+        // 2. Wiring in StartModule.kt: FINALIZE_TO_HOME does not persist PHASE_LAUNCHING before navigateWithDeadline,
+        // next > totalRuns clears directly as nothingToResume, and post-loop cleanup runs if (!keepRecord) clearQueueState(context).
         val startModule = startModuleSrc()
         val nextGtTotal = startModule.substringAfter("if (next > totalRuns) {").substringBefore("val (resumeLog, resumeNote)")
-        assertTrue(
-            nextGtTotal.indexOf("migratePersistedLegacyCareerEndKeyForLaunchingResume(") in 0 until nextGtTotal.indexOf("shouldProbeLastRunLaunchingResume("),
-            "legacy 4-field key must migrate before shouldProbeLastRunLaunchingResume",
-        )
-        assertTrue(nextGtTotal.contains("catch (_: InterruptedException)"), "last-run probe must catch bot-stop InterruptedException")
+        assertTrue(nextGtTotal.contains("clearQueueState(context)") && nextGtTotal.contains("ledger.nothingToResume = true"))
+        assertFalse(nextGtTotal.contains("probeNav"), "next > totalRuns must not launch a last-run probe")
         val finalizeBranch = startModule.substringAfter("} else if (postCareerAction == PostCareerAction.FINALIZE_TO_HOME) {").substringBefore("if (postCareerAction == PostCareerAction.LAUNCH_NEXT)")
-        assertTrue(
-            finalizeBranch.indexOf("phase = PHASE_LAUNCHING, completedRuns = completedRuns") in 0 until finalizeBranch.indexOf("navigateWithDeadline("),
-            "FINALIZE_TO_HOME must persist PHASE_LAUNCHING before navigateWithDeadline",
-        )
+        assertFalse(finalizeBranch.contains("phase = PHASE_LAUNCHING"), "FINALIZE_TO_HOME must not persist PHASE_LAUNCHING before reaching Home")
+        assertTrue(finalizeBranch.contains("shouldClearQueueStateAfterFinalFinalize("))
+        assertTrue(startModule.contains("if (!keepRecord) clearQueueState(context)"))
     }
 
     @Test
@@ -889,24 +798,7 @@ class DuplicateCareerEndWindowTest {
     }
 
     @Test
-    fun `unattributed last-run probe interrupt halts unresolved, stale uncredited key falls back to lastCreditedRun, and failed post-tap nav persists PHASE_CAREER`() {
-        assertEquals(
-            StartModule.Companion.LastRunProbeInterruptAction.BOT_STOP,
-            StartModule.classifyLastRunProbeInterrupt(queueStopReason = "unsupported scenario", queueStopRequested = false, botRunning = true),
-        )
-        assertEquals(
-            StartModule.Companion.LastRunProbeInterruptAction.USER_OR_SERVICE_STOP,
-            StartModule.classifyLastRunProbeInterrupt(queueStopReason = null, queueStopRequested = true, botRunning = true),
-        )
-        assertEquals(
-            StartModule.Companion.LastRunProbeInterruptAction.USER_OR_SERVICE_STOP,
-            StartModule.classifyLastRunProbeInterrupt(queueStopReason = null, queueStopRequested = false, botRunning = false),
-        )
-        assertEquals(
-            StartModule.Companion.LastRunProbeInterruptAction.HALT_UNRESOLVED,
-            StartModule.classifyLastRunProbeInterrupt(queueStopReason = null, queueStopRequested = false, botRunning = true),
-        )
-
+    fun `stale uncredited key falls back to lastCreditedRun and failed post-tap nav persists PHASE_CAREER`() {
         val revokedKey =
             com.steve1316.uma_android_automation.bot.CareerEndKey(
                 trainee = "Oguri Cap",
@@ -951,7 +843,6 @@ class DuplicateCareerEndWindowTest {
         assertFalse(closeBlock.contains("careerLaunched = true"), "close block must not mutate careerLaunched before shouldRefuseUnfinishedPriorCareerNavResult")
 
         val startSrc = startModuleSrc()
-        assertTrue(startSrc.contains("when (classifyLastRunProbeInterrupt(queueStopReason, queueStopRequested, BotService.isRunning))"))
         val dupFailBlock = startSrc.substringAfter("if (!navResult.success) {\n            logNavigationFailure(navResult)").substringBefore("val leftCareer =")
         assertTrue(dupFailBlock.contains("if (navResult.careerLaunched)") && dupFailBlock.contains("onReplacementCareerLaunched?.invoke()"))
     }

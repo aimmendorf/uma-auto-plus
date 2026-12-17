@@ -232,9 +232,9 @@ class StartModulePreLoopQueueHaltTest {
                 Regex(
                     "\\} else \\{(\\s*//[^\\n]*\\n)+\\s*val stopReason = queueStopReason\\n\\s*" +
                         "val keepRecord = keepsResumeRecordAfterStop\\(queueStopRequested, stopReason, lastCareerFinished, stopLeftCareer, launchStoppedByPlayer \\|\\| runLaunchStopped\\)\\n\\s*" +
-                        "if \\(shouldClearQueueStateAfterLoop\\(finalFinalizeUnresolved, keepRecord\\)\\) clearQueueState\\(context\\)",
+                        "if \\(!keepRecord\\) clearQueueState\\(context\\)",
                 ).find(startModule, pause!!.range.last) != null,
-                "clearQueueState must be the else arm after the halt and the pause, unreachable once either is set, and skipped for a bot stop or unresolved finalization",
+                "clearQueueState must be the else arm after the halt and the pause, unreachable once either is set, and skipped for a bot stop",
             )
             val haltStart = startModule.indexOf("val halt = queueHaltReason")
             val clear = startModule.indexOf("clearQueueState(context)", haltStart)
