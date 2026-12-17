@@ -6,7 +6,7 @@ import { presetObjectiveOf } from "./adaptiveSkillPolicy"
 import { formatSettingsForLog } from "./formatSettingsForLog"
 import { presetMoodFloorOf } from "./moodFloorPolicy"
 import { keepPersonalSettings } from "./personalSettings"
-import { BUNDLED_DATA_KEYS, convertSettingsToBatch } from "./settingsUtils"
+import { BUNDLED_DATA_KEYS, convertSettingsToBatch, normalizeSkillPlanDefaults } from "./settingsUtils"
 
 export { parsePresetName, presetLine, presetOutfitLabel, presetSubtitle, presetTraineeName } from "./presetNames"
 
@@ -184,6 +184,7 @@ export function buildRotationSnapshotRows(base: Settings, rotation: RotationEntr
             // Home apply: the spread merges over the base settings, so an objective-less preset
             // would otherwise inherit whatever objective the base happened to carry.
             merged.skills.skillSpendObjective = presetObjectiveOf(preset.settings)
+            merged.skills.plans = normalizeSkillPlanDefaults(merged.skills.plans, base.skills.plans) ?? merged.skills.plans
         }
 
         // Same for the player's device timing, OCR tuning, display and stop points (PERSONAL_SETTINGS):

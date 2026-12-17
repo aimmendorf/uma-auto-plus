@@ -108,16 +108,17 @@ ${longTargetsString}
         settings.skills.plans.preFinals.enabled
             ? `\n\t💲 Buy All Inherited Unique Skills: ${settings.skills.plans.preFinals.enableBuyInheritedUniqueSkills ? "✅" : "❌"}\n\t💲 Buy All Negative Skills: ${
                   settings.skills.plans.preFinals.enableBuyNegativeSkills ? "✅" : "❌"
-              }\n\t💸 Spending Strategy: ${settings.skills.plans.preFinals.strategy ? "✅" : "❌"}`
+              }\n\t🧬 Buy Skills Ready to Evolve: ${(settings.skills.plans.preFinals.buyReadyToEvolve ?? true) ? "✅" : "❌"}\n\t💸 Spending Strategy: ${settings.skills.plans.preFinals.strategy ? "✅" : "❌"}`
             : ""
     }
 📅 CareerComplete Skill Plan: ${settings.skills.plans.careerComplete.enabled ? "✅" : "❌"}${
         settings.skills.plans.careerComplete.enabled
             ? `\n\t💲 Buy All Inherited Unique Skills: ${settings.skills.plans.careerComplete.enableBuyInheritedUniqueSkills ? "✅" : "❌"}\n\t💲 Buy All Negative Skills: ${
                   settings.skills.plans.careerComplete.enableBuyNegativeSkills ? "✅" : "❌"
-              }\n\t💸 Spending Strategy: ${settings.skills.plans.careerComplete.strategy ? "✅" : "❌"}`
+              }\n\t🧬 Buy Skills Ready to Evolve: ${(settings.skills.plans.careerComplete.buyReadyToEvolve ?? true) ? "✅" : "❌"}\n\t💸 Spending Strategy: ${settings.skills.plans.careerComplete.strategy ? "✅" : "❌"}`
             : ""
     }
+🧬 Evolve Skills On Completion: ${(settings.runQueue?.evolveSkillsOnCompletion ?? true) ? "✅" : "❌"}
 
 ---------- Scenario Overrides ----------
 🏁 Trackblazer Consecutive Races Limit: ${settings.scenarioOverrides?.trackblazerConsecutiveRacesLimit}

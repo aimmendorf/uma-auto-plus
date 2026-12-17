@@ -667,6 +667,13 @@ const searchConfig: SearchOption[] = [
         parentId: "enable-skill-plan-skillPointCheck",
     },
     {
+        id: "buy-ready-to-evolve-SkillPlanSettingsSkillPointCheck",
+        title: "Buy Skills That Are Ready to Evolve",
+        description: 'Buy gold skills marked "Ready to evolve!" before other skills, so they can evolve when the career ends.',
+        page: "SkillPlanSettingsSkillPointCheck",
+        parentId: "enable-skill-plan-skillPointCheck",
+    },
+    {
         id: "show-selected-skills-SkillPlanSettingsSkillPointCheck",
         title: "Show Only Selected Skills",
         description: "Filters the Planned Skills list below to show only the skills currently added to this plan.",
@@ -698,6 +705,13 @@ const searchConfig: SearchOption[] = [
         parentId: "enable-skill-plan-preFinals",
     },
     {
+        id: "buy-ready-to-evolve-SkillPlanSettingsPreFinals",
+        title: "Buy Skills That Are Ready to Evolve",
+        description: 'Buy gold skills marked "Ready to evolve!" before other skills, so they can evolve when the career ends.',
+        page: "SkillPlanSettingsPreFinals",
+        parentId: "enable-skill-plan-preFinals",
+    },
+    {
         id: "show-selected-skills-SkillPlanSettingsPreFinals",
         title: "Show Only Selected Skills",
         description: "Filters the Planned Skills list below to show only the skills currently added to this plan.",
@@ -725,6 +739,13 @@ const searchConfig: SearchOption[] = [
         id: "enable-buy-negative-skills-SkillPlanSettingsCareerComplete",
         title: "Purchase All Negative Skills",
         description: "When enabled, the bot will attempt to purchase all negative skills (i.e. Firm Conditions ×).",
+        page: "SkillPlanSettingsCareerComplete",
+        parentId: "enable-skill-plan-careerComplete",
+    },
+    {
+        id: "buy-ready-to-evolve-SkillPlanSettingsCareerComplete",
+        title: "Buy Skills That Are Ready to Evolve",
+        description: 'Buy gold skills marked "Ready to evolve!" before other skills, so they can evolve when the career ends.',
         page: "SkillPlanSettingsCareerComplete",
         parentId: "enable-skill-plan-careerComplete",
     },
@@ -1274,6 +1295,13 @@ const searchConfig: SearchOption[] = [
         title: "Auto-Reroll Sparks (30 TP)",
         description:
             "On the career-end Sparks screen, spend 30 TP to redraw the spark set once when it prices below a fresh roll. Reads both sets on the game's selection screen and keeps the better one, verifying which set is named before committing; if it cannot verify the selection it stops safely. Experimental: supervise the first spends. This spends TP.",
+        page: "RunQueueSettings",
+    },
+    {
+        id: "run-queue-evolve-skills",
+        title: "Evolve Skills On Completion",
+        description:
+            "Evolve skills in the post-career Skill Evolution dialog when the bot finishes a career (queues and runs finalized to Home). Turn off to pick Don't evolve for every skill instead. Runs that stop at the career end screen still leave evolution to you.",
         page: "RunQueueSettings",
     },
     {

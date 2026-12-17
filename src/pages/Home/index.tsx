@@ -32,6 +32,7 @@ import { deriveInGameName, deriveExcludeOutfits, presetLine, presetSubtitle } fr
 import { presetObjectiveOf } from "../../lib/adaptiveSkillPolicy"
 import { presetMoodFloorOf } from "../../lib/moodFloorPolicy"
 import { keepPersonalSettings } from "../../lib/personalSettings"
+import { normalizeSkillPlanDefaults } from "../../lib/settingsUtils"
 import { GRAND_CONCERT_KEY, GRAND_CONCERT_WARNING, GRANDMASTERS_KEY, isGrandConcert, scenarioCapabilities } from "../../lib/scenarioKey"
 import { offersStopAfterCareer, presentQueueProgress, restoredQueueProgress, type QueueProgressEvent } from "../../lib/queueProgressPresentation"
 import { confirmStopAfterCareer, sendStopAfterCareer } from "../../lib/stopAfterCareer"
@@ -556,6 +557,7 @@ const Home = () => {
             // silently inherit the previous preset's objective. Mode/tier stay user-global and
             // are never stamped - presets must not set them.
             merged.skills.skillSpendObjective = presetObjectiveOf(preset.settings)
+            merged.skills.plans = normalizeSkillPlanDefaults(merged.skills.plans, bsc.settings.skills?.plans) ?? merged.skills.plans
         }
 
         // Same for the player's device timing, OCR tuning, display and stop points: every preset ships

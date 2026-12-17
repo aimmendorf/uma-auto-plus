@@ -90,6 +90,31 @@ export const changedSettingsRows = (settings: Record<string, any>, persisted: Pe
     })
 
 /**
+ * Ensures every skill plan carries an explicit boolean `buyReadyToEvolve` after a preset merge.
+ * Presets omit `buyReadyToEvolve`, so without this a shallow category spread leaves it undefined
+ * and drops the player's per-plan setting.
+ */
+export const normalizeSkillPlanDefaults = (
+    plans: Record<string, any> | undefined,
+    basePlans: Record<string, any> | undefined
+): Record<string, any> | undefined => {
+    if (!plans || typeof plans !== "object") return plans
+    const normalized: Record<string, any> = {}
+    for (const [planKey, planVal] of Object.entries(plans)) {
+        if (planVal && typeof planVal === "object") {
+            const basePlan = basePlans?.[planKey]
+            normalized[planKey] = {
+                ...planVal,
+                buyReadyToEvolve: planVal.buyReadyToEvolve ?? basePlan?.buyReadyToEvolve ?? true,
+            }
+        } else {
+            normalized[planKey] = planVal
+        }
+    }
+    return normalized
+}
+
+/**
  * Applies all registered migrations to the Settings object.
  * @param settings - The Settings object to apply migrations to.
  * @returns An object containing the migrated Settings object and a boolean indicating whether any migrations were applied.

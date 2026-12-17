@@ -10,6 +10,10 @@ New releases start with a one-line summary, then list what you need to do, what 
 
 ## [Unreleased]
 
+### New
+
+- **Skills:** skill plans now detect gold skills marked "Ready to evolve!" and buy them before other skills (toggleable per plan under Skill Plan Settings, on by default), and Run Queue Settings adds an "Evolve Skills On Completion" toggle (on by default) to choose whether finished runs evolve skills or select "Don't evolve" at career end.
+
 ## [1.10.0] - 2026-12-10
 
 The bot now plays whole Grandmasters careers, from the first turn to the final race, with a Grandmasters preset for every trainee. Also steadier racing, with a restart when a race freezes, tighter Alarm Clock and retry limits, and a queue that keeps better count of finished careers.

@@ -443,6 +443,15 @@ const RunQueueSettings = () => {
                         />
 
                         <CustomCheckbox
+                            searchId="run-queue-evolve-skills"
+                            checked={runQueueSettings.evolveSkillsOnCompletion}
+                            onCheckedChange={(checked) => updateSetting("evolveSkillsOnCompletion", checked)}
+                            label="Evolve Skills On Completion"
+                            description="Evolve skills in the post-career Skill Evolution dialog when the bot finishes a career (queues and runs finalized to Home). Turn off to pick Don't evolve for every skill instead. Runs that stop at the career end screen still leave evolution to you."
+                            className="mt-4"
+                        />
+
+                        <CustomCheckbox
                             searchId="run-queue-smart-borrow"
                             checked={runQueueSettings.enableSmartBorrow}
                             onCheckedChange={(checked) => updateSetting("enableSmartBorrow", checked)}

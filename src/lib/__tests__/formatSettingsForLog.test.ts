@@ -16,6 +16,30 @@ describe("formatSettingsForLog", () => {
         const golden: { text: string } = JSON.parse(fs.readFileSync(path.join(__dirname, "../__fixtures__/settingsLogDefault.json"), "utf8"))
         expect(formatSettingsForLog(defaultSettings)).toBe(golden.text)
     })
+
+    it("prints Buy Skills Ready to Evolve per enabled plan and Evolve Skills On Completion", () => {
+        const custom: Settings = JSON.parse(JSON.stringify(defaultSettings))
+        custom.skills.plans.preFinals.buyReadyToEvolve = true
+        custom.skills.plans.careerComplete.buyReadyToEvolve = false
+        custom.runQueue.evolveSkillsOnCompletion = false
+        const text = formatSettingsForLog(custom)
+        expect(text).toContain("📅 Pre-Finals Skill Plan: ✅\n\t💲 Buy All Inherited Unique Skills: ✅\n\t💲 Buy All Negative Skills: ❌\n\t🧬 Buy Skills Ready to Evolve: ✅")
+        expect(text).toContain("📅 CareerComplete Skill Plan: ✅\n\t💲 Buy All Inherited Unique Skills: ✅\n\t💲 Buy All Negative Skills: ❌\n\t🧬 Buy Skills Ready to Evolve: ❌")
+        expect(text).toContain("🧬 Evolve Skills On Completion: ❌")
+    })
+
+    it("preserves per-plan buyReadyToEvolve when building rotation snapshots from presets that omit it", () => {
+        const base: Settings = JSON.parse(JSON.stringify(defaultSettings))
+        base.skills.plans.preFinals.buyReadyToEvolve = false
+        base.skills.plans.careerComplete.buyReadyToEvolve = true
+        const ura = characterPresets.find((p) => p.scenario === "URA Finale")!
+        const { rows, missing } = buildRotationSnapshotRows(base, [{ inGameName: "A", presetKey: ura.name, scenario: ura.scenario }])
+        expect(missing).toHaveLength(0)
+        const plansRow = rows.find((r) => r.category === "rot0_skills" && r.key === "plans")?.value as Record<string, any>
+        expect(plansRow.preFinals.buyReadyToEvolve).toBe(false)
+        expect(plansRow.careerComplete.buyReadyToEvolve).toBe(true)
+        expect(plansRow.skillPointCheck.buyReadyToEvolve).toBe(true)
+    })
 })
 
 describe("rotation snapshots carry each slot's own settings block", () => {
