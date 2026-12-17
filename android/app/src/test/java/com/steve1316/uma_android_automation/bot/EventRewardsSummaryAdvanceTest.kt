@@ -18,7 +18,7 @@ class EventRewardsSummaryAdvanceTest {
     private val nav = sourceFile("CareerLaunchNavigator.kt").readText()
 
     private fun rewardsBlock(): String {
-        val start = nav.indexOf("if (isEventPointsRewardsScreen(bitmap)) {")
+        val start = nav.lastIndexOf("if (isEventPointsRewardsScreen(bitmap)) {")
         require(start >= 0) { "event rewards summary handler not found" }
         val end = nav.indexOf("ButtonSkillListFullStats.check", start)
         require(end > start) { "handler end marker not found" }

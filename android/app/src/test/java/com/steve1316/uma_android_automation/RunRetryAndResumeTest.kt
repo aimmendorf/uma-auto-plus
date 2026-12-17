@@ -190,13 +190,13 @@ class RunRetryAndResumeTest {
         @Test
         fun `launching is saved only after a finished career`() {
             // Only where no career of the saved run is in the slot.
-            assertEquals(6, Regex("phase = PHASE_LAUNCHING").findAll(startModule).count(), "the launch boundary, a skipped run, a run that could not start, a pre-career navigation halt, a duplicate-resolver pending halt, and a stopped launch")
+            assertEquals(7, Regex("phase = PHASE_LAUNCHING").findAll(startModule).count(), "the launch boundary, final-run finalize, a skipped run, a run that could not start, a pre-career navigation halt, a duplicate-resolver pending halt, and a stopped launch")
             val leave = startModule.substringAfter("private fun leaveSkippedRun(").substringBefore("\n    }\n")
             assertTrue(leave.contains("saveQueueState(context, active = true, currentRun = run, totalRuns = totalRuns, phase = PHASE_LAUNCHING, completedRuns = completedRuns)"))
             val notStarted = loop.substringAfter("if (unplayable == UnplayableRunStep.HALT && launchStop != null) {").substringBefore("// Evaluate the result.")
             assertTrue(notStarted.contains("saveQueueState(context, active = true, currentRun = i - 1, totalRuns = totalRuns, phase = PHASE_LAUNCHING, completedRuns = completedRuns)"))
             val gate = loop.indexOf("val runFinished = effectiveResult.code == TaskResultCode.TASK_RESULT_COMPLETE\n                        var careerFinished = completedCareerForScenario(effectiveResult.code, runScenario)\n                        var careerInSlot = runLeftCareerInFlight(effectiveResult, enteredWithCareerInFlight)\n                        if (runFinished || advancesQueuePhaseOnSkip(effectiveResult.code, careerInSlot)) {")
-            val save = loop.indexOf("saveQueueState(context, active = true, currentRun = i, totalRuns = totalRuns, phase = PHASE_LAUNCHING, completedRuns = completedRuns)")
+            val save = loop.indexOf("saveQueueState(context, active = true, currentRun = i, totalRuns = totalRuns, phase = PHASE_LAUNCHING, completedRuns = completedRuns)", gate)
             assertTrue(gate in 0 until save, "gate $gate, save $save")
             assertTrue(loop.substring(gate, save).count { it == '\n' } == 4, "the save is the first thing inside the gate")
         }

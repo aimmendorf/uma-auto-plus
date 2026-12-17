@@ -294,7 +294,27 @@ class ComponentClickProductionPathTest {
             assertTrue(plain.click(imageUtils, sourceBitmap = bitmap))
             assertEquals(1, tapCount)
 
-            // 2. Generation mismatch in dispatchComponentClick aborts without tapping.
+            // 2. Generation mismatch in dispatchComponentClick aborts without tapping; when own UI is still in front, waitForGame holds before returning false.
+            var waitedForGame = false
+            assertFalse(
+                dispatchComponentClick(
+                    point = Point(310.0, 1200.0),
+                    performTap = {
+                        tapCount++
+                        true
+                    },
+                    startGeneration = 10L,
+                    currentGeneration = { 10L },
+                    ownUiInFront = { true },
+                    waitForGame = {
+                        waitedForGame = true
+                        true
+                    },
+                ),
+            )
+            assertTrue(waitedForGame, "own UI in front must hold via waitForGame before returning false")
+            assertEquals(1, tapCount)
+
             assertFalse(
                 dispatchComponentClick(
                     point = Point(310.0, 1200.0),
@@ -308,6 +328,23 @@ class ComponentClickProductionPathTest {
                 ),
             )
             assertEquals(1, tapCount)
+
+            // Foreground change during Continue Career click returns Continue (re-detect) instead of hard Failed.
+            val nav = allocate(CareerLaunchNavigator::class.java)
+            var navGen = 20L
+            val continueRes =
+                nav.stepContinueCareerDialog(
+                    clickResume = {
+                        navGen = 21L
+                        false
+                    },
+                    waitAfterClick = {},
+                    isResumeStillVisible = { true },
+                    foregroundGeneration = { navGen },
+                    ownUiInFront = { false },
+                    waitForGame = { false },
+                )
+            assertEquals(TransitionResult.Continue, continueRes, "foreground switch during Resume click must re-detect instead of failing the queue")
 
             // 3. queueSkipRequested raised during Skill List Learn inspection aborts Learn via isGestureAborted.
             com.steve1316.automation_library.utils.BotService.isRunning = true
@@ -546,11 +583,11 @@ class ComponentClickProductionPathTest {
         val navigator = mainSource("CareerLaunchNavigator.kt")
         val midCareerBody = methodBody(navigator, "    private fun handleMidCareerSkillScreen(): TransitionResult =")
         assertTrue(midCareerBody.contains("executeSkillListExit("))
-        assertTrue(midCareerBody.contains("shouldAbortSkillListExitAfterReset(BotService.isRunning, StartModule.queueStopRequested)"))
+        assertTrue(midCareerBody.contains("isStopped = ::isGestureAborted"))
 
         val postRunSkillBody = methodBody(navigator, "    private fun handlePostRunOrCareerEndSkillList(")
         assertTrue(postRunSkillBody.contains("executeSkillListExit("))
-        assertTrue(postRunSkillBody.contains("shouldAbortSkillListExitAfterReset(BotService.isRunning, StartModule.queueStopRequested)"))
+        assertTrue(postRunSkillBody.contains("isStopped = ::isGestureAborted"))
         val postRunBody = methodBody(navigator, "    private fun handlePostRunResults(): TransitionResult {")
         assertTrue(postRunBody.contains("handlePostRunOrCareerEndSkillList("))
 

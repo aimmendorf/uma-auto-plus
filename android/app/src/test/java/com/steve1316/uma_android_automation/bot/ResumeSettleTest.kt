@@ -1181,7 +1181,7 @@ class ResumeSettleTest {
                 ),
             )
             val refuseIdx = skillHelper.indexOf("PostRunSkillListAction.REFUSE_MISC_RECOVERY ->")
-            val stopInBlock = skillHelper.indexOf("shouldAbortSkillListExitAfterReset(BotService.isRunning, StartModule.queueStopRequested)")
+            val stopInBlock = skillHelper.indexOf("isStopped = ::isGestureAborted")
             val resetInBlock = skillHelper.indexOf("ButtonReset.click(")
             val backInBlock = skillHelper.indexOf("ButtonBack.click(")
             assertTrue(refuseIdx in 0 until resetInBlock, "misc-task refusal must precede ButtonReset.click")

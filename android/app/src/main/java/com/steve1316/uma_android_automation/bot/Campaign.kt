@@ -5786,7 +5786,7 @@ abstract class Campaign(game: Game) : Task(game) {
         val completed = result.code == TaskResultCode.TASK_RESULT_COMPLETE
         val recordedKey = parseCareerEndKey(StartModule.queueStateValue(game.myContext, CAREER_END_KEY_SETTING))
         val lastCreditedRun = StartModule.queueStateValue(game.myContext, StartModule.LAST_CREDITED_RUN_SETTING)?.toIntOrNull()
-        val enableRunQueue = SettingsHelper.getBooleanSetting("runQueue", "enableRunQueue", false)
+        val enableRunQueue = SettingsHelper.getBooleanSetting("runQueue", "enableRunQueue", true)
         StartModule.lastCareerEndAlreadyRecorded = false
         StartModule.lastCareerEndKey = null
         if (careerEndAlreadyRecorded(recordedKey, resolvedName, scenarioToken, trainee.fans, game.careerLaunched, completed, nowMs) ||

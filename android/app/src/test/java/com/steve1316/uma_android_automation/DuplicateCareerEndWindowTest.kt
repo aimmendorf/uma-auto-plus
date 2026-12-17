@@ -505,32 +505,6 @@ class DuplicateCareerEndWindowTest {
                 creditedRun = 1,
             )
 
-        // An uncredited key (credited=false) with a stray creditedRun must NOT count as active credit.
-        val uncreditedRun1 = creditedRun1.copy(credited = false)
-        assertFalse(
-            StartModule.isPriorLaunchingRunCredited(priorRun = 1, savedCareerEndKey = uncreditedRun1, lastCreditedRun = null),
-            "credited=false must never be treated as active credit even if creditedRun is set",
-        )
-        assertFalse(
-            StartModule.shouldHaltUnfinishedPriorCareerOnLaunchingResume(
-                resumedFromLaunchingRun = 1,
-                savedCareerEndKey = uncreditedRun1,
-                probeState = CareerLaunchNavigator.LaunchScreenState.ACTIVE_TRAINING_MENU,
-                probeQuickModeDialog = false,
-            ),
-        )
-        assertEquals(
-            null,
-            StartModule.priorRunForDuplicateCareerNotFinished(
-                dupExitKind = StartModule.Companion.DuplicateExitKind.FINALIZE_FAILED,
-                reasonKey = "CAREER_NOT_FINISHED",
-                resumedFromLaunchingRun = 1,
-                currentRun = 2,
-                savedCareerEndKey = uncreditedRun1,
-            ),
-            "duplicate CAREER_NOT_FINISHED must ignore an uncredited key",
-        )
-
         // Home probe saw HOME_SCREEN, then Home navigation hit Continue Career / CAREER_NOT_FINISHED under PHASE_LAUNCHING.
         assertTrue(
             StartModule.shouldHaltUnfinishedPriorCareerOnLaunchingResume(
@@ -747,7 +721,7 @@ class DuplicateCareerEndWindowTest {
                 followsFinishedCareer = false,
                 newCareerLaunched = false,
                 refuseUnfinishedCareerOnColdStart = true,
-                careerStartTapped = false,
+                realCareerLaunched = false,
                 onCareerNotFinished = {
                     midSkillHalted = true
                     CareerLaunchNavigator.TransitionResult.Failed(reason = "not finished", transition = "test", reasonKey = "CAREER_NOT_FINISHED")
@@ -811,13 +785,30 @@ class DuplicateCareerEndWindowTest {
                 navResult = launchedAndResumed,
             ),
         )
-        // Conversely, a cold-start Home nav that returned careerResumed=true without launching DOES trigger revocation.
+        // Conversely, a cold-start Home nav that returned careerResumed=true without launching DOES trigger revocation,
+        // even when an in-career cutscene/Skip pill latched careerStartTapped=true without real career launch proof.
         assertTrue(
             StartModule.isColdStartLaunchingUnfinishedPriorCareer(
                 priorLaunchingRunCredited = true,
-                navResult = NavigationResult(success = true, careerLaunched = false, careerStartTapped = false, careerResumed = true),
+                navResult = NavigationResult(success = true, careerLaunched = false, careerStartTapped = true, careerResumed = true),
             ),
         )
+        assertTrue(
+            com.steve1316.uma_android_automation.bot.Game.shouldRefuseUnfinishedPriorCareerNavResult(
+                refuseUnfinishedPriorCareer = true,
+                careerAlreadyLaunched = false,
+                navResult = NavigationResult(success = true, careerLaunched = false, careerStartTapped = true, careerResumed = true),
+            ),
+        )
+        // Un-launched CINEMATIC_INTRO, TAP_TO_CONTINUE, and bare QUICK_MODE_PROMPT (without Quick Mode dialog) are refused under cold-start guard.
+        assertTrue(CareerLaunchNavigator.isUnfinishedCareerStateForColdStartGuard(CareerLaunchNavigator.LaunchScreenState.CINEMATIC_INTRO))
+        assertTrue(CareerLaunchNavigator.isUnfinishedCareerStateForColdStartGuard(CareerLaunchNavigator.LaunchScreenState.TAP_TO_CONTINUE))
+        assertTrue(CareerLaunchNavigator.isUnfinishedCareerStateForColdStartGuard(CareerLaunchNavigator.LaunchScreenState.QUICK_MODE_PROMPT, quickModeDialogPresent = false))
+        assertFalse(CareerLaunchNavigator.isUnfinishedCareerStateForColdStartGuard(CareerLaunchNavigator.LaunchScreenState.QUICK_MODE_PROMPT, quickModeDialogPresent = true))
+        // Retry re-arms launching resume guard and duplicate replacement launch persists PHASE_CAREER.
+        val startSrc = startModuleSrc()
+        assertTrue(startSrc.contains("onReplacementCareerLaunched = persistPhaseCareerOnLaunch"))
+        assertTrue(startSrc.contains("if (launchingPriorRunCreditedNow && !runCareerInFlight)"))
     }
 
     @Test

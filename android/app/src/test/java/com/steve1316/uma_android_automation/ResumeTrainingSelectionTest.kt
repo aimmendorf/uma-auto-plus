@@ -222,7 +222,7 @@ class ResumeTrainingSelectionTest {
             assertEquals(1, count(startModule, "var result = runSingleGame()"))
             val run = body(startModule, "private fun runSingleGame(")
             assertTrue(run.contains("val careerInFlight = nextRunCareerInFlight.also { nextRunCareerInFlight = false }"), "consumed by one run only")
-            assertTrue(run.contains("entryPoint = Game(context, selection, careerInFlight, careerLaunched, scenarioPicked)"))
+            assertTrue(run.contains("entryPoint = Game(context, selection, careerInFlight, careerLaunched, scenarioPicked,"))
             assertEquals(6, count(startModule, "nextRunCareerInFlight"), "declaration, the three marks (run start, retry, duplicate-end relaunch) and the consume (read and clear)")
         }
 

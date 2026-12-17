@@ -1042,7 +1042,6 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
         ): Boolean =
             priorLaunchingRunCredited &&
                 !navResult.careerLaunched &&
-                !navResult.careerStartTapped &&
                 (navResult.reasonKey == "CAREER_NOT_FINISHED" || navResult.careerResumed)
 
         internal enum class LastRunProbeDecision {
@@ -2921,16 +2920,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             Thread {
                 var entryPoint: Game? = null
                 try {
-                    entryPoint =
-                        Game(
-                            context,
-                            selection,
-                            careerInFlight,
-                            careerLaunched,
-                            scenarioPicked,
-                            refuseUnfinishedPriorCareer = refuseUnfinishedPriorCareer,
-                            onNewCareerLaunched = onNewCareerLaunched,
-                        )
+                    entryPoint = Game(context, selection, careerInFlight, careerLaunched, scenarioPicked, refuseUnfinishedPriorCareer, onNewCareerLaunched)
                     lastExecutedRunScenario = entryPoint.scenario
                     entryPoint.memoryLog.gameStart()
                     try {
@@ -3326,6 +3316,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
         rotationCursorBeforeRun: Int,
         rotationPrevIndexBeforeRun: Int,
         rotationResyncPrevIndexBeforeRun: Int,
+        onReplacementCareerLaunched: (() -> Unit)? = null,
     ): DuplicateCareerEndResolution {
         if (!isDuplicateCareerEndCredit(initialResult.code, careerEndSeqBeforeRun, lastCareerEndSeq, lastCareerEndAlreadyRecorded, priorCareerAlreadyCredited)) {
             return DuplicateCareerEndResolution(initialResult, careerEndSeqBeforeRun, initialCareerInFlight)
@@ -3417,7 +3408,10 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                 leftCareer = leftCareer,
             )
         }
-        if (navResult.careerLaunched) clearPriorCareerInFlightState(context)
+        if (navResult.careerLaunched) {
+            clearPriorCareerInFlightState(context)
+            onReplacementCareerLaunched?.invoke()
+        }
         val relaunchedCareerInFlight = navResult.careerLaunched || navResult.careerResumed
         duplicateCareerEndInterruptResult(queueStopRequested || !BotService.isRunning, queueSkipRequested, queueStopReason)?.let { interrupted ->
             val (baseline, inFlight) =
@@ -3764,6 +3758,8 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                 nextRunCareerLaunched = false
                 nextRunScenarioPicked = false
                 nextRunPickedScenario = ""
+                nextRunRefuseUnfinishedPriorCareer = false
+                nextRunOnNewCareerLaunched = null
                 setRotationSwitchPending(context, false)
 
                 // Reset the log stream mute to ensure logs for the new run are broadcasted.
@@ -4330,6 +4326,18 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     val rotationCursorBeforeRun = rotationCursorOffset
                     val rotationPrevIndexBeforeRun = rotationPrevIndex
                     val rotationResyncPrevIndexBeforeRun = rotationResyncPrevIndex
+                    val persistPhaseCareerOnLaunch: (() -> Unit)? =
+                        if (launchingPriorRunCreditedNow) {
+                            {
+                                saveQueueState(context, active = true, currentRun = i, totalRuns = totalRuns, phase = PHASE_CAREER, completedRuns = completedRuns)
+                                ledger.phase = StartModule.PHASE_CAREER
+                                QueueLedger.refreshOpenSession(context, ledger.sessionId, ledger.openJson())
+                            }
+                        } else {
+                            null
+                        }
+                    nextRunRefuseUnfinishedPriorCareer = launchingPriorRunCreditedNow
+                    nextRunOnNewCareerLaunched = persistPhaseCareerOnLaunch
                     val runReEntersCareer =
                         runEnteredWithCareerInFlight(
                             (i == startFromRun && resumeReEntersCareer) || previousRunLeftCareer,
@@ -4338,20 +4346,11 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                             coldStartConfirmedCareer,
                         )
                     nextRunCareerInFlight = runReEntersCareer
-                    nextRunRefuseUnfinishedPriorCareer = launchingPriorRunCreditedNow
-                    nextRunOnNewCareerLaunched =
-                        if (launchingPriorRunCreditedNow) {
-                            {
-                                saveQueueState(context, active = true, currentRun = i, totalRuns = totalRuns, phase = PHASE_CAREER, completedRuns = completedRuns)
-                            }
-                        } else {
-                            null
-                        }
                     previousRunLeftCareer = false
                     var result = runSingleGame()
                     var runCareerInFlight = runReEntersCareer
                     if (isOverlayStop(BotService.isRunning, queueStopReason, lastRunPostedException)) queueStopRequested = true
-                    val launchingPriorCareerUnfinished =
+                    var launchingPriorCareerUnfinished =
                         launchingPriorRunCreditedNow &&
                             launchingPriorRun != null &&
                             (result as? TaskResult.Error)?.reasonKey == "CAREER_NOT_FINISHED"
@@ -4377,6 +4376,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                                 rotationCursorBeforeRun = rotationCursorBeforeRun,
                                 rotationPrevIndexBeforeRun = rotationPrevIndexBeforeRun,
                                 rotationResyncPrevIndexBeforeRun = rotationResyncPrevIndexBeforeRun,
+                                onReplacementCareerLaunched = persistPhaseCareerOnLaunch,
                             )
                         result = dupResolution.result
                         careerEndSeqBeforeRun = dupResolution.careerEndSeqBaseline
@@ -4389,13 +4389,12 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     val firstAttemptCareerStarted = (result as? TaskResult.Error)?.careerStarted == true
                     var runScenario = lastExecutedRunScenario.ifBlank { SettingsHelper.getStringSetting("general", "scenario") }
                     val retried =
-                        !launchingPriorCareerUnfinished &&
-                            decideRunRetry(
+                        decideRunRetry(
                             resultCode = result.code,
                             enableRunQueue = enableRunQueue,
                             miscMode = !runsCareerFinalizeForScenario(runScenario),
                             diagnostic = debugDiagnosticArmed,
-                            queueStopRequested = queueStopRequested,
+                            queueStopRequested = queueStopRequested || launchingPriorCareerUnfinished,
                             skipRequested = queueSkipRequested,
                             botRunning = BotService.isRunning,
                             gameRecoveryFailed = gameRecoveryFailed,
@@ -4420,12 +4419,20 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         val seqBeforeRetry = lastCareerEndSeq
                         careerEndSeqBeforeRun = seqBeforeRetry
                         currentRunCareerEndKey = null
+                        if (launchingPriorRunCreditedNow && !runCareerInFlight) {
+                            nextRunRefuseUnfinishedPriorCareer = true
+                            nextRunOnNewCareerLaunched = persistPhaseCareerOnLaunch
+                        }
                         if (enableRunQueue && rotation.enabled) reapplyLiveRotationSlot(i)
                         nextRunCareerInFlight = runCareerInFlight
                         result = runSingleGame()
                         runScenario = lastExecutedRunScenario.ifBlank { runScenario }
                         if (isOverlayStop(BotService.isRunning, queueStopReason, lastRunPostedException)) queueStopRequested = true
-                        if (enableRunQueue && !duplicateResolvedOnFirstAttempt) {
+                        launchingPriorCareerUnfinished =
+                            launchingPriorRunCreditedNow &&
+                                launchingPriorRun != null &&
+                                (result as? TaskResult.Error)?.reasonKey == "CAREER_NOT_FINISHED"
+                        if (enableRunQueue && !duplicateResolvedOnFirstAttempt && !launchingPriorCareerUnfinished) {
                             val savedKeyAfterRetry = parseCareerEndKey(queueStateValue(context, CAREER_END_KEY_SETTING))
                             val savedLastCreditedAfterRetry = queueStateValue(context, LAST_CREDITED_RUN_SETTING)?.toIntOrNull()
                             val priorCreditedAfterRetry = careerEndKeyAlreadyCredited(savedKeyAfterRetry, i, resumedQueue, savedLastCreditedAfterRetry)
@@ -4444,6 +4451,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                                     rotationCursorBeforeRun = rotationCursorBeforeRun,
                                     rotationPrevIndexBeforeRun = rotationPrevIndexBeforeRun,
                                     rotationResyncPrevIndexBeforeRun = rotationResyncPrevIndexBeforeRun,
+                                    onReplacementCareerLaunched = persistPhaseCareerOnLaunch,
                                 )
                             result = dupAfterRetry.result
                             careerEndSeqBeforeRun = dupAfterRetry.careerEndSeqBaseline
@@ -4473,10 +4481,12 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
 
                     // Determine the effective result considering queue flags. A fatal resume-preservation
                     // halt or a stop (user or bot halt) always takes precedence over a simultaneous queue skip.
-                    if (!launchingPriorCareerUnfinished && isResumeHaltResult(result, queueStopKey) && !queueStopRequested) {
-                        queueStopRequested = true
-                        if (queueStopKey == null) queueStopKey = (result as? TaskResult.Error)?.reasonKey
-                        if (queueStopReason == null) queueStopReason = result.message
+                    if (!launchingPriorCareerUnfinished) {
+                        if (isResumeHaltResult(result, queueStopKey) && !queueStopRequested) {
+                            queueStopRequested = true
+                            if (queueStopKey == null) queueStopKey = (result as? TaskResult.Error)?.reasonKey
+                            if (queueStopReason == null) queueStopReason = result.message
+                        }
                     }
                     val effectiveResult =
                         when {
@@ -4872,9 +4882,9 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                             haltCareerNotFinished(i)
                         } else {
                             logNavigationFailure(finalizeResult)
-                            if (enableRunQueue) finalFinalizeUnresolved = true
                             if (finalizeResult.lastDetectedState != "STOPPED") ledger.finalizeStopKey = finalizeResult.reasonKey
                             if (finalizeResult.lastDetectedState != "STOPPED") ledger.finalizeStopScreen = reportableNavigationScreen(finalizeResult.lastDetectedState).takeIf { it.isNotEmpty() }
+                            if (enableRunQueue) finalFinalizeUnresolved = true
                             if (finalizeResult.reasonKey == "CAREER_NOT_FINISHED") {
                                 lastCareerFinished = false
                                 completedRuns = (completedRuns - 1).coerceAtLeast(0)
