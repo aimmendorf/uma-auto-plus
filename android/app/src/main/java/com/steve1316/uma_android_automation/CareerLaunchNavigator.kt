@@ -721,7 +721,14 @@ internal fun isPurchaseAlarmClockDialogText(ocrText: String?): Boolean {
     if (ocrText.isNullOrBlank()) return false
     val lower = ocrText.lowercase()
     val compact = lower.filter { it.isLetterOrDigit() }
-    return lower.contains("alarm clock") || compact.contains("alarmclock")
+    val mentionsAlarmClock = lower.contains("alarm clock") || compact.contains("alarmclock")
+    if (!mentionsAlarmClock) return false
+    return lower.contains("purchase") ||
+        lower.contains("carat") ||
+        compact.contains("carat") ||
+        lower.contains("buy") ||
+        lower.contains("spend") ||
+        Regex("\\buse\\b").containsMatchIn(lower)
 }
 
 internal fun isSpendPromptDialogText(ocrText: String?): Boolean {
@@ -782,6 +789,18 @@ internal fun classifyPostRunOrQuitState(
  * generic `ButtonOk`, so a screen that swapped to Purchase Alarm Clock, Quit Game, or any other
  * mapped/two-button dialog between detection and handler capture never receives a generic OK tap.
  */
+private val POST_LATCH_BETWEEN_RUN_DIALOGS =
+    setOf(
+        BetweenRunDialog.DATA_DOWNLOAD,
+        BetweenRunDialog.DATA_UPDATE,
+        BetweenRunDialog.APPLICATION_UPDATED,
+        BetweenRunDialog.PURCHASE_CARATS,
+        BetweenRunDialog.AGE_CONFIRMATION,
+        BetweenRunDialog.PURCHASE_DAILY_RACE_TICKET,
+        BetweenRunDialog.SESSION_ERROR,
+        BetweenRunDialog.SESSION_VERIFICATION_ERROR,
+    )
+
 internal fun evaluatePostRunResultsOkGuard(
     hasDialogBanner: Boolean,
     readDialogTitle: () -> String?,
@@ -795,7 +814,7 @@ internal fun evaluatePostRunResultsOkGuard(
         if (dialog == BetweenRunDialog.PURCHASE_ALARM_CLOCK) {
             return PostRunOkGuardOutcome.PURCHASE_ALARM_CLOCK
         }
-        if (dialog != null && !(careerLaunchInitiated && dialog == BetweenRunDialog.DATE_CHANGED)) {
+        if (dialog != null && (!careerLaunchInitiated || dialog in POST_LATCH_BETWEEN_RUN_DIALOGS)) {
             return PostRunOkGuardOutcome.RECLASSIFY_DIALOG
         }
     }
@@ -3483,6 +3502,11 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             }
             if (shouldHandlePostLatchDataDownload(postLatchTitle)) {
                 pendingBetweenRunDialog = BetweenRunDialog.DATA_DOWNLOAD
+                return LaunchScreenState.DIALOG_HANDLED
+            }
+            val postLatchDialog = BetweenRunDialog.forTitle(postLatchTitle)
+            if (postLatchDialog != null && postLatchDialog in POST_LATCH_BETWEEN_RUN_DIALOGS) {
+                pendingBetweenRunDialog = postLatchDialog
                 return LaunchScreenState.DIALOG_HANDLED
             }
         }

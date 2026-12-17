@@ -1477,5 +1477,84 @@ class BetweenRunDialogsTest {
             val cancelIdx = unmatched.indexOf("ButtonCancel.clickValidated(")
             assertTrue(unmatchedDataIdx in 0 until cancelIdx, "handleUnmatchedConfirmDialog must route Data Download before Cancel")
         }
+
+        @Test
+        fun `post-latch mapped dialogs never loop in reclassification and info text mentioning alarm clock is not Purchase Alarm Clock`() {
+            // 1. Reward/info text mentioning "Alarm Clock" without purchase/spend context must NOT classify as PURCHASE_ALARM_CLOCK_DIALOG
+            // (prevents false CAREER_NOT_FINISHED credit revocation on reward popups).
+            for (benign in listOf(
+                "Alarm Clock x1",
+                "You received an Alarm Clock!",
+                "Mission reward: Alarm Clock",
+                "Alarm Clock added to Presents",
+            )) {
+                assertFalse(isPurchaseAlarmClockDialogText(benign), "benign text '$benign' must not match Purchase Alarm Clock")
+                assertEquals(
+                    CareerLaunchNavigator.LaunchScreenState.POST_RUN_RESULTS,
+                    classifyPostRunOrQuitState(
+                        hasNext = false,
+                        hasOk = true,
+                        hasCancel = false,
+                        hasOtherAdvanceButton = false,
+                        careerLaunchInitiated = false,
+                        okIsRightAligned = false,
+                    ) { benign },
+                    "single-OK info dialog '$benign' must not be misclassified as Purchase Alarm Clock",
+                )
+            }
+            // Genuine Purchase Alarm Clock prompts still match, and a two-button/right-aligned frame with dropped OCR words still blocks generic OK.
+            for (spend in listOf(
+                "Purchase Alarm Clock",
+                "Use 10 Carats to buy an Alarm Clock?",
+                "Spend 10 Carats for an Alarm Clock",
+            )) {
+                assertTrue(isPurchaseAlarmClockDialogText(spend), "spend prompt '$spend' must match Purchase Alarm Clock")
+            }
+
+            // 2. Post-latch single-OK Data Download / system dialogs are routed in detectScreenState -> DIALOG_HANDLED
+            // so evaluatePostRunResultsOkGuard's RECLASSIFY_DIALOG hands to a real owner (no loop), while non-routed
+            // single-OK dialogs (e.g. Date Changed) pass through ALLOW_OK.
+            assertEquals(
+                PostRunOkGuardOutcome.RECLASSIFY_DIALOG,
+                evaluatePostRunResultsOkGuard(
+                    hasDialogBanner = true,
+                    readDialogTitle = { "Data Download" },
+                    hasCancel = false,
+                    okIsRightAligned = false,
+                    careerLaunchInitiated = true,
+                    readDialogText = { "Download additional game data?" },
+                ),
+            )
+            assertEquals(
+                PostRunOkGuardOutcome.RECLASSIFY_DIALOG,
+                evaluatePostRunResultsOkGuard(
+                    hasDialogBanner = true,
+                    readDialogTitle = { "Purchase Carats" },
+                    hasCancel = false,
+                    okIsRightAligned = false,
+                    careerLaunchInitiated = true,
+                    readDialogText = { "" },
+                ),
+            )
+            assertEquals(
+                PostRunOkGuardOutcome.ALLOW_OK,
+                evaluatePostRunResultsOkGuard(
+                    hasDialogBanner = true,
+                    readDialogTitle = { "Date Changed" },
+                    hasCancel = false,
+                    okIsRightAligned = false,
+                    careerLaunchInitiated = true,
+                    readDialogText = { "The date has changed." },
+                ),
+            )
+
+            // Production wiring: detectScreenState routes POST_LATCH_BETWEEN_RUN_DIALOGS to DIALOG_HANDLED after launch latch.
+            val detect = body(navigator, "private fun detectScreenState(")
+            assertTrue(
+                detect.contains("postLatchDialog in POST_LATCH_BETWEEN_RUN_DIALOGS") &&
+                    detect.contains("pendingBetweenRunDialog = postLatchDialog"),
+                "detectScreenState must route post-latch mapped dialogs to DIALOG_HANDLED so RECLASSIFY_DIALOG never loops",
+            )
+        }
     }
 }
