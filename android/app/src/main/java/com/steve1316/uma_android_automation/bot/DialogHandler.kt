@@ -359,7 +359,6 @@ open class DialogHandler(val game: Game) {
                         dialogName = dialog.name,
                         hasTraineeRow = { false },
                         clickTraineeRow = { false },
-                        clickCheckbox = { Checkbox.click(game.imageUtils) },
                         clickOk = { dialog.ok(game.imageUtils) },
                         clickClose = { dialog.close(game.imageUtils) },
                         waitForLoading = { game.waitForLoading() },
@@ -481,7 +480,6 @@ open class DialogHandler(val game: Game) {
                         dialogName = dialog.name,
                         hasTraineeRow = { LabelRecreationUmamusume.check(game.imageUtils) },
                         clickTraineeRow = { LabelRecreationUmamusume.click(game.imageUtils) },
-                        clickCheckbox = { Checkbox.click(game.imageUtils) },
                         clickOk = { dialog.ok(game.imageUtils) },
                         clickClose = { dialog.close(game.imageUtils) },
                         waitForLoading = { game.waitForLoading() },
@@ -731,7 +729,7 @@ internal fun handleRecoveryDialogAction(
     dialogName: String,
     hasTraineeRow: () -> Boolean,
     clickTraineeRow: () -> Boolean,
-    clickCheckbox: () -> Boolean,
+    clickCheckbox: () -> Boolean = { false },
     clickOk: () -> Boolean,
     clickClose: () -> Boolean,
     waitForLoading: () -> Unit,
@@ -745,23 +743,12 @@ internal fun handleRecoveryDialogAction(
                 waitForLoading()
                 if (confirmed) dialogName else null
             } else {
-                clickCheckbox()
+                // Leave the game's "Do not show again" box unticked so the player's Options > Career confirmation setting stays intact.
                 if (clickOk()) dialogName else null
             }
         }
 
-        "rest" -> {
-            clickCheckbox()
-            if (clickOk()) dialogName else null
-        }
-
-        "infirmary" -> {
-            clickCheckbox()
-            if (clickOk()) dialogName else null
-        }
-
-        "rest_and_recreation" -> {
-            // Does not have a checkbox unlike the other rest patterns.
+        "rest", "infirmary", "rest_and_recreation" -> {
             if (clickOk()) dialogName else null
         }
 

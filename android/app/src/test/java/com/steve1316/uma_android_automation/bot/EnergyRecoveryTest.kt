@@ -1479,6 +1479,39 @@ class EnergyRecoveryTest {
         assertTrue(campaignSrc.contains("!DialogUtils.check(game.imageUtils)"))
     }
 
+    @Test
+    fun `recovery dialogs confirm with OK without ticking Do not show again checkbox`() {
+        var checkboxClicks = 0
+        var okClicks = 0
+        for (dialogName in listOf("rest", "recreation", "infirmary", "rest_and_recreation")) {
+            val confirmed =
+                handleRecoveryDialogAction(
+                    dialogName = dialogName,
+                    hasTraineeRow = { false },
+                    clickTraineeRow = { false },
+                    clickCheckbox = {
+                        checkboxClicks++
+                        true
+                    },
+                    clickOk = {
+                        okClicks++
+                        true
+                    },
+                    clickClose = { false },
+                    waitForLoading = {},
+                )
+            assertEquals(dialogName, confirmed, "$dialogName confirmation should still return its dialog name")
+        }
+        assertEquals(0, checkboxClicks, "Rest, Recreation, and Infirmary handlers must never tick Do not show again")
+        assertEquals(4, okClicks)
+
+        val dialogSrc = sourceFile("bot/DialogHandler.kt").readText().replace("\r\n", "\n")
+        val infirmaryBranch = dialogSrc.substringAfter("\"infirmary\" -> {").substringBefore("\"log\" -> {")
+        val recoveryBranch = dialogSrc.substringAfter("\"recreation\", \"rest\", \"rest_and_recreation\" -> {").substringBefore("\"scheduled_races\" -> {")
+        assertFalse(infirmaryBranch.contains("Checkbox.click"), "infirmary dialog handler must not click Checkbox")
+        assertFalse(recoveryBranch.contains("Checkbox.click"), "recreation/rest dialog handler must not click Checkbox")
+    }
+
     private fun kotlinRoot(): File {
         var dir: File? = File(System.getProperty("user.dir") ?: ".")
         repeat(5) {
