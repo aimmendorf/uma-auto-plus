@@ -223,6 +223,19 @@ class EndToEndIntegrationTest(unittest.TestCase):
         self.assertEqual(0, scraper.data["Tiered Skill"]["community_tier"])
         self.assertIsNone(scraper.data["Untiered Skill"]["community_tier"])
 
+    def test_bot_check_page_keeps_saved_nonnull_tiers_without_raising(self):
+        """11. When Game8 serves its bot-check title, saved non-null tiers are preserved while layout changes still raise."""
+        saved = {"Ranked": {"community_tier": 0}, "Unranked": {"community_tier": None}}
+        scraper = main.SkillScraper()
+        bot_page = BeautifulSoup("<html><head><title>Let's confirm you are human</title></head><body></body></html>", "lxml")
+        layout_page = BeautifulSoup("<html><head><title>Skill Tier List</title></head><body><h2>New layout</h2></body></html>", "lxml")
+        with mock.patch.object(main.SkillScraper, "_read_existing", return_value=saved):
+            with mock.patch.object(main, "fetch_soup", return_value=bot_page):
+                self.assertEqual(scraper.scrape_skill_tier_list(), {"Ranked": 0})
+            with mock.patch.object(main, "fetch_soup", return_value=layout_page):
+                with self.assertRaises(RuntimeError):
+                    scraper.scrape_skill_tier_list()
+
 
 if __name__ == "__main__":
     unittest.main()

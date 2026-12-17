@@ -43,6 +43,9 @@ MIN_SKILL_TIER_NAMES_PER_SECTION = 3
 # recognized section has likely changed rather than a few rows simply being malformed.
 MAX_SKILL_TIER_UNRESOLVED_ROW_RATIO = 0.5
 
+# Part of the title of the page Game8 serves instead of its content when it takes the scraper for a bot.
+GAME8_BOT_CHECK_TITLE = "confirm you are human"
+
 # Module-level run state: the GameTora manifest index and per-dataset manifest data, each fetched once per run and reused across scrapers.
 _manifest_index_cache = None
 _manifest_data_cache = {}
@@ -508,6 +511,11 @@ class SkillScraper(BaseScraper):
                         res[skill_name] = tier_rank
 
         if sections_found == 0:
+            title = soup.title.get_text(strip=True) if soup.title else ""
+            if GAME8_BOT_CHECK_TITLE in title.lower():
+                saved = {name: skill["community_tier"] for name, skill in self._read_existing().items() if skill.get("community_tier") is not None}
+                logging.warning(f"Game8 served a bot check page, so the {len(saved)} saved skill tiers were kept.")
+                return saved
             raise RuntimeError(
                 "Game8 skill tier page structure not recognized: found zero '<Tier> Tier <Category> Skills' "
                 "h3 headings even though the page fetched successfully. Game8 likely restructured the page; "
