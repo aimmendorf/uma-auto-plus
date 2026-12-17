@@ -143,7 +143,7 @@ class QueueSkipTest {
                 ),
                 "skipping a run whose career is still in the slot keeps PHASE_CAREER",
             )
-            assertTrue(start.contains("if (runFinished || advancesQueuePhaseOnSkip(effectiveResult.code, careerInSlot))"))
+            assertTrue(start.contains("if ((runFinished || advancesQueuePhaseOnSkip(effectiveResult.code, careerInSlot)) && !deferLaunchingBeforeMisc)"))
             assertTrue(start.contains("val unplayable = if (queueSkipRequested || queueStopRequested) null else launchStop?.let { unplayableRunStep(it.reasonKey, rotation.enabled) }"))
             val effective = after("val effectiveResult =").substringBefore("if (finishesLastCareer(")
             assertTrue(effective.indexOf("unplayable == UnplayableRunStep.SKIP ->") > effective.indexOf("queueStopRequested ->"), "a Stop or a skip request wins")
