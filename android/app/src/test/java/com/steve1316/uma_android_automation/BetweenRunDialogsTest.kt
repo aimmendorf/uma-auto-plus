@@ -333,7 +333,7 @@ class BetweenRunDialogsTest {
             }
             val detect = body(navigator, "private fun detectScreenState(")
             val dialogIdx = detect.indexOf("readBetweenRunDialog(")
-            val okIdx = detect.indexOf("val hasOk = ButtonOk.check(")
+            val okIdx = detect.indexOf("val okPoint = ButtonOk.findImageWithBitmap(")
             assertTrue(dialogIdx in 0 until okIdx, "readBetweenRunDialog must intercept Purchase Daily Race Ticket before generic OK detection")
         }
 
@@ -1059,9 +1059,9 @@ class BetweenRunDialogsTest {
                 classifyPostRunOrQuitState(hasNext = true, hasOk = true, hasCancel = true, hasOtherAdvanceButton = false, careerLaunchInitiated = false) { "Unmapped Prompt" },
                 "OK+Cancel modal over a dimmed Next between runs must still route to UNMATCHED_CONFIRM_DIALOG",
             )
-            // Even after careerLaunchInitiated, an OK+Cancel dialog must never fall through to generic OK.
+            // Even after careerLaunchInitiated, an OK+Cancel Alarm Clock dialog must never fall through to generic OK.
             assertEquals(
-                CareerLaunchNavigator.LaunchScreenState.UNMATCHED_CONFIRM_DIALOG,
+                CareerLaunchNavigator.LaunchScreenState.PURCHASE_ALARM_CLOCK_DIALOG,
                 classifyPostRunOrQuitState(hasNext = false, hasOk = true, hasCancel = true, hasOtherAdvanceButton = false, careerLaunchInitiated = true) { "Purchase Alarm Clock" },
             )
             // Single-button OK without Cancel still advances via POST_RUN_RESULTS after launch latch.
@@ -1140,7 +1140,7 @@ class BetweenRunDialogsTest {
             assertFalse(quitHandler.contains("ButtonOk"), "QUIT_GAME_DIALOG must never touch ButtonOk")
 
             val postRunHandler = body(navigator, "private fun handlePostRunResults(")
-            val guardIdx = postRunHandler.indexOf("isQuitGameDialogText(readQuitDialogText(bitmap))")
+            val guardIdx = postRunHandler.indexOf("evaluatePostRunResultsOkGuard(")
             val okClickIdx = postRunHandler.indexOf("ButtonOk.click(iu, sourceBitmap = bitmap)")
             assertTrue(guardIdx in 0 until okClickIdx, "handlePostRunResults must guard against quit dialog before clicking OK")
         }
@@ -1223,9 +1223,9 @@ class BetweenRunDialogsTest {
 
         @Test
         fun `Alarm Clock after launch latch and dialog swap before OK tap never tap generic OK and preserve career evidence`() {
-            // Post-launch OK+Cancel must never fall through to POST_RUN_RESULTS generic OK.
+            // Post-launch OK+Cancel Alarm Clock must route to PURCHASE_ALARM_CLOCK_DIALOG, never POST_RUN_RESULTS generic OK.
             assertEquals(
-                CareerLaunchNavigator.LaunchScreenState.UNMATCHED_CONFIRM_DIALOG,
+                CareerLaunchNavigator.LaunchScreenState.PURCHASE_ALARM_CLOCK_DIALOG,
                 classifyPostRunOrQuitState(
                     hasNext = false,
                     hasOk = true,
@@ -1299,9 +1299,106 @@ class BetweenRunDialogsTest {
             )
             val postRun = body(navigator, "private fun handlePostRunResults(")
             assertTrue(
-                postRun.contains("if (ButtonOk.check(iu, sourceBitmap = bitmap) && ButtonCancel.check(iu, sourceBitmap = bitmap))"),
-                "handlePostRunResults OK+Cancel guard must remain active after careerLaunchInitiated",
+                postRun.contains("evaluatePostRunResultsOkGuard(") &&
+                    postRun.contains("PostRunOkGuardOutcome.PURCHASE_ALARM_CLOCK -> return handlePurchaseAlarmClockDialog()") &&
+                    postRun.contains("PostRunOkGuardOutcome.UNMATCHED_CONFIRM -> return handleUnmatchedConfirmDialog()"),
+                "handlePostRunResults OK guard must remain active after careerLaunchInitiated",
             )
+        }
+
+        @Test
+        fun `Alarm Clock with unmatched title and Cancel and cinematic skip fallback never tap generic OK`() {
+            // 1. Purchase Alarm Clock where both title and Cancel miss while right-aligned OK matches (empty OCR):
+            // must classify as UNMATCHED_CONFIRM_DIALOG, never POST_RUN_RESULTS.
+            assertTrue(isRightAlignedTwoButtonOk(okX = 770.0, screenWidth = 1080))
+            assertFalse(isRightAlignedTwoButtonOk(okX = 540.0, screenWidth = 1080))
+            assertEquals(
+                CareerLaunchNavigator.LaunchScreenState.UNMATCHED_CONFIRM_DIALOG,
+                classifyPostRunOrQuitState(
+                    hasNext = false,
+                    hasOk = true,
+                    hasCancel = false,
+                    hasOtherAdvanceButton = false,
+                    careerLaunchInitiated = true,
+                    okIsRightAligned = true,
+                ) { "" },
+                "right-aligned OK with missed title and missed Cancel must not fall through to POST_RUN_RESULTS",
+            )
+
+            // 2. Body OCR mentioning Alarm Clock or Carat purchase with missed Cancel routes away from generic OK.
+            assertEquals(
+                CareerLaunchNavigator.LaunchScreenState.PURCHASE_ALARM_CLOCK_DIALOG,
+                classifyPostRunOrQuitState(
+                    hasNext = false,
+                    hasOk = true,
+                    hasCancel = false,
+                    hasOtherAdvanceButton = false,
+                    careerLaunchInitiated = true,
+                    okIsRightAligned = false,
+                ) { "Use 10 Carats to buy an Alarm Clock?" },
+            )
+            assertEquals(
+                CareerLaunchNavigator.LaunchScreenState.UNMATCHED_CONFIRM_DIALOG,
+                classifyPostRunOrQuitState(
+                    hasNext = false,
+                    hasOk = true,
+                    hasCancel = false,
+                    hasOtherAdvanceButton = false,
+                    careerLaunchInitiated = false,
+                    okIsRightAligned = false,
+                ) { "Purchase 10 Carats?" },
+            )
+
+            // 3. handlePostRunResults fresh-frame guard blocks generic OK when the screen swaps to Purchase Alarm Clock
+            // (with title matched, with body OCR matched, or with both missed and right-aligned OK).
+            assertEquals(
+                PostRunOkGuardOutcome.PURCHASE_ALARM_CLOCK,
+                evaluatePostRunResultsOkGuard(
+                    hasDialogBanner = true,
+                    readDialogTitle = { "Purchase Alarm Clock" },
+                    hasCancel = false,
+                    okIsRightAligned = true,
+                    careerLaunchInitiated = true,
+                    readDialogText = { "" },
+                ),
+            )
+            assertEquals(
+                PostRunOkGuardOutcome.UNMATCHED_CONFIRM,
+                evaluatePostRunResultsOkGuard(
+                    hasDialogBanner = false,
+                    readDialogTitle = { null },
+                    hasCancel = false,
+                    okIsRightAligned = true,
+                    careerLaunchInitiated = true,
+                    readDialogText = { "" },
+                ),
+            )
+            assertEquals(
+                PostRunOkGuardOutcome.RECLASSIFY_DIALOG,
+                evaluatePostRunResultsOkGuard(
+                    hasDialogBanner = true,
+                    readDialogTitle = { "Purchase Daily Race Ticket" },
+                    hasCancel = false,
+                    okIsRightAligned = false,
+                    careerLaunchInitiated = false,
+                    readDialogText = { "" },
+                ),
+            )
+            assertEquals(
+                PostRunOkGuardOutcome.ALLOW_OK,
+                evaluatePostRunResultsOkGuard(
+                    hasDialogBanner = false,
+                    readDialogTitle = { null },
+                    hasCancel = false,
+                    okIsRightAligned = false,
+                    careerLaunchInitiated = false,
+                    readDialogText = { "Mission Complete" },
+                ),
+            )
+
+            // 4. Cinematic-skip fallback never taps ButtonOk unconditionally.
+            val cinematic = body(navigator, "private fun handleCinematicIntro(")
+            assertFalse(cinematic.contains("ButtonOk"), "handleCinematicIntro must never click ButtonOk unconditionally")
         }
     }
 }

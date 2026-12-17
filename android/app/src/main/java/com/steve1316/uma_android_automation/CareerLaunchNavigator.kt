@@ -444,12 +444,50 @@ internal fun isQuitGameDialogText(text: String?): Boolean {
     return compactCandidates.any { candidate -> anchoredCompactSuffixes.any { candidate.endsWith(it) } }
 }
 
+internal enum class PostRunOkGuardOutcome {
+    ALLOW_OK,
+    QUIT_GAME,
+    PURCHASE_ALARM_CLOCK,
+    UNMATCHED_CONFIRM,
+    RECLASSIFY_DIALOG,
+}
+
+/**
+ * Single-button OK dialogs sit centered around x = 0.50w; two-button Cancel/OK dialogs place OK
+ * on the right half (around x = 0.71w). Detecting a right-aligned OK catches a two-button prompt
+ * (such as Purchase Alarm Clock) even when both title OCR and ButtonCancel template matching miss.
+ */
+internal fun isRightAlignedTwoButtonOk(okX: Double, screenWidth: Int): Boolean =
+    screenWidth > 0 && okX > screenWidth * 0.58
+
+internal fun isPurchaseAlarmClockDialogText(ocrText: String?): Boolean {
+    if (ocrText.isNullOrBlank()) return false
+    val lower = ocrText.lowercase()
+    val compact = lower.filter { it.isLetterOrDigit() }
+    return lower.contains("alarm clock") || compact.contains("alarmclock")
+}
+
+internal fun isSpendPromptDialogText(ocrText: String?): Boolean {
+    if (ocrText.isNullOrBlank()) return false
+    val lower = ocrText.lowercase()
+    val compact = lower.filter { it.isLetterOrDigit() }
+    val mentionsCarat = lower.contains("carat") || compact.contains("carat")
+    val mentionsSpendVerb =
+        lower.contains("purchase") || lower.contains("spend") || lower.contains("buy") || lower.contains("use ")
+    return (mentionsCarat && mentionsSpendVerb) ||
+        lower.contains("purchase daily race") ||
+        compact.contains("purchasedailyrace") ||
+        lower.contains("age confirmation") ||
+        compact.contains("ageconfirmation")
+}
+
 /**
  * Classifies the generic advance-button branch in [CareerLaunchNavigator.detectScreenState],
  * ensuring the game's "quit the game?" confirmation dialog is never classified as POST_RUN_RESULTS,
- * and that an unmatched OK+Cancel confirmation dialog between runs (unread title, banner template
- * miss, or unmapped title) never falls through to generic OK where it could spend Carats.
- * OCR ([readQuitDialogText]) is only evaluated when OK or Cancel is visible.
+ * and that an unmatched OK+Cancel or right-aligned two-button confirmation dialog between runs
+ * (unread title, banner template miss, missed Cancel, or unmapped title) never falls through to
+ * generic OK where it could spend Carats. OCR ([readQuitDialogText]) is only evaluated when OK or
+ * Cancel is visible.
  */
 internal fun classifyPostRunOrQuitState(
     hasNext: Boolean,
@@ -457,20 +495,68 @@ internal fun classifyPostRunOrQuitState(
     hasCancel: Boolean,
     hasOtherAdvanceButton: Boolean,
     careerLaunchInitiated: Boolean = false,
+    okIsRightAligned: Boolean = false,
     readQuitDialogText: () -> String?,
 ): CareerLaunchNavigator.LaunchScreenState? {
     if (hasOk || hasCancel) {
-        if (isQuitGameDialogText(readQuitDialogText())) {
+        val ocr = readQuitDialogText()
+        if (isQuitGameDialogText(ocr)) {
             return CareerLaunchNavigator.LaunchScreenState.QUIT_GAME_DIALOG
         }
+        if (isPurchaseAlarmClockDialogText(ocr)) {
+            return CareerLaunchNavigator.LaunchScreenState.PURCHASE_ALARM_CLOCK_DIALOG
+        }
+        if (isSpendPromptDialogText(ocr)) {
+            return CareerLaunchNavigator.LaunchScreenState.UNMATCHED_CONFIRM_DIALOG
+        }
     }
-    if (hasOk && hasCancel) {
+    if (hasOk && (hasCancel || okIsRightAligned)) {
         return CareerLaunchNavigator.LaunchScreenState.UNMATCHED_CONFIRM_DIALOG
     }
     return if (hasNext || hasOk || hasOtherAdvanceButton) {
         CareerLaunchNavigator.LaunchScreenState.POST_RUN_RESULTS
     } else {
         null
+    }
+}
+
+/**
+ * Fresh-frame guard run by [CareerLaunchNavigator.handlePostRunResults] right before clicking
+ * generic `ButtonOk`, so a screen that swapped to Purchase Alarm Clock, Quit Game, or any other
+ * mapped/two-button dialog between detection and handler capture never receives a generic OK tap.
+ */
+internal fun evaluatePostRunResultsOkGuard(
+    hasDialogBanner: Boolean,
+    readDialogTitle: () -> String?,
+    hasCancel: Boolean,
+    okIsRightAligned: Boolean,
+    careerLaunchInitiated: Boolean,
+    readDialogText: () -> String?,
+): PostRunOkGuardOutcome {
+    if (hasDialogBanner) {
+        val dialog = BetweenRunDialog.forTitle(readDialogTitle())
+        if (dialog == BetweenRunDialog.PURCHASE_ALARM_CLOCK) {
+            return PostRunOkGuardOutcome.PURCHASE_ALARM_CLOCK
+        }
+        if (dialog != null) {
+            return PostRunOkGuardOutcome.RECLASSIFY_DIALOG
+        }
+    }
+    return when (
+        classifyPostRunOrQuitState(
+            hasNext = false,
+            hasOk = true,
+            hasCancel = hasCancel,
+            hasOtherAdvanceButton = false,
+            careerLaunchInitiated = careerLaunchInitiated,
+            okIsRightAligned = okIsRightAligned,
+            readQuitDialogText = readDialogText,
+        )
+    ) {
+        CareerLaunchNavigator.LaunchScreenState.QUIT_GAME_DIALOG -> PostRunOkGuardOutcome.QUIT_GAME
+        CareerLaunchNavigator.LaunchScreenState.PURCHASE_ALARM_CLOCK_DIALOG -> PostRunOkGuardOutcome.PURCHASE_ALARM_CLOCK
+        CareerLaunchNavigator.LaunchScreenState.UNMATCHED_CONFIRM_DIALOG -> PostRunOkGuardOutcome.UNMATCHED_CONFIRM
+        else -> PostRunOkGuardOutcome.ALLOW_OK
     }
 }
 
@@ -3004,8 +3090,10 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         // between-run OK+Cancel dialog (unread title, banner template miss, or unmapped title)
         // must never fall through to POST_RUN_RESULTS, whose handler clicks OK (closing the game
         // or spending Carats on Purchase Daily Race Ticket / Purchase Alarm Clock).
-        val hasOk = ButtonOk.check(iu, sourceBitmap = bitmap)
+        val okPoint = ButtonOk.findImageWithBitmap(iu, sourceBitmap = bitmap)
+        val hasOk = okPoint != null
         val hasCancel = ButtonCancel.check(iu, sourceBitmap = bitmap)
+        val okIsRightAligned = okPoint != null && isRightAlignedTwoButtonOk(okPoint.x, bitmap.width)
         when (
             classifyPostRunOrQuitState(
                 hasNext = false,
@@ -3013,9 +3101,11 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 hasCancel = hasCancel,
                 hasOtherAdvanceButton = false,
                 careerLaunchInitiated = careerLaunchInitiated,
+                okIsRightAligned = okIsRightAligned,
             ) { readQuitDialogText(bitmap) }
         ) {
             LaunchScreenState.QUIT_GAME_DIALOG -> return LaunchScreenState.QUIT_GAME_DIALOG
+            LaunchScreenState.PURCHASE_ALARM_CLOCK_DIALOG -> return LaunchScreenState.PURCHASE_ALARM_CLOCK_DIALOG
             LaunchScreenState.UNMATCHED_CONFIRM_DIALOG -> return LaunchScreenState.UNMATCHED_CONFIRM_DIALOG
             else -> Unit
         }
@@ -6566,16 +6656,34 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             finalizeBlockFailure("POST_RUN_RESULTS -> COMPLETE_CAREER_CONFIRMATION", opensDialog = true)?.let { return it }
         }
 
-        // Defense in depth: if the "quit the game?" dialog appeared between detection and this
-        // capture, dismiss it with Cancel rather than clicking OK and closing the game.
-        if (ButtonOk.check(iu, sourceBitmap = bitmap) && isQuitGameDialogText(readQuitDialogText(bitmap))) {
-            return handleQuitGameDialog()
-        }
-
-        // Defense in depth: an unmatched OK+Cancel confirmation dialog must never receive generic OK,
-        // even after careerLaunchInitiated, so Purchase Alarm Clock or in-career prompts cannot be confirmed.
-        if (ButtonOk.check(iu, sourceBitmap = bitmap) && ButtonCancel.check(iu, sourceBitmap = bitmap)) {
-            return handleUnmatchedConfirmDialog()
+        // Defense in depth: re-check the fresh bitmap before generic OK so Quit Game, Purchase Alarm Clock,
+        // another mapped between-run dialog, or any OK+Cancel / right-aligned two-button prompt never gets OK.
+        val okPoint = ButtonOk.findImageWithBitmap(iu, sourceBitmap = bitmap)
+        if (okPoint != null) {
+            when (
+                evaluatePostRunResultsOkGuard(
+                    hasDialogBanner = DialogUtils.check(iu, sourceBitmap = bitmap),
+                    readDialogTitle = {
+                        try {
+                            DialogUtils.getTitle(iu, bitmap, logOnMiss = false)
+                        } catch (e: InterruptedException) {
+                            throw e
+                        } catch (_: Exception) {
+                            null
+                        }
+                    },
+                    hasCancel = ButtonCancel.check(iu, sourceBitmap = bitmap),
+                    okIsRightAligned = isRightAlignedTwoButtonOk(okPoint.x, bitmap.width),
+                    careerLaunchInitiated = careerLaunchInitiated,
+                    readDialogText = { readQuitDialogText(bitmap) },
+                )
+            ) {
+                PostRunOkGuardOutcome.QUIT_GAME -> return handleQuitGameDialog()
+                PostRunOkGuardOutcome.PURCHASE_ALARM_CLOCK -> return handlePurchaseAlarmClockDialog()
+                PostRunOkGuardOutcome.UNMATCHED_CONFIRM -> return handleUnmatchedConfirmDialog()
+                PostRunOkGuardOutcome.RECLASSIFY_DIALOG -> return TransitionResult.Continue
+                PostRunOkGuardOutcome.ALLOW_OK -> Unit
+            }
         }
 
         var clickedButton = ""
@@ -6585,7 +6693,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                     clickedButton = "Next"
                     ButtonNext.click(iu, sourceBitmap = bitmap)
                 }
-                ButtonOk.check(iu, sourceBitmap = bitmap) -> {
+                okPoint != null -> {
                     clickedButton = "OK"
                     ButtonOk.click(iu, sourceBitmap = bitmap)
                 }
@@ -11642,9 +11750,6 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 }
                 ButtonConfirm.click(iu)
                 waitSafe(2.0)
-            } else if (ButtonOk.check(iu)) {
-                ButtonOk.click(iu)
-                waitSafe(2.0)
             }
             return TransitionResult.Continue
         }
@@ -11662,9 +11767,6 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                     return TransitionResult.Continue
                 }
                 ButtonConfirm.click(iu)
-                waitSafe(2.0)
-            } else if (ButtonOk.check(iu)) {
-                ButtonOk.click(iu)
                 waitSafe(2.0)
             }
             return TransitionResult.Continue
