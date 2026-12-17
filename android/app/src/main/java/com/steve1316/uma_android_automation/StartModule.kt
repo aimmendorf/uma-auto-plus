@@ -365,14 +365,26 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             refreshOpenSessionToLaunching()
         }
 
+        internal fun tryPersistPhaseCareerOnce(
+            alreadyPersisted: Boolean,
+            saveQueueState: () -> Boolean,
+            onPersisted: () -> Unit,
+        ): Boolean {
+            if (alreadyPersisted) return true
+            if (!saveQueueState()) return false
+            onPersisted()
+            return true
+        }
+
         /**
          * Persists the current queue state to SQLite so it can survive app crashes.
-         * Writes directly to the settings database using INSERT OR REPLACE.
+         * Writes directly to the settings database using INSERT OR REPLACE inside a transaction.
+         * Returns true only when the transaction committed cleanly.
          */
-        fun saveQueueState(context: Context, active: Boolean, currentRun: Int = 0, totalRuns: Int = 0, phase: String = PHASE_CAREER, completedRuns: Int? = null) {
+        fun saveQueueState(context: Context, active: Boolean, currentRun: Int = 0, totalRuns: Int = 0, phase: String = PHASE_CAREER, completedRuns: Int? = null): Boolean {
             try {
                 val dbFile = File(context.filesDir, "SQLite/settings.db")
-                if (!dbFile.exists()) return
+                if (!dbFile.exists()) return false
                 val db = SettingsDatabase.get(context)
                 writeQueueStateInTransaction(
                     beginTransaction = db::beginTransaction,
@@ -416,8 +428,10 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         arrayOf("queueState", "timestamp", System.currentTimeMillis().toString()),
                     )
                 }
+                return true
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to save queue state: ${e.message}")
+                return false
             }
         }
 
@@ -4180,7 +4194,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     // invalidates it below, on any non-COMPLETE result.
 
                     ledger.currentRun = i
-                    ledger.phase = StartModule.PHASE_CAREER
+                    ledger.phase = if (launchingPriorRunCreditedNow) StartModule.PHASE_LAUNCHING else StartModule.PHASE_CAREER
                     QueueLedger.refreshOpenSession(context, ledger.sessionId, ledger.openJson())
                     val runStartedAt = System.currentTimeMillis()
                     var careerEndSeqBeforeRun = lastCareerEndSeq
@@ -4201,12 +4215,17 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     val persistPhaseCareerOnLaunch: (() -> Unit)? =
                         if (launchingPriorRunCreditedNow) {
                             {
-                                if (!phaseCareerPersisted) {
-                                    phaseCareerPersisted = true
-                                    saveQueueState(context, active = true, currentRun = i, totalRuns = totalRuns, phase = PHASE_CAREER, completedRuns = completedRuns)
-                                    ledger.phase = StartModule.PHASE_CAREER
-                                    QueueLedger.refreshOpenSession(context, ledger.sessionId, ledger.openJson())
-                                }
+                                phaseCareerPersisted =
+                                    tryPersistPhaseCareerOnce(
+                                        alreadyPersisted = phaseCareerPersisted,
+                                        saveQueueState = {
+                                            saveQueueState(context, active = true, currentRun = i, totalRuns = totalRuns, phase = PHASE_CAREER, completedRuns = completedRuns)
+                                        },
+                                        onPersisted = {
+                                            ledger.phase = StartModule.PHASE_CAREER
+                                            QueueLedger.refreshOpenSession(context, ledger.sessionId, ledger.openJson())
+                                        },
+                                    )
                             }
                         } else {
                             null

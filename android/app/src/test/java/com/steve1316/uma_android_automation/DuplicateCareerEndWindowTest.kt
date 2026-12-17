@@ -1225,4 +1225,57 @@ class DuplicateCareerEndWindowTest {
             "zero credit evidence must never infer a run to revoke",
         )
     }
+
+    @Test
+    fun `failed PHASE_CAREER save does not latch phaseCareerPersisted and ledger stays PHASE_LAUNCHING until save succeeds`() {
+        var saveAttempts = 0
+        var ledgerUpdates = 0
+        var persisted = false
+        // First attempt fails (e.g. SQLite error): persisted stays false and ledger is not flipped to PHASE_CAREER.
+        persisted =
+            StartModule.tryPersistPhaseCareerOnce(
+                alreadyPersisted = persisted,
+                saveQueueState = {
+                    saveAttempts++
+                    false
+                },
+                onPersisted = { ledgerUpdates++ },
+            )
+        assertFalse(persisted, "failed saveQueueState must not latch phaseCareerPersisted")
+        assertEquals(1, saveAttempts)
+        assertEquals(0, ledgerUpdates)
+
+        // Retry succeeds: persisted latches true and ledger updates once.
+        persisted =
+            StartModule.tryPersistPhaseCareerOnce(
+                alreadyPersisted = persisted,
+                saveQueueState = {
+                    saveAttempts++
+                    true
+                },
+                onPersisted = { ledgerUpdates++ },
+            )
+        assertTrue(persisted)
+        assertEquals(2, saveAttempts)
+        assertEquals(1, ledgerUpdates)
+
+        // Third call is a no-op once latched.
+        persisted =
+            StartModule.tryPersistPhaseCareerOnce(
+                alreadyPersisted = persisted,
+                saveQueueState = {
+                    saveAttempts++
+                    true
+                },
+                onPersisted = { ledgerUpdates++ },
+            )
+        assertTrue(persisted)
+        assertEquals(2, saveAttempts)
+        assertEquals(1, ledgerUpdates)
+
+        val startSrc = startModuleSrc()
+        assertTrue(startSrc.contains("fun saveQueueState(context: Context, active: Boolean, currentRun: Int = 0, totalRuns: Int = 0, phase: String = PHASE_CAREER, completedRuns: Int? = null): Boolean"))
+        assertTrue(startSrc.contains("ledger.phase = if (launchingPriorRunCreditedNow) StartModule.PHASE_LAUNCHING else StartModule.PHASE_CAREER"))
+        assertTrue(startSrc.contains("tryPersistPhaseCareerOnce("))
+    }
 }
