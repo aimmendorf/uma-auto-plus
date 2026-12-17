@@ -857,12 +857,14 @@ class Game(
         )
     }
 
-    private fun pressResumeSettle(step: ResumeSettleStep): Boolean =
-        executeResumeSettlePress(
+    private fun pressResumeSettle(step: ResumeSettleStep): Boolean {
+        var resetTapStarted = false
+        return executeResumeSettlePress(
             step = step,
             isStopped = ::isGestureAborted,
             clickCancel = { ButtonCancel.clickIfNotStopped(imageUtils, isStopped = ::isGestureAborted) },
-            clickReset = { ButtonReset.clickIfNotStopped(imageUtils, isStopped = ::isGestureAborted) },
+            clickReset = { ButtonReset.clickIfNotStopped(imageUtils, isStopped = ::isGestureAborted, onTapStarted = { resetTapStarted = true }) },
+            resetTapStarted = { resetTapStarted },
             waitAfterReset = { wait(0.5) },
             clickBack = { ButtonBack.clickIfNotStopped(imageUtils, isStopped = ::isGestureAborted) },
             confirmDiscardExit = {
@@ -906,6 +908,7 @@ class Game(
             },
             onLog = { MessageLog.i(TAG, it) },
         )
+    }
 
     /**
      * Cancels or backs out of any restored turn-committing dialog or Training Selection screen

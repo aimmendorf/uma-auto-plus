@@ -369,6 +369,10 @@ object DialogUtils {
         if (match == DialogEventHome.title) return TextUtils.matchStringInList(text, listOf(match), threshold = 0.95)
         // The Daily Races "Race Results" screen scores 0.88 against Race Details and was closed as that dialog.
         if (match == DialogRaceDetails.title) return TextUtils.matchStringInList(text, listOf(match), threshold = 0.95)
+        // Truncated OCR of "Final Confirmation" or "Age Confirmation" scores above 0.90 against "Confirmation".
+        if (match == DialogSkillListConfirmation.title) {
+            return if (text.trim().equals(match, ignoreCase = true)) match else null
+        }
         return match
     }
 

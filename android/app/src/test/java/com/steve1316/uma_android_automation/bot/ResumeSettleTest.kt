@@ -604,6 +604,60 @@ class ResumeSettleTest {
             assertEquals(1, logs.size)
             assertTrue(logs.single().contains("Pressed Reset, but Back was not pressed."))
         }
+
+        @Test
+        fun `executeResumeSettlePress logs Reset without Back when Stop interrupts during Reset tap dispatch`() {
+            val step = ResumeSettleStep(ResumeSettleAction.RESET_AND_BACK, "the mid-career Skill List")
+
+            // 1. Stop interrupts inside Reset tap dispatch (after onTapStarted fired) -> Back does not run and Reset-without-Back is logged.
+            var backCalls = 0
+            val interruptedLogs = mutableListOf<String>()
+            var tapStarted = false
+            org.junit.jupiter.api.Assertions.assertThrows(InterruptedException::class.java) {
+                executeResumeSettlePress(
+                    step = step,
+                    isStopped = { false },
+                    clickCancel = { true },
+                    clickReset = {
+                        tapStarted = true
+                        throw InterruptedException("stop during Reset tap")
+                    },
+                    resetTapStarted = { tapStarted },
+                    waitAfterReset = {},
+                    clickBack = {
+                        backCalls++
+                        true
+                    },
+                    confirmDiscardExit = { true },
+                    onLog = { interruptedLogs += it },
+                )
+            }
+            assertEquals(0, backCalls)
+            assertEquals(1, interruptedLogs.size)
+            assertTrue(interruptedLogs.single().contains("Pressed Reset, but Back was not pressed."))
+
+            // 2. Stop interrupts BEFORE Reset tap dispatch (e.g. during lookup or foreground wait) -> no false Reset log.
+            val preTapLogs = mutableListOf<String>()
+            tapStarted = false
+            org.junit.jupiter.api.Assertions.assertThrows(InterruptedException::class.java) {
+                executeResumeSettlePress(
+                    step = step,
+                    isStopped = { false },
+                    clickCancel = { true },
+                    clickReset = { throw InterruptedException("stop before Reset tap") },
+                    resetTapStarted = { tapStarted },
+                    waitAfterReset = {},
+                    clickBack = {
+                        backCalls++
+                        true
+                    },
+                    confirmDiscardExit = { true },
+                    onLog = { preTapLogs += it },
+                )
+            }
+            assertEquals(0, backCalls)
+            assertTrue(preTapLogs.isEmpty(), "interrupted before Reset tap dispatch must not claim Reset was pressed")
+        }
     }
 
     @Nested
@@ -779,13 +833,14 @@ class ResumeSettleTest {
 
         @Test
         fun `the settle presses only Cancel, Back, Reset, or gated Skill List exit OK`() {
-            val press = game.substringAfter("private fun pressResumeSettle(step: ResumeSettleStep): Boolean =").substringBefore("\n    /**")
+            val press = game.substringAfter("private fun pressResumeSettle(step: ResumeSettleStep): Boolean").substringBefore("\n    /**")
             assertTrue(press.contains("executeResumeSettlePress("), "pressResumeSettle must delegate to executeResumeSettlePress with stop checks")
             assertTrue(press.contains("isStopped = ::isGestureAborted"))
             assertEquals(3, Regex("""\.clickIfNotStopped\(""").findAll(press).count())
             assertEquals(1, Regex("""\.clickValidated\(""").findAll(press).count())
             assertTrue(press.contains("clickCancel = { ButtonCancel.clickIfNotStopped(imageUtils, isStopped = ::isGestureAborted) }"))
-            assertTrue(press.contains("clickReset = { ButtonReset.clickIfNotStopped(imageUtils, isStopped = ::isGestureAborted) }"))
+            assertTrue(press.contains("clickReset = { ButtonReset.clickIfNotStopped(imageUtils, isStopped = ::isGestureAborted, onTapStarted = { resetTapStarted = true }) }"))
+            assertTrue(press.contains("resetTapStarted = { resetTapStarted }"))
             assertTrue(press.contains("clickBack = { ButtonBack.clickIfNotStopped(imageUtils, isStopped = ::isGestureAborted) }"))
             assertTrue(press.contains("confirmValidatedSkillListExit(") && press.contains("ButtonOk.clickValidated("))
             assertFalse(press.contains("ButtonOk.click(imageUtils)"))

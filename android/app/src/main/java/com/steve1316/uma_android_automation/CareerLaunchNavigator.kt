@@ -623,6 +623,25 @@ internal fun scenarioForSlotLaunch(live: String, slotScenario: String): String =
 internal const val SCENARIO_SELECT_LEAVE_WAIT_MS = 10_000L
 
 /**
+ * True when a post-Start-Career dialog is the game's non-spending Data Download prompt, which must
+ * still route through [BetweenRunDialog.DATA_DOWNLOAD] (revalidated OK + loading wait) instead of
+ * being cancelled as an unmatched OK+Cancel dialog.
+ */
+internal fun shouldHandlePostLatchDataDownload(title: String?): Boolean = BetweenRunDialog.forTitle(title) == BetweenRunDialog.DATA_DOWNLOAD
+
+/**
+ * Runs immediately after Start Career succeeds so prior-career credit and in-flight state are
+ * cleared before publishing the new launch deck and before any post-tap wait or crash window.
+ */
+internal fun onStartCareerTapped(
+    clearPriorCareerState: () -> Unit,
+    publishLaunchDeck: () -> Unit,
+) {
+    clearPriorCareerState()
+    publishLaunchDeck()
+}
+
+/**
  * Classifies post-career Skill Evolution screens ahead of generic button matching.
  * Neither screen runs once a new career launch has started.
  */
@@ -3464,6 +3483,10 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             if (BetweenRunDialog.forTitle(postLatchTitle) == BetweenRunDialog.PURCHASE_ALARM_CLOCK) {
                 return LaunchScreenState.PURCHASE_ALARM_CLOCK_DIALOG
             }
+            if (shouldHandlePostLatchDataDownload(postLatchTitle)) {
+                pendingBetweenRunDialog = BetweenRunDialog.DATA_DOWNLOAD
+                return LaunchScreenState.DIALOG_HANDLED
+            }
         }
 
         // The game's title screen between runs (after Title Screen, a relaunch, or the game going back
@@ -4336,6 +4359,10 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             }
         if (BetweenRunDialog.forTitle(title) == BetweenRunDialog.PURCHASE_ALARM_CLOCK) {
             return handlePurchaseAlarmClockDialog()
+        }
+        if (shouldHandlePostLatchDataDownload(title)) {
+            pendingBetweenRunDialog = BetweenRunDialog.DATA_DOWNLOAD
+            return handleBetweenRunDialog()
         }
         MessageLog.w(
             TAG,
@@ -12209,7 +12236,10 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
 
         if (ButtonStartCareer.click(iu) || ButtonStartCareerOffset.click(iu) || ButtonStartCareerRight.click(iu)) {
             careerStartTapped = true
-            publishLaunchDeckObservation(launchDeck)
+            onStartCareerTapped(
+                clearPriorCareerState = { StartModule.clearPriorCareerInFlightState(context) },
+                publishLaunchDeck = { publishLaunchDeckObservation(launchDeck) },
+            )
             waitSafe(3.0)
             // Check for a second "Start Career!" confirmation screen.
             if (ButtonStartCareer.check(iu) || ButtonStartCareerOffset.check(iu) || ButtonStartCareerRight.check(iu)) {

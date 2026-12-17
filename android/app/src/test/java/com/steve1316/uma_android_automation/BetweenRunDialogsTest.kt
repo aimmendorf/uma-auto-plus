@@ -1394,5 +1394,53 @@ class BetweenRunDialogsTest {
             val cinematic = body(navigator, "private fun handleCinematicIntro(")
             assertFalse(cinematic.contains("ButtonOk"), "handleCinematicIntro must never click ButtonOk unconditionally")
         }
+
+        @Test
+        fun `post-launch Data Download routes through DIALOG_HANDLED while other OK+Cancel dialogs stay cancelled and launch prompts stay unaffected`() {
+            // Post-Start-Career Data Download routes through BetweenRunDialog.DATA_DOWNLOAD (revalidated OK), never Cancel.
+            assertTrue(shouldHandlePostLatchDataDownload("Data Download"))
+            val dataStep =
+                planBetweenRunDialog(
+                    BetweenRunDialog.DATA_DOWNLOAD,
+                    onConnectionError = { throw AssertionError("no outage budget for Data Download") },
+                    msBeforeDeadline = StartModule.NAV_DEADLINE_MS,
+                )
+            assertEquals(BetweenRunDialogStep.AcceptDataDownload, dataStep)
+            assertEquals(listOf(ButtonOk), dataStep.taps)
+
+            // Non-Data-Download titles after launch latch do not bypass UNMATCHED_CONFIRM_DIALOG Cancel.
+            for (title in listOf(
+                "Purchase Alarm Clock",
+                "Purchase Daily Race Ticket",
+                "Purchase Carats",
+                "Rest",
+                "Recreation",
+                "Infirmary",
+                "Confirm",
+                "Confirmation",
+                null,
+                "",
+                "Garbled",
+            )) {
+                assertFalse(shouldHandlePostLatchDataDownload(title), "unexpected post-latch Data Download match for $title")
+            }
+
+            // Expected post-launch dialogs without OK+Cancel (Quick Mode Settings, Final Confirmation, Restore TP?, Scene Skip)
+            // never hit UNMATCHED_CONFIRM_DIALOG after careerLaunchInitiated.
+            assertNull(classifyPostRunOrQuitState(hasNext = false, hasOk = false, hasCancel = false, hasOtherAdvanceButton = false, careerLaunchInitiated = true) { "Quick Mode Settings" })
+            assertNull(classifyPostRunOrQuitState(hasNext = false, hasOk = false, hasCancel = true, hasOtherAdvanceButton = false, careerLaunchInitiated = true) { "Final Confirmation" })
+            assertNull(classifyPostRunOrQuitState(hasNext = false, hasOk = false, hasCancel = false, hasOtherAdvanceButton = false, careerLaunchInitiated = true) { "Restore TP?" })
+            assertNull(classifyPostRunOrQuitState(hasNext = false, hasOk = false, hasCancel = true, hasOtherAdvanceButton = false, careerLaunchInitiated = true) { "Would you like to skip this scene?" })
+
+            // Production wiring: detectScreenState and handleUnmatchedConfirmDialog both route Data Download before Cancel.
+            val detect = body(navigator, "private fun detectScreenState(")
+            val postLatchDataIdx = detect.indexOf("if (shouldHandlePostLatchDataDownload(postLatchTitle))")
+            val unmatchedIdx = detect.indexOf("return LaunchScreenState.UNMATCHED_CONFIRM_DIALOG")
+            assertTrue(postLatchDataIdx in 0 until unmatchedIdx, "detectScreenState must route post-latch Data Download before UNMATCHED_CONFIRM_DIALOG")
+            val unmatched = body(navigator, "private fun handleUnmatchedConfirmDialog(")
+            val unmatchedDataIdx = unmatched.indexOf("if (shouldHandlePostLatchDataDownload(title))")
+            val cancelIdx = unmatched.indexOf("ButtonCancel.clickValidated(")
+            assertTrue(unmatchedDataIdx in 0 until cancelIdx, "handleUnmatchedConfirmDialog must route Data Download before Cancel")
+        }
     }
 }

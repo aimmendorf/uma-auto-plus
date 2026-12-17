@@ -473,6 +473,7 @@ interface ComponentInterface : BaseComponentInterface {
         tries: Int = 1,
         taps: Int = 1,
         confidence: Double? = null,
+        onTapStarted: () -> Unit = {},
     ): Boolean =
         dispatchStopCheckedComponentClick(
             isStopped = isStopped,
@@ -483,7 +484,12 @@ interface ComponentInterface : BaseComponentInterface {
                     findImageWithBitmap(imageUtils = imageUtils, region = region, sourceBitmap = sourceBitmap, confidence = confidence ?: template.confidence)
                 }
             },
-            performTap = { point -> tap(point.x, point.y, template.path, taps = taps) },
+            performTap = { point ->
+                if (OwnUiForeground.waitForGame()) return@dispatchStopCheckedComponentClick false
+                if (isStopped()) return@dispatchStopCheckedComponentClick false
+                onTapStarted()
+                tapDispatched(point.x, point.y, template.path, taps = taps)
+            },
         )
 
     /**

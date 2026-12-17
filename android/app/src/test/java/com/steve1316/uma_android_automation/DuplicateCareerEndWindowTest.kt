@@ -1060,4 +1060,62 @@ class DuplicateCareerEndWindowTest {
         assertTrue(dupRevoke.indexOf("ledger.currentRun = priorRunToRevoke") in 0 until dupRevoke.indexOf("QueueLedger.refreshOpenSession("))
         assertTrue(startSrc.contains("dupSparksOwnerRun?.let { owner -> attachCareerEndSparks(ledger, owner, seqAfterInitialDuplicate) }"))
     }
+
+    @Test
+    fun `Start Career tap clears prior active credit before publishing launch deck so a crash before navigate returns does not revoke credit`() {
+        var persistedKey: com.steve1316.uma_android_automation.bot.CareerEndKey? =
+            com.steve1316.uma_android_automation.bot.CareerEndKey(
+                trainee = "Oguri Cap",
+                scenario = "URA Finale",
+                fans = 120_000,
+                atMs = 1_000L,
+                credited = true,
+                creditedRun = 1,
+            )
+        var persistedLastCredited: Int? = 1
+        val events = mutableListOf<String>()
+        onStartCareerTapped(
+            clearPriorCareerState = {
+                events += "clear"
+                persistedKey = null
+                persistedLastCredited = null
+            },
+            publishLaunchDeck = {
+                events += "publish"
+            },
+        )
+        assertEquals(listOf("clear", "publish"), events, "prior credit must be cleared before publishing the new launch deck")
+        // Simulating process death immediately after Start Career (before navigate() returns): PHASE_LAUNCHING stays saved
+        // for run 2, but with prior credit cleared the next cold start must NOT revoke run 1's valid credit.
+        assertFalse(
+            StartModule.isPriorLaunchingRunCredited(
+                priorRun = 1,
+                savedCareerEndKey = persistedKey,
+                lastCreditedRun = persistedLastCredited,
+            ),
+        )
+        assertFalse(
+            StartModule.shouldHaltUnfinishedPriorCareerOnLaunchingResume(
+                resumedFromLaunchingRun = 1,
+                savedCareerEndKey = persistedKey,
+                probeState = CareerLaunchNavigator.LaunchScreenState.CINEMATIC_INTRO,
+                probeQuickModeDialog = false,
+                lastCreditedRun = persistedLastCredited,
+            ),
+        )
+
+        var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
+        var navSrc: String? = null
+        repeat(8) {
+            val f = File(dir, "android/app/src/main/java/com/steve1316/uma_android_automation/CareerLaunchNavigator.kt")
+            if (f.isFile) navSrc = f.readText().replace("\r\n", "\n")
+            dir = dir?.parentFile
+        }
+        val preRun = navSrc!!.substringAfter("private fun handlePreRunConfirmation(): TransitionResult {").substringBefore("\n    /**")
+        val tappedIdx = preRun.indexOf("careerStartTapped = true")
+        val hookIdx = preRun.indexOf("onStartCareerTapped(")
+        val clearIdx = preRun.indexOf("StartModule.clearPriorCareerInFlightState(context)")
+        val waitIdx = preRun.indexOf("waitSafe(3.0)")
+        assertTrue(tappedIdx in 0 until hookIdx && hookIdx < clearIdx && clearIdx < waitIdx, "handlePreRunConfirmation must clear prior credit right after careerStartTapped = true and before waitSafe")
+    }
 }

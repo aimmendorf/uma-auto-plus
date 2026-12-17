@@ -127,6 +127,60 @@ class EventHomePopupFixtureTest {
     }
 
     @Test
+    fun `truncated Final Confirmation and Age Confirmation titles never match Confirmation or isConfirmedLearnDialog`() {
+        val titles = DialogObjects.items.map { it.title }
+        val fuzzyToConfirmation =
+            listOf(
+                "l Confirmation",
+                "Confirmatio",
+                "onfirmation",
+                "Confirmation!",
+                "Confirmation?",
+            )
+        for (read in fuzzyToConfirmation) {
+            assertEquals("Confirmation", TextUtils.matchStringInList(read, titles), "precondition: plain fuzzy matches '$read' as Confirmation")
+            assertNull(DialogUtils.matchDialogTitle(read), "truncated OCR '$read' must not match Confirmation")
+        }
+        val allTruncations =
+            fuzzyToConfirmation +
+                listOf(
+                    "al Confirmation",
+                    "nal Confirmation",
+                    "inal Confirmation",
+                    "e Confirmation",
+                    "ge Confirmation",
+                )
+        for (read in allTruncations) {
+            val matched = DialogUtils.matchDialogTitle(read)
+            assertTrue(matched != "Confirmation", "truncated OCR '$read' must not resolve to Confirmation (was $matched)")
+            val learnRead =
+                com.steve1316.uma_android_automation.bot.SkillListLearnDialogRead(
+                    bannerVisible = true,
+                    dialogTitle = matched,
+                    isGrandConcertLesson = false,
+                    hasLearn = true,
+                    hasCancel = true,
+                )
+            assertTrue(!learnRead.isConfirmedLearnDialog, "truncated OCR '$read' must not satisfy isConfirmedLearnDialog")
+        }
+        assertEquals("Final Confirmation", DialogUtils.matchDialogTitle("Final Confirmation"))
+        assertEquals("Age Confirmation", DialogUtils.matchDialogTitle("Age Confirmation"))
+        for (exact in listOf("Confirmation", " Confirmation ", "confirmation")) {
+            val matched = DialogUtils.matchDialogTitle(exact)
+            assertEquals("Confirmation", matched, exact)
+            val learnRead =
+                com.steve1316.uma_android_automation.bot.SkillListLearnDialogRead(
+                    bannerVisible = true,
+                    dialogTitle = matched,
+                    isGrandConcertLesson = false,
+                    hasLearn = true,
+                    hasCancel = true,
+                )
+            assertTrue(learnRead.isConfirmedLearnDialog, exact)
+        }
+    }
+
+    @Test
     fun `between runs it is its own dialog, dismissed with Cancel only`() {
         assertEquals(BetweenRunDialog.EVENT_HOME, readBetweenRunDialog(false, { true }, { DialogEventHome.title }))
         assertNull(readBetweenRunDialog(true, { true }, { DialogEventHome.title }))

@@ -298,14 +298,22 @@ internal fun executeResumeSettlePress(
     clickBack: () -> Boolean,
     confirmDiscardExit: () -> Boolean,
     onLog: (String) -> Unit = {},
+    resetTapStarted: () -> Boolean = { true },
 ): Boolean {
     if (isStopped()) return false
     var resetPressed = false
+    var resetInterrupted = false
     var logged = false
     try {
         val effectiveAction =
             if (step.action == ResumeSettleAction.RESET_AND_BACK) {
-                resetPressed = clickReset()
+                resetPressed =
+                    try {
+                        clickReset()
+                    } catch (e: InterruptedException) {
+                        resetInterrupted = true
+                        throw e
+                    }
                 if (isStopped()) {
                     logged = true
                     resumeSettlePressLog(step, resetPressed, pressed = false)?.let(onLog)
@@ -339,8 +347,9 @@ internal fun executeResumeSettlePress(
         resumeSettlePressLog(step, resetPressed, pressed)?.let(onLog)
         return pressed
     } finally {
-        if (resetPressed && !logged) {
-            resumeSettlePressLog(step, resetPressed, pressed = false)?.let(onLog)
+        val resetAttempted = resetPressed || (resetInterrupted && resetTapStarted())
+        if (resetAttempted && !logged) {
+            resumeSettlePressLog(step, resetPressed = true, pressed = false)?.let(onLog)
         }
     }
 }

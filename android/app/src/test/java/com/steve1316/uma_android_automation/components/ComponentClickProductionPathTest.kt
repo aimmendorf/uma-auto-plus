@@ -391,7 +391,7 @@ class ComponentClickProductionPathTest {
         assertFalse(confirmNav.contains("ButtonOk.click("))
 
         val game = mainSource("bot/Game.kt")
-        val settlePress = methodBody(game, "    private fun pressResumeSettle(step: ResumeSettleStep): Boolean =")
+        val settlePress = methodBody(game, "    private fun pressResumeSettle(step: ResumeSettleStep): Boolean {")
         assertTrue(settlePress.contains("confirmValidatedSkillListExit("))
         assertTrue(settlePress.contains("ButtonOk.clickValidated("))
         assertTrue(settlePress.contains("sourceBitmap = validatedBitmap"))
@@ -592,7 +592,7 @@ class ComponentClickProductionPathTest {
         assertTrue(postRunBody.contains("handlePostRunOrCareerEndSkillList("))
 
         val game = mainSource("bot/Game.kt")
-        val pressBody = methodBody(game, "    private fun pressResumeSettle(step: ResumeSettleStep): Boolean =")
+        val pressBody = methodBody(game, "    private fun pressResumeSettle(step: ResumeSettleStep): Boolean {")
         assertTrue(pressBody.contains("executeResumeSettlePress("))
         assertTrue(pressBody.contains("isStopped = ::isGestureAborted"))
 
@@ -782,7 +782,7 @@ class ComponentClickProductionPathTest {
         assertTrue(navSrc.contains("allowSharedRaceControls = allowSharedRaceControlsNow()"))
         val gameSrc = mainSource("bot/Game.kt")
         assertTrue(gameSrc.contains("ButtonCancel.clickIfNotStopped(imageUtils, isStopped = ::isGestureAborted)"))
-        assertTrue(gameSrc.contains("ButtonReset.clickIfNotStopped(imageUtils, isStopped = ::isGestureAborted)"))
+        assertTrue(gameSrc.contains("ButtonReset.clickIfNotStopped(imageUtils, isStopped = ::isGestureAborted, onTapStarted = { resetTapStarted = true })"))
         assertTrue(gameSrc.contains("ButtonBack.clickIfNotStopped(imageUtils, isStopped = ::isGestureAborted)"))
     }
 }
