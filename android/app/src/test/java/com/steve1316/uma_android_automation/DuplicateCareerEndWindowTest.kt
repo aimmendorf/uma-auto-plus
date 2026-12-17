@@ -889,4 +889,72 @@ class DuplicateCareerEndWindowTest {
         }
         assertTrue(campaignSrc!!.contains("isUnkeyedPriorCareerEndDuplicate(lastCreditedRun, StartModule.queueCurrentRun, game.careerLaunched, completed, enableRunQueue)"))
     }
+
+    @Test
+    fun `unattributed last-run probe interrupt halts unresolved, stale uncredited key falls back to lastCreditedRun, and failed post-tap nav persists PHASE_CAREER`() {
+        assertEquals(
+            StartModule.Companion.LastRunProbeInterruptAction.BOT_STOP,
+            StartModule.classifyLastRunProbeInterrupt(queueStopReason = "unsupported scenario", queueStopRequested = false, botRunning = true),
+        )
+        assertEquals(
+            StartModule.Companion.LastRunProbeInterruptAction.USER_OR_SERVICE_STOP,
+            StartModule.classifyLastRunProbeInterrupt(queueStopReason = null, queueStopRequested = true, botRunning = true),
+        )
+        assertEquals(
+            StartModule.Companion.LastRunProbeInterruptAction.USER_OR_SERVICE_STOP,
+            StartModule.classifyLastRunProbeInterrupt(queueStopReason = null, queueStopRequested = false, botRunning = false),
+        )
+        assertEquals(
+            StartModule.Companion.LastRunProbeInterruptAction.HALT_UNRESOLVED,
+            StartModule.classifyLastRunProbeInterrupt(queueStopReason = null, queueStopRequested = false, botRunning = true),
+        )
+
+        val revokedKey =
+            com.steve1316.uma_android_automation.bot.CareerEndKey(
+                trainee = "Oguri Cap",
+                scenario = "URA Finale",
+                fans = 120_000,
+                atMs = 1_000L,
+                credited = false,
+                creditedRun = null,
+            )
+        assertEquals(
+            1,
+            StartModule.priorRunForDuplicateCareerNotFinished(
+                dupExitKind = StartModule.Companion.DuplicateExitKind.FINALIZE_FAILED,
+                reasonKey = "CAREER_NOT_FINISHED",
+                resumedFromLaunchingRun = null,
+                currentRun = 2,
+                savedCareerEndKey = revokedKey,
+                lastCreditedRun = 1,
+            ),
+        )
+        assertEquals(
+            null,
+            StartModule.priorRunForDuplicateCareerNotFinished(
+                dupExitKind = StartModule.Companion.DuplicateExitKind.FINALIZE_FAILED,
+                reasonKey = "CAREER_NOT_FINISHED",
+                resumedFromLaunchingRun = 1,
+                currentRun = 2,
+                savedCareerEndKey = revokedKey,
+                lastCreditedRun = null,
+            ),
+        )
+
+        var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
+        var gameSrc: String? = null
+        repeat(8) {
+            val f = File(dir, "android/app/src/main/java/com/steve1316/uma_android_automation/bot/Game.kt")
+            if (f.isFile) gameSrc = f.readText().replace("\r\n", "\n")
+            dir = dir?.parentFile
+        }
+        val closeBlock = gameSrc!!.substringAfter("readNavCareerStarted = { navigator.careerStartTapped || navigator.careerResumed },").substringBefore("if (interruptedError != null)")
+        assertTrue(closeBlock.contains("if (navigator.careerStartTapped && navigator.hasExportedCareerLaunch()) {") && closeBlock.contains("onNewCareerLaunched()"))
+        assertFalse(closeBlock.contains("careerLaunched = true"), "close block must not mutate careerLaunched before shouldRefuseUnfinishedPriorCareerNavResult")
+
+        val startSrc = startModuleSrc()
+        assertTrue(startSrc.contains("when (classifyLastRunProbeInterrupt(queueStopReason, queueStopRequested, BotService.isRunning))"))
+        val dupFailBlock = startSrc.substringAfter("if (!navResult.success) {\n            logNavigationFailure(navResult)").substringBefore("val leftCareer =")
+        assertTrue(dupFailBlock.contains("if (navResult.careerLaunched)") && dupFailBlock.contains("onReplacementCareerLaunched?.invoke()"))
+    }
 }

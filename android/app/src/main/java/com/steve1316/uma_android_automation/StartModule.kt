@@ -934,9 +934,11 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             lastCreditedRun: Int? = null,
         ): Int? {
             if (dupExitKind != DuplicateExitKind.FINALIZE_FAILED || reasonKey != "CAREER_NOT_FINISHED") return null
+            if (savedCareerEndKey != null && savedCareerEndKey.credited) {
+                return savedCareerEndKey.creditedRun?.takeIf { it in 1 until currentRun }
+            }
             if (savedCareerEndKey != null) {
-                val owner = savedCareerEndKey.takeIf { it.credited }?.creditedRun ?: return null
-                return owner.takeIf { it in 1 until currentRun }
+                return lastCreditedRun?.takeIf { it in 1 until currentRun }
             }
             val fallback = lastCreditedRun ?: resumedFromLaunchingRun ?: (currentRun - 1).takeIf { it >= 1 }
             return fallback?.takeIf { it in 1 until currentRun }
@@ -989,6 +991,28 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     lastCreditedRun = lastCreditedRun,
                 ) -> LastRunProbeDecision.HALT_CAREER_NOT_FINISHED
                 else -> LastRunProbeDecision.KEEP_QUEUE_UNRESOLVED
+            }
+
+        internal enum class LastRunProbeInterruptAction {
+            BOT_STOP,
+            USER_OR_SERVICE_STOP,
+            HALT_UNRESOLVED,
+        }
+
+        /**
+         * Classifies an [InterruptedException] thrown inside the last-run `PHASE_LAUNCHING` probe so
+         * an unattributed interrupt while the service is still running halts unresolved instead of
+         * falling through to `queueComplete`.
+         */
+        internal fun classifyLastRunProbeInterrupt(
+            queueStopReason: String?,
+            queueStopRequested: Boolean,
+            botRunning: Boolean,
+        ): LastRunProbeInterruptAction =
+            when {
+                queueStopReason != null -> LastRunProbeInterruptAction.BOT_STOP
+                queueStopRequested || !botRunning -> LastRunProbeInterruptAction.USER_OR_SERVICE_STOP
+                else -> LastRunProbeInterruptAction.HALT_UNRESOLVED
             }
 
         internal fun shouldClearQueueStateAfterLoop(
@@ -3111,6 +3135,10 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
         }
         if (!navResult.success) {
             logNavigationFailure(navResult)
+            if (navResult.careerLaunched) {
+                runCatching { clearPersistedCareerEndKey(context) }
+                onReplacementCareerLaunched?.invoke()
+            }
             val leftCareer = navigationLeftCareer(careerExpected = true, navResult)
             val (baseline, inFlight) =
                 duplicateCareerEndBaselineAndInFlight(
@@ -3656,10 +3684,13 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                                     homeInProgress = probeHome && probeNav.isHomeCareerInProgress()
                                 } catch (_: InterruptedException) {
                                     Thread.interrupted()
-                                    if (queueStopReason != null) {
-                                        queueStopRequested = true
-                                    } else {
-                                        finalFinalizeUnresolved = true
+                                    when (classifyLastRunProbeInterrupt(queueStopReason, queueStopRequested, BotService.isRunning)) {
+                                        LastRunProbeInterruptAction.BOT_STOP -> queueStopRequested = true
+                                        LastRunProbeInterruptAction.USER_OR_SERVICE_STOP -> finalFinalizeUnresolved = true
+                                        LastRunProbeInterruptAction.HALT_UNRESOLVED -> {
+                                            finalFinalizeUnresolved = true
+                                            lastRunProbeUnresolvedScreen = "interrupted"
+                                        }
                                     }
                                     resumedQueue = true
                                     resumedRotationOffset = saved.rotationOffset
@@ -4073,12 +4104,16 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     val rotationCursorBeforeRun = rotationCursorOffset
                     val rotationPrevIndexBeforeRun = rotationPrevIndex
                     val rotationResyncPrevIndexBeforeRun = rotationResyncPrevIndex
+                    var phaseCareerPersisted = !launchingPriorRunCreditedNow
                     val persistPhaseCareerOnLaunch: (() -> Unit)? =
                         if (launchingPriorRunCreditedNow) {
                             {
-                                saveQueueState(context, active = true, currentRun = i, totalRuns = totalRuns, phase = PHASE_CAREER, completedRuns = completedRuns)
-                                ledger.phase = StartModule.PHASE_CAREER
-                                QueueLedger.refreshOpenSession(context, ledger.sessionId, ledger.openJson())
+                                if (!phaseCareerPersisted) {
+                                    phaseCareerPersisted = true
+                                    saveQueueState(context, active = true, currentRun = i, totalRuns = totalRuns, phase = PHASE_CAREER, completedRuns = completedRuns)
+                                    ledger.phase = StartModule.PHASE_CAREER
+                                    QueueLedger.refreshOpenSession(context, ledger.sessionId, ledger.openJson())
+                                }
                             }
                         } else {
                             null

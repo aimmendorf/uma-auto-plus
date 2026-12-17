@@ -539,7 +539,7 @@ internal fun evaluatePostRunResultsOkGuard(
         if (dialog == BetweenRunDialog.PURCHASE_ALARM_CLOCK) {
             return PostRunOkGuardOutcome.PURCHASE_ALARM_CLOCK
         }
-        if (dialog != null) {
+        if (dialog != null && !(careerLaunchInitiated && dialog == BetweenRunDialog.DATE_CHANGED)) {
             return PostRunOkGuardOutcome.RECLASSIFY_DIALOG
         }
     }
@@ -3429,6 +3429,9 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
     // ////////////////////////////////////////////////////////////////////////////
     // State Transitions
     // ////////////////////////////////////////////////////////////////////////////
+
+    /** True when this navigation latched on a real launch screen (not a resume Skip pill or TAP_TO_CONTINUE). */
+    internal fun hasExportedCareerLaunch(): Boolean = exportsCareerLaunched(careerLaunchInitiated, careerLaunchScreenSeen)
 
     internal fun buildTransitionSuccessResult(lastDetectedState: String): NavigationResult =
         NavigationResult(

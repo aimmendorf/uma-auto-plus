@@ -1395,6 +1395,41 @@ class BetweenRunDialogsTest {
                     readDialogText = { "Mission Complete" },
                 ),
             )
+            // Post-latch Date Changed (single-button OK) is allowed through validated OK instead of looping RECLASSIFY_DIALOG.
+            assertEquals(
+                PostRunOkGuardOutcome.ALLOW_OK,
+                evaluatePostRunResultsOkGuard(
+                    hasDialogBanner = true,
+                    readDialogTitle = { "Date Changed" },
+                    hasCancel = false,
+                    okIsRightAligned = false,
+                    careerLaunchInitiated = true,
+                    readDialogText = { "The date has changed." },
+                ),
+            )
+            // Pre-latch Date Changed still reclassifies to BetweenRunDialog.DATE_CHANGED, and a two-button Date Changed still blocks OK.
+            assertEquals(
+                PostRunOkGuardOutcome.RECLASSIFY_DIALOG,
+                evaluatePostRunResultsOkGuard(
+                    hasDialogBanner = true,
+                    readDialogTitle = { "Date Changed" },
+                    hasCancel = false,
+                    okIsRightAligned = false,
+                    careerLaunchInitiated = false,
+                    readDialogText = { "The date has changed." },
+                ),
+            )
+            assertEquals(
+                PostRunOkGuardOutcome.UNMATCHED_CONFIRM,
+                evaluatePostRunResultsOkGuard(
+                    hasDialogBanner = true,
+                    readDialogTitle = { "Date Changed" },
+                    hasCancel = true,
+                    okIsRightAligned = true,
+                    careerLaunchInitiated = true,
+                    readDialogText = { "" },
+                ),
+            )
 
             // 4. Cinematic-skip fallback never taps ButtonOk unconditionally.
             val cinematic = body(navigator, "private fun handleCinematicIntro(")
