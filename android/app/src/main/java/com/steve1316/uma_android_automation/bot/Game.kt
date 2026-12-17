@@ -18,6 +18,7 @@ import com.steve1316.automation_library.utils.MessageLog
 import com.steve1316.automation_library.utils.MyAccessibilityService
 import com.steve1316.automation_library.utils.SettingsHelper
 import com.steve1316.uma_android_automation.CareerLaunchNavigator
+import com.steve1316.uma_android_automation.NavigationResult
 import com.steve1316.uma_android_automation.DebugTestGate
 import com.steve1316.uma_android_automation.MainActivity
 import com.steve1316.uma_android_automation.SessionTally
@@ -110,6 +111,8 @@ class Game(
     val careerInFlight: Boolean = false,
     careerLaunched: Boolean = false,
     careerScenarioPicked: Boolean = false,
+    val refuseUnfinishedPriorCareer: Boolean = false,
+    private val onNewCareerLaunched: () -> Unit = {},
 ) {
     /** False on a resume (including Skip-pill re-entry), a retry, or a Start on a career already on its main screen; true when navigation passed a launch confirmation, intro, or launch quick-mode prompt. */
     var careerLaunched: Boolean = careerLaunched
@@ -349,6 +352,23 @@ class Game(
          * cancelled: only when race retries are enabled and the user's Alarm Clock policy allows
          * unconditional buying without race grade context.
          */
+        internal fun shouldRefuseUnfinishedCareerBeforeSettle(
+            onTrainingMenu: Boolean,
+            onTrainingSelection: Boolean,
+            resumeScreen: ResumeScreen,
+        ): Boolean = onTrainingMenu || onTrainingSelection || isMidCareerResumeScreen(resumeScreen)
+
+        internal fun shouldRefuseUnfinishedPriorCareerNavResult(
+            refuseUnfinishedPriorCareer: Boolean,
+            careerAlreadyLaunched: Boolean,
+            navResult: NavigationResult,
+        ): Boolean =
+            refuseUnfinishedPriorCareer &&
+                !careerAlreadyLaunched &&
+                !navResult.careerLaunched &&
+                !navResult.careerStartTapped &&
+                (navResult.reasonKey == "CAREER_NOT_FINISHED" || navResult.careerResumed)
+
         internal fun allowsResumedAlarmClockPurchase(disableRaceRetries: Boolean, alarmClockPolicy: String): Boolean =
             !disableRaceRetries && Racing.alarmClockPurchaseAllowed(alarmClockPolicy, grade = null, lostGoalRace = false)
 
@@ -1367,6 +1387,19 @@ class Game(
         // A stop, crash or restart during the training analysis leaves the career on the Training selection screen, whose Skip pill the
         // navigator would read as the launch Quick Mode prompt. The game's Back returns to the training menu; a turn-committing
         // confirmation or an in-career list is cancelled or backed out of first (ResumeSettle.kt).
+        if (!isMiscTask && refuseUnfinishedPriorCareer && !careerLaunched) {
+            val guardScreen = readResumeScreen()
+            if (shouldRefuseUnfinishedCareerBeforeSettle(isOnTrainingMenu(), isOnTrainingSelection(), guardScreen)) {
+                MessageLog.e(TAG, "[ERROR] Refusing to enter an unfinished prior career during credited launching resume.")
+                return TaskResult.Error(
+                    TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED,
+                    "The prior credited career is still in progress.",
+                    reasonKey = "CAREER_NOT_FINISHED",
+                    careerStarted = false,
+                )
+            }
+        }
+
         var observedInCareerScreen = false
         val onTrainingSelection =
             try {
@@ -1420,6 +1453,7 @@ class Game(
             } else {
                 MessageLog.i(TAG, "[INFO] Bot is not on the training menu. Attempting auto-navigation...")
                 val navigator = CareerLaunchNavigator(myContext)
+                navigator.refuseUnfinishedCareerOnColdStart = refuseUnfinishedPriorCareer && !careerLaunched
                 val reuseSetup = SettingsHelper.getBooleanSetting("runQueue", "reuseLastLaunchSetup", true)
                 // Single runs verify Trainee Select against the applied preset's trainee: the game preselects the last pick, and an interrupted queue once left the wrong trainee preselected. Queue runs pass no expectation.
                 val singleRun = !SettingsHelper.getBooleanSetting("runQueue", "enableRunQueue", true)
@@ -1480,8 +1514,18 @@ class Game(
                             ),
                     )
                 }
+                if (shouldRefuseUnfinishedPriorCareerNavResult(refuseUnfinishedPriorCareer, careerLaunched, navResult)) {
+                    MessageLog.e(TAG, "[ERROR] Auto-navigation encountered an unfinished prior career during credited launching resume; refusing to enter.")
+                    return TaskResult.Error(
+                        TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED,
+                        "The prior credited career is still in progress.",
+                        reasonKey = "CAREER_NOT_FINISHED",
+                        careerStarted = false,
+                    )
+                }
                 if (navResult.careerLaunched) {
                     careerLaunched = true
+                    onNewCareerLaunched()
                     // Game.task (Campaign) was built in Game's constructor before navigation ran,
                     // so Campaign.init saw careerLaunched == false. Clear any prior career's
                     // end key, finale progress snapshot, and stall-restart budget on the real launch here.

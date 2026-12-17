@@ -311,8 +311,35 @@ class DuplicateCareerEndWindowTest {
                 scenario = "URA Finale",
                 fans = 120_000,
                 atMs = 1_000L,
+                credited = true,
                 creditedRun = 1,
             )
+
+        // An uncredited key (credited=false) with a stray creditedRun must NOT count as active credit.
+        val uncreditedRun1 = creditedRun1.copy(credited = false)
+        assertFalse(
+            StartModule.isPriorLaunchingRunCredited(priorRun = 1, savedCareerEndKey = uncreditedRun1, lastCreditedRun = null),
+            "credited=false must never be treated as active credit even if creditedRun is set",
+        )
+        assertFalse(
+            StartModule.shouldHaltUnfinishedPriorCareerOnLaunchingResume(
+                resumedFromLaunchingRun = 1,
+                savedCareerEndKey = uncreditedRun1,
+                probeState = CareerLaunchNavigator.LaunchScreenState.ACTIVE_TRAINING_MENU,
+                probeQuickModeDialog = false,
+            ),
+        )
+        assertEquals(
+            null,
+            StartModule.priorRunForDuplicateCareerNotFinished(
+                dupExitKind = StartModule.Companion.DuplicateExitKind.FINALIZE_FAILED,
+                reasonKey = "CAREER_NOT_FINISHED",
+                resumedFromLaunchingRun = 1,
+                currentRun = 2,
+                savedCareerEndKey = uncreditedRun1,
+            ),
+            "duplicate CAREER_NOT_FINISHED must ignore an uncredited key",
+        )
         // Resuming PHASE_LAUNCHING after run 1 while the game is still on an unfinished mid-career screen
         // (including bare in-career Skip pill where probeQuickModeDialog=false) must halt CAREER_NOT_FINISHED.
         assertTrue(
@@ -384,8 +411,35 @@ class DuplicateCareerEndWindowTest {
                 scenario = "URA Finale",
                 fans = 120_000,
                 atMs = 1_000L,
+                credited = true,
                 creditedRun = 1,
             )
+
+        // An uncredited key (credited=false) with a stray creditedRun must NOT count as active credit.
+        val uncreditedRun1 = creditedRun1.copy(credited = false)
+        assertFalse(
+            StartModule.isPriorLaunchingRunCredited(priorRun = 1, savedCareerEndKey = uncreditedRun1, lastCreditedRun = null),
+            "credited=false must never be treated as active credit even if creditedRun is set",
+        )
+        assertFalse(
+            StartModule.shouldHaltUnfinishedPriorCareerOnLaunchingResume(
+                resumedFromLaunchingRun = 1,
+                savedCareerEndKey = uncreditedRun1,
+                probeState = CareerLaunchNavigator.LaunchScreenState.ACTIVE_TRAINING_MENU,
+                probeQuickModeDialog = false,
+            ),
+        )
+        assertEquals(
+            null,
+            StartModule.priorRunForDuplicateCareerNotFinished(
+                dupExitKind = StartModule.Companion.DuplicateExitKind.FINALIZE_FAILED,
+                reasonKey = "CAREER_NOT_FINISHED",
+                resumedFromLaunchingRun = 1,
+                currentRun = 2,
+                savedCareerEndKey = uncreditedRun1,
+            ),
+            "duplicate CAREER_NOT_FINISHED must ignore an uncredited key",
+        )
 
         // Home probe saw HOME_SCREEN, then Home navigation hit Continue Career / CAREER_NOT_FINISHED under PHASE_LAUNCHING.
         assertTrue(
@@ -542,6 +596,104 @@ class DuplicateCareerEndWindowTest {
             StartModule.preservesDuplicateCareerNotFinishedOverInterrupt(
                 StartModule.Companion.DuplicateExitKind.NONE,
                 dupNotFinished,
+            ),
+        )
+    }
+
+    @Test
+    fun `credited launching resume propagates refusal into Game and new career with careerResumed skips revocation`() {
+        // 1. All unfinished mid-career states are caught by the cold-start guard without Resume/Back/Reset taps.
+        for (state in listOf(
+            CareerLaunchNavigator.LaunchScreenState.ACTIVE_TRAINING_MENU,
+            CareerLaunchNavigator.LaunchScreenState.CONTINUE_CAREER_DIALOG,
+            CareerLaunchNavigator.LaunchScreenState.PURCHASE_ALARM_CLOCK_DIALOG,
+            CareerLaunchNavigator.LaunchScreenState.TRAINING_SELECTION_SCREEN,
+            CareerLaunchNavigator.LaunchScreenState.MID_CAREER_SKILL_SCREEN,
+        )) {
+            assertTrue(
+                CareerLaunchNavigator.isUnfinishedCareerStateForColdStartGuard(state),
+                "$state must be refused on credited PHASE_LAUNCHING cold start before any tap",
+            )
+        }
+        assertFalse(CareerLaunchNavigator.isUnfinishedCareerStateForColdStartGuard(CareerLaunchNavigator.LaunchScreenState.HOME_SCREEN))
+        assertFalse(CareerLaunchNavigator.isUnfinishedCareerStateForColdStartGuard(CareerLaunchNavigator.LaunchScreenState.CAREER_SUMMARY))
+
+        var midSkillExited = false
+        var midSkillHalted = false
+        val midSkillRefused =
+            CareerLaunchNavigator.stepMidCareerSkillScreen(
+                followsFinishedCareer = false,
+                newCareerLaunched = false,
+                refuseUnfinishedCareerOnColdStart = true,
+                careerStartTapped = false,
+                onCareerNotFinished = {
+                    midSkillHalted = true
+                    CareerLaunchNavigator.TransitionResult.Failed(reason = "not finished", transition = "test", reasonKey = "CAREER_NOT_FINISHED")
+                },
+                onCareerResumedInFlight = { error("must not resume on cold-start launching guard") },
+                exitSkillList = {
+                    midSkillExited = true
+                    CareerLaunchNavigator.TransitionResult.Continue
+                },
+            )
+        assertTrue(midSkillHalted && midSkillRefused is CareerLaunchNavigator.TransitionResult.Failed && midSkillRefused.reasonKey == "CAREER_NOT_FINISHED")
+        assertFalse(midSkillExited, "mid-career Skill List must not tap Reset or Back under cold-start launching guard")
+
+        // 2. Game.start() pre-settle and post-navigation guards catch unfinished prior careers when starting on loading/unknown screens.
+        assertTrue(
+            com.steve1316.uma_android_automation.bot.Game.shouldRefuseUnfinishedCareerBeforeSettle(
+                onTrainingMenu = true,
+                onTrainingSelection = false,
+                resumeScreen = com.steve1316.uma_android_automation.bot.ResumeScreen(),
+            ),
+        )
+        assertTrue(
+            com.steve1316.uma_android_automation.bot.Game.shouldRefuseUnfinishedCareerBeforeSettle(
+                onTrainingMenu = false,
+                onTrainingSelection = false,
+                resumeScreen = com.steve1316.uma_android_automation.bot.ResumeScreen(midCareerSkillList = true, back = true),
+            ),
+        )
+        assertFalse(
+            com.steve1316.uma_android_automation.bot.Game.shouldRefuseUnfinishedCareerBeforeSettle(
+                onTrainingMenu = false,
+                onTrainingSelection = false,
+                resumeScreen = com.steve1316.uma_android_automation.bot.ResumeScreen(),
+            ),
+        )
+        assertTrue(
+            com.steve1316.uma_android_automation.bot.Game.shouldRefuseUnfinishedPriorCareerNavResult(
+                refuseUnfinishedPriorCareer = true,
+                careerAlreadyLaunched = false,
+                navResult = NavigationResult(success = true, careerResumed = true, careerLaunched = false, careerStartTapped = false),
+            ),
+        )
+
+        // 3. A genuinely launched new career that also exported careerResumed=true (or careerStartTapped=true) must NOT trigger revocation.
+        val launchedAndResumed =
+            NavigationResult(
+                success = true,
+                lastDetectedState = "PURCHASE_ALARM_CLOCK_DIALOG",
+                careerLaunched = true,
+                careerResumed = true,
+                careerStartTapped = true,
+            )
+        assertFalse(
+            StartModule.isColdStartLaunchingUnfinishedPriorCareer(priorLaunchingRunCredited = true, navResult = launchedAndResumed),
+            "genuinely launched new career must not revoke the prior run's credit even when careerResumed is true",
+        )
+        assertFalse(
+            com.steve1316.uma_android_automation.bot.Game.shouldRefuseUnfinishedPriorCareerNavResult(
+                refuseUnfinishedPriorCareer = true,
+                careerAlreadyLaunched = false,
+                navResult = launchedAndResumed,
+            ),
+        )
+        // Conversely, a cold-start Home nav that returned careerResumed=true without launching DOES trigger revocation.
+        assertTrue(
+            StartModule.isColdStartLaunchingUnfinishedPriorCareer(
+                priorLaunchingRunCredited = true,
+                navResult = NavigationResult(success = true, careerLaunched = false, careerStartTapped = false, careerResumed = true),
             ),
         )
     }

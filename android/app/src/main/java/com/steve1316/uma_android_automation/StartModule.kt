@@ -935,7 +935,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
         ): Int? {
             if (dupExitKind != DuplicateExitKind.FINALIZE_FAILED || reasonKey != "CAREER_NOT_FINISHED") return null
             if (savedCareerEndKey != null) {
-                val owner = savedCareerEndKey.creditedRun ?: return null
+                val owner = savedCareerEndKey.takeIf { it.credited }?.creditedRun ?: return null
                 return owner.takeIf { it in 1 until currentRun }
             }
             val fallback = lastCreditedRun ?: resumedFromLaunchingRun ?: (currentRun - 1).takeIf { it >= 1 }
@@ -953,7 +953,16 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             priorRun: Int,
             savedCareerEndKey: CareerEndKey?,
             lastCreditedRun: Int?,
-        ): Boolean = savedCareerEndKey?.creditedRun == priorRun || lastCreditedRun == priorRun
+        ): Boolean = (savedCareerEndKey?.credited == true && savedCareerEndKey.creditedRun == priorRun) || lastCreditedRun == priorRun
+
+        internal fun isColdStartLaunchingUnfinishedPriorCareer(
+            priorLaunchingRunCredited: Boolean,
+            navResult: NavigationResult,
+        ): Boolean =
+            priorLaunchingRunCredited &&
+                !navResult.careerLaunched &&
+                !navResult.careerStartTapped &&
+                (navResult.reasonKey == "CAREER_NOT_FINISHED" || navResult.careerResumed)
 
         internal fun shouldProbeLastRunLaunchingResume(
             savedPhase: String,
@@ -2546,6 +2555,13 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
     @Volatile
     private var nextRunCareerInFlight = false
 
+    /** Set when resuming a credited PHASE_LAUNCHING run whose new career has not launched yet; Game refuses any unfinished prior career without tapping Resume/Back/Reset. */
+    @Volatile
+    private var nextRunRefuseUnfinishedPriorCareer = false
+
+    @Volatile
+    private var nextRunOnNewCareerLaunched: (() -> Unit)? = null
+
     /** Set when the navigation before the next run started its career itself; the next [runSingleGame] consumes it. */
     @Volatile
     private var nextRunCareerLaunched = false
@@ -2572,6 +2588,8 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
         lastRunPostedException = false
         gameLoadingStalled = false
         val careerInFlight = nextRunCareerInFlight.also { nextRunCareerInFlight = false }
+        val refuseUnfinishedPriorCareer = nextRunRefuseUnfinishedPriorCareer.also { nextRunRefuseUnfinishedPriorCareer = false }
+        val onNewCareerLaunched = nextRunOnNewCareerLaunched.also { nextRunOnNewCareerLaunched = null } ?: {}
         val careerLaunched = nextRunCareerLaunched.also { nextRunCareerLaunched = false }
         val pickedScenario = nextRunPickedScenario.also { nextRunPickedScenario = "" }
         val runScenario = selection?.scenario ?: SettingsHelper.getStringSetting("general", "scenario")
@@ -2583,7 +2601,16 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             Thread {
                 var entryPoint: Game? = null
                 try {
-                    entryPoint = Game(context, selection, careerInFlight, careerLaunched, scenarioPicked)
+                    entryPoint =
+                        Game(
+                            context,
+                            selection,
+                            careerInFlight,
+                            careerLaunched,
+                            scenarioPicked,
+                            refuseUnfinishedPriorCareer = refuseUnfinishedPriorCareer,
+                            onNewCareerLaunched = onNewCareerLaunched,
+                        )
                     lastExecutedRunScenario = entryPoint.scenario
                     entryPoint.memoryLog.gameStart()
                     try {
@@ -3772,7 +3799,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                                 sendQueueProgressEvent(startFromRun, totalRuns, "navigating")
                                 coldStartNavigator.refuseUnfinishedCareerOnColdStart = priorLaunchingRunCredited
                                 val navResult = navigateWithDeadline(coldStartReuse, coldStartNavigator, coldStartOnHome = !resumeReEntersCareer, careerInFlight = resumeReEntersCareer)
-                                if (priorLaunchingRunCredited && (navResult.reasonKey == "CAREER_NOT_FINISHED" || navResult.careerResumed)) {
+                                if (isColdStartLaunchingUnfinishedPriorCareer(priorLaunchingRunCredited, navResult)) {
                                     coldStartLaunchingCareerNotFinished = true
                                 } else if (!resumeReEntersCareer && skipsTrainee(navResult, rotation) && coldStartNavigator.backOutToHome()) {
                                     MessageLog.w(
@@ -3864,9 +3891,12 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     // unfinished mid-career screen instead of Home or a career-end screen, revoke that prior
                     // run's credit and halt CAREER_NOT_FINISHED before run i touches the career.
                     val launchingPriorRun = if (i == startFromRun) resumedFromLaunchingRun else null
+                    var launchingPriorRunCreditedNow = false
                     if (enableRunQueue && launchingPriorRun != null) {
                         val savedKey = parseCareerEndKey(queueStateValue(context, CAREER_END_KEY_SETTING))
                         val savedLastCredited = queueStateValue(context, LAST_CREDITED_RUN_SETTING)?.toIntOrNull()
+                        launchingPriorRunCreditedNow =
+                            !nextRunCareerLaunched && isPriorLaunchingRunCredited(launchingPriorRun, savedKey, savedLastCredited)
                         if (shouldHaltUnfinishedPriorCareerOnLaunchingResume(
                                 resumedFromLaunchingRun = launchingPriorRun,
                                 savedCareerEndKey = savedKey,
@@ -3902,7 +3932,11 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         LogStreamServer.resetMute()
                         // Persist queue state so it can survive crashes. Phase CAREER: run i's
                         // career is about to play, so a kill here resumes by re-entering run i.
-                        saveQueueState(context, active = true, currentRun = i, totalRuns = totalRuns, phase = PHASE_CAREER, completedRuns = completedRuns)
+                        // Keep PHASE_LAUNCHING intact while run i has not launched yet after a credited
+                        // prior run (e.g. cold start on loading/title screen) until Game.start launches.
+                        if (!launchingPriorRunCreditedNow) {
+                            saveQueueState(context, active = true, currentRun = i, totalRuns = totalRuns, phase = PHASE_CAREER, completedRuns = completedRuns)
+                        }
                         sendQueueProgressEvent(i, totalRuns, "starting")
                         MessageLog.i(TAG, "\n[QUEUE] ========================================")
                         MessageLog.i(TAG, "[QUEUE] Starting run $i of $totalRuns")
@@ -3956,10 +3990,31 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                             coldStartConfirmedCareer,
                         )
                     nextRunCareerInFlight = runReEntersCareer
+                    nextRunRefuseUnfinishedPriorCareer = launchingPriorRunCreditedNow
+                    nextRunOnNewCareerLaunched =
+                        if (launchingPriorRunCreditedNow) {
+                            {
+                                saveQueueState(context, active = true, currentRun = i, totalRuns = totalRuns, phase = PHASE_CAREER, completedRuns = completedRuns)
+                            }
+                        } else {
+                            null
+                        }
                     previousRunLeftCareer = false
                     var result = runSingleGame()
                     var runCareerInFlight = runReEntersCareer
                     if (isOverlayStop(BotService.isRunning, queueStopReason, lastRunPostedException)) queueStopRequested = true
+                    if (launchingPriorRunCreditedNow &&
+                        launchingPriorRun != null &&
+                        (result as? TaskResult.Error)?.reasonKey == "CAREER_NOT_FINISHED"
+                    ) {
+                        MessageLog.e(
+                            TAG,
+                            "[RESUME] Run $i launch encountered an unfinished career from run $launchingPriorRun. Revoking run $launchingPriorRun's credit and halting instead of playing it under run $i.",
+                        )
+                        currentRunCareerEndKey = parseCareerEndKey(queueStateValue(context, CAREER_END_KEY_SETTING))
+                        haltCareerNotFinished(launchingPriorRun)
+                        break
+                    }
                     var duplicateResolvedOnFirstAttempt = false
                     var dupExitKind = DuplicateExitKind.NONE
                     var dupReportCareerInFlight = false
