@@ -195,10 +195,10 @@ class RunRetryAndResumeTest {
             assertTrue(leave.contains("saveQueueState(context, active = true, currentRun = run, totalRuns = totalRuns, phase = PHASE_LAUNCHING, completedRuns = completedRuns)"))
             val notStarted = loop.substringAfter("if (unplayable == UnplayableRunStep.HALT && launchStop != null) {").substringBefore("// Evaluate the result.")
             assertTrue(notStarted.contains("saveQueueState(context, active = true, currentRun = i - 1, totalRuns = totalRuns, phase = PHASE_LAUNCHING, completedRuns = completedRuns)"))
-            val gate = loop.indexOf("if (runFinished && !deferLaunchingBeforeMisc) {")
-            val saveCall = loop.indexOf("persistLaunchingPhase()", gate)
-            assertTrue(gate in 0 until saveCall, "gate $gate, saveCall $saveCall")
-            assertTrue(loop.substring(gate, saveCall).count { it == '\n' } == 1, "the save is the first thing inside the gate")
+            val gate = loop.indexOf("val runFinished = effectiveResult.code == TaskResultCode.TASK_RESULT_COMPLETE\n                        var careerFinished = completedCareerForScenario(effectiveResult.code, runScenario)\n                        if (runFinished) {")
+            val save = loop.indexOf("saveQueueState(context, active = true, currentRun = i, totalRuns = totalRuns, phase = PHASE_LAUNCHING, completedRuns = completedRuns)", gate)
+            assertTrue(gate in 0 until save, "gate $gate, save $save")
+            assertTrue(loop.substring(gate, save).count { it == '\n' } == 3, "the save is the first thing inside the gate")
         }
 
         @Test
