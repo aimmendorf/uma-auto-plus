@@ -366,7 +366,6 @@ class Game(
             refuseUnfinishedPriorCareer &&
                 !careerAlreadyLaunched &&
                 !navResult.careerLaunched &&
-                !navResult.careerStartTapped &&
                 (navResult.reasonKey == "CAREER_NOT_FINISHED" || navResult.careerResumed)
 
         internal fun allowsResumedAlarmClockPurchase(disableRaceRetries: Boolean, alarmClockPolicy: String): Boolean =
@@ -1387,7 +1386,8 @@ class Game(
         // A stop, crash or restart during the training analysis leaves the career on the Training selection screen, whose Skip pill the
         // navigator would read as the launch Quick Mode prompt. The game's Back returns to the training menu; a turn-committing
         // confirmation or an in-career list is cancelled or backed out of first (ResumeSettle.kt).
-        if (!isMiscTask && refuseUnfinishedPriorCareer && !careerLaunched) {
+        val refusePriorCareerNow = !isMiscTask && refuseUnfinishedPriorCareer && !careerLaunched
+        if (refusePriorCareerNow) {
             val guardScreen = readResumeScreen()
             if (shouldRefuseUnfinishedCareerBeforeSettle(isOnTrainingMenu(), isOnTrainingSelection(), guardScreen)) {
                 MessageLog.e(TAG, "[ERROR] Refusing to enter an unfinished prior career during credited launching resume.")
@@ -1402,36 +1402,40 @@ class Game(
 
         var observedInCareerScreen = false
         val onTrainingSelection =
-            try {
-                observedInCareerScreen =
-                    runStartupResumeSettle(
-                        isMiscTask = isMiscTask,
-                        readScreen = ::readResumeScreen,
-                        press = ::pressResumeSettle,
-                        settle = { wait(1.0) },
-                        onTrainingMenu = ::isOnTrainingMenu,
-                        markCareerStarted = { careerStartedInRun = true },
-                    )
-                val onTrainingSelection = !isMiscTask && isOnTrainingSelection()
-                if (onTrainingSelection) careerStartedInRun = true
-                if (onTrainingSelection && backOutOfTrainingSelection(::isOnTrainingSelection, { ButtonBack.click(imageUtils) }, { wait(1.0) }, ::isOnTrainingMenu)) {
-                    MessageLog.i(TAG, "[INFO] Bot started on the Training selection screen. Pressed Back to return to the training menu.")
+            if (refusePriorCareerNow) {
+                false
+            } else {
+                try {
+                    observedInCareerScreen =
+                        runStartupResumeSettle(
+                            isMiscTask = isMiscTask,
+                            readScreen = ::readResumeScreen,
+                            press = ::pressResumeSettle,
+                            settle = { wait(1.0) },
+                            onTrainingMenu = ::isOnTrainingMenu,
+                            markCareerStarted = { careerStartedInRun = true },
+                        )
+                    val onTrainingSelection = !isMiscTask && isOnTrainingSelection()
+                    if (onTrainingSelection) careerStartedInRun = true
+                    if (onTrainingSelection && backOutOfTrainingSelection(::isOnTrainingSelection, { ButtonBack.click(imageUtils) }, { wait(1.0) }, ::isOnTrainingMenu)) {
+                        MessageLog.i(TAG, "[INFO] Bot started on the Training selection screen. Pressed Back to return to the training menu.")
+                    }
+                    onTrainingSelection
+                } catch (e: InterruptedException) {
+                    if (isMiscTask) throw e
+                    val unsettled =
+                        unsettledResumeErrorOnSkipInterrupt(
+                            e = e,
+                            readScreen = ::readResumeScreen,
+                            skipRequested = { StartModule.queueSkipRequested },
+                            stopRequested = { StartModule.queueStopRequested || !BotService.isRunning },
+                            onUnsettledError = { unsettledLabel ->
+                                MessageLog.e(TAG, "[ERROR] Resume settle could not dismiss $unsettledLabel; stopping before navigation can confirm it.")
+                            },
+                            careerEvidenceObserved = careerStartedInRun || careerInFlight,
+                        )
+                    return if (unsettled.careerStarted) stopForUnsettledResumeDialog(unsettled.message) else unsettled
                 }
-                onTrainingSelection
-            } catch (e: InterruptedException) {
-                if (isMiscTask) throw e
-                val unsettled =
-                    unsettledResumeErrorOnSkipInterrupt(
-                        e = e,
-                        readScreen = ::readResumeScreen,
-                        skipRequested = { StartModule.queueSkipRequested },
-                        stopRequested = { StartModule.queueStopRequested || !BotService.isRunning },
-                        onUnsettledError = { unsettledLabel ->
-                            MessageLog.e(TAG, "[ERROR] Resume settle could not dismiss $unsettledLabel; stopping before navigation can confirm it.")
-                        },
-                        careerEvidenceObserved = careerStartedInRun || careerInFlight,
-                    )
-                return if (unsettled.careerStarted) stopForUnsettledResumeDialog(unsettled.message) else unsettled
             }
         if (!isMiscTask && !isOnTrainingMenu()) {
             val postSettleScreen = readResumeScreen()
@@ -1545,6 +1549,14 @@ class Game(
                     settleResumedCareerAndCheckUnsettled()?.let { return stopForUnsettledResumeDialog(it.message) }
                 }
             }
+        } else if (refusePriorCareerNow) {
+            MessageLog.e(TAG, "[ERROR] Training menu became visible during credited launching resume; refusing to enter unfinished prior career.")
+            return TaskResult.Error(
+                TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED,
+                "The prior credited career is still in progress.",
+                reasonKey = "CAREER_NOT_FINISHED",
+                careerStarted = false,
+            )
         } else if (isMiscTask) {
             MessageLog.i(TAG, "[INFO] Misc task mode (\"$scenario\"). Starting from Home Screen - bot's state machine will navigate from there.")
         }

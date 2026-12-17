@@ -213,10 +213,6 @@ internal inline fun dispatchTapAndRecord(
 }
 
 /**
- * Dispatches a component click after template lookup, returning false and skipping [afterTap] when
- * either lookup missed or the underlying tap gesture was rejected.
- */
-/**
  * True when any user stop, queue skip, service shutdown, or thread interrupt has requested
  * aborting pending component gestures before dispatch.
  */
@@ -229,7 +225,8 @@ internal fun isGestureAborted(): Boolean =
 /**
  * Dispatches a component click after template lookup, returning false and skipping [afterTap] when
  * lookup missed, own UI entered or flickered across lookup (generation changed), or the underlying
- * tap gesture was rejected.
+ * tap gesture was rejected. Waits for the game to return to foreground before returning false when
+ * own UI is still in front so callers do not spin tightly while our UI is open.
  */
 internal fun <P> dispatchComponentClick(
     point: P?,
@@ -238,9 +235,13 @@ internal fun <P> dispatchComponentClick(
     startGeneration: Long? = null,
     currentGeneration: () -> Long = { OwnUiForeground.generation() },
     ownUiInFront: () -> Boolean = { OwnUiForeground.resumed },
+    waitForGame: () -> Boolean = { OwnUiForeground.waitForGame() },
 ): Boolean {
     if (point == null) return false
-    if (startGeneration != null && (ownUiInFront() || currentGeneration() != startGeneration)) return false
+    if (startGeneration != null && (ownUiInFront() || currentGeneration() != startGeneration)) {
+        if (ownUiInFront()) waitForGame()
+        return false
+    }
     if (!performTap(point)) return false
     afterTap()
     return true

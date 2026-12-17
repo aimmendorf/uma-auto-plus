@@ -549,7 +549,7 @@ class ResumedCareerScenarioTest {
             assertTrue(startModule.contains("nextRunCareerLaunched = navResult.careerLaunched"), "the cold-start launch")
             assertTrue(startModule.contains("nextRunCareerLaunched = navResult.success && navResult.careerLaunched"), "the launch between runs")
             assertTrue(startModule.contains("val careerLaunched = nextRunCareerLaunched.also { nextRunCareerLaunched = false }"), "one run consumes it")
-            assertTrue(startModule.contains("Game(context, selection, careerInFlight, careerLaunched, scenarioPicked)"))
+            assertTrue(startModule.contains("Game(context, selection, careerInFlight, careerLaunched, scenarioPicked,"))
             assertTrue(
                 game.contains("if (navResult.careerLaunched) {\n                    careerLaunched = true"),
                 "the run's own launch",
