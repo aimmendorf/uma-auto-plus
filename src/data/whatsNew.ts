@@ -10,6 +10,18 @@ export const RELEASE_NOTES_BASE_URL = "https://github.com/lhceist41/uma-auto-plu
  * no dialog. To announce a new release, add its entry here.
  */
 export const whatsNewEntries: Record<string, WhatsNewEntry> = {
+    "1.10.2": {
+        highlights: [
+            "Fixed: when the bot resumes a career at Start, it backs out of a restored dialog or the mid-career Skill List instead of committing the turn or looping, and Stop now always wins over skipping to the next queued career.",
+            "Fixed: Grand Concert reads the exact date before it opens Lessons, opens Lessons at most once per turn (also across Stop and Start), keeps your stats current on pre-debut turns, and is only assumed when the screen really shows it.",
+            "Fixed: the bot never buys an Alarm Clock between queued careers or in non-career runs, and after a crash the queue pauses on a still unfinished career, and pressing Start finishes it under its own run instead of playing it under the next preset.",
+            "Fixed: a Stop at Date set inside pre-debut is no longer skipped after you resume a career before its debut: the bot stops at the first date it can read once the target has passed. With several targets the earliest wins.",
+            "Fixed: when buying skills, the bot taps Learn only on a freshly checked confirmation and treats a Learn tap that does not go through as failed.",
+            "Fixed: the support deck label is read more strictly, and a misread label no longer starts a career on a guessed deck.",
+            "Fixed: Auto-Select in Legacy Select works on phones with smaller text when the queue starts from Home.",
+            "New: release APKs are now scanned on VirusTotal.",
+        ],
+    },
     "1.10.1": {
         highlights: [
             "Fixed: a Grandmasters career you start by hand is no longer stopped on its first turns as Grand Concert, and resuming one with \"Wisdom Ready\" on the Tree no longer stops it either.",

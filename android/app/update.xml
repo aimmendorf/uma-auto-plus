@@ -1,13 +1,15 @@
 <AppUpdater>
   <update>
-    <latestVersion>1.10.1</latestVersion>
+    <latestVersion>1.10.2</latestVersion>
     <url>https://github.com/lhceist41/uma-auto-plus/releases/latest</url>
     <releaseNotes>
-v1.10.1 - Grandmasters hotfix
+v1.10.2 - Reliability hotfix
 
-- Fixed: a Grandmasters career started by hand is no longer stopped on its first turns as Grand Concert.
-- Fixed: with URA Finale, Unity Cup or Trackblazer selected, a Grandmasters or Grand Concert career is now stopped, also when the top of the screen is covered.
-- Fixed: queued careers with a renamed support deck no longer stop before Start Career.
+- Fixed: when the bot resumes a career at Start, it backs out of a restored dialog or the mid-career Skill List instead of committing the turn or looping, and Stop now always wins over skipping to the next queued career.
+- Fixed: Grand Concert reads the exact date before it opens Lessons, opens Lessons at most once per turn, and is only assumed when the screen really shows it.
+- Fixed: the bot never buys an Alarm Clock between queued careers or in non-career runs.
+- Fixed: the support deck label is read more strictly before a career starts.
+- New: release APKs are now scanned on VirusTotal.
 
     </releaseNotes>
   </update>

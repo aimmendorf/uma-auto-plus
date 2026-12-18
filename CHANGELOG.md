@@ -10,6 +10,27 @@ New releases start with a one-line summary, then list what you need to do, what 
 
 ## [Unreleased]
 
+## [1.10.2] - 2026-12-19
+
+A hotfix that makes resumed careers, Stop at Date, skill buying and Grand Concert more reliable, stops the bot from buying an Alarm Clock when it should not, fixes Auto-Select in Legacy Select on phones that draw text slightly smaller, reads the support deck label more strictly, and adds a VirusTotal scan of every release's APKs.
+
+### Added
+
+- **Releases:** the APKs of each release are now scanned on VirusTotal after the build.
+
+### Fixed
+
+- **Resume:** when the bot resumes a career at Start, it now backs out of a confirmation dialog the game restored instead of committing the turn. A career resumed on the mid-career Skill List no longer loops on the discard dialog: the bot drops the picks you had not confirmed and backs out without buying anything, and if the queue still cannot get past that screen, it pauses with your career and queue progress kept. Between queued careers, an unfinished career on the Skill List pauses the queue as not finished instead of being backed out of.
+- **Stop:** pressing Stop now always wins over skipping to the next queued career, stopping no longer interrupts the Discord summary, and a Stop or skip no longer starts a daily mode's follow-up step. A Stop pressed while the bot scans trainings or backs out of the Skill List takes effect without another tap.
+- **Grand Concert:** the bot reads the date again after every training, race and concert, opens Lessons at most once per turn (also across Stop and Start), and keeps your stats current on every pre-debut turn.
+- **Stop at Date:** Stop at Date and Stop before Finals still fire when a second date read on the same turn fails, and with several targets the earliest one wins, whatever order you entered them in. After you resume a career before its debut, a Stop at Date set inside pre-debut is no longer skipped: the bot stops at the first date it can read once it is sure the target has passed, which can be a turn after Debut Day.
+- **Skills:** when buying skills, the bot taps Learn only on a freshly checked confirmation and treats a Learn tap that does not go through as failed. Skip also cancels a pending Learn.
+- **Grand Concert:** a career is only treated as Grand Concert when the screen really shows it, so a career of another scenario is no longer played as one.
+- **Grand Concert:** a Grand Concert screen the bot cannot handle now stops the run without counting the career as finished.
+- **Run Queue:** a misread support deck label, such as a stray digit or bar next to the number, no longer starts a career on a guessed deck. With a Required Support Deck set, the bot also checks the deck again before it retries Start Career. Renamed decks still work.
+- **Run Queue:** the bot never buys an Alarm Clock between queued careers, on the results screen or while skipping the opening cinematic, and Team Trials, Daily Races and other non-career runs never buy one or confirm a skill purchase. A queue restarted after a crash no longer plays the previous unfinished career under the next run's preset: the queue pauses, and pressing Start finishes that career under its own run. When taps stop working during a queued career and cannot be repaired, the queue report names that cause instead of a general error.
+- **Legacy Select:** on phones that draw text slightly smaller, Auto-Select now works when the queue starts from the Home screen, and a Confirm Auto-Select dialog you open yourself while the bot waits on Legacy Select is confirmed instead of cancelled.
+
 ## [1.10.1] - 2026-12-13
 
 A hotfix for Grandmasters careers you start by hand, which could be stopped on their first turns as Grand Concert, and for careers of another scenario, which the bot now recognizes more strictly. Queued careers with a renamed support deck no longer stop before Start Career.
@@ -870,7 +891,8 @@ A reliability and content release. The bot survives long queues on MuMu, handles
 [1.3.2]: https://github.com/lhceist41/uma-auto-plus/releases/tag/v1.3.2
 [1.3.1]: https://github.com/lhceist41/uma-auto-plus/releases/tag/v1.3.1
 [1.3.0]: https://github.com/lhceist41/uma-auto-plus/releases/tag/v1.3.0
-[Unreleased]: https://github.com/lhceist41/uma-auto-plus/compare/v1.10.1...main
+[Unreleased]: https://github.com/lhceist41/uma-auto-plus/compare/v1.10.2...main
+[1.10.2]: https://github.com/lhceist41/uma-auto-plus/compare/v1.10.1...v1.10.2
 [1.10.1]: https://github.com/lhceist41/uma-auto-plus/compare/v1.10.0...v1.10.1
 [1.10.0]: https://github.com/lhceist41/uma-auto-plus/compare/v1.9.1...v1.10.0
 [1.9.1]: https://github.com/lhceist41/uma-auto-plus/compare/v1.9.0...v1.9.1
