@@ -39,9 +39,65 @@ class DailyRaceRunnerConfirmTest {
     fun `a modal dialog banner over Runner Selection blocks Confirm on the same frame`() {
         assertFalse(runnerConfirmAllowed(multiRaceVerified = true, sessionOver = false, ticketsHeld = 6, dialogBannerVisible = true))
         assertTrue(runnerConfirmAllowed(multiRaceVerified = true, sessionOver = false, ticketsHeld = 6, dialogBannerVisible = false))
+
+        var clicks = 0
+        var clickedFrame: String? = null
+        val bannerOutcome =
+            DailyRaceTask.confirmRunnerSelectionOnFreshFrame(
+                multiRaceVerified = true,
+                sessionOver = false,
+                ticketsHeld = 6,
+                captureFresh = { "fresh-banner" },
+                hasRunnerSelectionHeader = { true },
+                hasDialogBanner = { it == "fresh-banner" },
+                clickConfirmOnFrame = {
+                    clicks++
+                    clickedFrame = it
+                    true
+                },
+            )
+        assertTrue(bannerOutcome == DailyRaceTask.RunnerConfirmOutcome.DIALOG_COVERED)
+        assertTrue(clicks == 0, "a modal banner on the fresh frame must block Confirm")
+
+        val changedOutcome =
+            DailyRaceTask.confirmRunnerSelectionOnFreshFrame(
+                multiRaceVerified = true,
+                sessionOver = false,
+                ticketsHeld = 6,
+                captureFresh = { "fresh-other-screen" },
+                hasRunnerSelectionHeader = { false },
+                hasDialogBanner = { false },
+                clickConfirmOnFrame = {
+                    clicks++
+                    true
+                },
+            )
+        assertTrue(changedOutcome == DailyRaceTask.RunnerConfirmOutcome.SCREEN_CHANGED)
+        assertTrue(clicks == 0, "a changed screen on the fresh frame must block Confirm")
+
+        val okOutcome =
+            DailyRaceTask.confirmRunnerSelectionOnFreshFrame(
+                multiRaceVerified = true,
+                sessionOver = false,
+                ticketsHeld = 6,
+                captureFresh = { "fresh-runner-selection" },
+                hasRunnerSelectionHeader = { it == "fresh-runner-selection" },
+                hasDialogBanner = { false },
+                clickConfirmOnFrame = {
+                    clicks++
+                    clickedFrame = it
+                    true
+                },
+            )
+        assertTrue(okOutcome == DailyRaceTask.RunnerConfirmOutcome.CONFIRMED)
+        assertTrue(clicks == 1 && clickedFrame == "fresh-runner-selection", "Confirm must click on the same verified fresh frame")
+
         val src = dailyRaceTaskSource()
         val handler = src.substringAfter("private fun handleRunnerSelection(").substringBefore("private fun handleMultiRacePopup(")
-        assertTrue(handler.contains("DialogUtils.check(game.imageUtils, sourceBitmap = sourceBitmap)"), "handleRunnerSelection must reject frames covered by a dialog banner")
-        assertTrue(handler.contains("ButtonConfirm.click(game.imageUtils, sourceBitmap = sourceBitmap, region = Region.bottomHalf)"), "handleRunnerSelection must confirm on the same checked bitmap")
+        assertFalse(src.contains("handleRunnerSelection(sourceBitmap)"), "handleRunnerSelection must capture a fresh post-popup frame instead of reusing pre-popup sourceBitmap")
+        assertTrue(handler.contains("confirmRunnerSelectionOnFreshFrame("))
+        assertTrue(handler.contains("game.imageUtils.getSourceBitmap()"))
+        assertTrue(handler.contains("DialogUtils.check(game.imageUtils, sourceBitmap = it)"))
+        assertTrue(handler.contains("ButtonConfirm.click(game.imageUtils, sourceBitmap = it, region = Region.bottomHalf)"))
     }
 }

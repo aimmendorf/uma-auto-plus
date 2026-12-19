@@ -84,12 +84,38 @@ class DailyRaceTask(game: Game) : MiscTask(game) {
         UNKNOWN,
     }
 
+    enum class RunnerConfirmOutcome {
+        CONFIRMED,
+        NOT_ALLOWED,
+        DIALOG_COVERED,
+        SCREEN_CHANGED,
+        CONFIRM_NOT_FOUND,
+    }
+
     companion object {
         /** OCR gets this many Daily Races screens to read the ticket counter before the session stops unraced. */
         const val MAX_TICKET_READS = 3
 
         /** Looks at the race pick before the configured race counts as out of rotation; the list can still be animating in. */
         const val MAX_RACE_TILE_MISSES = 2
+
+        internal fun <F> confirmRunnerSelectionOnFreshFrame(
+            multiRaceVerified: Boolean,
+            sessionOver: Boolean,
+            ticketsHeld: Int?,
+            captureFresh: () -> F,
+            hasRunnerSelectionHeader: (F) -> Boolean,
+            hasDialogBanner: (F) -> Boolean,
+            clickConfirmOnFrame: (F) -> Boolean,
+        ): RunnerConfirmOutcome {
+            val freshFrame = captureFresh()
+            if (hasDialogBanner(freshFrame)) return RunnerConfirmOutcome.DIALOG_COVERED
+            if (!hasRunnerSelectionHeader(freshFrame)) return RunnerConfirmOutcome.SCREEN_CHANGED
+            if (!runnerConfirmAllowed(multiRaceVerified, sessionOver, ticketsHeld, dialogBannerVisible = false)) {
+                return RunnerConfirmOutcome.NOT_ALLOWED
+            }
+            return if (clickConfirmOnFrame(freshFrame)) RunnerConfirmOutcome.CONFIRMED else RunnerConfirmOutcome.CONFIRM_NOT_FOUND
+        }
 
         /**
          * Runner Selection follows Race! on Race Details, which the shared dialog handler can also tap when the header
@@ -259,7 +285,7 @@ class DailyRaceTask(game: Game) : MiscTask(game) {
             }
 
             DailyRaceScreenState.RUNNER_SELECTION -> {
-                handleRunnerSelection(sourceBitmap)
+                handleRunnerSelection()
                 null
             }
 
@@ -564,28 +590,42 @@ class DailyRaceTask(game: Game) : MiscTask(game) {
      * Keeps the game's runner pick before racing. After the multi-race this screen returns under the Daily Sale;
      * Back heads for the Daily Races list so its counter is read once more, and any other screen still walks Home.
      */
-    private fun handleRunnerSelection(sourceBitmap: Bitmap) {
+    private fun handleRunnerSelection() {
         if (raceSequenceCommitted && finishReason == null) {
             if (!ButtonBack.click(game.imageUtils)) goHome() else game.wait(2.0)
             return
         }
-        val dialogBannerVisible = DialogUtils.check(game.imageUtils, sourceBitmap = sourceBitmap)
-        if (dialogBannerVisible) {
-            MessageLog.w(TAG, "[WARN] handleRunnerSelection:: modal dialog visible over Runner Selection; waiting instead of confirming.")
-            game.wait(1.5)
-            return
-        }
-        if (!runnerConfirmAllowed(multiRaceVerified, sessionOver, ticketsHeld, dialogBannerVisible = dialogBannerVisible)) {
-            if (!sessionOver) finish("Runner Selection reached without a verified Multi-Race; not racing.", failed = true)
-            goHome()
-            return
-        }
-        MessageLog.v(TAG, "[STATE] handleRunnerSelection:: Confirm.")
-        if (ButtonConfirm.click(game.imageUtils, sourceBitmap = sourceBitmap, region = Region.bottomHalf)) {
-            game.wait(2.5)
-        } else {
-            MessageLog.w(TAG, "[WARN] handleRunnerSelection:: Confirm button not found; retrying.")
-            game.wait(1.5)
+        when (
+            confirmRunnerSelectionOnFreshFrame(
+                multiRaceVerified = multiRaceVerified,
+                sessionOver = sessionOver,
+                ticketsHeld = ticketsHeld,
+                captureFresh = { game.imageUtils.getSourceBitmap() },
+                hasRunnerSelectionHeader = { LabelRunnerSelection.check(game.imageUtils, sourceBitmap = it, region = Region.topHalf) },
+                hasDialogBanner = { DialogUtils.check(game.imageUtils, sourceBitmap = it) },
+                clickConfirmOnFrame = { ButtonConfirm.click(game.imageUtils, sourceBitmap = it, region = Region.bottomHalf) },
+            )
+        ) {
+            RunnerConfirmOutcome.DIALOG_COVERED -> {
+                MessageLog.w(TAG, "[WARN] handleRunnerSelection:: modal dialog visible over Runner Selection; waiting instead of confirming.")
+                game.wait(1.5)
+            }
+            RunnerConfirmOutcome.SCREEN_CHANGED -> {
+                MessageLog.w(TAG, "[WARN] handleRunnerSelection:: Runner Selection no longer visible on fresh frame; retrying.")
+                game.wait(1.5)
+            }
+            RunnerConfirmOutcome.NOT_ALLOWED -> {
+                if (!sessionOver) finish("Runner Selection reached without a verified Multi-Race; not racing.", failed = true)
+                goHome()
+            }
+            RunnerConfirmOutcome.CONFIRMED -> {
+                MessageLog.v(TAG, "[STATE] handleRunnerSelection:: Confirm.")
+                game.wait(2.5)
+            }
+            RunnerConfirmOutcome.CONFIRM_NOT_FOUND -> {
+                MessageLog.w(TAG, "[WARN] handleRunnerSelection:: Confirm button not found; retrying.")
+                game.wait(1.5)
+            }
         }
     }
 
