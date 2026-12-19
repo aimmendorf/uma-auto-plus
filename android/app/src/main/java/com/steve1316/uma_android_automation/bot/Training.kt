@@ -33,6 +33,8 @@ import com.steve1316.uma_android_automation.types.TrackDistance
 import com.steve1316.uma_android_automation.types.TrackSurface
 import com.steve1316.uma_android_automation.utils.CanonicalScreen
 import com.steve1316.uma_android_automation.utils.CustomImageUtils
+import com.steve1316.uma_android_automation.utils.FragmentRead
+import com.steve1316.uma_android_automation.utils.FragmentStat
 import com.steve1316.uma_android_automation.utils.StatusBoard
 import org.opencv.core.Point
 import java.text.SimpleDateFormat
@@ -44,6 +46,15 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.pow
 import kotlin.math.roundToInt
+
+/**
+ * Per-turn Grandmasters fragment context consumed by Year 2+ training scoring: the badge read over
+ * each training button and how many empty slots remain in the 8-slot fragment tree.
+ */
+data class GrandmastersFragmentContext(
+    val badges: Map<StatName, FragmentRead?>,
+    val freeSlots: Int,
+)
 
 /**
  * Identifies which branch of `recommendTraining` produced the most recent selection so that
@@ -371,6 +382,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
         val statsTrainedOverBuffer: Set<StatName> = emptySet(),
         val grandConcertPoints: GrandConcertPointContext? = null,
         val longGoalStaminaFloor: LongGoalStaminaFloor? = null,
+        val grandmastersFragments: GrandmastersFragmentContext? = null,
     ) {
         override fun equals(other: Any?): Boolean {
             if (this === other) return true
@@ -394,6 +406,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
             if (statsTrainedOverBuffer != other.statsTrainedOverBuffer) return false
             if (grandConcertPoints != other.grandConcertPoints) return false
             if (longGoalStaminaFloor != other.longGoalStaminaFloor) return false
+            if (grandmastersFragments != other.grandmastersFragments) return false
 
             return true
         }
@@ -415,6 +428,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
             result = 31 * result + statsTrainedOverBuffer.hashCode()
             result = 31 * result + (grandConcertPoints?.hashCode() ?: 0)
             result = 31 * result + (longGoalStaminaFloor?.hashCode() ?: 0)
+            result = 31 * result + (grandmastersFragments?.hashCode() ?: 0)
             return result
         }
     }
@@ -628,6 +642,9 @@ class Training(private val game: Game, private val campaign: Campaign) {
         /** Boost amplifiers for the near and urgent windows, applied before the ceiling clamp so they never uncap it. */
         const val GC_PROXIMITY_MULTIPLIER_NEAR = 1.25
         const val GC_PROXIMITY_MULTIPLIER_URGENT = 1.5
+
+        /** Grandmasters extra-fragment tie-breaker weight per extra fragment (x2 badge with 2+ free slots -> 1.10x). */
+        const val GM_EXTRA_FRAGMENT_WEIGHT = 0.10
 
         /** Race calculations value stat points past 1200 at half weight. */
         private const val SOFT_CAP_STAT_VALUE = 1200
@@ -1685,6 +1702,9 @@ class Training(private val game: Game, private val campaign: Campaign) {
             // extra, bounded so it never resurrects a zero-score facility or outranks a rainbow.
             totalScore *= calculateGrandConcertPointMultiplier(config, training)
 
+            // 7. Grandmasters Year 2+ extra-fragment tie-breaker: an x2 badge with 2+ free tree slots nudges near-ties.
+            totalScore *= calculateGrandmastersFragmentMultiplier(config, training)
+
             return totalScore.coerceAtLeast(0.0)
         }
 
@@ -1728,6 +1748,48 @@ class Training(private val game: Game, private val campaign: Campaign) {
                     else -> GC_POINT_BOOST_MAX
                 }
             return 1.0 + minOf(ceiling, boost)
+        }
+
+        /**
+         * Grandmasters Year 2+ extra-fragment multiplier for [training]: `1 + GM_EXTRA_FRAGMENT_WEIGHT * extra`
+         * where `extra = min(copies, freeSlots) - 1`. Returns 1.0 in Junior Year, outside Grandmasters, when the
+         * badge is unread, or when fewer than 2 tree slots remain free.
+         */
+        fun calculateGrandmastersFragmentMultiplier(config: TrainingConfig, training: TrainingOption): Double {
+            if (config.currentDate.year <= DateYear.JUNIOR) return 1.0
+            val ctx = config.grandmastersFragments ?: return 1.0
+            val badge = ctx.badges[training.name] ?: return 1.0
+            val copies = if (badge.isDouble) 2 else 1
+            val extra = (minOf(copies, ctx.freeSlots.coerceAtLeast(0)) - 1).coerceAtLeast(0)
+            if (extra <= 0) return 1.0
+            return 1.0 + GM_EXTRA_FRAGMENT_WEIGHT * extra
+        }
+
+        internal fun formatGrandmastersFragmentsLog(ctx: GrandmastersFragmentContext): String {
+            val entries =
+                StatName.entries.joinToString(" ") { stat ->
+                    val badge = ctx.badges[stat]
+                    val token =
+                        if (badge == null) {
+                            "-"
+                        } else {
+                            val colour = badge.color.name.lowercase(Locale.ROOT)
+                            val statType =
+                                when (badge.stat) {
+                                    FragmentStat.SPEED -> "SPD"
+                                    FragmentStat.STAMINA -> "STA"
+                                    FragmentStat.POWER -> "POW"
+                                    FragmentStat.GUTS -> "GUT"
+                                    FragmentStat.WIT -> "WIT"
+                                    FragmentStat.SKILL_POINTS -> "SP"
+                                    null -> "?"
+                                }
+                            val count = if (badge.isDouble) "x2" else "x1"
+                            "$colour/$statType/$count"
+                        }
+                    "$stat=$token"
+                }
+            return "[GRANDMASTERS] [FRAGMENTS] $entries freeSlots=${ctx.freeSlots}"
         }
     }
 
@@ -2809,6 +2871,12 @@ class Training(private val game: Game, private val campaign: Campaign) {
             )
         }
 
+        // Grandmasters: fetch this turn's fragment badges and free tree slots for Year 2+ scoring.
+        val grandmastersFragments = campaign.grandmastersFragmentContext()
+        if (grandmastersFragments != null) {
+            MessageLog.i(TAG, formatGrandmastersFragmentsLog(grandmastersFragments))
+        }
+
         // Build a TrainingConfig using the current game state for use with companion object scoring functions.
         val trainingConfig =
             TrainingConfig(
@@ -2828,6 +2896,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
                 statsTrainedOverBuffer = statsTrainedOverBuffer,
                 grandConcertPoints = grandConcertPoints,
                 longGoalStaminaFloor = resolveLongGoalStaminaFloor(),
+                grandmastersFragments = grandmastersFragments,
             )
 
         // Compute scores and determine the best training option.

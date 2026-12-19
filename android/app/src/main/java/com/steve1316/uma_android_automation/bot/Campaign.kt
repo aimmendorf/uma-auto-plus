@@ -3755,6 +3755,9 @@ abstract class Campaign(game: Game) : Task(game) {
     /** [balances] is what the training panel showed this turn; non-Grand Concert campaigns return null, which disarms the bias. */
     open fun grandConcertPointContext(balances: Map<PerformancePointType, Int?>?): GrandConcertPointContext? = null
 
+    /** This turn's Grandmasters fragment badges and free tree slots; null outside Grandmasters or when the read failed. */
+    open fun grandmastersFragmentContext(): GrandmastersFragmentContext? = null
+
     /** The committed goal-chain facts, loaded once; null when missing or malformed, which disables every reader (fan pressure reports UNKNOWN). */
     internal val goalChainFacts: GrandConcertFanFacts? by lazy { GrandConcertFanFacts.loadFromAssets(game.myContext) }
 

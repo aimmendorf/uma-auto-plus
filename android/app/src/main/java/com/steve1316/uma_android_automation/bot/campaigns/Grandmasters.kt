@@ -12,6 +12,7 @@ import com.steve1316.uma_android_automation.bot.Game
 import com.steve1316.uma_android_automation.bot.GrandmastersAbsorbDecision
 import com.steve1316.uma_android_automation.bot.GrandmastersAbsorbInput
 import com.steve1316.uma_android_automation.bot.GrandmastersAbsorbPolicy
+import com.steve1316.uma_android_automation.bot.GrandmastersFragmentContext
 import com.steve1316.uma_android_automation.bot.RaceScreenAbortGuard
 import com.steve1316.uma_android_automation.bot.Racing
 import com.steve1316.uma_android_automation.components.ButtonClose
@@ -502,6 +503,7 @@ class Grandmasters(game: Game) : Campaign(game) {
                 }
                 lastWisdomHeldDay = -1
                 lastAcquiredWisdomColor = null
+                carriedFragmentSlots = List(8) { null }
                 return true
             }
             game.wait(0.8, skipWaitingForLoading = true)
@@ -532,14 +534,34 @@ class Grandmasters(game: Game) : Campaign(game) {
         selectedIndex: Int,
         sourceBitmap: Bitmap,
     ) {
-        if (turnTrainingFragments != null) return
-        turnTrainingFragments =
+        val existing = turnTrainingFragments
+        if (existing == null) {
+            turnTrainingFragments =
+                readGrandmastersTrainingFragments(
+                    sampler = SparkPixelSampler { x, y -> sourceBitmap.getPixel(x, y) },
+                    width = sourceBitmap.width,
+                    height = sourceBitmap.height,
+                    selectedIndex = selectedIndex,
+                )
+            return
+        }
+        if (existing.values.none { it == null || it.stat == null }) return
+        val fresh =
             readGrandmastersTrainingFragments(
                 sampler = SparkPixelSampler { x, y -> sourceBitmap.getPixel(x, y) },
                 width = sourceBitmap.width,
                 height = sourceBitmap.height,
                 selectedIndex = selectedIndex,
             )
+        turnTrainingFragments = mergeGrandmastersTrainingFragments(existing, fresh)
+    }
+
+    override fun grandmastersFragmentContext(): GrandmastersFragmentContext? {
+        if (!carriedFragmentSlotsObserved) return null
+        val badges = turnTrainingFragments ?: return null
+        if (badges.values.all { it == null }) return null
+        val freeSlots = freeGrandmastersFragmentSlots(carriedFragmentSlots) ?: return null
+        return GrandmastersFragmentContext(badges = badges, freeSlots = freeSlots)
     }
 
     override fun onTrainingExecuted(statName: StatName) {
@@ -1069,6 +1091,28 @@ internal fun executeGrandmastersTryAgain(
         }
     }
 }
+
+/** Returns the count of empty trailing fragment slots (0..8), or null if a partial sidebar read left a gap. */
+internal fun freeGrandmastersFragmentSlots(slots: List<GoddessColor?>): Int? {
+    val nextEmpty = slots.indexOfFirst { it == null }
+    if (nextEmpty < 0) return 0
+    if (slots.subList(nextEmpty, slots.size).any { it != null }) return null
+    return slots.size - nextEmpty
+}
+
+/** Backfills tiles that were null or lacked stat icon metadata on the initial raised-tile frame using a subsequent unselected-tile read. */
+internal fun mergeGrandmastersTrainingFragments(
+    existing: Map<StatName, FragmentRead?>,
+    fresh: Map<StatName, FragmentRead?>,
+): Map<StatName, FragmentRead?> =
+    existing.mapValues { (stat, badge) ->
+        val freshBadge = fresh[stat]
+        when {
+            badge == null -> freshBadge
+            badge.stat == null && freshBadge != null -> freshBadge
+            else -> badge
+        }
+    }
 
 /** Returns the 1080x1920 Tree button tap coordinates for [layout] (camp 3-button row vs normal 4-button row). */
 internal fun mainTreeTapPoint(layout: com.steve1316.uma_android_automation.utils.GrandmastersMainTreeLayout): Pair<Int, Int> =
