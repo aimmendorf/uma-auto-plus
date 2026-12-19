@@ -2067,6 +2067,80 @@ class GrandConcertCycleTest {
         )
     }
 
+    @Test
+    fun `Stop Before Finals does not trigger falsely when backtracking across an inexact Finale fallback after a Turn 72 resume`() {
+        // Resumed on Turn 72 with 2 failed reads, then inexact Finale fallback (day=73, exact=false) on a 75-turn scenario:
+        // upper bound 75 - 2 = 73 >= 72, so seeding defers (-1) and Stop Before Finals does NOT trigger falsely.
+        val deferred =
+            com.steve1316.uma_android_automation.bot.seedStopInitialTurn(
+                initialTurn = -1,
+                currentDay = 73,
+                dayObserved = true,
+                inexactPreDebutTurnsObserved = 2,
+                dayExact = false,
+                maxInexactFinaleDay = 75,
+            )
+        assertEquals(-1, deferred, "inexact Finale read with 2 prior turns must not claim a start before Turn 72")
+        assertFalse(com.steve1316.uma_android_automation.bot.shouldStopBeforeFinals(73, deferred, dateReadFresh = true))
+
+        // 4 prior turns before an inexact Finale read on a 75-turn scenario proves start <= 71 < 72, so Stop Before Finals still fires.
+        val provenPreFinals =
+            com.steve1316.uma_android_automation.bot.seedStopInitialTurn(
+                initialTurn = -1,
+                currentDay = 73,
+                dayObserved = true,
+                inexactPreDebutTurnsObserved = 4,
+                dayExact = false,
+                maxInexactFinaleDay = 75,
+            )
+        assertEquals(71, provenPreFinals)
+        assertTrue(com.steve1316.uma_android_automation.bot.shouldStopBeforeFinals(73, provenPreFinals, dateReadFresh = true))
+
+        // Grandmasters Finale (78 turns): 5 prior turns still allows Turn 72+ resume (78 - 5 = 73 >= 72), while 7 proves <= 71.
+        assertEquals(
+            -1,
+            com.steve1316.uma_android_automation.bot.seedStopInitialTurn(
+                initialTurn = -1,
+                currentDay = 73,
+                dayObserved = true,
+                inexactPreDebutTurnsObserved = 5,
+                dayExact = false,
+                maxInexactFinaleDay = 78,
+            ),
+        )
+        assertEquals(
+            71,
+            com.steve1316.uma_android_automation.bot.seedStopInitialTurn(
+                initialTurn = -1,
+                currentDay = 73,
+                dayObserved = true,
+                inexactPreDebutTurnsObserved = 7,
+                dayExact = false,
+                maxInexactFinaleDay = 78,
+            ),
+        )
+
+        // Exact Turn 73 read after 2 prior turns still proves Turn 71 and triggers Stop Before Finals.
+        assertEquals(
+            71,
+            com.steve1316.uma_android_automation.bot.seedStopInitialTurn(
+                initialTurn = -1,
+                currentDay = 73,
+                dayObserved = true,
+                inexactPreDebutTurnsObserved = 2,
+                dayExact = true,
+                maxInexactFinaleDay = 75,
+            ),
+        )
+
+        val campaignSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt")
+        val finalsFn = method(campaignSrc, "open fun checkFinalsStop(")
+        assertTrue(
+            finalsFn.contains("dayExact = date.lastUpdateDayExact"),
+            "checkFinalsStop must pass date.lastUpdateDayExact into seedStopInitialTurn so inexact Finale reads use the Finale upper bound",
+        )
+    }
+
     /** One declaration: up to the blank line that follows it. */
     private fun declaration(source: String, signature: String): String {
         val start = source.indexOf(signature)

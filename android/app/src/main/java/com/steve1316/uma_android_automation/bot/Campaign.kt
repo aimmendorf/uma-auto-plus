@@ -1038,15 +1038,27 @@ internal class InexactPreDebutStopBacktracker {
     }
 }
 
-/** Seeds the run's initial turn only after a real date read, backtracking across every prior turn that advanced before the first exact read. */
+/**
+ * Seeds the run's initial turn only after a real date read, backtracking across every prior turn
+ * that advanced before the first fresh read. When the first fresh read is an inexact Finale
+ * fallback (`!dayExact && currentDay > 72`), subtracts from [maxInexactFinaleDay] so a Turn 72+
+ * resume cannot backtrack across the Turn 72 boundary and stop falsely; if the upper bound is still
+ * >= 72, defers seeding until an exact read or enough prior turns prove the run started before 72.
+ */
 internal fun seedStopInitialTurn(
     initialTurn: Int,
     currentDay: Int,
     dayObserved: Boolean,
     inexactPreDebutTurnsObserved: Int = 0,
+    dayExact: Boolean = true,
+    maxInexactFinaleDay: Int = 75,
 ): Int {
     if (initialTurn != -1 || !dayObserved) return initialTurn
     if (inexactPreDebutTurnsObserved > 0) {
+        if (!dayExact && currentDay > 72) {
+            val upperStart = (maxInexactFinaleDay - inexactPreDebutTurnsObserved).coerceAtLeast(1)
+            return if (upperStart >= 72) initialTurn else upperStart
+        }
         return (currentDay - inexactPreDebutTurnsObserved).coerceAtLeast(1)
     }
     return currentDay
@@ -3513,6 +3525,8 @@ abstract class Campaign(game: Game) : Task(game) {
                 date.day,
                 date.dayObserved && dateReadFresh,
                 observedPriorTurns,
+                dayExact = date.lastUpdateDayExact,
+                maxInexactFinaleDay = if (GrandmastersScenario.matches(game.scenario)) 78 else 75,
             )
         if (priorInitialTurn == -1 && stopBeforeFinalsInitialTurnNumber != -1 && stopBeforeFinalsInitialTurnNumber < date.day) {
             MessageLog.i(
@@ -3576,6 +3590,8 @@ abstract class Campaign(game: Game) : Task(game) {
                 date.day,
                 date.dayObserved && dateReadFresh,
                 observedPreDebutTurns,
+                dayExact = date.lastUpdateDayExact,
+                maxInexactFinaleDay = if (GrandmastersScenario.matches(game.scenario)) 78 else 75,
             )
         val inferredFromPreDebut =
             priorInitialTurn == -1 &&
