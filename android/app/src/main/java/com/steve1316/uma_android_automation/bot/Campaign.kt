@@ -3494,7 +3494,21 @@ abstract class Campaign(game: Game) : Task(game) {
         }
 
         // Track initial turn number on first fresh observed turn so resuming on turn 72+ continues instead of re-stopping.
-        stopBeforeFinalsInitialTurnNumber = seedStopInitialTurn(stopBeforeFinalsInitialTurnNumber, date.day, date.dayObserved && dateReadFresh)
+        val priorInitialTurn = stopBeforeFinalsInitialTurnNumber
+        val observedPriorTurns = inexactPreDebutStopBacktracker.priorObservedTurns()
+        stopBeforeFinalsInitialTurnNumber =
+            seedStopInitialTurn(
+                stopBeforeFinalsInitialTurnNumber,
+                date.day,
+                date.dayObserved && dateReadFresh,
+                observedPriorTurns,
+            )
+        if (priorInitialTurn == -1 && stopBeforeFinalsInitialTurnNumber != -1 && stopBeforeFinalsInitialTurnNumber < date.day) {
+            MessageLog.i(
+                TAG,
+                "[FINALS] Stop Before Finals inferred initial turn <= $stopBeforeFinalsInitialTurnNumber from $observedPriorTurns prior turn(s) observed before Turn ${date.day}.",
+            )
+        }
 
         if (date.day > 72 && stopBeforeFinalsInitialTurnNumber >= 72) {
             // If resumed on or past turn 72, skip the check to prevent re-checking on Finale turns.

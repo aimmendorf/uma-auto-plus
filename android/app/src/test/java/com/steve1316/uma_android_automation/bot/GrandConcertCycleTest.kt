@@ -1986,6 +1986,56 @@ class GrandConcertCycleTest {
         assertTrue(hook.contains("lessonVisitsThisRun = prevVisits") && hook.contains("lastLessonVisitDay = prevLessonVisitDay"), "unopened shop must roll back visit count and lastLessonVisitDay")
     }
 
+    @Test
+    fun `Stop Before Finals backtracks across earlier unreadable turns when first fresh read lands on turn 72 or later`() {
+        // Behavioral check: started on Turn 71 (date unreadable, 1 turn advance observed), first fresh read on Turn 72 -> seeds 71 < 72 and stops.
+        val backtracker = com.steve1316.uma_android_automation.bot.InexactPreDebutStopBacktracker()
+        backtracker.noteTurnAdvanced()
+        val seededFrom71 =
+            com.steve1316.uma_android_automation.bot.seedStopInitialTurn(
+                initialTurn = -1,
+                currentDay = 72,
+                dayObserved = true,
+                inexactPreDebutTurnsObserved = backtracker.priorObservedTurns(),
+            )
+        assertEquals(71, seededFrom71)
+        assertTrue(com.steve1316.uma_android_automation.bot.shouldStopBeforeFinals(72, seededFrom71, dateReadFresh = true))
+
+        // Started on Turn 72 (0 prior advances) -> seeds 72 and does not stop.
+        val seededFrom72 =
+            com.steve1316.uma_android_automation.bot.seedStopInitialTurn(
+                initialTurn = -1,
+                currentDay = 72,
+                dayObserved = true,
+                inexactPreDebutTurnsObserved = 0,
+            )
+        assertEquals(72, seededFrom72)
+        assertFalse(com.steve1316.uma_android_automation.bot.shouldStopBeforeFinals(72, seededFrom72, dateReadFresh = true))
+
+        // Started on Turn 72 with 1 unread turn advance, first fresh read on Turn 73 -> seeds 72 >= 72 and does not stop.
+        val seededFrom72At73 =
+            com.steve1316.uma_android_automation.bot.seedStopInitialTurn(
+                initialTurn = -1,
+                currentDay = 73,
+                dayObserved = true,
+                inexactPreDebutTurnsObserved = 1,
+            )
+        assertEquals(72, seededFrom72At73)
+        assertFalse(com.steve1316.uma_android_automation.bot.shouldStopBeforeFinals(73, seededFrom72At73, dateReadFresh = true))
+
+        // Production wiring: checkFinalsStop passes inexactPreDebutStopBacktracker.priorObservedTurns() without resetting it ahead of checkStopAtDate.
+        val campaignSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt")
+        val finalsFn = method(campaignSrc, "open fun checkFinalsStop(")
+        assertTrue(
+            finalsFn.contains("inexactPreDebutStopBacktracker.priorObservedTurns()"),
+            "checkFinalsStop must seed initial turn using priorObservedTurns() from inexactPreDebutStopBacktracker",
+        )
+        assertFalse(
+            finalsFn.contains("inexactPreDebutStopBacktracker.reset()"),
+            "checkFinalsStop runs before checkStopAtDate and must leave reset() to checkStopAtDate",
+        )
+    }
+
     /** One declaration: up to the blank line that follows it. */
     private fun declaration(source: String, signature: String): String {
         val start = source.indexOf(signature)
