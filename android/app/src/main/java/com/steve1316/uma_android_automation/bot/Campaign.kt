@@ -939,10 +939,14 @@ internal fun preserveFreshPreHookDateRead(
     date: GameDate,
     preHookFresh: Boolean,
     preHookDayExact: Boolean,
+    preHookDay: Int = date.day,
 ) {
-    if (preHookFresh && !date.lastUpdateSucceeded && date.dayObserved) {
+    if (!preHookFresh || !date.dayObserved) return
+    if (!date.lastUpdateSucceeded) {
         date.lastUpdateSucceeded = true
         date.lastUpdateDayExact = preHookDayExact
+    } else if (preHookDayExact && !date.lastUpdateDayExact) {
+        date.applyParsedDay(preHookDay, exact = true)
     }
 }
 
@@ -4867,12 +4871,13 @@ abstract class Campaign(game: Game) : Task(game) {
         if (!bHasCheckedDateThisTurn) {
             val preHookFresh = bPreHookDateReadFresh
             val preHookDayExact = date.lastUpdateDayExact
+            val preHookDay = date.day
             bPreHookDateReadFresh = false
             val preHookChanged = pendingPreUpdateDateChange
             pendingPreUpdateDateChange = false
             val dateChanged = updateDate()
             if (watchSameTurn(sourceBitmap)) return true
-            preserveFreshPreHookDateRead(date, preHookFresh, preHookDayExact)
+            preserveFreshPreHookDateRead(date, preHookFresh, preHookDayExact, preHookDay)
             val effectiveDateChanged = dateChanged || preHookChanged
             val newTurn = effectiveDateChanged || !trainee.bHasUpdatedStats
             racing.encounteredRacingPopup = racingPopupTurn.armedAfterDateRead(newTurn, racing.encounteredRacingPopup)

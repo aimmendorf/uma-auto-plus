@@ -173,6 +173,8 @@ internal class GrandConcertPreDebutTracker(
     private var lastReadWasPreDebut: Boolean = false
     private var lastReadConsumedAdvance: Boolean = false
     private var activeFreshCareer: Boolean = false
+    private var anchoredTurn: Int? = null
+    private var leftPreDebut: Boolean = false
 
     fun noteStepAdvanced() {
         pendingAdvances++
@@ -191,17 +193,35 @@ internal class GrandConcertPreDebutTracker(
         if (exact || parsedDay != PRE_DEBUT_FALLBACK_DAY) {
             active = false
             pendingAdvances = 0
+            if (exact && parsedDay in 1..PRE_DEBUT_FALLBACK_DAY) {
+                internalTurn = parsedDay
+                anchoredTurn = parsedDay
+                leftPreDebut = false
+            } else if (parsedDay > PRE_DEBUT_FALLBACK_DAY) {
+                anchoredTurn = null
+                leftPreDebut = true
+            }
             return parsedDay
         }
         lastReadWasPreDebut = true
         if (!active) {
             active = true
-            activeFreshCareer = isFreshCareer()
-            internalTurn = 1
-            pendingAdvances = 0
-            lastReadConsumedAdvance = true
+            val anchor = anchoredTurn
+            if (anchor != null) {
+                activeFreshCareer = true
+                internalTurn = (anchor + pendingAdvances).coerceAtMost(PRE_DEBUT_FALLBACK_DAY)
+                anchoredTurn = internalTurn
+                lastReadConsumedAdvance = pendingAdvances > 0
+                pendingAdvances = 0
+            } else {
+                activeFreshCareer = !leftPreDebut && isFreshCareer()
+                internalTurn = if (activeFreshCareer) (1 + pendingAdvances).coerceAtMost(PRE_DEBUT_FALLBACK_DAY) else PRE_DEBUT_FALLBACK_DAY
+                pendingAdvances = 0
+                lastReadConsumedAdvance = true
+            }
         } else if (pendingAdvances > 0) {
             internalTurn = (internalTurn + pendingAdvances).coerceAtMost(PRE_DEBUT_FALLBACK_DAY)
+            if (anchoredTurn != null) anchoredTurn = internalTurn
             pendingAdvances = 0
             lastReadConsumedAdvance = true
         }

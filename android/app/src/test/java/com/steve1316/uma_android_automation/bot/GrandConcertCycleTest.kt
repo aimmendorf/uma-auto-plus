@@ -735,7 +735,7 @@ class GrandConcertCycleTest {
         val campaignSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt")
         val handleMain = method(campaignSrc, "open fun handleMainScreen(")
         assertTrue(handleMain.contains("bPreHookDateReadFresh = false"))
-        assertTrue(handleMain.contains("preserveFreshPreHookDateRead(date, preHookFresh, preHookDayExact)"))
+        assertTrue(handleMain.contains("preserveFreshPreHookDateRead(date, preHookFresh, preHookDayExact, preHookDay)"))
         val gcSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/GrandConcert.kt")
         assertTrue(method(gcSrc, "override fun onBeforeMainScreenUpdate(").contains("bPreHookDateReadFresh = true"))
     }
@@ -1816,6 +1816,60 @@ class GrandConcertCycleTest {
             ),
         )
         assertEquals(0, unexpectedClose)
+    }
+
+    @Test
+    fun `exact pre-debut read followed by inexact read preserves turn instead of resetting to turn 1 and pre-hook exact read survives same-turn inexact read`() {
+        // 1. Fresh career: exact Turn 6 then same-turn inexact read stays on Turn 6 with no bogus date-change re-init.
+        val tracker = GrandConcertPreDebutTracker(freshCareer = true)
+        val date = com.steve1316.uma_android_automation.types.GameDate(day = 1)
+        assertTrue(date.applyParsedDay(tracker.resolveParsedDay(6, exact = true), exact = true))
+        assertEquals(6, date.day)
+        val sameTurnResolved = tracker.resolveParsedDay(12, exact = false)
+        assertEquals(6, sameTurnResolved, "same-turn inexact read after exact Turn 6 must stay at Turn 6, not reset to Turn 1")
+        val sameTurnSuperChanged = date.applyParsedDay(sameTurnResolved, exact = false)
+        assertFalse(tracker.onDateRead(date, prevDay = 6, prevObserved = true, superChanged = sameTurnSuperChanged))
+
+        // 2. Exact Turn 6 -> step advance -> inexact read advances to Turn 7 (never Turn 1).
+        val tracker2 = GrandConcertPreDebutTracker(freshCareer = true)
+        val date2 = com.steve1316.uma_android_automation.types.GameDate(day = 1)
+        assertTrue(date2.applyParsedDay(tracker2.resolveParsedDay(6, exact = true), exact = true))
+        tracker2.noteStepAdvanced()
+        val nextResolved = tracker2.resolveParsedDay(12, exact = false)
+        assertEquals(7, nextResolved, "inexact read after exact Turn 6 + 1 step must advance to Turn 7")
+        val nextSuperChanged = date2.applyParsedDay(nextResolved, exact = false)
+        assertTrue(tracker2.onDateRead(date2, prevDay = 6, prevObserved = true, superChanged = nextSuperChanged))
+        assertTrue(tracker2.isFreshTrackedTurn())
+
+        // 3. Exact post-debut Turn 13 followed by transient inexact Pre-Debut read must not reset to Turn 1 or claim fresh tracked pre-debut.
+        val tracker3 = GrandConcertPreDebutTracker(freshCareer = true)
+        assertEquals(13, tracker3.resolveParsedDay(13, exact = true))
+        val glitchResolved = tracker3.resolveParsedDay(12, exact = false)
+        assertEquals(12, glitchResolved)
+        assertFalse(tracker3.isFreshTrackedTurn(), "post-debut inexact Pre-Debut glitch must not re-arm fresh pre-debut Turn 1 tracking")
+
+        // 4. Same-turn preserveFreshPreHookDateRead restores exact Turn 12 (bIsPreDebut=false) when follow-up read is inexact.
+        val preHookDate = com.steve1316.uma_android_automation.types.GameDate(day = 1)
+        assertTrue(preHookDate.applyParsedDay(12, exact = true))
+        assertFalse(preHookDate.bIsPreDebut)
+        preHookDate.applyParsedDay(12, exact = false)
+        assertFalse(preHookDate.lastUpdateDayExact)
+        assertTrue(preHookDate.bIsPreDebut)
+        com.steve1316.uma_android_automation.bot.preserveFreshPreHookDateRead(preHookDate, preHookFresh = true, preHookDayExact = true)
+        assertTrue(preHookDate.lastUpdateSucceeded)
+        assertTrue(preHookDate.lastUpdateDayExact, "preserveFreshPreHookDateRead must keep pre-hook exact flag over a same-turn inexact read")
+        assertFalse(preHookDate.bIsPreDebut, "preserveFreshPreHookDateRead must restore exact Debut Day state")
+
+        // 5. Same-turn preserveFreshPreHookDateRead restores exact Finale Turn 74 when follow-up read falls back to inexact 73.
+        val finaleDate = com.steve1316.uma_android_automation.types.GameDate(day = 1)
+        assertTrue(finaleDate.applyParsedDay(74, exact = true))
+        val preHookFinaleDay = finaleDate.day
+        finaleDate.applyParsedDay(73, exact = false)
+        assertEquals(73, finaleDate.day)
+        assertFalse(finaleDate.lastUpdateDayExact)
+        com.steve1316.uma_android_automation.bot.preserveFreshPreHookDateRead(finaleDate, preHookFresh = true, preHookDayExact = true, preHookDay = preHookFinaleDay)
+        assertEquals(74, finaleDate.day)
+        assertTrue(finaleDate.lastUpdateDayExact)
     }
 
     /** One declaration: up to the blank line that follows it. */
