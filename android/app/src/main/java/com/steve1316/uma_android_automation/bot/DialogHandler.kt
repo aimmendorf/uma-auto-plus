@@ -154,6 +154,23 @@ open class DialogHandler(val game: Game) {
 
     companion object {
         private val TAG: String = "[${MainActivity.loggerTag}]${this::class.simpleName}"
+
+        /** Accepting dialog handlers that belong only to Career runs and must never press OK/Confirm from misc tasks. */
+        internal val CAMPAIGN_ONLY_ACCEPTING_DIALOGS: Set<String> =
+            setOf(
+                "concert_skip_confirmation",
+                "infirmary",
+                "no_retries",
+                "overwrite",
+                "quick_mode_settings",
+                "race_details",
+                "race_recommendations",
+                "recreation",
+                "rest",
+                "rest_and_recreation",
+                "skill_list_confirmation",
+                "skill_list_confirm_exit",
+            )
     }
 
     /**
@@ -212,6 +229,10 @@ open class DialogHandler(val game: Game) {
         if (bShouldDefer) {
             Log.d(TAG, "[DEBUG] handleDialogs:: Dialog handling deferred to calling function.")
             return DialogHandlerResult.Deferred(dialog)
+        }
+
+        if (game.task !is Campaign && dialog.name in CAMPAIGN_ONLY_ACCEPTING_DIALOGS) {
+            return DialogHandlerResult.Unhandled(dialog)
         }
 
         when (dialog.name) {
