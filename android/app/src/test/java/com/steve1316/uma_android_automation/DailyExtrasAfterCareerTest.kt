@@ -318,7 +318,7 @@ class DailyExtrasAfterCareerTest {
             tmpDir.deleteRecursively()
         }
 
-        val haltNotFinished = start.substringAfter("fun haltCareerNotFinished(run: Int) {").substringBefore("saveQueueState(context, active = true, currentRun = run")
+        val haltNotFinished = start.substringAfter("fun haltCareerNotFinished(run: Int) {").substringBefore("\n                }\n")
         assertTrue(
             haltNotFinished.contains("ledger.completedRuns = completedRuns") &&
                 haltNotFinished.indexOf("ledger.completedRuns = completedRuns") < haltNotFinished.indexOf("QueueLedger.refreshOpenSession("),

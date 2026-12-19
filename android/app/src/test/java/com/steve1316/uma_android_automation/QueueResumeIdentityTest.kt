@@ -105,8 +105,10 @@ class QueueResumeIdentityTest {
         @Test
         fun `every active save stamps the session's identity in one write, and the record reads it back`() {
             val save = body("fun saveQueueState(")
-            val write = save.indexOf("arrayOf(\"queueState\", \"queueIdentity\", queueIdentity)")
-            assertTrue(write in save.indexOf("if (active) {") until save.indexOf("arrayOf(\"queueState\", \"timestamp\""), "written inside the active branch")
+            val rows = body("private fun writeQueueStateRows(")
+            assertTrue(save.contains("writeQueueStateRows(db, active, currentRun, totalRuns, phase, completedRuns)"), "saveQueueState writes through writeQueueStateRows")
+            val write = rows.indexOf("writeQueueStateValueInDb(db, \"queueIdentity\", queueIdentity)")
+            assertTrue(write in rows.indexOf("if (active) {") until rows.indexOf("writeQueueStateValueInDb(db, \"timestamp\""), "written inside the active branch")
             assertEquals(1, Regex("\"queueIdentity\", queueIdentity").findAll(start).count(), "one writer")
             assertTrue(start.contains("val identity = raw[\"queueIdentity\"]?.takeIf { it.isNotEmpty() }"))
             assertTrue(start.contains("map.putString(\"identity\", saved.identity)"), "Home's banner gets the identity")
@@ -174,15 +176,20 @@ class QueueResumeIdentityTest {
                 "successful transaction must commit all queueState rows",
             )
 
-            // Every db.execSQL in saveQueueState sits inside writeQueueStateInTransaction.
+            // Every queue-state write in saveQueueState sits inside writeQueueStateInTransaction.
             val save = body("fun saveQueueState(")
-            val txCall = save.indexOf("writeQueueStateInTransaction(")
-            val txLambdaStart = save.indexOf(") {", txCall)
-            val firstWrite = save.indexOf("db.execSQL(")
-            val lastWrite = save.lastIndexOf("db.execSQL(")
-            assertTrue(txCall in 0 until firstWrite && txLambdaStart in txCall until firstWrite, "all execSQL writes must be inside writeQueueStateInTransaction")
-            assertTrue(save.contains("beginTransaction = db::beginTransaction") && save.contains("setTransactionSuccessful = db::setTransactionSuccessful") && save.contains("endTransaction = db::endTransaction"))
-            assertTrue(lastWrite > firstWrite)
+            val runTx = body("private inline fun runQueueStateTransaction(")
+            val rows = body("private fun writeQueueStateRows(")
+            val txCall = runTx.indexOf("writeQueueStateInTransaction(")
+            val txLambdaStart = runTx.indexOf(") {", txCall)
+            val blockCall = runTx.indexOf("block(db)")
+            assertTrue(txCall in 0 until blockCall && txLambdaStart in txCall until blockCall, "all transaction writes must run inside writeQueueStateInTransaction")
+            assertTrue(runTx.contains("beginTransaction = db::beginTransaction") && runTx.contains("setTransactionSuccessful = db::setTransactionSuccessful") && runTx.contains("endTransaction = db::endTransaction"))
+            assertTrue(save.contains("runQueueStateTransaction(context, \"save queue state\") { db ->"))
+            assertTrue(save.contains("writeQueueStateRows(db, active, currentRun, totalRuns, phase, completedRuns)"))
+            val firstWrite = rows.indexOf("writeQueueStateValueInDb(")
+            val lastWrite = rows.lastIndexOf("writeQueueStateValueInDb(")
+            assertTrue(firstWrite >= 0 && lastWrite > firstWrite)
         }
 
         @Test

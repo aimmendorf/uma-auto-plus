@@ -290,7 +290,7 @@ class CareerEndRecordOnceTest {
             assertTrue(ledgerLine.contains("StartModule.lastCareerEndKey = if (keyPersisted) writtenKey else null"))
             val startSrc = source("StartModule.kt")
             assertTrue(startSrc.contains("markPersistedCareerEndCredited(context, i, currentRunCareerEndKey)"))
-            assertTrue(startSrc.contains("clearPersistedCareerEndCredit(context, currentRunCareerEndKey, run)"))
+            assertTrue(startSrc.contains("revokeCareerEndCreditAndSaveQueueState("))
 
             // Fresh career launch clears the prior career's dedup key at every launch boundary so a
             // newly launched career that later retries mid-career (careerLaunched = false) with the

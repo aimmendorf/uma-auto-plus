@@ -264,13 +264,18 @@ class CareerNotFinishedTest {
         @Test
         fun `the halt saves CAREER for the run that played the career, not LAUNCHING`() {
             val halt = body(start, "fun haltCareerNotFinished(run: Int) {")
-            assertTrue(halt.contains("saveQueueState(context, active = true, currentRun = run, totalRuns = totalRuns, phase = PHASE_CAREER, completedRuns = completedRuns)"))
+            assertTrue(
+                halt.contains("revokeCareerEndCreditAndSaveQueueState(") &&
+                    halt.contains("currentRun = run") &&
+                    halt.contains("phase = PHASE_CAREER") &&
+                    halt.contains("completedRuns = completedRuns"),
+            )
             assertFalse(halt.contains("PHASE_LAUNCHING"))
             assertTrue(halt.contains("ledger.haltEnd = SessionEnd.RUN_HALTED"))
             assertTrue(halt.contains("queueHaltRun = run\n"))
             assertTrue(halt.contains("queueHaltCareerInFlight = true"))
             assertTrue(halt.contains("lastCareerFinished = false"), "the queue does not report itself finished")
-            assertTrue(halt.indexOf("completedRuns--") in 0 until halt.indexOf("saveQueueState("), "the career is not counted as finished")
+            assertTrue(halt.indexOf("completedRuns--") in 0 until halt.indexOf("revokeCareerEndCreditAndSaveQueueState("), "the career is not counted as finished")
         }
 
         @Test
@@ -372,9 +377,9 @@ class CareerNotFinishedTest {
             assertNull(clearedCurrent.creditedRun)
 
             val markHelper = body(start, "internal fun markPersistedCareerEndCredited(")
-            val clearHelper = body(start, "internal fun clearPersistedCareerEndCredit(")
+            val clearDbHelper = body(start, "private fun clearCareerEndCreditInDb(")
             assertTrue(markHelper.contains("markCareerEndKeyCreditedIfMatches(saved, expectedKey, creditedRun)"))
-            assertTrue(clearHelper.contains("clearCareerEndKeyCreditIfMatches(saved, expectedKey, expectedCreditedRun)"))
+            assertTrue(clearDbHelper.contains("clearCareerEndKeyCreditIfMatches(saved, expectedKey, expectedCreditedRun)"))
         }
 
         @Test

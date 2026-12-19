@@ -376,13 +376,88 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             return true
         }
 
-        /**
-         * Persists the current queue state to SQLite so it can survive app crashes.
-         * Writes directly to the settings database using INSERT OR REPLACE inside a transaction.
-         * Returns true only when the transaction committed cleanly.
-         */
-        fun saveQueueState(context: Context, active: Boolean, currentRun: Int = 0, totalRuns: Int = 0, phase: String = PHASE_CAREER, completedRuns: Int? = null): Boolean {
+        internal inline fun executeAtomicCreditRevocation(
+            beginTransaction: () -> Unit,
+            setTransactionSuccessful: () -> Unit,
+            endTransaction: () -> Unit,
+            clearCredit: () -> Unit,
+            writeQueueState: () -> Unit,
+            onFailure: (Exception) -> Unit = {},
+        ): Boolean =
             try {
+                writeQueueStateInTransaction(
+                    beginTransaction = beginTransaction,
+                    setTransactionSuccessful = setTransactionSuccessful,
+                    endTransaction = endTransaction,
+                ) {
+                    clearCredit()
+                    writeQueueState()
+                }
+                true
+            } catch (e: Exception) {
+                onFailure(e)
+                false
+            }
+
+        private fun readQueueStateValueFromDb(db: android.database.sqlite.SQLiteDatabase, key: String): String? {
+            db.rawQuery(
+                "SELECT value FROM settings WHERE category = ? AND key = ?",
+                arrayOf("queueState", key),
+            ).use { rows ->
+                return if (rows.moveToFirst()) rows.getString(0) else null
+            }
+        }
+
+        private fun writeQueueStateValueInDb(db: android.database.sqlite.SQLiteDatabase, key: String, value: String) {
+            db.execSQL(
+                "INSERT OR REPLACE INTO settings (category, key, value) VALUES (?, ?, ?)",
+                arrayOf("queueState", key, value),
+            )
+        }
+
+        private fun writeQueueStateRows(
+            db: android.database.sqlite.SQLiteDatabase,
+            active: Boolean,
+            currentRun: Int,
+            totalRuns: Int,
+            phase: String,
+            completedRuns: Int?,
+        ) {
+            writeQueueStateValueInDb(db, "active", active.toString())
+            writeQueueStateValueInDb(db, "currentRun", currentRun.toString())
+            writeQueueStateValueInDb(db, "totalRuns", totalRuns.toString())
+            writeQueueStateValueInDb(db, "phase", phase)
+            if (completedRuns != null) {
+                writeQueueStateValueInDb(db, "completedRuns", completedRuns.toString())
+            }
+            if (active) {
+                writeQueueStateValueInDb(db, "rotationOffset", rotationCursorOffset.toString())
+                writeQueueStateValueInDb(db, "queueIdentity", queueIdentity)
+            }
+            writeQueueStateValueInDb(db, "timestamp", System.currentTimeMillis().toString())
+        }
+
+        private fun clearCareerEndCreditInDb(
+            db: android.database.sqlite.SQLiteDatabase,
+            expectedKey: CareerEndKey?,
+            expectedCreditedRun: Int?,
+        ) {
+            val persistedLastCredited = readQueueStateValueFromDb(db, LAST_CREDITED_RUN_SETTING)?.toIntOrNull()
+            if (expectedCreditedRun == null || persistedLastCredited == expectedCreditedRun) {
+                writeQueueStateValueInDb(db, LAST_CREDITED_RUN_SETTING, "")
+            }
+            val saved = parseCareerEndKey(readQueueStateValueFromDb(db, CAREER_END_KEY_SETTING)) ?: return
+            clearCareerEndKeyCreditIfMatches(saved, expectedKey, expectedCreditedRun)?.let {
+                writeQueueStateValueInDb(db, CAREER_END_KEY_SETTING, careerEndKeyValue(it))
+            }
+        }
+
+        private inline fun runQueueStateTransaction(
+            context: Context,
+            actionName: String,
+            block: (android.database.sqlite.SQLiteDatabase) -> Unit,
+        ): Boolean {
+            return try {
                 val dbFile = File(context.filesDir, "SQLite/settings.db")
                 if (!dbFile.exists()) return false
                 val db = SettingsDatabase.get(context)
@@ -391,47 +466,51 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     setTransactionSuccessful = db::setTransactionSuccessful,
                     endTransaction = db::endTransaction,
                 ) {
-                    db.execSQL(
-                        "INSERT OR REPLACE INTO settings (category, key, value) VALUES (?, ?, ?)",
-                        arrayOf("queueState", "active", active.toString()),
-                    )
-                    db.execSQL(
-                        "INSERT OR REPLACE INTO settings (category, key, value) VALUES (?, ?, ?)",
-                        arrayOf("queueState", "currentRun", currentRun.toString()),
-                    )
-                    db.execSQL(
-                        "INSERT OR REPLACE INTO settings (category, key, value) VALUES (?, ?, ?)",
-                        arrayOf("queueState", "totalRuns", totalRuns.toString()),
-                    )
-                    db.execSQL(
-                        "INSERT OR REPLACE INTO settings (category, key, value) VALUES (?, ?, ?)",
-                        arrayOf("queueState", "phase", phase),
-                    )
-                    if (completedRuns != null) {
-                        db.execSQL(
-                            "INSERT OR REPLACE INTO settings (category, key, value) VALUES (?, ?, ?)",
-                            arrayOf("queueState", "completedRuns", completedRuns.toString()),
-                        )
-                    }
-                    if (active) {
-                        db.execSQL(
-                            "INSERT OR REPLACE INTO settings (category, key, value) VALUES (?, ?, ?)",
-                            arrayOf("queueState", "rotationOffset", rotationCursorOffset.toString()),
-                        )
-                        db.execSQL(
-                            "INSERT OR REPLACE INTO settings (category, key, value) VALUES (?, ?, ?)",
-                            arrayOf("queueState", "queueIdentity", queueIdentity),
-                        )
-                    }
-                    db.execSQL(
-                        "INSERT OR REPLACE INTO settings (category, key, value) VALUES (?, ?, ?)",
-                        arrayOf("queueState", "timestamp", System.currentTimeMillis().toString()),
-                    )
+                    block(db)
                 }
-                return true
+                true
             } catch (e: Exception) {
-                Log.w(TAG, "Failed to save queue state: ${e.message}")
-                return false
+                Log.w(TAG, "Failed to $actionName: ${e.message}")
+                false
+            }
+        }
+
+        /**
+         * Persists the current queue state to SQLite so it can survive app crashes.
+         * Writes directly to the settings database using INSERT OR REPLACE inside a transaction.
+         * Returns true only when the transaction committed cleanly.
+         */
+        fun saveQueueState(context: Context, active: Boolean, currentRun: Int = 0, totalRuns: Int = 0, phase: String = PHASE_CAREER, completedRuns: Int? = null): Boolean =
+            runQueueStateTransaction(context, "save queue state") { db ->
+                writeQueueStateRows(db, active, currentRun, totalRuns, phase, completedRuns)
+            }
+
+        /** Atomically clears persisted career-end credit and saves the revoked `PHASE_CAREER` queue row in one SQLite transaction. */
+        internal fun revokeCareerEndCreditAndSaveQueueState(
+            context: Context,
+            expectedKey: CareerEndKey?,
+            expectedCreditedRun: Int,
+            active: Boolean,
+            currentRun: Int,
+            totalRuns: Int,
+            phase: String,
+            completedRuns: Int,
+        ): Boolean {
+            return try {
+                val dbFile = File(context.filesDir, "SQLite/settings.db")
+                if (!dbFile.exists()) return false
+                val db = SettingsDatabase.get(context)
+                executeAtomicCreditRevocation(
+                    beginTransaction = db::beginTransaction,
+                    setTransactionSuccessful = db::setTransactionSuccessful,
+                    endTransaction = db::endTransaction,
+                    clearCredit = { clearCareerEndCreditInDb(db, expectedKey, expectedCreditedRun) },
+                    writeQueueState = { writeQueueStateRows(db, active, currentRun, totalRuns, phase, completedRuns) },
+                    onFailure = { Log.w(TAG, "Failed to revoke credit and save queue state: ${it.message}") },
+                )
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to revoke credit and save queue state: ${e.message}")
+                false
             }
         }
 
@@ -1328,17 +1407,21 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             creditedRun: Int,
             expectedKey: CareerEndKey?,
         ) {
-            setQueueStateValue(context, LAST_CREDITED_RUN_SETTING, creditedRun.toString())
-            val saved = parseCareerEndKey(queueStateValue(context, CAREER_END_KEY_SETTING)) ?: return
-            markCareerEndKeyCreditedIfMatches(saved, expectedKey, creditedRun)?.let {
-                setQueueStateValue(context, CAREER_END_KEY_SETTING, careerEndKeyValue(it))
+            runQueueStateTransaction(context, "mark career-end credit") { db ->
+                writeQueueStateValueInDb(db, LAST_CREDITED_RUN_SETTING, creditedRun.toString())
+                val saved = parseCareerEndKey(readQueueStateValueFromDb(db, CAREER_END_KEY_SETTING)) ?: return@runQueueStateTransaction
+                markCareerEndKeyCreditedIfMatches(saved, expectedKey, creditedRun)?.let {
+                    writeQueueStateValueInDb(db, CAREER_END_KEY_SETTING, careerEndKeyValue(it))
+                }
             }
         }
 
         /** Clears `careerEndKey` once a freshly launched career replaces the previous one in the single slot. */
         internal fun clearPersistedCareerEndKey(context: Context) {
-            setQueueStateValue(context, CAREER_END_KEY_SETTING, "")
-            setQueueStateValue(context, LAST_CREDITED_RUN_SETTING, "")
+            runQueueStateTransaction(context, "clear career-end key") { db ->
+                writeQueueStateValueInDb(db, CAREER_END_KEY_SETTING, "")
+                writeQueueStateValueInDb(db, LAST_CREDITED_RUN_SETTING, "")
+            }
         }
 
         internal fun clearStalePersistedLaunchDeck(context: Context) {
@@ -1371,13 +1454,8 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             expectedKey: CareerEndKey?,
             expectedCreditedRun: Int? = null,
         ) {
-            val persistedLastCredited = queueStateValue(context, LAST_CREDITED_RUN_SETTING)?.toIntOrNull()
-            if (expectedCreditedRun == null || persistedLastCredited == expectedCreditedRun) {
-                setQueueStateValue(context, LAST_CREDITED_RUN_SETTING, "")
-            }
-            val saved = parseCareerEndKey(queueStateValue(context, CAREER_END_KEY_SETTING)) ?: return
-            clearCareerEndKeyCreditIfMatches(saved, expectedKey, expectedCreditedRun)?.let {
-                setQueueStateValue(context, CAREER_END_KEY_SETTING, careerEndKeyValue(it))
+            runQueueStateTransaction(context, "clear career-end credit") { db ->
+                clearCareerEndCreditInDb(db, expectedKey, expectedCreditedRun)
             }
         }
 
@@ -3972,12 +4050,20 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     ledger.completedRuns = completedRuns
                     ledger.currentRun = run
                     ledger.phase = StartModule.PHASE_CAREER
-                    clearPersistedCareerEndCredit(context, currentRunCareerEndKey, run)
+                    revokeCareerEndCreditAndSaveQueueState(
+                        context = context,
+                        expectedKey = currentRunCareerEndKey,
+                        expectedCreditedRun = run,
+                        active = true,
+                        currentRun = run,
+                        totalRuns = totalRuns,
+                        phase = PHASE_CAREER,
+                        completedRuns = completedRuns,
+                    )
                     ledger.markFinishLost(run)?.let {
                         StatusBoard.runUpdated(it)
                     }
                     QueueLedger.refreshOpenSession(context, ledger.sessionId, ledger.openJson())
-                    saveQueueState(context, active = true, currentRun = run, totalRuns = totalRuns, phase = PHASE_CAREER, completedRuns = completedRuns)
                 }
 
                 // Rotation cycle parsed above (before the resume block). The cold-start snapshot for
@@ -4522,12 +4608,20 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                             ledger.completedRuns = revokedCompletedRuns
                             ledger.currentRun = priorRunToRevoke
                             ledger.phase = StartModule.PHASE_CAREER
-                            clearPersistedCareerEndCredit(context, savedDupKey, priorRunToRevoke)
+                            revokeCareerEndCreditAndSaveQueueState(
+                                context = context,
+                                expectedKey = savedDupKey,
+                                expectedCreditedRun = priorRunToRevoke,
+                                active = true,
+                                currentRun = priorRunToRevoke,
+                                totalRuns = totalRuns,
+                                phase = PHASE_CAREER,
+                                completedRuns = revokedCompletedRuns,
+                            )
                             ledger.markFinishLost(priorRunToRevoke)?.let {
                                 StatusBoard.runUpdated(it)
                             }
                             QueueLedger.refreshOpenSession(context, ledger.sessionId, ledger.openJson())
-                            saveQueueState(context, active = true, currentRun = priorRunToRevoke, totalRuns = totalRuns, phase = PHASE_CAREER, completedRuns = revokedCompletedRuns)
                         } else {
                             queueHaltRun = i - 1
                             queueHaltCareerInFlight = dupReportCareerInFlight

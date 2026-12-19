@@ -153,7 +153,8 @@ class QueueStopResumeTest {
 
         @Test
         fun `the offset is saved with every live record and at the resync, and restored before the first slot loads`() {
-            assertTrue(body(start, "fun saveQueueState(").contains("arrayOf(\"queueState\", \"rotationOffset\", rotationCursorOffset.toString())"))
+            assertTrue(body(start, "fun saveQueueState(").contains("writeQueueStateRows(db, active, currentRun, totalRuns, phase, completedRuns)"))
+            assertTrue(body(start, "private fun writeQueueStateRows(").contains("writeQueueStateValueInDb(db, \"rotationOffset\", rotationCursorOffset.toString())"))
             val resync = body(start, "fun resyncRotationOntoCareer(context: Context, index: Int): Boolean {")
             assertTrue(resync.indexOf("setQueueStateValue(context, \"rotationOffset\", rotationCursorOffset.toString())") > resync.indexOf("rotationCursorOffset = rotation.resyncOffsetFor("))
             val reset = start.indexOf("                rotationCursorOffset = 0\n")

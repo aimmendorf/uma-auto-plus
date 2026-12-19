@@ -177,7 +177,7 @@ class DuplicateCareerEndWindowTest {
     fun `StartModule wires persisted credit, haltCareerNotFinished clear, and pending-run resolver exits`() {
         val src = startModuleSrc()
         val haltBody = src.substringAfter("fun haltCareerNotFinished(run: Int) {").substringBefore("\n                }\n")
-        assertTrue(haltBody.contains("clearPersistedCareerEndCredit(context, currentRunCareerEndKey, run)"), "haltCareerNotFinished must clear persisted CareerEndKey credit only for the current run's key and owner")
+        assertTrue(haltBody.contains("revokeCareerEndCreditAndSaveQueueState("), "haltCareerNotFinished must clear persisted CareerEndKey credit and save PHASE_CAREER atomically for the current run")
         val loop = src.substringAfter("for (i in startFromRun..totalRuns) {").substringBefore("ledger.completedRuns = completedRuns")
         assertTrue(loop.contains("currentRunCareerEndKey = if (lastCareerEndSeq != careerEndSeqBeforeRun) lastCareerEndKey else null"))
         assertTrue(loop.contains("markPersistedCareerEndCredited(context, i, currentRunCareerEndKey)"))
@@ -1431,5 +1431,89 @@ class DuplicateCareerEndWindowTest {
         // Production wiring: retry block delegates to rearmRetryLaunchHandoff right before runSingleGame().
         val retryBlock = startModuleSrc().substringAfter("if (retried) {").substringBefore("result = runSingleGame()")
         assertTrue(retryBlock.contains("rearmRetryLaunchHandoff("))
+    }
+
+    @Test
+    fun `credit revocation and PHASE_CAREER queue save commit atomically in one transaction on both revocation branches`() {
+        // Behavioral rollback proof: if writing queueState rows throws inside the revocation transaction,
+        // setTransactionSuccessful is never called so credit stays intact alongside PHASE_LAUNCHING.
+        var committed = false
+        var ended = false
+        val stagedDb = mutableMapOf("lastCreditedRun" to "1", "careerEndKey" to "credited", "phase" to StartModule.PHASE_LAUNCHING)
+        val pendingWrites = mutableMapOf<String, String>()
+        val failedRevoke =
+            StartModule.executeAtomicCreditRevocation(
+                beginTransaction = { pendingWrites.clear() },
+                setTransactionSuccessful = {
+                    committed = true
+                    stagedDb.putAll(pendingWrites)
+                },
+                endTransaction = { ended = true },
+                clearCredit = {
+                    pendingWrites["lastCreditedRun"] = ""
+                    pendingWrites["careerEndKey"] = "uncredited"
+                },
+                writeQueueState = {
+                    throw RuntimeException("simulated SQLite write failure before PHASE_CAREER")
+                },
+            )
+        assertFalse(failedRevoke, "failing queueState write must fail the atomic revocation transaction")
+        assertFalse(committed, "transaction must not commit when queueState write throws")
+        assertTrue(ended, "transaction must always end in finally")
+        assertEquals("1", stagedDb["lastCreditedRun"], "rolled-back credit must remain intact when PHASE_CAREER fails")
+        assertEquals("credited", stagedDb["careerEndKey"])
+        assertEquals(StartModule.PHASE_LAUNCHING, stagedDb["phase"])
+
+        // Success commits both credit clear and PHASE_CAREER together.
+        val succeededRevoke =
+            StartModule.executeAtomicCreditRevocation(
+                beginTransaction = { pendingWrites.clear() },
+                setTransactionSuccessful = {
+                    committed = true
+                    stagedDb.putAll(pendingWrites)
+                },
+                endTransaction = { ended = true },
+                clearCredit = {
+                    pendingWrites["lastCreditedRun"] = ""
+                    pendingWrites["careerEndKey"] = "uncredited"
+                },
+                writeQueueState = {
+                    pendingWrites["phase"] = StartModule.PHASE_CAREER
+                },
+            )
+        assertTrue(succeededRevoke)
+        assertTrue(committed)
+        assertEquals("", stagedDb["lastCreditedRun"])
+        assertEquals("uncredited", stagedDb["careerEndKey"])
+        assertEquals(StartModule.PHASE_CAREER, stagedDb["phase"])
+
+        val startSrc = startModuleSrc()
+        val haltBody = startSrc.substringAfter("fun haltCareerNotFinished(run: Int) {").substringBefore("\n                }\n")
+        assertTrue(
+            haltBody.contains("revokeCareerEndCreditAndSaveQueueState("),
+            "haltCareerNotFinished must clear credit and save PHASE_CAREER atomically in one SQLite transaction",
+        )
+        assertFalse(
+            haltBody.contains("clearPersistedCareerEndCredit("),
+            "haltCareerNotFinished must not clear persisted credit in a separate transaction before saveQueueState",
+        )
+        assertTrue(
+            haltBody.indexOf("revokeCareerEndCreditAndSaveQueueState(") in 0 until haltBody.indexOf("QueueLedger.refreshOpenSession("),
+            "haltCareerNotFinished must commit atomic SQLite revocation before refreshing open-session JSON",
+        )
+
+        val dupRevoke = startSrc.substringAfter("if (priorRunToRevoke != null) {").substringBefore("} else {")
+        assertTrue(
+            dupRevoke.contains("revokeCareerEndCreditAndSaveQueueState("),
+            "duplicate CAREER_NOT_FINISHED revocation must clear credit and save PHASE_CAREER atomically in one SQLite transaction",
+        )
+        assertFalse(
+            dupRevoke.contains("clearPersistedCareerEndCredit("),
+            "duplicate CAREER_NOT_FINISHED revocation must not clear persisted credit in a separate transaction before saveQueueState",
+        )
+        assertTrue(
+            dupRevoke.indexOf("revokeCareerEndCreditAndSaveQueueState(") in 0 until dupRevoke.indexOf("QueueLedger.refreshOpenSession("),
+            "duplicate CAREER_NOT_FINISHED revocation must commit atomic SQLite revocation before refreshing open-session JSON",
+        )
     }
 }
