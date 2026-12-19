@@ -701,6 +701,55 @@ class AccessibilityRepairTest {
                 com.steve1316.uma_android_automation.StartModule.accessibilityHaltKey = prevKey
             }
         }
+
+        @Test
+        fun `unrecoverable game keeps careerInFlight for careers started on run 1 and resolveEffectiveRunResult preserves accessibilityHaltKey on unkeyed errors`() {
+            // Part 1: Run 1 launched a career inside Game.start() (coldStartConfirmedCareer=false, careerStarted=true), then hit gameRecoveryFailed.
+            val startedError =
+                TaskResult.Error(
+                    TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION,
+                    "unrecoverable screen",
+                    reasonKey = "",
+                    careerStarted = true,
+                )
+            val plan =
+                com.steve1316.uma_android_automation.StartModule.classifyRunErrorHalt(
+                    result = startedError,
+                    gameRecoveryFailed = true,
+                    accessibilityHaltKey = null,
+                    gameLoadingStalled = false,
+                    stopOnError = true,
+                    enableRunQueue = true,
+                    enteredWithCareerInFlight = false,
+                    runScenario = "URA Finale",
+                    runNumber = 1,
+                    startFromRun = 1,
+                    coldStartConfirmedCareer = false,
+                )
+            assertEquals(com.steve1316.uma_android_automation.StartModule.Companion.RunErrorHaltKind.GAME_UNRECOVERABLE, plan.kind)
+            assertTrue(plan.careerInFlight, "GAME_UNRECOVERABLE must preserve careerInFlight when the first run launched a career")
+
+            // Part 2: An Error carrying an empty reasonKey while accessibilityHaltKey is active must carry that key into effectiveResult for single-run reporting.
+            val effective =
+                com.steve1316.uma_android_automation.StartModule.resolveEffectiveRunResult(
+                    result = startedError,
+                    queueStopRequested = false,
+                    queueStopReason = null,
+                    queueSkipRequested = false,
+                    accessibilityHaltKey = A11Y_TAPS_STOPPED,
+                    unplayable = null,
+                    runNumber = 1,
+                ) as TaskResult.Error
+            assertEquals(A11Y_TAPS_STOPPED, effective.reasonKey, "resolveEffectiveRunResult must attach active accessibilityHaltKey when result.reasonKey is empty")
+
+            // Production wiring: gameRecoveryFailed branch in StartModule run loop reads errorHaltPlan.careerInFlight.
+            val startSrc = source("$main/StartModule.kt")
+            val recoveryBranch = startSrc.substringAfter("if (gameRecoveryFailed) {").substringBefore("val accessibilityKey =")
+            assertTrue(
+                recoveryBranch.contains("queueHaltCareerInFlight = errorHaltPlan.careerInFlight"),
+                "gameRecoveryFailed halt branch must read errorHaltPlan.careerInFlight",
+            )
+        }
     }
 
     @Nested

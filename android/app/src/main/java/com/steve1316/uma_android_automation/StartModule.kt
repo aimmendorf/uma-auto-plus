@@ -1002,7 +1002,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                 queueStopRequested -> resultForStoppedRun(result, queueStopReason)
                 activeA11yKey != null ->
                     if (result is TaskResult.Error) {
-                        result
+                        if (isAccessibilityHaltReasonKey(result.reasonKey)) result else result.copy(reasonKey = activeA11yKey)
                     } else {
                         TaskResult.Error(
                             TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION,
@@ -1042,7 +1042,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     RunErrorHaltPlan(
                         kind = RunErrorHaltKind.GAME_UNRECOVERABLE,
                         reasonKey = "GAME_UNRECOVERABLE",
-                        careerInFlight = runNumber > startFromRun || coldStartConfirmedCareer,
+                        careerInFlight = runLeftCareerInFlight(result, enteredWithCareerInFlight) || runNumber > startFromRun || coldStartConfirmedCareer,
                     )
                 accessibilityKey != null ->
                     RunErrorHaltPlan(
@@ -4768,7 +4768,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                                 ledger.reasonKey = "GAME_UNRECOVERABLE"
                                 queueHaltResultCode = effectiveResult.code.name
                                 queueHaltRun = i
-                                queueHaltCareerInFlight = i > startFromRun || coldStartConfirmedCareer
+                                queueHaltCareerInFlight = errorHaltPlan.careerInFlight
                                 break
                             }
                             val accessibilityKey = effectiveAccessibilityHaltKey(accessibilityHaltKey, effectiveResult)
