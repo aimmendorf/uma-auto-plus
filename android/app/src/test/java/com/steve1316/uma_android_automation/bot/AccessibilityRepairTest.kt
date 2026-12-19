@@ -742,6 +742,30 @@ class AccessibilityRepairTest {
                 ) as TaskResult.Error
             assertEquals(A11Y_TAPS_STOPPED, effective.reasonKey, "resolveEffectiveRunResult must attach active accessibilityHaltKey when result.reasonKey is empty")
 
+            // A TaskResult.Error that already carries a specific non-empty reasonKey must keep that key instead of being overwritten by activeA11yKey.
+            val keyedError =
+                TaskResult.Error(
+                    TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED,
+                    "unspent skill points",
+                    reasonKey = "UNSPENT_SKILL_POINTS",
+                    careerStarted = true,
+                )
+            val preservedKeyed =
+                com.steve1316.uma_android_automation.StartModule.resolveEffectiveRunResult(
+                    result = keyedError,
+                    queueStopRequested = false,
+                    queueStopReason = null,
+                    queueSkipRequested = false,
+                    accessibilityHaltKey = A11Y_TAPS_STOPPED,
+                    unplayable = null,
+                    runNumber = 1,
+                ) as TaskResult.Error
+            assertEquals(
+                "UNSPENT_SKILL_POINTS",
+                preservedKeyed.reasonKey,
+                "resolveEffectiveRunResult must preserve an existing non-empty specific reasonKey instead of overwriting it",
+            )
+
             // Production wiring: gameRecoveryFailed branch in StartModule run loop reads errorHaltPlan.careerInFlight.
             val startSrc = source("$main/StartModule.kt")
             val recoveryBranch = startSrc.substringAfter("if (gameRecoveryFailed) {").substringBefore("val accessibilityKey =")

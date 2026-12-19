@@ -1034,7 +1034,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                 queueStopRequested -> resultForStoppedRun(result, queueStopReason)
                 activeA11yKey != null ->
                     if (result is TaskResult.Error) {
-                        if (isAccessibilityHaltReasonKey(result.reasonKey)) result else result.copy(reasonKey = activeA11yKey)
+                        if (result.reasonKey.isNotBlank()) result else result.copy(reasonKey = activeA11yKey)
                     } else {
                         TaskResult.Error(
                             TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION,
