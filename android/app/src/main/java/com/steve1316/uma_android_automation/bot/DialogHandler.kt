@@ -431,7 +431,9 @@ open class DialogHandler(val game: Game) {
                 // (e.g., misc tasks where this dialog shouldn't fire anyway).
                 if (game.task !is Campaign) {
                     MessageLog.i(TAG, "[DIALOG] Purchase Alarm Clock reached a non-career task; closing without spending Carats.")
-                    dialog.close(game.imageUtils)
+                    if (!dialog.close(game.imageUtils)) {
+                        return DialogHandlerResult.Unhandled(dialog)
+                    }
                     return DialogHandlerResult.Handled(dialog)
                 }
                 val disableRaceRetries = SettingsHelper.getBooleanSetting("racing", "disableRaceRetries", false)
@@ -456,7 +458,9 @@ open class DialogHandler(val game: Game) {
 
             "purchase_daily_race_ticket" -> {
                 MessageLog.i(TAG, "[DIALOG] Purchase Daily Race Ticket reached dialog handler; closing without spending Carats.")
-                dialog.close(game.imageUtils)
+                if (!dialog.close(game.imageUtils)) {
+                    return DialogHandlerResult.Unhandled(dialog)
+                }
                 return DialogHandlerResult.Handled(dialog)
             }
 

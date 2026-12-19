@@ -2500,6 +2500,74 @@ class ResumeSettleTest {
             }
         }
 
+        @Test
+        fun `failed ticket or non-campaign alarm clock close returns Unhandled so dialog loop bails instead of spinning`() {
+            val unsafeClass = Class.forName("sun.misc.Unsafe")
+            val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+            val alloc = unsafeClass.getMethod("allocateInstance", Class::class.java)
+            val taskField = Game::class.java.getDeclaredField("task").apply { isAccessible = true }
+            val imageUtilsField = Game::class.java.getDeclaredField("imageUtils").apply { isAccessible = true }
+
+            val game = alloc.invoke(theUnsafe, Game::class.java) as Game
+            val miscTask = alloc.invoke(theUnsafe, com.steve1316.uma_android_automation.bot.misc.TeamTrialsTask::class.java) as Task
+            val dummyImageUtils =
+                alloc.invoke(
+                    theUnsafe,
+                    com.steve1316.uma_android_automation.utils.CustomImageUtils::class.java,
+                ) as com.steve1316.uma_android_automation.utils.CustomImageUtils
+            taskField.set(game, miscTask)
+            imageUtilsField.set(game, dummyImageUtils)
+            val handler = DialogHandler(game)
+
+            for (dialogName in listOf("purchase_daily_race_ticket", "purchase_alarm_clock")) {
+                var okCalls = 0
+                var closeCalls = 0
+                val stuckDialog =
+                    object : com.steve1316.uma_android_automation.components.DialogInterface {
+                        override val name: String = dialogName
+                        override val title: String = dialogName
+                        override val buttons: List<com.steve1316.uma_android_automation.components.BaseComponentInterface> = emptyList()
+                        override val closeButton: com.steve1316.uma_android_automation.components.BaseComponentInterface? = null
+                        override val okButton: com.steve1316.uma_android_automation.components.BaseComponentInterface? = null
+
+                        override fun ok(imageUtils: com.steve1316.uma_android_automation.utils.CustomImageUtils, tries: Int): Boolean {
+                            okCalls++
+                            return true
+                        }
+
+                        override fun close(imageUtils: com.steve1316.uma_android_automation.utils.CustomImageUtils, tries: Int): Boolean {
+                            closeCalls++
+                            return false
+                        }
+                    }
+
+                val single = handler.handleDialogs(dialog = stuckDialog)
+                assertTrue(single is DialogHandlerResult.Unhandled, "$dialogName must return Unhandled when close() returns false")
+                assertEquals(0, okCalls, "$dialogName must never tap OK")
+                assertEquals(1, closeCalls)
+
+                closeCalls = 0
+                var loopThrows = false
+                try {
+                    runHandleAllDialogsLoop(
+                        timeoutMs = 5000,
+                        handleOne = { handler.handleDialogs(dialog = stuckDialog) },
+                        consumeConfirmedRecoveryDialogName = { null },
+                        consumeCancelledRecoveryDialogName = { null },
+                        isDialogBannerVisible = { true },
+                        pendingState = PendingRecoveryDialog(),
+                        onHandled = null,
+                        onBannerStillVisible = {},
+                        onRecoveryDialogCompletedTurn = {},
+                    )
+                } catch (_: IllegalStateException) {
+                    loopThrows = true
+                }
+                assertTrue(loopThrows, "$dialogName with failing close() must bail out via IllegalStateException instead of spinning")
+                assertEquals(1, closeCalls, "$dialogName loop must stop on the first failed close instead of spinning until timeout")
+            }
+        }
+
         private fun source(relative: String): String = File(kotlinRoot(), relative).readText().replace("\r\n", "\n")
 
         private fun kotlinRoot(): File {
