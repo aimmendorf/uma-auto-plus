@@ -92,7 +92,29 @@ class DailyRaceTask(game: Game) : MiscTask(game) {
         CONFIRM_NOT_FOUND,
     }
 
+    enum class MultiRacePopupAction {
+        HANDLE_STACKED_DIALOG,
+        WAIT,
+        CANCEL,
+        TAP_RACE,
+    }
+
     companion object {
+        internal fun multiRacePopupAction(
+            finishReason: String?,
+            ticketsHeld: Int?,
+            multiRaceVerified: Boolean,
+            raceSequenceCommitted: Boolean,
+            stackedDialogDetected: Boolean,
+            popupStillVisible: Boolean,
+        ): MultiRacePopupAction =
+            when {
+                stackedDialogDetected -> MultiRacePopupAction.HANDLE_STACKED_DIALOG
+                raceSequenceCommitted || !popupStillVisible -> MultiRacePopupAction.WAIT
+                finishReason != null || ticketsHeld == null || !multiRaceVerified -> MultiRacePopupAction.CANCEL
+                else -> MultiRacePopupAction.TAP_RACE
+            }
+
         /** OCR gets this many Daily Races screens to read the ticket counter before the session stops unraced. */
         const val MAX_TICKET_READS = 3
 
@@ -290,7 +312,7 @@ class DailyRaceTask(game: Game) : MiscTask(game) {
             }
 
             DailyRaceScreenState.MULTI_RACE_POPUP -> {
-                handleMultiRacePopup(sourceBitmap)
+                handleMultiRacePopup()
                 null
             }
 
@@ -630,20 +652,44 @@ class DailyRaceTask(game: Game) : MiscTask(game) {
     }
 
     /** The stepper defaults to every held ticket and is left there. Race! is tapped at its place: its "Consumes n" line varies. */
-    private fun handleMultiRacePopup(bitmap: Bitmap) {
-        if (finishReason != null || ticketsHeld == null || !multiRaceVerified) {
-            if (finishReason == null) finish("Multi-Race popup reached without a verified Multi-Race; not racing.", failed = true)
-            ButtonCancel.click(game.imageUtils, region = Region.bottomHalf)
-            game.wait(2.0)
-            return
+    private fun handleMultiRacePopup() {
+        val freshBitmap = game.imageUtils.getSourceBitmap()
+        val stackedTitle = DialogUtils.getTitle(game.imageUtils, freshBitmap, logOnMiss = false)
+        val popupStillVisible = stackedTitle == null && LabelMultiRacePopup.check(game.imageUtils, sourceBitmap = freshBitmap)
+        when (
+            multiRacePopupAction(
+                finishReason = finishReason,
+                ticketsHeld = ticketsHeld,
+                multiRaceVerified = multiRaceVerified,
+                raceSequenceCommitted = raceSequenceCommitted,
+                stackedDialogDetected = stackedTitle != null,
+                popupStillVisible = popupStillVisible,
+            )
+        ) {
+            MultiRacePopupAction.HANDLE_STACKED_DIALOG -> {
+                MessageLog.w(TAG, "[WARN] handleMultiRacePopup:: stacked dialog \"$stackedTitle\" detected over Multi-Race popup; routing to dialog handler.")
+                tryHandleAllDialogs(timeoutMs = 5000)
+                game.wait(1.5)
+            }
+            MultiRacePopupAction.WAIT -> {
+                MessageLog.v(TAG, "[STATE] handleMultiRacePopup:: waiting (committed=$raceSequenceCommitted, visible=$popupStillVisible).")
+                game.wait(1.5)
+            }
+            MultiRacePopupAction.CANCEL -> {
+                if (finishReason == null) finish("Multi-Race popup reached without a verified Multi-Race; not racing.", failed = true)
+                ButtonCancel.click(game.imageUtils, region = Region.bottomHalf)
+                game.wait(2.0)
+            }
+            MultiRacePopupAction.TAP_RACE -> {
+                val y = gameY(DailyRaceGeometry.POPUP_RACE_Y.toDouble(), ScreenBand.DIALOG, freshBitmap.width, freshBitmap.height)
+                CoordinateTap.tap(game.gestureUtils, DailyRaceGeometry.POPUP_RACE_X.toDouble(), y, "multi_race_popup_race_confirm")
+                if (!raceSequenceCommitted) {
+                    raceSequenceCommitted = true
+                    MessageLog.i(TAG, "[DAILY_RACES] Multi-race committed: $ticketsHeld race(s), $ticketsHeld ticket(s).")
+                }
+                game.wait(3.0)
+            }
         }
-        val y = gameY(DailyRaceGeometry.POPUP_RACE_Y.toDouble(), ScreenBand.DIALOG, bitmap.width, bitmap.height)
-        CoordinateTap.tap(game.gestureUtils, DailyRaceGeometry.POPUP_RACE_X.toDouble(), y, "multi_race_popup_race_confirm")
-        if (!raceSequenceCommitted) {
-            raceSequenceCommitted = true
-            MessageLog.i(TAG, "[DAILY_RACES] Multi-race committed: $ticketsHeld race(s), $ticketsHeld ticket(s).")
-        }
-        game.wait(3.0)
     }
 
     /** The races page by themselves; Complete only hurries them. Total Rewards ends with Close. */

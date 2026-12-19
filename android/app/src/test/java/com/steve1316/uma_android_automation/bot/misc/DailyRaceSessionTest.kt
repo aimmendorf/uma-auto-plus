@@ -154,4 +154,72 @@ class DailyRaceSessionTest {
         val gated = process.indexOf("sharedHandlerAllowed(raceSequenceCommitted, resultsSeen, framesAwaitingResults)")
         assertTrue(rails in 0 until tracked && tracked < counted && counted < gated, "rails, then tracking, then the window count, then the gate")
     }
+
+    @Test
+    fun `Multi-Race popup refuses Race! when a stacked dialog shows, the popup vanished, or the multi-race was already committed`() {
+        assertEquals(
+            DailyRaceTask.MultiRacePopupAction.HANDLE_STACKED_DIALOG,
+            DailyRaceTask.multiRacePopupAction(
+                finishReason = null,
+                ticketsHeld = 3,
+                multiRaceVerified = true,
+                raceSequenceCommitted = false,
+                stackedDialogDetected = true,
+                popupStillVisible = true,
+            ),
+            "a stacked modal dialog over Multi-Race must be routed to DialogHandler instead of coordinate-tapping Race!",
+        )
+        assertEquals(
+            DailyRaceTask.MultiRacePopupAction.WAIT,
+            DailyRaceTask.multiRacePopupAction(
+                finishReason = null,
+                ticketsHeld = 3,
+                multiRaceVerified = true,
+                raceSequenceCommitted = true,
+                stackedDialogDetected = false,
+                popupStillVisible = true,
+            ),
+            "an already committed multi-race must wait instead of repeating the blind coordinate Race! tap",
+        )
+        assertEquals(
+            DailyRaceTask.MultiRacePopupAction.WAIT,
+            DailyRaceTask.multiRacePopupAction(
+                finishReason = null,
+                ticketsHeld = 3,
+                multiRaceVerified = true,
+                raceSequenceCommitted = false,
+                stackedDialogDetected = false,
+                popupStillVisible = false,
+            ),
+            "a vanished Multi-Race popup on the fresh frame must wait instead of tapping empty coordinates",
+        )
+        assertEquals(
+            DailyRaceTask.MultiRacePopupAction.CANCEL,
+            DailyRaceTask.multiRacePopupAction(
+                finishReason = null,
+                ticketsHeld = 3,
+                multiRaceVerified = false,
+                raceSequenceCommitted = false,
+                stackedDialogDetected = false,
+                popupStillVisible = true,
+            ),
+        )
+        assertEquals(
+            DailyRaceTask.MultiRacePopupAction.TAP_RACE,
+            DailyRaceTask.multiRacePopupAction(
+                finishReason = null,
+                ticketsHeld = 3,
+                multiRaceVerified = true,
+                raceSequenceCommitted = false,
+                stackedDialogDetected = false,
+                popupStillVisible = true,
+            ),
+        )
+        val task = repoFile("android/app/src/main/java/com/steve1316/uma_android_automation/bot/misc/DailyRaceTask.kt").readText().replace("\r\n", "\n")
+        val popup = task.substringAfter("private fun handleMultiRacePopup(").substringBefore("private fun handleRaceResults(")
+        assertTrue(popup.contains("DialogUtils.getTitle(game.imageUtils, freshBitmap, logOnMiss = false)"), "handleMultiRacePopup must probe stacked dialogs quietly on a fresh frame")
+        assertTrue(popup.contains("tryHandleAllDialogs("), "handleMultiRacePopup must route stacked dialogs through tryHandleAllDialogs so Unhandled propagates")
+        org.junit.jupiter.api.Assertions.assertFalse(popup.contains("handleDialogs(dialog ="), "handleMultiRacePopup must not discard DialogHandlerResult.Unhandled by calling handleDialogs directly")
+        assertTrue(popup.contains("multiRacePopupAction("), "handleMultiRacePopup must dispatch through multiRacePopupAction")
+    }
 }
