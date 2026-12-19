@@ -86,7 +86,7 @@ class GoalRaceIdentityTest {
         fun `the mandatory race reads the date from the race list before the lookup and the finale check`() {
             val mandatory = body(source("$botDir/Racing.kt"), "private fun handleMandatoryRace(): Boolean {", "private fun selectMaidenRace(")
             val listOpened = mandatory.indexOf("tapRaceDayButton()")
-            val dateRead = mandatory.indexOf("campaign.date.update(game.imageUtils, scenario = game.scenario, isOnMainScreen = false)")
+            val dateRead = mandatory.indexOf("campaign.updateDate(isOnMainScreen = false)")
             val finaleCheck = mandatory.indexOf("if (campaign.date.bIsFinaleSeason")
             val lookup = mandatory.indexOf("lookupRaceInDatabase(campaign.date.day, raceName)")
             assertTrue(listOpened in 0 until dateRead, "the date is read after the race list opens")
@@ -99,11 +99,11 @@ class GoalRaceIdentityTest {
             assertTrue(GameDate(74).apply { updateDay(74) }.bIsFinaleSeason)
             assertFalse(GameDate(56).apply { updateDay(56) }.bIsFinaleSeason)
             val mandatory = body(source("$botDir/Racing.kt"), "private fun handleMandatoryRace(): Boolean {", "private fun selectMaidenRace(")
-            val skip = mandatory.indexOf("if (!campaign.date.bIsFinaleSeason) {\n            val lastMainScreenTurn = campaign.date.day\n            if (campaign.date.update(")
+            val skip = mandatory.indexOf("isFinaleSeason = campaign.date.bIsFinaleSeason,")
             assertTrue(skip >= 0, "the race list read runs only outside the finale season")
             assertEquals(1, Regex("campaign\\.date\\.update\\(|campaign\\.updateDate\\(").findAll(mandatory).count(), "no other date read in the mandatory race")
             assertTrue(mandatory.contains("MessageLog.w(TAG, \"[RACE] The race list date was not read. Using turn \$lastMainScreenTurn from the last Main screen.\")"))
-            assertTrue(mandatory.contains("MessageLog.v(TAG, \"[DATE] New date: \${campaign.date}\")"), "a changed date logs the line the dashboard reads")
+            assertTrue(source("$botDir/Campaign.kt").contains("MessageLog.v(TAG, \"[DATE] New date: \$date\")"), "a changed date logs the line the dashboard reads")
         }
 
         @Test
@@ -841,6 +841,84 @@ class GoalRaceIdentityTest {
             }
             val app = source("android/app/src/main/assets/dashboard/app.js")
             assertTrue(app.contains("run.outcome === 'FORCE_END' ? 'Ended early: a goal was missed' : 'Career finished'"))
+        }
+
+        @Test
+        fun `mandatory race list date read routes through campaign updateDate so scenario date resolvers and cycles reconcile`() {
+            // Behavioral check: exact Debut Day read reconciles Grand Concert pre-debut tracker & cycle,
+            // same-day repeat read still reports fresh=true, failed OCR calls onReadFailed, and Finale skips OCR.
+            val tracker = GrandConcertPreDebutTracker(freshCareer = true)
+            val cycle = GrandConcertCycle()
+            val date = GameDate(1)
+            date.applyParsedDay(tracker.resolveParsedDay(12, exact = false), exact = false)
+            tracker.noteStepAdvanced()
+            cycle.noteTurnAdvanced(11)
+            assertTrue(tracker.active)
+            assertTrue(cycle.hasPendingAdvance())
+
+            var failedLogs = 0
+            val debutFresh =
+                Racing.refreshMandatoryRaceListDate(
+                    isFinaleSeason = false,
+                    updateDate = {
+                        val resolved = tracker.resolveParsedDay(12, exact = true)
+                        date.applyParsedDay(resolved, exact = true)
+                        cycle.noteDateRead()
+                    },
+                    readUpdateSucceeded = { date.lastUpdateSucceeded },
+                    onReadFailed = { failedLogs++ },
+                )
+            assertTrue(debutFresh)
+            assertEquals(0, failedLogs)
+            assertFalse(tracker.active, "exact Debut Day race-list read must deactivate pre-debut tracker")
+            assertFalse(cycle.hasPendingAdvance(), "race-list date read must reconcile cycle pending advance")
+            assertEquals(12, date.day)
+            assertTrue(date.lastUpdateDayExact)
+
+            // Same-day repeat read (day unchanged, lastUpdateSucceeded = true) still counts as fresh.
+            val repeatFresh =
+                Racing.refreshMandatoryRaceListDate(
+                    isFinaleSeason = false,
+                    updateDate = { date.applyParsedDay(12, exact = true) },
+                    readUpdateSucceeded = { date.lastUpdateSucceeded },
+                    onReadFailed = { failedLogs++ },
+                )
+            assertTrue(repeatFresh, "same-day valid race-list date read must stay fresh")
+            assertEquals(0, failedLogs)
+
+            // Failed OCR returns false and emits warning.
+            val failedFresh =
+                Racing.refreshMandatoryRaceListDate(
+                    isFinaleSeason = false,
+                    updateDate = { date.applyParsedDay(null, exact = false) },
+                    readUpdateSucceeded = { date.lastUpdateSucceeded },
+                    onReadFailed = { failedLogs++ },
+                )
+            assertFalse(failedFresh)
+            assertEquals(1, failedLogs)
+
+            // Finale season skips OCR altogether.
+            var finaleUpdateCalls = 0
+            assertFalse(
+                Racing.refreshMandatoryRaceListDate(
+                    isFinaleSeason = true,
+                    updateDate = { finaleUpdateCalls++ },
+                    readUpdateSucceeded = { true },
+                    onReadFailed = { failedLogs++ },
+                ),
+            )
+            assertEquals(0, finaleUpdateCalls)
+
+            val racingSrc = source("$botDir/Racing.kt")
+            assertFalse(
+                racingSrc.contains("campaign.date.update("),
+                "Racing.kt must route date reads through campaign.updateDate so Grand Concert pre-debut tracker and cycle hooks run",
+            )
+            val mandatory = body(racingSrc, "private fun handleMandatoryRace(): Boolean {", "private fun selectMaidenRace(")
+            assertTrue(
+                mandatory.contains("campaign.updateDate(isOnMainScreen = false)"),
+                "handleMandatoryRace must call campaign.updateDate(isOnMainScreen = false)",
+            )
         }
     }
 }
