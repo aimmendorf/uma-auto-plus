@@ -781,9 +781,9 @@ class Game(
     }
 
     /** Fixed-coordinate tap that keeps [tap]'s post-tap loading wait; [label] is tracing only, so there is no missing-asset error. See [CoordinateTap]. */
-    fun tapCoordinate(x: Double, y: Double, label: String, taps: Int = 1, ignoreWaiting: Boolean = false) {
+    fun tapCoordinate(x: Double, y: Double, label: String, taps: Int = 1, ignoreWaiting: Boolean = false): Boolean {
         val (jx, jy) = CoordinateTap.resolve(x, y, label)
-        tap(jx.toDouble(), jy.toDouble(), null, taps = taps, ignoreWaiting = ignoreWaiting)
+        return tap(jx.toDouble(), jy.toDouble(), null, taps = taps, ignoreWaiting = ignoreWaiting)
     }
 
     private var ownUiHoldNoted = false

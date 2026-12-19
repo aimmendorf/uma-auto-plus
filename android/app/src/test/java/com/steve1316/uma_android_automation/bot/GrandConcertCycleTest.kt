@@ -1935,6 +1935,57 @@ class GrandConcertCycleTest {
         )
     }
 
+    @Test
+    fun `unopened Grand Concert lesson shop rolls back visit count and day without tapping Back on Main screen`() {
+        assertEquals(
+            com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.LessonShopVisitOutcome.ROLLBACK_NOT_OPENED,
+            com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.classifyLessonShopOpenResult(
+                tapDispatched = false,
+                listOpened = false,
+                stillOnMainScreen = true,
+            ),
+            "rejected tap must roll back visit count and day without tapping exitLessonShop",
+        )
+        assertEquals(
+            com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.LessonShopVisitOutcome.ROLLBACK_NOT_OPENED,
+            com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.classifyLessonShopOpenResult(
+                tapDispatched = true,
+                listOpened = false,
+                stillOnMainScreen = true,
+            ),
+            "swallowed tap still on Main screen must roll back so the turn stays eligible",
+        )
+        assertEquals(
+            com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.LessonShopVisitOutcome.EXIT_UNREADABLE,
+            com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.classifyLessonShopOpenResult(
+                tapDispatched = true,
+                listOpened = false,
+                stillOnMainScreen = false,
+            ),
+            "unreadable open shop away from Main screen must keep the visit marked and exit",
+        )
+        assertEquals(
+            com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.LessonShopVisitOutcome.SPEND_AND_EXIT,
+            com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.classifyLessonShopOpenResult(
+                tapDispatched = true,
+                listOpened = true,
+                stillOnMainScreen = false,
+            ),
+            "opened lesson list must run spend and exit",
+        )
+
+        val gameSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Game.kt")
+        assertTrue(
+            gameSrc.contains("fun tapCoordinate(x: Double, y: Double, label: String, taps: Int = 1, ignoreWaiting: Boolean = false): Boolean"),
+            "Game.tapCoordinate must return Boolean so callers can roll back on rejected tap dispatch",
+        )
+        val gcSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/GrandConcert.kt")
+        val hook = method(gcSrc, "override fun onBeforeMainScreenUpdate()")
+        assertTrue(hook.contains("val tapped = tap("), "onBeforeMainScreenUpdate must inspect the gc_open_lessons tap result")
+        assertTrue(hook.contains("classifyLessonShopOpenResult("), "onBeforeMainScreenUpdate must classify tap/list/Main-screen state before counting the visit")
+        assertTrue(hook.contains("lessonVisitsThisRun = prevVisits") && hook.contains("lastLessonVisitDay = prevLessonVisitDay"), "unopened shop must roll back visit count and lastLessonVisitDay")
+    }
+
     /** One declaration: up to the blank line that follows it. */
     private fun declaration(source: String, signature: String): String {
         val start = source.indexOf(signature)

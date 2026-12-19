@@ -773,6 +773,8 @@ class GrandConcert(game: Game) : Campaign(game) {
                 return
             }
 
+            val prevVisits = lessonVisitsThisRun
+            val prevLessonVisitDay = lastLessonVisitDay
             lessonVisitsThisRun++
             lastLessonVisitDay = visitDay
             persistLessonVisitState()
@@ -781,26 +783,45 @@ class GrandConcert(game: Game) : Campaign(game) {
                 "[GRAND_CONCERT] [LESSON_READ] Lessons button state=$slot; opening shop for visit " +
                     "$lessonVisitsThisRun/$MAX_LESSON_VISITS_PER_RUN on turn $visitDay.",
             )
-            tap(GrandConcertTheme.LESSON_SLOT_X, GrandConcertTheme.LESSON_SLOT_Y, ScreenBand.BOTTOM, "gc_open_lessons")
-            game.wait(1.0)
-
-            val list = readLessonListSettled()
-            if (list != null) {
-                val context = buildLessonContext(visitDay)
-                lessonReader.logLessonList(list)
-                logLessonScores(list, context)
-                val stage = if (visitDay > 1) CONCERT_TURNS.count { it < visitDay } + 1 else null
-                spendVisit(list, context, MAX_PURCHASES_PER_VISIT, GrandConcertPolicy.SPEND_MIN_SCORE, stage)
-                // spendVisit() already loops through restocked offers inside this single visit (up to MAX_PURCHASES_PER_VISIT),
-                // so close this turn unconditionally rather than reopening after mid-turn dialogs or a Stop/Start resume.
-                lastNoBuyVisitDay = visitDay
-                lastLessonVisitDay = visitDay
-                persistLessonVisitState()
-            } else {
-                MessageLog.w(TAG, "[GRAND_CONCERT] [LESSON_READ] Lesson list did not open or was unreadable; clawing back to the career screen.")
+            val tapped = tap(GrandConcertTheme.LESSON_SLOT_X, GrandConcertTheme.LESSON_SLOT_Y, ScreenBand.BOTTOM, "gc_open_lessons")
+            val list =
+                if (tapped) {
+                    game.wait(1.0)
+                    readLessonListSettled()
+                } else {
+                    null
+                }
+            when (
+                classifyLessonShopOpenResult(
+                    tapDispatched = tapped,
+                    listOpened = list != null,
+                    stillOnMainScreen = list == null && (!tapped || checkMainScreen()),
+                )
+            ) {
+                LessonShopVisitOutcome.SPEND_AND_EXIT -> {
+                    val context = buildLessonContext(visitDay)
+                    lessonReader.logLessonList(list!!)
+                    logLessonScores(list, context)
+                    val stage = if (visitDay > 1) CONCERT_TURNS.count { it < visitDay } + 1 else null
+                    spendVisit(list, context, MAX_PURCHASES_PER_VISIT, GrandConcertPolicy.SPEND_MIN_SCORE, stage)
+                    // spendVisit() already loops through restocked offers inside this single visit (up to MAX_PURCHASES_PER_VISIT),
+                    // so close this turn unconditionally rather than reopening after mid-turn dialogs or a Stop/Start resume.
+                    lastNoBuyVisitDay = visitDay
+                    lastLessonVisitDay = visitDay
+                    persistLessonVisitState()
+                    exitLessonShop()
+                }
+                LessonShopVisitOutcome.ROLLBACK_NOT_OPENED -> {
+                    lessonVisitsThisRun = prevVisits
+                    lastLessonVisitDay = prevLessonVisitDay
+                    persistLessonVisitState()
+                    MessageLog.w(TAG, "[GRAND_CONCERT] [LESSON_READ] Lesson shop did not open (tapped=$tapped); rolled back visit count for turn $visitDay.")
+                }
+                LessonShopVisitOutcome.EXIT_UNREADABLE -> {
+                    MessageLog.w(TAG, "[GRAND_CONCERT] [LESSON_READ] Lesson list did not open or was unreadable; clawing back to the career screen.")
+                    exitLessonShop()
+                }
             }
-
-            exitLessonShop()
         }
     }
 
@@ -1273,6 +1294,12 @@ class GrandConcert(game: Game) : Campaign(game) {
         report.missingEvidence.forEach { MessageLog.w(TAG, "[GRAND_CONCERT] [LESSON_SCORE] missing: $it") }
     }
 
+    internal enum class LessonShopVisitOutcome {
+        ROLLBACK_NOT_OPENED,
+        EXIT_UNREADABLE,
+        SPEND_AND_EXIT,
+    }
+
     companion object {
         /**
          * The five concert turns (Junior Late Dec through Senior Late Dec); JP_CONFIRMED spacing corroborated by live
@@ -1473,6 +1500,18 @@ class GrandConcert(game: Game) : Campaign(game) {
         internal fun clearPersistedLessonVisitState(context: Context) {
             StartModule.setQueueStateValue(context, LESSON_VISIT_STATE_KEY, "")
         }
+
+        internal fun classifyLessonShopOpenResult(
+            tapDispatched: Boolean,
+            listOpened: Boolean,
+            stillOnMainScreen: Boolean,
+        ): LessonShopVisitOutcome =
+            when {
+                !tapDispatched -> LessonShopVisitOutcome.ROLLBACK_NOT_OPENED
+                listOpened -> LessonShopVisitOutcome.SPEND_AND_EXIT
+                stillOnMainScreen -> LessonShopVisitOutcome.ROLLBACK_NOT_OPENED
+                else -> LessonShopVisitOutcome.EXIT_UNREADABLE
+            }
 
         internal inline fun gateLessonShopWithTurnStops(
             dateReadFresh: Boolean,
