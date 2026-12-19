@@ -69,7 +69,7 @@ abstract class MiscTask(game: Game) : Task(game) {
         if (result !is TaskResult.Success) return result
         if (!shouldRunFollowUps(result)) return result
         val stop =
-            runFollowUp("[LEGEND_RACE]") { GameLegendDevice.runFromSettings(game, ::handleIncidentalPopups) }
+            runFollowUp("[LEGEND_RACE]") { GameLegendDevice.runFromSettings(game, ::handleLegendRacePopup) }
                 ?: runFollowUp("[DAILY_EXTRAS]") { GameExtrasDevice.runFromSettings(game)?.let { "${it.joinToString("; ")}." } }
         return stop?.let { followUpStopResult(StartModule.queueStopReason) } ?: result
     }
@@ -87,13 +87,22 @@ abstract class MiscTask(game: Game) : Task(game) {
         return null
     }
 
+    /** Popup callback for the post-run Daily Legend Race follow-up: keeps its Close/Cancel/Back cleanup running when an unhandled dialog throws. */
+    internal fun handleLegendRacePopup(): Boolean =
+        try {
+            handleIncidentalPopups()
+        } catch (e: IllegalStateException) {
+            MessageLog.w(TAG, "[LEGEND_RACE] Unhandled popup during follow-up: ${e.message}")
+            false
+        }
+
     /** Dismisses incidental popups (login bonus, gift, announcement) that can interrupt any misc flow; subclasses may override. */
     protected open fun handleIncidentalPopups(): Boolean {
         if (dismissUmaOutingPopup(game.imageUtils, game.imageUtils.getSourceBitmap())) {
             game.wait(1.5)
             return true
         }
-        // Let unhandled dialogs propagate to Task.start() so the task waits and bails cleanly instead of falling through to screen handlers.
+        // Let unhandled dialogs propagate to Task.start() from in-loop callers; the post-run Legend Race follow-up catches them in handleLegendRacePopup().
         return tryHandleAllDialogs(timeoutMs = 5000)
     }
 

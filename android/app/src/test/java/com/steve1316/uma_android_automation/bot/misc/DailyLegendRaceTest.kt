@@ -72,6 +72,10 @@ private class FakeLegendGame(
     val spendingCancelTo: LegendScreen? = null,
     /** Whether a card tap opens its race list; false leaves the grid as it is. */
     val listOpens: Boolean = true,
+    /** Popup callback used when an unknown screen checks incidental popups. */
+    val onHandlePopup: () -> Boolean = { false },
+    /** Screen reached when Close is pressed on an UNKNOWN screen during cleanup. */
+    val unknownCloseTo: LegendScreen? = null,
 ) : LegendDevice {
     var screen: LegendScreen = HOME
     val taps = mutableListOf<LegendTarget>()
@@ -119,6 +123,7 @@ private class FakeLegendGame(
             screen == RACE_PREP && target == WATCH_RACE -> RACE_PLAYING
             screen == RACE_PLAYING && target == SKIP -> UNKNOWN.also { splash = true }
             screen == UNKNOWN && splash && target == TAP_PROMPT -> NEXT.also { splash = false }
+            screen == UNKNOWN && target == LegendTarget.CLOSE -> unknownCloseTo
             screen == SPENDING_DIALOG && target == CANCEL -> previous
             screen == RACE_DETAILS && target == CANCEL -> RACE_LIST
             screen == ITEMS_SELECTED && target == CANCEL -> RACE_LIST
@@ -148,7 +153,7 @@ private class FakeLegendGame(
 
     override fun viewResultsLocked(): Boolean? = viewResultsLocked
 
-    override fun handlePopup(): Boolean = false
+    override fun handlePopup(): Boolean = onHandlePopup()
 
     override fun pause(seconds: Double) {}
 }
@@ -384,5 +389,50 @@ class DailyLegendRaceTest {
         assertTrue(legend in 1 until extras, "the extras run only when the Legend step returned no interrupt")
         assertTrue(src.contains("return stop?.let { followUpStopResult(StartModule.queueStopReason) } ?: result"))
         assertTrue(src.indexOf("if (result !is TaskResult.Success) return result") < legend, "only after a successful mode")
+    }
+
+    @Test
+    fun `an unhandled dialog during the Legend Race follow-up returns false so cleanup closes it and reaches Home`() {
+        val unsafeClass = Class.forName("sun.misc.Unsafe")
+        val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+        val dummyGame =
+            unsafeClass
+                .getMethod("allocateInstance", Class::class.java)
+                .invoke(theUnsafe, com.steve1316.uma_android_automation.bot.Game::class.java) as com.steve1316.uma_android_automation.bot.Game
+
+        var popupCalls = 0
+        val throwingTask =
+            object : MiscTask(dummyGame) {
+                override fun process(): TaskResult? = null
+
+                override fun handleIncidentalPopups(): Boolean {
+                    popupCalls++
+                    throw IllegalStateException("Unhandled dialog: unknown_banner")
+                }
+            }
+
+        val game =
+            FakeLegendGame(
+                unknownAfter = CONFIRM,
+                unknownCloseTo = HOME,
+                onHandlePopup = throwingTask::handleLegendRacePopup,
+            )
+        val note = DailyLegendRace(game, DailyLegendRace.ANY_LEGEND).run()
+        assertTrue(note.startsWith("the line-up did not appear"), note)
+        assertTrue(popupCalls >= 1, "Legend cleanup must consult handleLegendRacePopup")
+        assertTrue(LegendTarget.CLOSE in game.taps, "Close cleanup must run after an unhandled popup")
+        assertFalse(ITEMS_RACE in game.taps, "no Race! tap after an unhandled popup")
+        assertEquals(HOME, game.screen, "cleanup must return cleanly to Home")
+
+        val interruptingTask =
+            object : MiscTask(dummyGame) {
+                override fun process(): TaskResult? = null
+
+                override fun handleIncidentalPopups(): Boolean = throw InterruptedException("User stop")
+            }
+        assertThrows(InterruptedException::class.java) { interruptingTask.handleLegendRacePopup() }
+
+        val miscSrc = repoFile("android/app/src/main/java/com/steve1316/uma_android_automation/bot/misc/MiscTask.kt").readText().replace("\r\n", "\n")
+        assertTrue(miscSrc.contains("GameLegendDevice.runFromSettings(game, ::handleLegendRacePopup)"))
     }
 }
