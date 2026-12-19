@@ -722,5 +722,77 @@ class GrandConcertScenarioTest {
                 "openCareerEndSkillScreen must not own the drain so failed drains retry via prepareCareerEnd before opening Skills",
             )
         }
+
+        @Test
+        fun `career-end lesson drain retries transient probe misses and failed learns and checks Complete Career on exit`() {
+            // 1. Transient screen probe miss on Complete Career retries instead of bypassing straight into Skills / Details.
+            val probeMiss =
+                com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.runCareerEndDrainStep(
+                    alreadyDone = false,
+                    attempts = 0,
+                    maxAttempts = 3,
+                    screenPresent = false,
+                    drain = { error("must not invoke drain when Complete Career probe missed") },
+                )
+            assertTrue(probeMiss.shouldReturnAndRecheck, "probe miss must request a recheck before Skills opens")
+            assertFalse(probeMiss.drainDone)
+            assertEquals(1, probeMiss.nextAttempts)
+
+            // 2. Exhausting maxAttempts on repeated probe misses stops retrying cleanly.
+            val probeExhausted =
+                com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.runCareerEndDrainStep(
+                    alreadyDone = false,
+                    attempts = 3,
+                    maxAttempts = 3,
+                    screenPresent = false,
+                    drain = { error("must not invoke drain past maxAttempts") },
+                )
+            assertFalse(probeExhausted.shouldReturnAndRecheck)
+            assertFalse(probeExhausted.drainDone)
+
+            // 3. A failed Learn that bought 0 lessons keeps the drain retryable (-1), whereas 0 purchases with no failure marks done (0).
+            assertEquals(
+                -1,
+                com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.careerEndDrainResult(
+                    purchases = 0,
+                    abortedOnFailedLearn = true,
+                ),
+            )
+            assertEquals(
+                0,
+                com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.careerEndDrainResult(
+                    purchases = 0,
+                    abortedOnFailedLearn = false,
+                ),
+            )
+            assertEquals(
+                2,
+                com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.careerEndDrainResult(
+                    purchases = 2,
+                    abortedOnFailedLearn = true,
+                ),
+            )
+
+            // 4. Failed tap on Complete Career classifies as ROLLBACK_NOT_OPENED (skips exitLessonShop).
+            assertEquals(
+                com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.LessonShopVisitOutcome.ROLLBACK_NOT_OPENED,
+                com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.classifyLessonShopOpenResult(
+                    tapDispatched = false,
+                    listOpened = false,
+                    stillOnMainScreen = true,
+                ),
+            )
+
+            val gcSrc = source("bot/campaigns/GrandConcert.kt")
+            val prepareBody = gcSrc.substringAfter("override fun prepareCareerEnd(): Boolean {").substringBefore("override fun openCareerEndSkillScreen()")
+            assertFalse(
+                prepareBody.contains("if (!grandConcertCareerCompleteScreenPresent(sampler, bitmap.width, bitmap.height)) return false"),
+                "prepareCareerEnd must delegate screen-probe misses to runCareerEndDrainStep instead of returning false immediately",
+            )
+            val drainBody = gcSrc.substringAfter("private fun drainLessonsAtCareerComplete(): Int {").substringBefore("override fun performTurnStartUpdates(")
+            assertTrue(drainBody.contains("classifyLessonShopOpenResult("))
+            assertTrue(drainBody.contains("exitLessonShop { isGrandConcertCareerCompletePresent() }"))
+            assertTrue(drainBody.contains("careerEndDrainResult("))
+        }
     }
 }
