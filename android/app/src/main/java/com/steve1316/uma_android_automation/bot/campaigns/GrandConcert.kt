@@ -834,7 +834,20 @@ class GrandConcert(game: Game) : Campaign(game) {
                 "[GRAND_CONCERT] [LESSON_READ] Lessons button state=$slot; opening shop for visit " +
                     "$lessonVisitsThisRun/$MAX_LESSON_VISITS_PER_RUN on turn $visitDay.",
             )
-            val tapped = tap(GrandConcertTheme.LESSON_SLOT_X, GrandConcertTheme.LESSON_SLOT_Y, ScreenBand.BOTTOM, "gc_open_lessons")
+            val rollbackVisit: () -> Unit = {
+                lessonVisitsThisRun = prevVisits
+                lastLessonVisitDay = prevLessonVisitDay
+                persistLessonVisitState()
+            }
+            val tapped =
+                runLessonShopTapWithPreDispatchRollback(
+                    dispatchTap = { tapWithoutWait(GrandConcertTheme.LESSON_SLOT_X, GrandConcertTheme.LESSON_SLOT_Y, ScreenBand.BOTTOM, "gc_open_lessons") },
+                    afterDispatch = {
+                        game.wait(0.20)
+                        game.waitForLoading()
+                    },
+                    rollback = rollbackVisit,
+                )
             val list =
                 if (tapped) {
                     game.wait(1.0)
@@ -863,10 +876,13 @@ class GrandConcert(game: Game) : Campaign(game) {
                     exitLessonShop()
                 }
                 LessonShopVisitOutcome.ROLLBACK_NOT_OPENED -> {
-                    lessonVisitsThisRun = prevVisits
-                    lastLessonVisitDay = prevLessonVisitDay
-                    persistLessonVisitState()
-                    MessageLog.w(TAG, "[GRAND_CONCERT] [LESSON_READ] Lesson shop did not open (tapped=$tapped); rolled back visit count for turn $visitDay.")
+                    if (tapped && confirmLateLessonShopOpen(waitBeforeRecheck = { game.wait(0.5) }, isMainScreen = { checkMainScreen() })) {
+                        MessageLog.w(TAG, "[GRAND_CONCERT] [LESSON_READ] Lesson shop finished opening after initial read window; closing back to the career screen.")
+                        exitLessonShop()
+                    } else {
+                        rollbackVisit()
+                        MessageLog.w(TAG, "[GRAND_CONCERT] [LESSON_READ] Lesson shop did not open (tapped=$tapped); rolled back visit count for turn $visitDay.")
+                    }
                 }
                 LessonShopVisitOutcome.EXIT_UNREADABLE -> {
                     MessageLog.w(TAG, "[GRAND_CONCERT] [LESSON_READ] Lesson list did not open or was unreadable; clawing back to the career screen.")
@@ -1331,6 +1347,13 @@ class GrandConcert(game: Game) : Campaign(game) {
         label: String,
     ) = game.tapCoordinate(x.toDouble(), gameY(y.toDouble(), band, CanonicalScreen.width, CanonicalScreen.height), label)
 
+    private fun tapWithoutWait(
+        x: Int,
+        y: Int,
+        band: ScreenBand,
+        label: String,
+    ) = game.tapCoordinate(x.toDouble(), gameY(y.toDouble(), band, CanonicalScreen.width, CanonicalScreen.height), label, ignoreWaiting = true)
+
     private fun logLessonScores(list: LessonList, context: LessonScoreContext) {
         val report = GrandConcertPolicy.describeLessonOffer(list, HypeTier.UNKNOWN, context)
         report.ranked.forEach { line ->
@@ -1598,6 +1621,42 @@ class GrandConcert(game: Game) : Campaign(game) {
                 stillOnMainScreen -> LessonShopVisitOutcome.ROLLBACK_NOT_OPENED
                 else -> LessonShopVisitOutcome.EXIT_UNREADABLE
             }
+
+        /**
+         * Rolls back the pre-persisted lesson visit if [dispatchTap] throws [InterruptedException]
+         * before gesture dispatch returns (for example inside foreground or run-liveness checks).
+         * Post-tap waiting runs in [afterDispatch] outside the rollback catch so an interrupt after
+         * a dispatched tap keeps the persisted visit intact.
+         */
+        internal fun runLessonShopTapWithPreDispatchRollback(
+            dispatchTap: () -> Boolean,
+            afterDispatch: () -> Unit,
+            rollback: () -> Unit,
+        ): Boolean {
+            val tapped =
+                try {
+                    dispatchTap()
+                } catch (e: InterruptedException) {
+                    rollback()
+                    throw e
+                }
+            if (tapped) {
+                afterDispatch()
+            }
+            return tapped
+        }
+
+        /**
+         * Rechecks once after a short delay when a dispatched shop tap still saw Main on the first
+         * check; returns true when Main disappeared (the shop finished opening late).
+         */
+        internal fun confirmLateLessonShopOpen(
+            waitBeforeRecheck: () -> Unit,
+            isMainScreen: () -> Boolean,
+        ): Boolean {
+            waitBeforeRecheck()
+            return !isMainScreen()
+        }
 
         internal inline fun gateLessonShopWithTurnStops(
             dateReadFresh: Boolean,

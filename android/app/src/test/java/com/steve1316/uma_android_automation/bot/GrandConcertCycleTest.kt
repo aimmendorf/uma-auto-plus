@@ -2012,9 +2012,86 @@ class GrandConcertCycleTest {
         )
         val gcSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/GrandConcert.kt")
         val hook = method(gcSrc, "override fun onBeforeMainScreenUpdate()")
-        assertTrue(hook.contains("val tapped = tap("), "onBeforeMainScreenUpdate must inspect the gc_open_lessons tap result")
+        assertTrue(hook.contains("val tapped =") && hook.contains("gc_open_lessons"), "onBeforeMainScreenUpdate must inspect the gc_open_lessons tap result")
         assertTrue(hook.contains("classifyLessonShopOpenResult("), "onBeforeMainScreenUpdate must classify tap/list/Main-screen state before counting the visit")
         assertTrue(hook.contains("lessonVisitsThisRun = prevVisits") && hook.contains("lastLessonVisitDay = prevLessonVisitDay"), "unopened shop must roll back visit count and lastLessonVisitDay")
+    }
+
+    @Test
+    fun `pre-dispatch interrupt rolls back Grand Concert lesson visit and late-opening shop exits instead of rolling back`() {
+        // 1. Pre-dispatch interrupt (dispatchTap throws before returning): rolls back persisted visit state and rethrows.
+        var rollbacks = 0
+        var afterCalls = 0
+        var caughtPre = false
+        try {
+            com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.runLessonShopTapWithPreDispatchRollback(
+                dispatchTap = { throw InterruptedException("stopped before dispatch") },
+                afterDispatch = { afterCalls++ },
+                rollback = { rollbacks++ },
+            )
+        } catch (_: InterruptedException) {
+            caughtPre = true
+        }
+        assertTrue(caughtPre)
+        assertEquals(1, rollbacks, "pre-dispatch interrupt must roll back the pre-persisted visit")
+        assertEquals(0, afterCalls)
+
+        // 2. Post-dispatch interrupt (afterDispatch throws after tap returned true): keeps persisted visit intact.
+        var caughtPost = false
+        try {
+            com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.runLessonShopTapWithPreDispatchRollback(
+                dispatchTap = { true },
+                afterDispatch = {
+                    afterCalls++
+                    throw InterruptedException("stopped during post-tap wait")
+                },
+                rollback = { rollbacks++ },
+            )
+        } catch (_: InterruptedException) {
+            caughtPost = true
+        }
+        assertTrue(caughtPost)
+        assertEquals(1, rollbacks, "post-dispatch interrupt must not roll back a tap that already landed")
+        assertEquals(1, afterCalls)
+
+        // 3. Dispatch returned false: does not run afterDispatch and returns false for caller rollback.
+        assertFalse(
+            com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.runLessonShopTapWithPreDispatchRollback(
+                dispatchTap = { false },
+                afterDispatch = { afterCalls++ },
+                rollback = { rollbacks++ },
+            ),
+        )
+        assertEquals(1, afterCalls)
+        assertEquals(1, rollbacks)
+
+        // 3. Late-opening shop recheck: Main gone after brief wait -> true (exit instead of rolling back); still Main -> false.
+        var waits = 0
+        assertTrue(
+            com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.confirmLateLessonShopOpen(
+                waitBeforeRecheck = { waits++ },
+                isMainScreen = { false },
+            ),
+        )
+        assertEquals(1, waits)
+        assertFalse(
+            com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.confirmLateLessonShopOpen(
+                waitBeforeRecheck = { waits++ },
+                isMainScreen = { true },
+            ),
+        )
+        assertEquals(2, waits)
+
+        val gcSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/GrandConcert.kt")
+        val hook = method(gcSrc, "override fun onBeforeMainScreenUpdate()")
+        assertTrue(
+            hook.contains("runLessonShopTapWithPreDispatchRollback("),
+            "onBeforeMainScreenUpdate must roll back pre-persisted visit state if interrupted before tap dispatch",
+        )
+        assertTrue(
+            hook.contains("confirmLateLessonShopOpen("),
+            "ROLLBACK_NOT_OPENED after a dispatched tap must recheck once so a late-opening shop is closed instead of left open",
+        )
     }
 
     @Test
