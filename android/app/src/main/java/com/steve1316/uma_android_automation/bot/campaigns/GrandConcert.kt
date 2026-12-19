@@ -762,41 +762,46 @@ class GrandConcert(game: Game) : Campaign(game) {
             return
         }
 
-        val careerBitmap = game.imageUtils.getSourceBitmap()
-        val sampler = SparkPixelSampler { x, y -> careerBitmap.getPixel(x, y) }
-        val slot = grandConcertLessonSlotState(sampler, careerBitmap.width, careerBitmap.height)
-        if (slot != LessonSlotState.UNLOCKED && slot != LessonSlotState.UNLOCKED_SCHEDULED) {
-            return
-        }
+        gateLessonShopWithTurnStops(
+            dateReadFresh = date.lastUpdateSucceeded,
+            checkTurnStops = { checkConfiguredTurnStops(dateReadFresh = date.lastUpdateSucceeded) },
+        ) {
+            val careerBitmap = game.imageUtils.getSourceBitmap()
+            val sampler = SparkPixelSampler { x, y -> careerBitmap.getPixel(x, y) }
+            val slot = grandConcertLessonSlotState(sampler, careerBitmap.width, careerBitmap.height)
+            if (slot != LessonSlotState.UNLOCKED && slot != LessonSlotState.UNLOCKED_SCHEDULED) {
+                return
+            }
 
-        lessonVisitsThisRun++
-        lastLessonVisitDay = visitDay
-        persistLessonVisitState()
-        MessageLog.i(
-            TAG,
-            "[GRAND_CONCERT] [LESSON_READ] Lessons button state=$slot; opening shop for visit " +
-                "$lessonVisitsThisRun/$MAX_LESSON_VISITS_PER_RUN on turn $visitDay.",
-        )
-        tap(GrandConcertTheme.LESSON_SLOT_X, GrandConcertTheme.LESSON_SLOT_Y, ScreenBand.BOTTOM, "gc_open_lessons")
-        game.wait(1.0)
-
-        val list = readLessonListSettled()
-        if (list != null) {
-            val context = buildLessonContext(visitDay)
-            lessonReader.logLessonList(list)
-            logLessonScores(list, context)
-            val stage = if (visitDay > 1) CONCERT_TURNS.count { it < visitDay } + 1 else null
-            spendVisit(list, context, MAX_PURCHASES_PER_VISIT, GrandConcertPolicy.SPEND_MIN_SCORE, stage)
-            // spendVisit() already loops through restocked offers inside this single visit (up to MAX_PURCHASES_PER_VISIT),
-            // so close this turn unconditionally rather than reopening after mid-turn dialogs or a Stop/Start resume.
-            lastNoBuyVisitDay = visitDay
+            lessonVisitsThisRun++
             lastLessonVisitDay = visitDay
             persistLessonVisitState()
-        } else {
-            MessageLog.w(TAG, "[GRAND_CONCERT] [LESSON_READ] Lesson list did not open or was unreadable; clawing back to the career screen.")
-        }
+            MessageLog.i(
+                TAG,
+                "[GRAND_CONCERT] [LESSON_READ] Lessons button state=$slot; opening shop for visit " +
+                    "$lessonVisitsThisRun/$MAX_LESSON_VISITS_PER_RUN on turn $visitDay.",
+            )
+            tap(GrandConcertTheme.LESSON_SLOT_X, GrandConcertTheme.LESSON_SLOT_Y, ScreenBand.BOTTOM, "gc_open_lessons")
+            game.wait(1.0)
 
-        exitLessonShop()
+            val list = readLessonListSettled()
+            if (list != null) {
+                val context = buildLessonContext(visitDay)
+                lessonReader.logLessonList(list)
+                logLessonScores(list, context)
+                val stage = if (visitDay > 1) CONCERT_TURNS.count { it < visitDay } + 1 else null
+                spendVisit(list, context, MAX_PURCHASES_PER_VISIT, GrandConcertPolicy.SPEND_MIN_SCORE, stage)
+                // spendVisit() already loops through restocked offers inside this single visit (up to MAX_PURCHASES_PER_VISIT),
+                // so close this turn unconditionally rather than reopening after mid-turn dialogs or a Stop/Start resume.
+                lastNoBuyVisitDay = visitDay
+                lastLessonVisitDay = visitDay
+                persistLessonVisitState()
+            } else {
+                MessageLog.w(TAG, "[GRAND_CONCERT] [LESSON_READ] Lesson list did not open or was unreadable; clawing back to the career screen.")
+            }
+
+            exitLessonShop()
+        }
     }
 
     /** A date read past a concert proves it was performed; covers an escort that did not see the concert finish. */
@@ -1467,6 +1472,15 @@ class GrandConcert(game: Game) : Campaign(game) {
 
         internal fun clearPersistedLessonVisitState(context: Context) {
             StartModule.setQueueStateValue(context, LESSON_VISIT_STATE_KEY, "")
+        }
+
+        internal inline fun gateLessonShopWithTurnStops(
+            dateReadFresh: Boolean,
+            checkTurnStops: (Boolean) -> Unit,
+            openShop: () -> Unit,
+        ) {
+            checkTurnStops(dateReadFresh)
+            openShop()
         }
 
         /** Every Grand Concert screen the bot drives, the finale included, is measured on the mapped surfaces. */

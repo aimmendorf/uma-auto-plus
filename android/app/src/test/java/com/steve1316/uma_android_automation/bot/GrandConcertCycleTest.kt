@@ -1872,6 +1872,69 @@ class GrandConcertCycleTest {
         assertTrue(finaleDate.lastUpdateDayExact)
     }
 
+    @Test
+    fun `Grand Concert checks configured turn stops before opening Lessons shop so a stop turn spends zero Performance Points`() {
+        // Behavioral check 1: Turn 72 with Stop Before Finals raises stop before openShop runs.
+        var shopOpened = 0
+        var stoppedBeforeFinals = false
+        try {
+            com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.gateLessonShopWithTurnStops(
+                dateReadFresh = true,
+                checkTurnStops = { fresh ->
+                    if (com.steve1316.uma_android_automation.bot.shouldStopBeforeFinals(72, initialTurn = 1, dateReadFresh = fresh)) {
+                        throw InterruptedException("stop before finals")
+                    }
+                },
+                openShop = { shopOpened++ },
+            )
+        } catch (_: InterruptedException) {
+            stoppedBeforeFinals = true
+        }
+        assertTrue(stoppedBeforeFinals, "Turn 72 Stop Before Finals must stop before opening Lessons")
+        assertEquals(0, shopOpened, "Lessons must not open on a Stop Before Finals turn")
+
+        // Behavioral check 2: Turn 25 with Stop at Date raises stop before openShop runs.
+        var stoppedAtDate = false
+        try {
+            com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.gateLessonShopWithTurnStops(
+                dateReadFresh = true,
+                checkTurnStops = { fresh ->
+                    if (com.steve1316.uma_android_automation.bot.shouldStopAtDate(25, targetDay = 25, initialTurn = 1, dateReadFresh = fresh)) {
+                        throw InterruptedException("stop at date")
+                    }
+                },
+                openShop = { shopOpened++ },
+            )
+        } catch (_: InterruptedException) {
+            stoppedAtDate = true
+        }
+        assertTrue(stoppedAtDate, "Turn 25 Stop at Date must stop before opening Lessons")
+        assertEquals(0, shopOpened, "Lessons must not open on a Stop at Date turn")
+
+        // Behavioral check 3: Resumed career starting ON Turn 25 (initialTurn = 25) does not stop and opens Lessons normally.
+        com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.gateLessonShopWithTurnStops(
+            dateReadFresh = true,
+            checkTurnStops = { fresh ->
+                if (com.steve1316.uma_android_automation.bot.shouldStopAtDate(25, targetDay = 25, initialTurn = 25, dateReadFresh = fresh)) {
+                    throw InterruptedException("unexpected stop on resumed turn")
+                }
+            },
+            openShop = { shopOpened++ },
+        )
+        assertEquals(1, shopOpened, "resumed turn matching Stop at Date target must still open Lessons")
+
+        val gcSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/GrandConcert.kt")
+        val hook = method(gcSrc, "override fun onBeforeMainScreenUpdate()")
+        val gateIdx = hook.indexOf("shouldOpenLessonShopForDate(")
+        val stopIdx = hook.indexOf("checkConfiguredTurnStops(dateReadFresh = date.lastUpdateSucceeded)")
+        val incIdx = hook.indexOf("lessonVisitsThisRun++")
+        val tapIdx = hook.indexOf("\"gc_open_lessons\"")
+        assertTrue(
+            gateIdx in 0 until stopIdx && stopIdx < incIdx && incIdx < tapIdx,
+            "onBeforeMainScreenUpdate must run checkConfiguredTurnStops after shouldOpenLessonShopForDate and before incrementing visits or opening Lessons",
+        )
+    }
+
     /** One declaration: up to the blank line that follows it. */
     private fun declaration(source: String, signature: String): String {
         val start = source.indexOf(signature)
