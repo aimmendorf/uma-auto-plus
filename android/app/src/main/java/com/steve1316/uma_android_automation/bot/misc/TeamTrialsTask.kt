@@ -20,6 +20,7 @@ import com.steve1316.uma_android_automation.components.ButtonSeeAllRaceResults
 import com.steve1316.uma_android_automation.components.ButtonSkip
 import com.steve1316.uma_android_automation.components.ButtonTeamRace
 import com.steve1316.uma_android_automation.components.ButtonTeamTrials
+import com.steve1316.uma_android_automation.components.ComponentInterface
 import com.steve1316.uma_android_automation.components.DialogItemsSelected
 import com.steve1316.uma_android_automation.components.DialogUtils
 import com.steve1316.uma_android_automation.components.LabelDailySale
@@ -110,6 +111,14 @@ class TeamTrialsTask(game: Game) : MiscTask(game) {
         WAIT,
     }
 
+    enum class PostMatchAction(val waitSeconds: Double) {
+        CANCEL(2.0),
+        CLOSE(2.0),
+        NEXT_WITH_IMAGE(2.5),
+        NEXT(2.0),
+        WAIT(2.0),
+    }
+
     companion object {
         /** Only commits Race! on Items Selected when the fresh frame's top dialog title is still Items Selected. */
         internal fun itemsSelectedAction(topDialogTitle: String?): ItemsSelectedAction =
@@ -135,6 +144,15 @@ class TeamTrialsTask(game: Game) : MiscTask(game) {
             }
             return action
         }
+
+        internal fun resolvePostMatchAction(tryClick: (ComponentInterface) -> Boolean): PostMatchAction =
+            when {
+                tryClick(ButtonCancel) -> PostMatchAction.CANCEL
+                tryClick(ButtonClose) -> PostMatchAction.CLOSE
+                tryClick(ButtonNextWithImage) -> PostMatchAction.NEXT_WITH_IMAGE
+                tryClick(ButtonNext) -> PostMatchAction.NEXT
+                else -> PostMatchAction.WAIT
+            }
 
         /** These are named states, not dismissed by the shared handler; every other frame, UNKNOWN included, is offered to it first. */
         internal fun ownDialog(state: TeamTrialsScreenState): Boolean =
@@ -564,34 +582,15 @@ class TeamTrialsTask(game: Game) : MiscTask(game) {
 
     /** Post-match tail: RACE FINISHED Next, rewards Next, WINNINGS Next, then the chibi Next (not Race Again) to TT home. */
     private fun handlePostMatchResults() {
-        if (ButtonCancel.check(game.imageUtils, region = Region.bottomHalf)) {
-            MessageLog.v(TAG, "[STATE] handlePostMatchResults:: dismissing popup via Cancel.")
-            ButtonCancel.click(game.imageUtils, region = Region.bottomHalf)
-            game.wait(2.0)
-            return
+        val action = resolvePostMatchAction { it.click(game.imageUtils, region = Region.bottomHalf) }
+        when (action) {
+            PostMatchAction.CANCEL -> MessageLog.v(TAG, "[STATE] handlePostMatchResults:: dismissing popup via Cancel.")
+            PostMatchAction.CLOSE -> MessageLog.v(TAG, "[STATE] handlePostMatchResults:: dismissing popup via Close.")
+            PostMatchAction.NEXT_WITH_IMAGE -> MessageLog.v(TAG, "[STATE] handlePostMatchResults:: clicked chibi Next.")
+            PostMatchAction.NEXT -> MessageLog.v(TAG, "[STATE] handlePostMatchResults:: clicked generic Next.")
+            PostMatchAction.WAIT -> MessageLog.w(TAG, "[WARN] handlePostMatchResults:: no advance button found; waiting.")
         }
-
-        if (ButtonClose.check(game.imageUtils, region = Region.bottomHalf)) {
-            MessageLog.v(TAG, "[STATE] handlePostMatchResults:: dismissing popup via Close.")
-            ButtonClose.click(game.imageUtils, region = Region.bottomHalf)
-            game.wait(2.0)
-            return
-        }
-
-        if (ButtonNextWithImage.click(game.imageUtils, region = Region.bottomHalf)) {
-            MessageLog.v(TAG, "[STATE] handlePostMatchResults:: clicked chibi Next.")
-            game.wait(2.5)
-            return
-        }
-
-        if (ButtonNext.click(game.imageUtils, region = Region.bottomHalf)) {
-            MessageLog.v(TAG, "[STATE] handlePostMatchResults:: clicked generic Next.")
-            game.wait(2.0)
-            return
-        }
-
-        MessageLog.w(TAG, "[WARN] handlePostMatchResults:: no advance button found; waiting.")
-        game.wait(2.0)
+        game.wait(action.waitSeconds)
     }
 
     /** The weekly high score banner advances to the results on a tap, as its "TAP" prompt asks. */

@@ -56,8 +56,38 @@ class TeamTrialsStoryUnlockedTest {
 
     @Test
     fun `post-match results never fall back to generic OK or Confirm taps`() {
+        val probedOnlyOkConfirm = mutableListOf<com.steve1316.uma_android_automation.components.ComponentInterface>()
+        val onlyOkConfirm =
+            TeamTrialsTask.resolvePostMatchAction { btn ->
+                probedOnlyOkConfirm += btn
+                btn == com.steve1316.uma_android_automation.components.ButtonOk ||
+                    btn == com.steve1316.uma_android_automation.components.ButtonConfirm
+            }
+        assertTrue(onlyOkConfirm == TeamTrialsTask.PostMatchAction.WAIT, "screen with only OK/Confirm must WAIT")
+        assertFalse(com.steve1316.uma_android_automation.components.ButtonOk in probedOnlyOkConfirm, "ButtonOk must never be probed")
+        assertFalse(com.steve1316.uma_android_automation.components.ButtonConfirm in probedOnlyOkConfirm, "ButtonConfirm must never be probed")
+
+        val clickedWithNext = mutableListOf<com.steve1316.uma_android_automation.components.ComponentInterface>()
+        val withNext =
+            TeamTrialsTask.resolvePostMatchAction { btn ->
+                val hit =
+                    btn == com.steve1316.uma_android_automation.components.ButtonOk ||
+                        btn == com.steve1316.uma_android_automation.components.ButtonConfirm ||
+                        btn == com.steve1316.uma_android_automation.components.ButtonNext
+                if (hit) clickedWithNext += btn
+                hit
+            }
+        assertTrue(withNext == TeamTrialsTask.PostMatchAction.NEXT)
+        assertTrue(clickedWithNext == listOf(com.steve1316.uma_android_automation.components.ButtonNext))
+
+        assertTrue(TeamTrialsTask.resolvePostMatchAction { it == com.steve1316.uma_android_automation.components.ButtonCancel } == TeamTrialsTask.PostMatchAction.CANCEL)
+        assertTrue(TeamTrialsTask.resolvePostMatchAction { it == com.steve1316.uma_android_automation.components.ButtonClose } == TeamTrialsTask.PostMatchAction.CLOSE)
+        val nextWithImage = TeamTrialsTask.resolvePostMatchAction { it == com.steve1316.uma_android_automation.components.ButtonNextWithImage }
+        assertTrue(nextWithImage == TeamTrialsTask.PostMatchAction.NEXT_WITH_IMAGE && nextWithImage.waitSeconds == 2.5)
+
         val src = repoFile("android/app/src/main/java/com/steve1316/uma_android_automation/bot/misc/TeamTrialsTask.kt").readText().replace("\r\n", "\n")
         val postMatch = src.substringAfter("private fun handlePostMatchResults() {").substringBefore("private fun handleHighScoreBanner(")
+        assertTrue(postMatch.contains("resolvePostMatchAction {"), "handlePostMatchResults must delegate to resolvePostMatchAction")
         assertFalse(postMatch.contains("ButtonOk"), "handlePostMatchResults must not tap generic ButtonOk")
         assertFalse(postMatch.contains("ButtonConfirm"), "handlePostMatchResults must not tap generic ButtonConfirm")
     }
