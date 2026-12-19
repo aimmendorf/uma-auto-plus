@@ -1109,7 +1109,7 @@ internal fun mergeGrandmastersTrainingFragments(
         val freshBadge = fresh[stat]
         when {
             badge == null -> freshBadge
-            badge.stat == null && freshBadge != null -> freshBadge
+            badge.stat == null && freshBadge != null -> freshBadge.copy(isDouble = badge.isDouble || freshBadge.isDouble)
             else -> badge
         }
     }

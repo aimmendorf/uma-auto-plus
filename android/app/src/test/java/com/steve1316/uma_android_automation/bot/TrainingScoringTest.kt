@@ -2543,5 +2543,15 @@ class TrainingScoringTest {
             )
         assertEquals(unselectedFull, mergedFromStatless[StatName.SPEED])
         assertEquals(x2Power, mergedFromStatless[StatName.POWER])
+
+        // 9. Second-frame backfill preserves a real x2 read from frame 1 even when frame 2 missed the x2 marker.
+        val raisedX2 = x1Speed.copy(stat = null, isDouble = true)
+        val unselectedMissedX2 = x1Speed.copy(isDouble = false)
+        val mergedKeepX2 =
+            com.steve1316.uma_android_automation.bot.campaigns.mergeGrandmastersTrainingFragments(
+                existing = mapOf(StatName.SPEED to raisedX2, StatName.POWER to x2Power),
+                fresh = mapOf(StatName.SPEED to unselectedMissedX2, StatName.POWER to x1Speed),
+            )
+        assertEquals(x1Speed.copy(isDouble = true), mergedKeepX2[StatName.SPEED], "frame 2 backfill must preserve frame 1 isDouble = true")
     }
 }
