@@ -78,6 +78,65 @@ class GrandmastersFragmentTest {
         }
 
         @Test
+        fun `unreadable or hidden Grandmasters sidebar slots never count as free slots and Wisdom Ready vetoes free slots`() {
+            val empty = loadFixture("grandmasters", "main_turn_predebut")
+            val emptyStates = com.steve1316.uma_android_automation.utils.readGrandmastersFragmentSlotStates(sampler(empty), empty.width, empty.height)
+            assertEquals(List(8) { com.steve1316.uma_android_automation.utils.FragmentSlotState.EMPTY }, emptyStates)
+            assertEquals(8, com.steve1316.uma_android_automation.bot.campaigns.freeGrandmastersFragmentSlotCount(emptyStates))
+
+            val four = loadFixture("grandmasters", "main_gm_phase_5turns")
+            val fourStates = com.steve1316.uma_android_automation.utils.readGrandmastersFragmentSlotStates(sampler(four), four.width, four.height)
+            assertEquals(
+                listOf(
+                    com.steve1316.uma_android_automation.utils.FragmentSlotState.RED,
+                    com.steve1316.uma_android_automation.utils.FragmentSlotState.YELLOW,
+                    com.steve1316.uma_android_automation.utils.FragmentSlotState.YELLOW,
+                    com.steve1316.uma_android_automation.utils.FragmentSlotState.YELLOW,
+                    com.steve1316.uma_android_automation.utils.FragmentSlotState.EMPTY,
+                    com.steve1316.uma_android_automation.utils.FragmentSlotState.EMPTY,
+                    com.steve1316.uma_android_automation.utils.FragmentSlotState.EMPTY,
+                    com.steve1316.uma_android_automation.utils.FragmentSlotState.EMPTY,
+                ),
+                fourStates,
+            )
+            assertEquals(4, com.steve1316.uma_android_automation.bot.campaigns.freeGrandmastersFragmentSlotCount(fourStates))
+
+            val full = loadFixture("grandmasters", "main_wisdom_ready_8slots")
+            val fullStates = com.steve1316.uma_android_automation.utils.readGrandmastersFragmentSlotStates(sampler(full), full.width, full.height)
+            assertEquals(0, com.steve1316.uma_android_automation.bot.campaigns.freeGrandmastersFragmentSlotCount(fullStates))
+
+            // Hidden sidebar on Finale race day and occluded/blank/flat-grey frames must read UNREADABLE, never EMPTY.
+            val hidden = loadFixture("grandmasters", "main_gm_finale_race_day")
+            val hiddenStates = com.steve1316.uma_android_automation.utils.readGrandmastersFragmentSlotStates(sampler(hidden), hidden.width, hidden.height)
+            assertTrue(hiddenStates.any { it == com.steve1316.uma_android_automation.utils.FragmentSlotState.UNREADABLE })
+            assertNull(com.steve1316.uma_android_automation.bot.campaigns.freeGrandmastersFragmentSlotCount(hiddenStates))
+
+            for (solid in listOf(0xFF000000.toInt(), 0xFFFFFFFF.toInt(), 0xFFD8D8D8.toInt())) {
+                val solidStates = com.steve1316.uma_android_automation.utils.readGrandmastersFragmentSlotStates(SparkPixelSampler { _, _ -> solid }, 1080, 1920)
+                assertEquals(List(8) { com.steve1316.uma_android_automation.utils.FragmentSlotState.UNREADABLE }, solidStates)
+                assertNull(com.steve1316.uma_android_automation.bot.campaigns.freeGrandmastersFragmentSlotCount(solidStates))
+            }
+
+            // 7 filled slots plus 1 unreadable trailing slot must return null (not 1 free slot).
+            val sevenPlusUnreadable =
+                List(7) { com.steve1316.uma_android_automation.utils.FragmentSlotState.RED } +
+                    listOf(com.steve1316.uma_android_automation.utils.FragmentSlotState.UNREADABLE)
+            assertNull(com.steve1316.uma_android_automation.bot.campaigns.freeGrandmastersFragmentSlotCount(sevenPlusUnreadable))
+            // Wisdom Ready vetoes free slots to 0 even if a sidebar slot was unreadable or empty.
+            assertEquals(0, com.steve1316.uma_android_automation.bot.campaigns.freeGrandmastersFragmentSlotCount(sevenPlusUnreadable, wisdomReady = true))
+            assertEquals(0, com.steve1316.uma_android_automation.bot.campaigns.freeGrandmastersFragmentSlotCount(fourStates, wisdomReady = true))
+
+            val gmSrc = repoFile("android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/Grandmasters.kt").readText().replace("\r\n", "\n")
+            val onMainBody = gmSrc.substringAfter("override fun onMainScreenEntry() {").substringBefore("override fun handleRaceEvents(")
+            assertFalse(
+                onMainBody.contains("carriedFragmentSlotsObserved = true"),
+                "onMainScreenEntry must only mark fragment slots observed when all 8 sidebar slots read cleanly",
+            )
+            assertTrue(onMainBody.contains("readGrandmastersFragmentSlotStates("))
+            assertTrue(onMainBody.contains("wisdomReadyHeldThisTurn = true"))
+        }
+
+        @Test
         fun `predicts Wisdom color from row-2 crystals and plurality across all 8 fragments, returning null on coin-flip ties and resolving from dialog or tree`() {
             // Row-2 crystals: slot 0 = YELLOW, slot 4 = RED; counts: Y=2, R=4, B=2 -> RED wins.
             val redMajority =
@@ -788,11 +847,13 @@ class GrandmastersFragmentTest {
                     GoddessColor.RED,
                 )
             val slotsField = com.steve1316.uma_android_automation.bot.campaigns.Grandmasters::class.java.getDeclaredField("carriedFragmentSlots").apply { isAccessible = true }
+            val slotStatesField = com.steve1316.uma_android_automation.bot.campaigns.Grandmasters::class.java.getDeclaredField("carriedFragmentSlotStates").apply { isAccessible = true }
             val observedField = com.steve1316.uma_android_automation.bot.campaigns.Grandmasters::class.java.getDeclaredField("carriedFragmentSlotsObserved").apply { isAccessible = true }
             val heldDayField = com.steve1316.uma_android_automation.bot.campaigns.Grandmasters::class.java.getDeclaredField("lastWisdomHeldDay").apply { isAccessible = true }
             val colorField = com.steve1316.uma_android_automation.bot.campaigns.Grandmasters::class.java.getDeclaredField("lastAcquiredWisdomColor").apply { isAccessible = true }
             val badgesField = com.steve1316.uma_android_automation.bot.campaigns.Grandmasters::class.java.getDeclaredField("turnTrainingFragments").apply { isAccessible = true }
             slotsField.set(gm, fullSlots)
+            slotStatesField.set(gm, fullSlots.map { com.steve1316.uma_android_automation.utils.FragmentSlotState.fromGoddessColorOrEmpty(it) })
             observedField.setBoolean(gm, true)
             heldDayField.setInt(gm, 45)
             colorField.set(gm, GoddessColor.RED)

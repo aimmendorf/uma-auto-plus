@@ -26,6 +26,7 @@ import com.steve1316.uma_android_automation.components.IconOneFreePerDayTooltip
 import android.graphics.Bitmap
 import com.steve1316.uma_android_automation.types.StatName
 import com.steve1316.uma_android_automation.utils.FragmentRead
+import com.steve1316.uma_android_automation.utils.FragmentSlotState
 import com.steve1316.uma_android_automation.utils.GoddessColor
 import com.steve1316.uma_android_automation.utils.GrandmastersGeometry
 import com.steve1316.uma_android_automation.utils.GrandmastersTryAgainAction
@@ -42,6 +43,7 @@ import com.steve1316.uma_android_automation.utils.grandmastersWisdomReadyLayoutO
 import com.steve1316.uma_android_automation.utils.grandmastersWisdomReadyOnRaceDay
 import com.steve1316.uma_android_automation.utils.predictWisdomColor
 import com.steve1316.uma_android_automation.utils.projectSlotsAfterTraining
+import com.steve1316.uma_android_automation.utils.readGrandmastersFragmentSlotStates
 import com.steve1316.uma_android_automation.utils.readGrandmastersFragmentSlots
 import com.steve1316.uma_android_automation.utils.readGrandmastersInsightTreeWisdomColor
 import com.steve1316.uma_android_automation.utils.readGrandmastersTrainingFragments
@@ -70,8 +72,14 @@ class Grandmasters(game: Game) : Campaign(game) {
     /** Carried 8-slot Fragments sidebar state from the main screen (projected forward on training) for event steering. */
     internal var carriedFragmentSlots: List<GoddessColor?> = List(8) { null }
 
-    /** True once [onMainScreenEntry] has observed the Fragments sidebar in this career session. */
+    /** Tri-state sidebar read distinguishing confirmed empty diamonds from occluded or unreadable slots. */
+    internal var carriedFragmentSlotStates: List<FragmentSlotState> = List(8) { FragmentSlotState.UNREADABLE }
+
+    /** True once [onMainScreenEntry] observed all 8 Fragments sidebar slots cleanly in this career session. */
     internal var carriedFragmentSlotsObserved: Boolean = false
+
+    /** True when the main screen showed the Wisdom Ready pill this turn (tree is full until turn end). */
+    internal var wisdomReadyHeldThisTurn: Boolean = false
 
     /** Passive per-turn training badge read used to advance [carriedFragmentSlots] before post-training events fire. */
     private var turnTrainingFragments: Map<StatName, FragmentRead?>? = null
@@ -146,7 +154,9 @@ class Grandmasters(game: Game) : Campaign(game) {
         specialRaceRunAbortGuard.reset()
         racing.resetForSpecialRace(preserveRetries = false)
         carriedFragmentSlots = List(8) { null }
+        carriedFragmentSlotStates = List(8) { FragmentSlotState.UNREADABLE }
         carriedFragmentSlotsObserved = false
+        wisdomReadyHeldThisTurn = false
         turnTrainingFragments = null
         lastAcquiredWisdomColor = null
     }
@@ -298,15 +308,19 @@ class Grandmasters(game: Game) : Campaign(game) {
         specialRaceRunAbortGuard.reset()
         val bitmap = game.imageUtils.getSourceBitmap()
         val sampler = SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }
-        val slots = readGrandmastersFragmentSlots(sampler, bitmap.width, bitmap.height)
+        val slotStates = readGrandmastersFragmentSlotStates(sampler, bitmap.width, bitmap.height)
+        val slots = slotStates.map { it.toGoddessColorOrNull() }
+        carriedFragmentSlotStates = slotStates
         carriedFragmentSlots = slots
-        carriedFragmentSlotsObserved = true
+        carriedFragmentSlotsObserved = slotStates.none { it == FragmentSlotState.UNREADABLE }
+        wisdomReadyHeldThisTurn = false
         turnTrainingFragments = null
         val treeLayout = grandmastersWisdomReadyLayoutOnMain(sampler, bitmap.width, bitmap.height)
         if (treeLayout == null) {
             lastAcquiredWisdomColor = null
             return
         }
+        wisdomReadyHeldThisTurn = true
         val day = if (date.dayObserved) date.day else -1
         if (day > 0 && day == lastWisdomHeldDay) return
 
@@ -565,16 +579,17 @@ class Grandmasters(game: Game) : Campaign(game) {
     }
 
     override fun grandmastersFragmentContext(): GrandmastersFragmentContext? {
-        if (!carriedFragmentSlotsObserved) return null
+        if (!carriedFragmentSlotsObserved && !wisdomReadyHeldThisTurn) return null
         val badges = turnTrainingFragments ?: return null
         if (badges.values.all { it == null }) return null
-        val freeSlots = freeGrandmastersFragmentSlots(carriedFragmentSlots) ?: return null
+        val freeSlots = freeGrandmastersFragmentSlotCount(carriedFragmentSlotStates, wisdomReadyHeldThisTurn) ?: return null
         return GrandmastersFragmentContext(badges = badges, freeSlots = freeSlots)
     }
 
     override fun onTrainingExecuted(statName: StatName) {
         if (carriedFragmentSlotsObserved) {
             carriedFragmentSlots = projectSlotsAfterTraining(carriedFragmentSlots, turnTrainingFragments?.get(statName))
+            carriedFragmentSlotStates = carriedFragmentSlots.map { FragmentSlotState.fromGoddessColorOrEmpty(it) }
         }
         turnTrainingFragments = null
     }
@@ -1106,6 +1121,23 @@ internal fun freeGrandmastersFragmentSlots(slots: List<GoddessColor?>): Int? {
     if (nextEmpty < 0) return 0
     if (slots.subList(nextEmpty, slots.size).any { it != null }) return null
     return slots.size - nextEmpty
+}
+
+/**
+ * Returns the count of confirmed trailing [FragmentSlotState.EMPTY] slots (0..8). Returns 0 when
+ * [wisdomReady] is true (all 8 slots are full until turn end), and null when any slot is
+ * [FragmentSlotState.UNREADABLE] or an empty slot precedes a filled slot.
+ */
+internal fun freeGrandmastersFragmentSlotCount(
+    slotStates: List<FragmentSlotState>,
+    wisdomReady: Boolean = false,
+): Int? {
+    if (wisdomReady) return 0
+    if (slotStates.size != 8 || slotStates.any { it == FragmentSlotState.UNREADABLE }) return null
+    val nextEmpty = slotStates.indexOfFirst { it == FragmentSlotState.EMPTY }
+    if (nextEmpty < 0) return 0
+    if (slotStates.subList(nextEmpty, slotStates.size).any { it != FragmentSlotState.EMPTY }) return null
+    return slotStates.size - nextEmpty
 }
 
 /** Backfills tiles that were null or lacked stat icon metadata on the initial raised-tile frame using a subsequent unselected-tile read. */

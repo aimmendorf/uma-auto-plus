@@ -10,6 +10,34 @@ enum class GoddessColor(val displayName: String) {
     YELLOW("Byerley Turk"),
 }
 
+/** Observed state of one left-sidebar Fragments slot, distinguishing confirmed empty diamonds from occluded or unreadable slots. */
+enum class FragmentSlotState {
+    RED,
+    BLUE,
+    YELLOW,
+    EMPTY,
+    UNREADABLE,
+    ;
+
+    fun toGoddessColorOrNull(): GoddessColor? =
+        when (this) {
+            RED -> GoddessColor.RED
+            BLUE -> GoddessColor.BLUE
+            YELLOW -> GoddessColor.YELLOW
+            EMPTY, UNREADABLE -> null
+        }
+
+    companion object {
+        fun fromGoddessColorOrEmpty(color: GoddessColor?): FragmentSlotState =
+            when (color) {
+                GoddessColor.RED -> RED
+                GoddessColor.BLUE -> BLUE
+                GoddessColor.YELLOW -> YELLOW
+                null -> EMPTY
+            }
+    }
+}
+
 enum class FragmentStat {
     SPEED,
     STAMINA,
@@ -658,9 +686,44 @@ private fun gmScaledCount(baseAt1080: Int, width: Int): Int {
     return (baseAt1080 * scale * scale).toInt().coerceAtLeast(1)
 }
 
-/** Reads the 8 slots of the left Fragments sidebar (null for empty or unreadable slots). */
-fun readGrandmastersFragmentSlots(sampler: SparkPixelSampler, width: Int, height: Int): List<GoddessColor?> {
-    if (width < 720 || height < 1280) return List(8) { null }
+/**
+ * True when a sidebar slot box matches the unoccluded empty Fragments diamond: a light neutral
+ * grey fill (~216 RGB, low saturation) framed by its thin white outer bezel, with no dark scrim.
+ */
+private fun isEmptyGrandmastersSidebarSlot(
+    sampler: SparkPixelSampler,
+    x0: Int,
+    y0: Int,
+    x1: Int,
+    y1: Int,
+    step: Int = 2,
+): Boolean {
+    var total = 0
+    var emptyGrey = 0
+    var whiteBorder = 0
+    var dark = 0
+    for (y in y0..y1 step step) {
+        for (x in x0..x1 step step) {
+            val argb = sampler.argb(x, y)
+            val r = (argb ushr 16) and 0xFF
+            val g = (argb ushr 8) and 0xFF
+            val b = argb and 0xFF
+            val mx = maxOf(r, g, b)
+            val mn = minOf(r, g, b)
+            val s = if (mx > 0) (mx - mn) * 255 / mx else 0
+            total++
+            if (mx in 175..234 && s <= 25) emptyGrey++
+            if (mn >= 235) whiteBorder++
+            if (mx < 80) dark++
+        }
+    }
+    if (total == 0 || dark > 0) return false
+    return emptyGrey * 100 >= total * 55 && whiteBorder * 100 in (total * 4)..(total * 35)
+}
+
+/** Reads the 8 slots of the left Fragments sidebar with explicit [FragmentSlotState.EMPTY] vs [FragmentSlotState.UNREADABLE] states. */
+fun readGrandmastersFragmentSlotStates(sampler: SparkPixelSampler, width: Int, height: Int): List<FragmentSlotState> {
+    if (width < 720 || height < 1280) return List(8) { FragmentSlotState.UNREADABLE }
     val minHits = gmScaledCount(120, width)
     return GrandmastersGeometry.SIDEBAR_SLOT_BOXES.map { box ->
         val x0 = gmScaleX(box[0], width)
@@ -668,9 +731,18 @@ fun readGrandmastersFragmentSlots(sampler: SparkPixelSampler, width: Int, height
         val x1 = gmScaleX(box[2], width)
         val y1 = gmScaleY(box[3], ScreenBand.MIDDLE, width, height)
         val (r, b, y) = countGoddessHsv(sampler, x0, y0, x1, y1, step = 2)
-        dominantGoddessColor(r, b, y, minCount = minHits)
+        when (dominantGoddessColor(r, b, y, minCount = minHits)) {
+            GoddessColor.RED -> FragmentSlotState.RED
+            GoddessColor.BLUE -> FragmentSlotState.BLUE
+            GoddessColor.YELLOW -> FragmentSlotState.YELLOW
+            null -> if (isEmptyGrandmastersSidebarSlot(sampler, x0, y0, x1, y1, step = 2)) FragmentSlotState.EMPTY else FragmentSlotState.UNREADABLE
+        }
     }
 }
+
+/** Reads the 8 slots of the left Fragments sidebar (null for empty or unreadable slots). */
+fun readGrandmastersFragmentSlots(sampler: SparkPixelSampler, width: Int, height: Int): List<GoddessColor?> =
+    readGrandmastersFragmentSlotStates(sampler, width, height).map { it.toGoddessColorOrNull() }
 
 private fun classifyBadgeStatIcon(sampler: SparkPixelSampler, x0: Int, y0: Int, x1: Int, y1: Int, width: Int): FragmentStat? {
     val w = x1 - x0
