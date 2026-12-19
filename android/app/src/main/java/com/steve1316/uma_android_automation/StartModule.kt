@@ -2866,6 +2866,20 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
     @Volatile
     private var lastExecutedRunScenario = ""
 
+    internal fun rearmRetryLaunchHandoff(
+        launchingPriorRunCreditedNow: Boolean,
+        runCareerInFlight: Boolean,
+        phaseCareerPersisted: Boolean,
+        persistPhaseCareerOnLaunch: (() -> Unit)?,
+    ) {
+        if (launchingPriorRunCreditedNow && !runCareerInFlight) {
+            nextRunRefuseUnfinishedPriorCareer = true
+        }
+        if (launchingPriorRunCreditedNow && !phaseCareerPersisted) {
+            nextRunOnNewCareerLaunched = persistPhaseCareerOnLaunch
+        }
+    }
+
     /**
      * Runs a single Game instance on a background thread and returns its TaskResult.
      *
@@ -4312,10 +4326,12 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         val seqBeforeRetry = lastCareerEndSeq
                         careerEndSeqBeforeRun = seqBeforeRetry
                         currentRunCareerEndKey = null
-                        if (launchingPriorRunCreditedNow && !runCareerInFlight) {
-                            nextRunRefuseUnfinishedPriorCareer = true
-                            nextRunOnNewCareerLaunched = persistPhaseCareerOnLaunch
-                        }
+                        rearmRetryLaunchHandoff(
+                            launchingPriorRunCreditedNow = launchingPriorRunCreditedNow,
+                            runCareerInFlight = runCareerInFlight,
+                            phaseCareerPersisted = phaseCareerPersisted,
+                            persistPhaseCareerOnLaunch = persistPhaseCareerOnLaunch,
+                        )
                         if (enableRunQueue && rotation.enabled) reapplyLiveRotationSlot(i)
                         nextRunCareerInFlight = runCareerInFlight
                         result = runSingleGame()

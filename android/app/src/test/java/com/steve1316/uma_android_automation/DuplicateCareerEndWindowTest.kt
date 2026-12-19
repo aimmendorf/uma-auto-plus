@@ -1318,4 +1318,118 @@ class DuplicateCareerEndWindowTest {
         assertTrue(runSingle.contains("val refuseUnfinishedPriorCareer = nextRunRefuseUnfinishedPriorCareer.also { nextRunRefuseUnfinishedPriorCareer = false }"))
         assertTrue(runSingle.contains("Game(context, selection, careerInFlight, careerLaunched, scenarioPicked, refuseUnfinishedPriorCareer, onNewCareerLaunched)"))
     }
+
+    @Test
+    fun `retry after credited launching resume over prior career end re-arms phase career callback and persists PHASE_CAREER`() {
+        val unsafeClass = Class.forName("sun.misc.Unsafe")
+        val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+        val startModule = unsafeClass.getMethod("allocateInstance", Class::class.java).invoke(theUnsafe, StartModule::class.java) as StartModule
+        val refuseField = StartModule::class.java.getDeclaredField("nextRunRefuseUnfinishedPriorCareer").apply { isAccessible = true }
+        val callbackField = StartModule::class.java.getDeclaredField("nextRunOnNewCareerLaunched").apply { isAccessible = true }
+
+        // Cold start resumed PHASE_LAUNCHING(1) with run 1 credited and probed CAREER_SUMMARY (prior career's own end screen).
+        val coldStartConfirmedCareer =
+            CareerLaunchNavigator.isPositiveCareerSignalState(CareerLaunchNavigator.LaunchScreenState.CAREER_SUMMARY)
+        assertTrue(coldStartConfirmedCareer)
+        val runReEntersCareer =
+            StartModule.runEnteredWithCareerInFlight(
+                runCareerInFlight = false,
+                runIndex = 2,
+                startFromRun = 2,
+                coldStartConfirmedCareer = coldStartConfirmedCareer,
+            )
+        assertTrue(runReEntersCareer)
+
+        var phaseCareerPersisted = false
+        var savedPhase = StartModule.PHASE_LAUNCHING
+        var savedRun = 1
+        val ledger =
+            SessionLedger("sess-retry-phase", 1_000L, "1.10.3", 10).apply {
+                queueEnabled = true
+                totalRuns = 3
+                currentRun = 2
+                completedRuns = 1
+                phase = StartModule.PHASE_LAUNCHING
+            }
+        val persistPhaseCareerOnLaunch: () -> Unit = {
+            phaseCareerPersisted =
+                StartModule.tryPersistPhaseCareerOnce(
+                    alreadyPersisted = phaseCareerPersisted,
+                    saveQueueState = {
+                        savedRun = 2
+                        savedPhase = StartModule.PHASE_CAREER
+                        true
+                    },
+                    onPersisted = {
+                        ledger.phase = StartModule.PHASE_CAREER
+                    },
+                )
+        }
+
+        // First attempt consumed both handoff fields in runSingleGame() and failed with a retryable error before launching run 2.
+        refuseField.setBoolean(startModule, false)
+        callbackField.set(startModule, null)
+        assertTrue(
+            StartModule.decideRunRetry(
+                resultCode = TaskResultCode.TASK_RESULT_CONNECTION_ERROR,
+                enableRunQueue = true,
+                miscMode = false,
+                diagnostic = false,
+                queueStopRequested = false,
+                skipRequested = false,
+                botRunning = true,
+                gameRecoveryFailed = false,
+                accessibilityHalt = false,
+                loadingStalled = false,
+                retriesLeft = 1,
+            ),
+        )
+        val runCareerInFlight = StartModule.retryCareerInFlight(runReEntersCareer, firstAttemptCareerStarted = false)
+        assertTrue(runCareerInFlight)
+
+        startModule.rearmRetryLaunchHandoff(
+            launchingPriorRunCreditedNow = true,
+            runCareerInFlight = runCareerInFlight,
+            phaseCareerPersisted = phaseCareerPersisted,
+            persistPhaseCareerOnLaunch = persistPhaseCareerOnLaunch,
+        )
+
+        // Refusal condition stays gated on !runCareerInFlight, while the phase callback is re-armed whenever !phaseCareerPersisted.
+        assertFalse(refuseField.getBoolean(startModule), "refusal stays off when runCareerInFlight is true")
+        @Suppress("UNCHECKED_CAST")
+        val retryCallback = callbackField.get(startModule) as? (() -> Unit)
+        assertTrue(retryCallback != null, "retry must re-arm nextRunOnNewCareerLaunched even when runReEntersCareer is true")
+        retryCallback!!.invoke()
+        assertTrue(phaseCareerPersisted)
+        assertEquals(2, savedRun)
+        assertEquals(StartModule.PHASE_CAREER, savedPhase)
+        assertEquals(StartModule.PHASE_CAREER, ledger.phase)
+
+        // Once PHASE_CAREER has already been persisted, a subsequent re-arm must not re-attach the callback.
+        refuseField.setBoolean(startModule, false)
+        callbackField.set(startModule, null)
+        startModule.rearmRetryLaunchHandoff(
+            launchingPriorRunCreditedNow = true,
+            runCareerInFlight = true,
+            phaseCareerPersisted = true,
+            persistPhaseCareerOnLaunch = persistPhaseCareerOnLaunch,
+        )
+        assertEquals(null, callbackField.get(startModule))
+
+        // When !runCareerInFlight and !phaseCareerPersisted, both refusal and phase callback are re-armed.
+        refuseField.setBoolean(startModule, false)
+        callbackField.set(startModule, null)
+        startModule.rearmRetryLaunchHandoff(
+            launchingPriorRunCreditedNow = true,
+            runCareerInFlight = false,
+            phaseCareerPersisted = false,
+            persistPhaseCareerOnLaunch = persistPhaseCareerOnLaunch,
+        )
+        assertTrue(refuseField.getBoolean(startModule))
+        assertTrue(callbackField.get(startModule) != null)
+
+        // Production wiring: retry block delegates to rearmRetryLaunchHandoff right before runSingleGame().
+        val retryBlock = startModuleSrc().substringAfter("if (retried) {").substringBefore("result = runSingleGame()")
+        assertTrue(retryBlock.contains("rearmRetryLaunchHandoff("))
+    }
 }
