@@ -361,6 +361,48 @@ class LaunchTransactionGateTest {
                 "failed second Start Career confirmation must fail closed instead of returning Continue",
             )
         }
+
+        @Test
+        fun `constructor failure during runSingleGame preserves an already-carried launch for retry`() {
+            // Game constructor threw before assigning entryPoint (entryPoint == null), while careerLaunched was carried in:
+            // resolveAttemptCareerLaunched stays true so shouldCarryLaunchToRetry keeps the pending transaction for the next retry.
+            val carriedOnCtorCrash =
+                com.steve1316.uma_android_automation.StartModule.resolveAttemptCareerLaunched(
+                    initialCareerLaunched = true,
+                    entryPointCareerLaunched = null,
+                )
+            assertTrue(carriedOnCtorCrash)
+            assertTrue(
+                com.steve1316.uma_android_automation.StartModule.shouldCarryLaunchToRetry(
+                    attemptCareerLaunched = carriedOnCtorCrash,
+                    hasPendingLaunchTransaction = true,
+                ),
+            )
+            // Normal non-launched attempt crashing in constructor does NOT fabricate a carried launch.
+            assertFalse(
+                com.steve1316.uma_android_automation.StartModule.resolveAttemptCareerLaunched(
+                    initialCareerLaunched = false,
+                    entryPointCareerLaunched = null,
+                ),
+            )
+            assertTrue(
+                com.steve1316.uma_android_automation.StartModule.resolveAttemptCareerLaunched(
+                    initialCareerLaunched = false,
+                    entryPointCareerLaunched = true,
+                ),
+            )
+
+            val startSrc = sourceFile("StartModule.kt").readText().replace("\r\n", "\n")
+            val runSingle = startSrc.substringAfter("private fun runSingleGame(").substringBefore("botThread.start()")
+            assertFalse(
+                runSingle.contains("if (entryPoint != null && shouldCarryLaunchToRetry("),
+                "catch block must not drop a carried careerLaunched flag when Game construction fails before entryPoint is assigned",
+            )
+            assertTrue(
+                runSingle.contains("resolveAttemptCareerLaunched(careerLaunched, entryPoint?.careerLaunchedInRun)"),
+                "runSingleGame must combine initial careerLaunched with entryPoint?.careerLaunchedInRun",
+            )
+        }
     }
 
     @Nested

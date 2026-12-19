@@ -981,6 +981,12 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             hasPendingLaunchTransaction: Boolean,
         ): Boolean = attemptCareerLaunched && hasPendingLaunchTransaction
 
+        /** Combines a carried [initialCareerLaunched] flag with [entryPointCareerLaunched] so a constructor failure never drops a carried launch. */
+        internal fun resolveAttemptCareerLaunched(
+            initialCareerLaunched: Boolean,
+            entryPointCareerLaunched: Boolean?,
+        ): Boolean = initialCareerLaunched || (entryPointCareerLaunched == true)
+
         private val ACCESSIBILITY_HALT_REASON_KEYS: Set<String> =
             setOf(A11Y_GRANT_MISSING, A11Y_INPUT_DEAD, A11Y_TAPS_STOPPED, TAPS_HAD_NO_EFFECT, GAME_NOT_RESPONDING)
 
@@ -3045,8 +3051,9 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         taskResult = entryPoint.start()
                     } finally {
                         if (entryPoint.careerStartedInRun) runCareerStarted = true
-                        if (careerLaunched || entryPoint.careerLaunchedInRun) lastRunCareerLaunched = true
-                        if (shouldCarryLaunchToRetry(entryPoint.careerLaunchedInRun, com.steve1316.uma_android_automation.bot.LaunchTransactionGate.pending != null)) {
+                        val attemptCareerLaunched = resolveAttemptCareerLaunched(careerLaunched, entryPoint.careerLaunchedInRun)
+                        if (attemptCareerLaunched) lastRunCareerLaunched = true
+                        if (shouldCarryLaunchToRetry(attemptCareerLaunched, com.steve1316.uma_android_automation.bot.LaunchTransactionGate.pending != null)) {
                             lastRunLeftUnadoptedLaunch = true
                         }
                         try {
@@ -3057,8 +3064,9 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     }
                 } catch (e: Exception) {
                     if (entryPoint?.careerStartedInRun == true) runCareerStarted = true
-                    if (careerLaunched || entryPoint?.careerLaunchedInRun == true) lastRunCareerLaunched = true
-                    if (entryPoint != null && shouldCarryLaunchToRetry(entryPoint.careerLaunchedInRun, com.steve1316.uma_android_automation.bot.LaunchTransactionGate.pending != null)) {
+                    val attemptCareerLaunched = resolveAttemptCareerLaunched(careerLaunched, entryPoint?.careerLaunchedInRun)
+                    if (attemptCareerLaunched) lastRunCareerLaunched = true
+                    if (shouldCarryLaunchToRetry(attemptCareerLaunched, com.steve1316.uma_android_automation.bot.LaunchTransactionGate.pending != null)) {
                         lastRunLeftUnadoptedLaunch = true
                     }
                     EventBus.getDefault().postSticky(ExceptionEvent(e))
