@@ -376,6 +376,32 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             return true
         }
 
+        internal inline fun applyCreditRevocation(
+            revokedCompletedRuns: Int,
+            targetRun: Int,
+            ledger: SessionLedger,
+            revokePersisted: () -> Boolean,
+            onFinishLost: (RunRecord) -> Unit,
+            onRefreshOpenSession: () -> Unit,
+            onFailure: () -> Unit = {},
+        ): Boolean {
+            if (!revokePersisted()) {
+                onFailure()
+                return false
+            }
+            ledger.completedRuns = revokedCompletedRuns
+            ledger.currentRun = targetRun
+            ledger.phase = PHASE_CAREER
+            ledger.markFinishLost(targetRun)?.let(onFinishLost)
+            onRefreshOpenSession()
+            return true
+        }
+
+        internal inline fun executeMarkCareerEndCredited(
+            runAtomic: () -> Boolean,
+            writeLastCreditedFallback: () -> Boolean,
+        ): Boolean = if (runAtomic()) true else writeLastCreditedFallback()
+
         internal inline fun executeAtomicCreditRevocation(
             beginTransaction: () -> Unit,
             setTransactionSuccessful: () -> Unit,
@@ -1413,13 +1439,21 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             creditedRun: Int,
             expectedKey: CareerEndKey?,
         ) {
-            runQueueStateTransaction(context, "mark career-end credit") { db ->
-                writeQueueStateValueInDb(db, LAST_CREDITED_RUN_SETTING, creditedRun.toString())
-                val saved = parseCareerEndKey(readQueueStateValueFromDb(db, CAREER_END_KEY_SETTING)) ?: return@runQueueStateTransaction
-                markCareerEndKeyCreditedIfMatches(saved, expectedKey, creditedRun)?.let {
-                    writeQueueStateValueInDb(db, CAREER_END_KEY_SETTING, careerEndKeyValue(it))
-                }
-            }
+            executeMarkCareerEndCredited(
+                runAtomic = {
+                    runQueueStateTransaction(context, "mark career-end credit") { db ->
+                        writeQueueStateValueInDb(db, LAST_CREDITED_RUN_SETTING, creditedRun.toString())
+                        val saved = parseCareerEndKey(readQueueStateValueFromDb(db, CAREER_END_KEY_SETTING)) ?: return@runQueueStateTransaction
+                        markCareerEndKeyCreditedIfMatches(saved, expectedKey, creditedRun)?.let {
+                            writeQueueStateValueInDb(db, CAREER_END_KEY_SETTING, careerEndKeyValue(it))
+                        }
+                    }
+                },
+                writeLastCreditedFallback = {
+                    setQueueStateValue(context, LAST_CREDITED_RUN_SETTING, creditedRun.toString())
+                    true
+                },
+            )
         }
 
         /** Clears `careerEndKey` once a freshly launched career replaces the previous one in the single slot. */
@@ -4067,24 +4101,31 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     queueHaltRun = run
                     queueHaltCareerInFlight = true
                     lastCareerFinished = false
-                    if (completedRuns > 0) completedRuns--
-                    ledger.completedRuns = completedRuns
-                    ledger.currentRun = run
-                    ledger.phase = StartModule.PHASE_CAREER
-                    revokeCareerEndCreditAndSaveQueueState(
-                        context = context,
-                        expectedKey = currentRunCareerEndKey,
-                        expectedCreditedRun = run,
-                        active = true,
-                        currentRun = run,
-                        totalRuns = totalRuns,
-                        phase = PHASE_CAREER,
-                        completedRuns = completedRuns,
-                    )
-                    ledger.markFinishLost(run)?.let {
-                        StatusBoard.runUpdated(it)
-                    }
-                    QueueLedger.refreshOpenSession(context, ledger.sessionId, ledger.openJson())
+                    val revokedCompletedRuns = (completedRuns - 1).coerceAtLeast(0)
+                    val revoked =
+                        applyCreditRevocation(
+                            revokedCompletedRuns = revokedCompletedRuns,
+                            targetRun = run,
+                            ledger = ledger,
+                            revokePersisted = {
+                                revokeCareerEndCreditAndSaveQueueState(
+                                    context = context,
+                                    expectedKey = currentRunCareerEndKey,
+                                    expectedCreditedRun = run,
+                                    active = true,
+                                    currentRun = run,
+                                    totalRuns = totalRuns,
+                                    phase = PHASE_CAREER,
+                                    completedRuns = revokedCompletedRuns,
+                                )
+                            },
+                            onFinishLost = { StatusBoard.runUpdated(it) },
+                            onRefreshOpenSession = { QueueLedger.refreshOpenSession(context, ledger.sessionId, ledger.openJson()) },
+                            onFailure = {
+                                MessageLog.e(TAG, "[QUEUE] Failed to persist atomic credit revocation for run $run; keeping prior ledger state.")
+                            },
+                        )
+                    if (revoked) completedRuns = revokedCompletedRuns
                 }
 
                 // Rotation cycle parsed above (before the resume block). The cold-start snapshot for
@@ -4626,24 +4667,30 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                             queueHaltCareerInFlight = true
                             lastCareerFinished = false
                             val revokedCompletedRuns = (completedRuns - 1).coerceAtLeast(0)
-                            completedRuns = revokedCompletedRuns
-                            ledger.completedRuns = revokedCompletedRuns
-                            ledger.currentRun = priorRunToRevoke
-                            ledger.phase = StartModule.PHASE_CAREER
-                            revokeCareerEndCreditAndSaveQueueState(
-                                context = context,
-                                expectedKey = savedDupKey,
-                                expectedCreditedRun = priorRunToRevoke,
-                                active = true,
-                                currentRun = priorRunToRevoke,
-                                totalRuns = totalRuns,
-                                phase = PHASE_CAREER,
-                                completedRuns = revokedCompletedRuns,
-                            )
-                            ledger.markFinishLost(priorRunToRevoke)?.let {
-                                StatusBoard.runUpdated(it)
-                            }
-                            QueueLedger.refreshOpenSession(context, ledger.sessionId, ledger.openJson())
+                            val revoked =
+                                applyCreditRevocation(
+                                    revokedCompletedRuns = revokedCompletedRuns,
+                                    targetRun = priorRunToRevoke,
+                                    ledger = ledger,
+                                    revokePersisted = {
+                                        revokeCareerEndCreditAndSaveQueueState(
+                                            context = context,
+                                            expectedKey = savedDupKey,
+                                            expectedCreditedRun = priorRunToRevoke,
+                                            active = true,
+                                            currentRun = priorRunToRevoke,
+                                            totalRuns = totalRuns,
+                                            phase = PHASE_CAREER,
+                                            completedRuns = revokedCompletedRuns,
+                                        )
+                                    },
+                                    onFinishLost = { StatusBoard.runUpdated(it) },
+                                    onRefreshOpenSession = { QueueLedger.refreshOpenSession(context, ledger.sessionId, ledger.openJson()) },
+                                    onFailure = {
+                                        MessageLog.e(TAG, "[QUEUE] Failed to persist atomic credit revocation for run $priorRunToRevoke; keeping prior ledger state.")
+                                    },
+                                )
+                            if (revoked) completedRuns = revokedCompletedRuns
                         } else {
                             queueHaltRun = i - 1
                             queueHaltCareerInFlight = dupReportCareerInFlight

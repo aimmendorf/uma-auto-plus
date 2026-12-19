@@ -265,17 +265,21 @@ class CareerNotFinishedTest {
         fun `the halt saves CAREER for the run that played the career, not LAUNCHING`() {
             val halt = body(start, "fun haltCareerNotFinished(run: Int) {")
             assertTrue(
-                halt.contains("revokeCareerEndCreditAndSaveQueueState(") &&
+                halt.contains("applyCreditRevocation(") &&
+                    halt.contains("revokeCareerEndCreditAndSaveQueueState(") &&
                     halt.contains("currentRun = run") &&
                     halt.contains("phase = PHASE_CAREER") &&
-                    halt.contains("completedRuns = completedRuns"),
+                    halt.contains("completedRuns = revokedCompletedRuns"),
             )
             assertFalse(halt.contains("PHASE_LAUNCHING"))
             assertTrue(halt.contains("ledger.haltEnd = SessionEnd.RUN_HALTED"))
             assertTrue(halt.contains("queueHaltRun = run\n"))
             assertTrue(halt.contains("queueHaltCareerInFlight = true"))
             assertTrue(halt.contains("lastCareerFinished = false"), "the queue does not report itself finished")
-            assertTrue(halt.indexOf("completedRuns--") in 0 until halt.indexOf("revokeCareerEndCreditAndSaveQueueState("), "the career is not counted as finished")
+            assertTrue(
+                halt.indexOf("val revokedCompletedRuns = (completedRuns - 1).coerceAtLeast(0)") in 0 until halt.indexOf("revokeCareerEndCreditAndSaveQueueState("),
+                "the career is not counted as finished",
+            )
         }
 
         @Test

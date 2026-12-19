@@ -320,9 +320,10 @@ class DailyExtrasAfterCareerTest {
 
         val haltNotFinished = start.substringAfter("fun haltCareerNotFinished(run: Int) {").substringBefore("\n                }\n")
         assertTrue(
-            haltNotFinished.contains("ledger.completedRuns = completedRuns") &&
-                haltNotFinished.indexOf("ledger.completedRuns = completedRuns") < haltNotFinished.indexOf("QueueLedger.refreshOpenSession("),
-            "haltCareerNotFinished must sync decremented completedRuns into ledger before refreshing the open-session snapshot",
+            haltNotFinished.contains("applyCreditRevocation(") &&
+                haltNotFinished.contains("revokedCompletedRuns = revokedCompletedRuns") &&
+                haltNotFinished.indexOf("applyCreditRevocation(") < haltNotFinished.indexOf("QueueLedger.refreshOpenSession("),
+            "haltCareerNotFinished must sync decremented completedRuns into ledger via applyCreditRevocation before refreshing the open-session snapshot",
         )
     }
 

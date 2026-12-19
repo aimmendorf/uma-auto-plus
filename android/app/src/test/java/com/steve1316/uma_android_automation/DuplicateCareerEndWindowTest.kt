@@ -964,9 +964,9 @@ class DuplicateCareerEndWindowTest {
 
         val startSrc = startModuleSrc()
         val haltBody = startSrc.substringAfter("fun haltCareerNotFinished(run: Int) {").substringBefore("\n                }\n")
-        assertTrue(haltBody.indexOf("ledger.currentRun = run") in 0 until haltBody.indexOf("QueueLedger.refreshOpenSession("))
+        assertTrue(haltBody.indexOf("targetRun = run") in 0 until haltBody.indexOf("QueueLedger.refreshOpenSession("))
         val dupRevoke = startSrc.substringAfter("if (priorRunToRevoke != null) {").substringBefore("} else {")
-        assertTrue(dupRevoke.indexOf("ledger.currentRun = priorRunToRevoke") in 0 until dupRevoke.indexOf("QueueLedger.refreshOpenSession("))
+        assertTrue(dupRevoke.indexOf("targetRun = priorRunToRevoke") in 0 until dupRevoke.indexOf("QueueLedger.refreshOpenSession("))
         assertTrue(startSrc.contains("dupSparksOwnerRun?.let { owner -> attachCareerEndSparks(ledger, owner, seqAfterInitialDuplicate) }"))
     }
 
@@ -1515,5 +1515,89 @@ class DuplicateCareerEndWindowTest {
             dupRevoke.indexOf("revokeCareerEndCreditAndSaveQueueState(") in 0 until dupRevoke.indexOf("QueueLedger.refreshOpenSession("),
             "duplicate CAREER_NOT_FINISHED revocation must commit atomic SQLite revocation before refreshing open-session JSON",
         )
+    }
+
+    @Test
+    fun `failed credit revocation leaves ledger intact and failed atomic credit mark falls back to lastCreditedRun`() {
+        val ledger =
+            SessionLedger("sess-revoke-fail", 1_000L, "1.10.3", 10).apply {
+                queueEnabled = true
+                totalRuns = 3
+                currentRun = 1
+                completedRuns = 1
+                phase = StartModule.PHASE_LAUNCHING
+                addRun(RunRecord(1, 1_100L, 2_000L, "TASK_RESULT_COMPLETE", "Special_Week", "URA_Finale", "WIN", 78))
+            }
+        var finishLostCallbacks = 0
+        var refreshCallbacks = 0
+        var failureCallbacks = 0
+
+        val failed =
+            StartModule.applyCreditRevocation(
+                revokedCompletedRuns = 0,
+                targetRun = 1,
+                ledger = ledger,
+                revokePersisted = { false },
+                onFinishLost = { finishLostCallbacks++ },
+                onRefreshOpenSession = { refreshCallbacks++ },
+                onFailure = { failureCallbacks++ },
+            )
+        assertFalse(failed, "applyCreditRevocation must return false when SQLite revocation failed")
+        assertEquals(1, ledger.completedRuns, "failed SQLite revocation must leave ledger.completedRuns unchanged")
+        assertEquals(StartModule.PHASE_LAUNCHING, ledger.phase, "failed SQLite revocation must leave ledger.phase unchanged")
+        assertFalse(
+            ledger.openJson(now = 2_500L).getJSONArray("runs").getJSONObject(0).optBoolean("finishLost"),
+            "failed SQLite revocation must not mark finishLost",
+        )
+        assertEquals(0, finishLostCallbacks)
+        assertEquals(0, refreshCallbacks)
+        assertEquals(1, failureCallbacks)
+
+        val succeeded =
+            StartModule.applyCreditRevocation(
+                revokedCompletedRuns = 0,
+                targetRun = 1,
+                ledger = ledger,
+                revokePersisted = { true },
+                onFinishLost = { finishLostCallbacks++ },
+                onRefreshOpenSession = { refreshCallbacks++ },
+                onFailure = { failureCallbacks++ },
+            )
+        assertTrue(succeeded)
+        assertEquals(0, ledger.completedRuns)
+        assertEquals(StartModule.PHASE_CAREER, ledger.phase)
+        assertTrue(ledger.openJson(now = 2_500L).getJSONArray("runs").getJSONObject(0).optBoolean("finishLost"))
+        assertEquals(1, finishLostCallbacks)
+        assertEquals(1, refreshCallbacks)
+
+        var fallbackWrites = 0
+        val recoveredFallback =
+            StartModule.executeMarkCareerEndCredited(
+                runAtomic = { false },
+                writeLastCreditedFallback = {
+                    fallbackWrites++
+                    true
+                },
+            )
+        assertTrue(recoveredFallback, "failed atomic career-end credit mark must fall back to writing lastCreditedRun")
+        assertEquals(1, fallbackWrites)
+
+        var unnecessaryFallback = 0
+        assertTrue(
+            StartModule.executeMarkCareerEndCredited(
+                runAtomic = { true },
+                writeLastCreditedFallback = {
+                    unnecessaryFallback++
+                    true
+                },
+            ),
+        )
+        assertEquals(0, unnecessaryFallback, "successful atomic credit mark must not invoke fallback writer")
+
+        val startSrc = startModuleSrc()
+        val haltBody = startSrc.substringAfter("fun haltCareerNotFinished(run: Int) {").substringBefore("\n                }\n")
+        assertTrue(haltBody.contains("applyCreditRevocation("))
+        val dupRevoke = startSrc.substringAfter("if (priorRunToRevoke != null) {").substringBefore("} else {")
+        assertTrue(dupRevoke.contains("applyCreditRevocation("))
     }
 }
