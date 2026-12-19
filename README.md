@@ -171,6 +171,12 @@ These are off unless you turn them on:
   Yes. UMA Auto+ is a free, open-source Android training bot for Umamusume: Pretty Derby. It plays full careers on its own (training, races, events, skill buying, and post-career screens) and can queue consecutive careers back to back.
 - **Does it work on MuMu, BlueStacks, or a phone?**
   Yes. It runs directly on Android phones (Android 7.0 or newer, 1080px wide or FHD+ recommended) and on Windows PCs inside Android emulators, tested on MuMu Player 12 and BlueStacks 5 (x86_64, 1080x1920, 240 DPI, portrait mode).
+- **Does UMA Auto+ work on PC or Steam?**
+  Not on the Steam version. UMA Auto+ is an Android app, so on a PC you run it inside an Android emulator that has the game installed. It is tested on MuMu Player 12 and BlueStacks 5, with the x86_64 download, in portrait at 1080 x 1920 and 240 DPI.
+- **How is UMA Auto+ different from the game's Independent Training?**
+  Independent Training is the game's own auto mode. UMA Auto+ is a separate Android app that plays normal careers on screen in all five scenarios, with the trainee and build you pick, and can queue 2 to 20 careers. It starts careers in the Normal Career tab, not in Independent Training.
+- **Does UMA Auto+ work on iOS?**
+  No. UMA Auto+ is Android only: it needs Android 7.0 or newer, either on a phone or in an Android emulator on a PC.
 - **Which scenarios does it play?**
   Five career scenarios: URA Finale, Unity Cup, Trackblazer, Grand Concert and Grandmasters, with built-in presets for every trainee across all five.
 - **Is it free?**
