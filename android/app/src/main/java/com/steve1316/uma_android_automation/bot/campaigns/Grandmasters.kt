@@ -501,9 +501,7 @@ class Grandmasters(game: Game) : Campaign(game) {
                         return false
                     }
                 }
-                lastWisdomHeldDay = -1
-                lastAcquiredWisdomColor = null
-                carriedFragmentSlots = List(8) { null }
+                onWisdomAbsorbed()
                 return true
             }
             game.wait(0.8, skipWaitingForLoading = true)
@@ -516,6 +514,16 @@ class Grandmasters(game: Game) : Campaign(game) {
             closeInsightTree(afterBmp.width, afterBmp.height)
         }
         return false
+    }
+
+    /**
+     * Clears ready-wisdom tracking after a successful absorption. The game keeps all 8 Insight
+     * Tree slots filled until the absorb turn ends, so [carriedFragmentSlots] stays intact for the
+     * rest of this turn's training scan and Progenitors event checks.
+     */
+    internal fun onWisdomAbsorbed() {
+        lastWisdomHeldDay = -1
+        lastAcquiredWisdomColor = null
     }
 
     private fun closeInsightTree(width: Int, height: Int) {

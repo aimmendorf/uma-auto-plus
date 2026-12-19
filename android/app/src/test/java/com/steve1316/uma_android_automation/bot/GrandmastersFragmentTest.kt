@@ -768,6 +768,64 @@ class GrandmastersFragmentTest {
             )
         }
 
+        @Test
+        fun `absorbing Divine Wisdom keeps all eight fragment slots filled until the end of the absorb turn`() {
+            val unsafeClass = Class.forName("sun.misc.Unsafe")
+            val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+            val gm =
+                unsafeClass.getMethod("allocateInstance", Class::class.java)
+                    .invoke(theUnsafe, com.steve1316.uma_android_automation.bot.campaigns.Grandmasters::class.java)
+                    as com.steve1316.uma_android_automation.bot.campaigns.Grandmasters
+            val fullSlots =
+                listOf(
+                    GoddessColor.BLUE,
+                    GoddessColor.YELLOW,
+                    GoddessColor.YELLOW,
+                    GoddessColor.RED,
+                    GoddessColor.BLUE,
+                    GoddessColor.RED,
+                    GoddessColor.YELLOW,
+                    GoddessColor.RED,
+                )
+            val slotsField = com.steve1316.uma_android_automation.bot.campaigns.Grandmasters::class.java.getDeclaredField("carriedFragmentSlots").apply { isAccessible = true }
+            val observedField = com.steve1316.uma_android_automation.bot.campaigns.Grandmasters::class.java.getDeclaredField("carriedFragmentSlotsObserved").apply { isAccessible = true }
+            val heldDayField = com.steve1316.uma_android_automation.bot.campaigns.Grandmasters::class.java.getDeclaredField("lastWisdomHeldDay").apply { isAccessible = true }
+            val colorField = com.steve1316.uma_android_automation.bot.campaigns.Grandmasters::class.java.getDeclaredField("lastAcquiredWisdomColor").apply { isAccessible = true }
+            val badgesField = com.steve1316.uma_android_automation.bot.campaigns.Grandmasters::class.java.getDeclaredField("turnTrainingFragments").apply { isAccessible = true }
+            slotsField.set(gm, fullSlots)
+            observedField.setBoolean(gm, true)
+            heldDayField.setInt(gm, 45)
+            colorField.set(gm, GoddessColor.RED)
+            badgesField.set(gm, mapOf(StatName.SPEED to com.steve1316.uma_android_automation.utils.FragmentRead(GoddessColor.RED, FragmentStat.SPEED, isDouble = true)))
+
+            gm.onWisdomAbsorbed()
+
+            assertEquals(-1, heldDayField.getInt(gm))
+            assertNull(colorField.get(gm))
+            @Suppress("UNCHECKED_CAST")
+            val afterSlots = slotsField.get(gm) as List<GoddessColor?>
+            assertEquals(fullSlots, afterSlots, "absorbing Divine Wisdom must keep all 8 slots filled for the rest of the absorb turn")
+            assertEquals(0, gm.grandmastersFragmentContext()?.freeSlots, "absorb turn must still report 0 free fragment slots")
+            assertNull(
+                com.steve1316.uma_android_automation.utils.selectProgenitorsFragmentEventOption(
+                    eventTitle,
+                    shippedRewards,
+                    typicalStatWeights,
+                    afterSlots,
+                    day = 45,
+                ),
+                "a still-full 8/8 tree on the absorb turn must not steer Progenitors as an empty slot-1 tree",
+            )
+
+            val gmSrc = repoFile("android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/Grandmasters.kt").readText().replace("\r\n", "\n")
+            val absorbBody = gmSrc.substringAfter("private fun absorbFromOpenInsightTree(): Boolean {").substringBefore("internal fun onWisdomAbsorbed()")
+            assertTrue(absorbBody.contains("onWisdomAbsorbed()"))
+            assertFalse(
+                absorbBody.contains("carriedFragmentSlots = List(8) { null }"),
+                "absorbing Divine Wisdom does not clear the 8-slot tree until the turn ends",
+            )
+        }
+
         private fun fourSlotsRedLeadOr(fallback: List<GoddessColor?>): List<GoddessColor?> = fallback
     }
 
