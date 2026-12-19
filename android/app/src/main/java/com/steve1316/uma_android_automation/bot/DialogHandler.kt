@@ -433,6 +433,12 @@ open class DialogHandler(val game: Game) {
                 }
             }
 
+            "purchase_daily_race_ticket" -> {
+                MessageLog.i(TAG, "[DIALOG] Purchase Daily Race Ticket reached dialog handler; closing without spending Carats.")
+                dialog.close(game.imageUtils)
+                return DialogHandlerResult.Handled(dialog)
+            }
+
             "quick_mode_settings" -> {
                 val bbox =
                     BoundingBox(
@@ -462,6 +468,9 @@ open class DialogHandler(val game: Game) {
             }
 
             "race_details" -> {
+                if (game.task !is Campaign) {
+                    return DialogHandlerResult.Unhandled(dialog)
+                }
                 dialog.ok(game.imageUtils)
             }
 
@@ -583,6 +592,9 @@ open class DialogHandler(val game: Game) {
             }
 
             "skill_list_confirm_exit" -> {
+                if (game.task !is Campaign) {
+                    return DialogHandlerResult.Unhandled(dialog)
+                }
                 var exitCaptureGen = 0L
                 val confirmed =
                     confirmValidatedSkillListExit(

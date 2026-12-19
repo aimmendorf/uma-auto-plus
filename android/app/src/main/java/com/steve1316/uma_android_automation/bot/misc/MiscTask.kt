@@ -93,13 +93,8 @@ abstract class MiscTask(game: Game) : Task(game) {
             game.wait(1.5)
             return true
         }
-        return try {
-            tryHandleAllDialogs(timeoutMs = 5000)
-        } catch (e: IllegalStateException) {
-            // Misc tasks log an unhandled dialog and continue; they do not abort like Campaign.
-            MessageLog.w(TAG, "[WARN] handleIncidentalPopups:: Unhandled dialog: ${e.message}")
-            false
-        }
+        // Let unhandled dialogs propagate to Task.start() so the task waits and bails cleanly instead of falling through to screen handlers.
+        return tryHandleAllDialogs(timeoutMs = 5000)
     }
 
     protected fun trackProgress(stateName: String, isUnknown: Boolean) {

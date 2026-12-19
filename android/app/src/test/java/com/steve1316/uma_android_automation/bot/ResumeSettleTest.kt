@@ -2223,6 +2223,109 @@ class ResumeSettleTest {
         }
 
         @Test
+        fun `purchase_daily_race_ticket closes without spending and misc tasks refuse campaign dialogs and propagate unhandled popups`() {
+            val unsafeClass = Class.forName("sun.misc.Unsafe")
+            val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+            val allocate = unsafeClass.getMethod("allocateInstance", Class::class.java)
+            val dummyImageUtils =
+                allocate.invoke(theUnsafe, com.steve1316.uma_android_automation.utils.CustomImageUtils::class.java)
+                    as com.steve1316.uma_android_automation.utils.CustomImageUtils
+
+            val game = allocate.invoke(theUnsafe, Game::class.java) as Game
+            val miscTask = allocate.invoke(theUnsafe, com.steve1316.uma_android_automation.bot.misc.TeamTrialsTask::class.java) as com.steve1316.uma_android_automation.bot.misc.MiscTask
+            Game::class.java.getDeclaredField("imageUtils").apply {
+                isAccessible = true
+                set(game, dummyImageUtils)
+            }
+            Game::class.java.getDeclaredField("task").apply {
+                isAccessible = true
+                set(game, miscTask)
+            }
+            val handler = DialogHandler(game)
+
+            // 1. purchase_daily_race_ticket closes via Cancel and never presses OK.
+            var ticketOkCalls = 0
+            var ticketCloseCalls = 0
+            val fakeTicketDialog =
+                object : com.steve1316.uma_android_automation.components.DialogInterface {
+                    override val name: String = "purchase_daily_race_ticket"
+                    override val title: String = "Purchase Daily Race Ticket"
+                    override val buttons: List<com.steve1316.uma_android_automation.components.BaseComponentInterface> = emptyList()
+                    override val closeButton: com.steve1316.uma_android_automation.components.BaseComponentInterface? = null
+                    override val okButton: com.steve1316.uma_android_automation.components.BaseComponentInterface? = null
+
+                    override fun ok(imageUtils: com.steve1316.uma_android_automation.utils.CustomImageUtils, tries: Int): Boolean {
+                        ticketOkCalls++
+                        return true
+                    }
+
+                    override fun close(imageUtils: com.steve1316.uma_android_automation.utils.CustomImageUtils, tries: Int): Boolean {
+                        ticketCloseCalls++
+                        return true
+                    }
+                }
+            val ticketResult = handler.handleDialogs(dialog = fakeTicketDialog)
+            assertTrue(ticketResult is DialogHandlerResult.Handled, "purchase_daily_race_ticket must close and return Handled")
+            assertEquals(0, ticketOkCalls, "purchase_daily_race_ticket must never tap OK")
+            assertEquals(1, ticketCloseCalls, "purchase_daily_race_ticket must close via Cancel")
+
+            // 2. race_details under a misc task refuses to click Race! and returns Unhandled.
+            var raceDetailsOkCalls = 0
+            val fakeRaceDetails =
+                object : com.steve1316.uma_android_automation.components.DialogInterface {
+                    override val name: String = "race_details"
+                    override val title: String = "Race Details"
+                    override val buttons: List<com.steve1316.uma_android_automation.components.BaseComponentInterface> = emptyList()
+                    override val closeButton: com.steve1316.uma_android_automation.components.BaseComponentInterface? = null
+                    override val okButton: com.steve1316.uma_android_automation.components.BaseComponentInterface? = null
+
+                    override fun ok(imageUtils: com.steve1316.uma_android_automation.utils.CustomImageUtils, tries: Int): Boolean {
+                        raceDetailsOkCalls++
+                        return true
+                    }
+                }
+            val raceDetailsResult = handler.handleDialogs(dialog = fakeRaceDetails)
+            assertTrue(raceDetailsResult is DialogHandlerResult.Unhandled, "non-Campaign race_details must return Unhandled")
+            assertEquals(0, raceDetailsOkCalls, "non-Campaign race_details must never click Race!")
+
+            // 3. skill_list_confirm_exit under a misc task refuses to enter confirmValidatedSkillListExit and returns Unhandled.
+            val exitResult =
+                try {
+                    handler.handleDialogs(dialog = com.steve1316.uma_android_automation.components.DialogSkillListConfirmExit)
+                } catch (_: Throwable) {
+                    null
+                }
+            assertTrue(exitResult is DialogHandlerResult.Unhandled, "non-Campaign skill_list_confirm_exit must return Unhandled without capturing or tapping OK")
+
+            // 4. Unhandled dialog inside runHandleAllDialogsLoop raises IllegalStateException, and MiscTask.handleIncidentalPopups does not swallow it.
+            var caughtUnhandled = false
+            try {
+                runHandleAllDialogsLoop(
+                    timeoutMs = 5000,
+                    handleOne = { handler.handleDialogs(dialog = fakeRaceDetails) },
+                    consumeConfirmedRecoveryDialogName = { null },
+                    consumeCancelledRecoveryDialogName = { null },
+                    isDialogBannerVisible = { true },
+                    pendingState = PendingRecoveryDialog(),
+                    onHandled = null,
+                    onBannerStillVisible = {},
+                    onRecoveryDialogCompletedTurn = {},
+                )
+            } catch (_: IllegalStateException) {
+                caughtUnhandled = true
+            }
+            assertTrue(caughtUnhandled, "runHandleAllDialogsLoop must throw IllegalStateException on Unhandled dialog")
+
+            val miscSrc = source("bot/misc/MiscTask.kt")
+            val incidental = miscSrc.substringAfter("protected open fun handleIncidentalPopups(): Boolean {").substringBefore("\n    protected fun trackProgress(")
+            assertFalse(
+                incidental.contains("catch (e: IllegalStateException)"),
+                "MiscTask.handleIncidentalPopups must propagate IllegalStateException to Task.start instead of returning false and falling through",
+            )
+            assertTrue(incidental.contains("return tryHandleAllDialogs(timeoutMs = 5000)"))
+        }
+
+        @Test
         fun `career-end skill list under a dialog banner is kept out of CAREER_END_SKILL_SCREEN so the dialog handler runs`() {
             assertFalse(
                 CareerLaunchNavigator.isVerifiedSkillListHandlerFrame(
