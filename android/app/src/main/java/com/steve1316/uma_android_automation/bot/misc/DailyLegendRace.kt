@@ -433,7 +433,16 @@ internal fun legendDialogScreen(title: String?): LegendScreen? =
  * header without race rows. The Items Selected Race! is read only after the Race Details header, whose own Race! sits at the
  * bottom of the screen.
  */
-internal fun legendScreenOf(dialogScreen: () -> LegendScreen?, shows: (ComponentInterface) -> Boolean): LegendScreen =
+internal fun legendRunnerConfirmAllowed(
+    runnerSelectionVisible: Boolean,
+    dialogBannerVisible: Boolean,
+): Boolean = runnerSelectionVisible && !dialogBannerVisible
+
+internal fun legendScreenOf(
+    dialogScreen: () -> LegendScreen?,
+    dialogBannerVisible: Boolean = false,
+    shows: (ComponentInterface) -> Boolean,
+): LegendScreen =
     dialogScreen()
         ?: when {
             shows(LabelItemsSelected) -> LegendScreen.ITEMS_SELECTED
@@ -441,7 +450,7 @@ internal fun legendScreenOf(dialogScreen: () -> LegendScreen?, shows: (Component
             shows(LabelDailyLegendRacesHeader) && !shows(LabelMainRewards) -> LegendScreen.LEGEND_GRID
             shows(LabelRaceResultsHeader) -> LegendScreen.NEXT
             shows(LabelRaceDetails) -> LegendScreen.RACE_DETAILS
-            shows(LabelLegendRunnerSelection) -> LegendScreen.RUNNER_SELECTION
+            shows(LabelLegendRunnerSelection) && !dialogBannerVisible -> LegendScreen.RUNNER_SELECTION
             shows(LabelMainRewards) -> LegendScreen.RACE_LIST
             shows(ButtonRaceExclamationShiftedUp) -> LegendScreen.ITEMS_SELECTED
             shows(ButtonViewResults) -> LegendScreen.RACE_PREP
@@ -458,7 +467,10 @@ internal class GameLegendDevice(private val game: Game, private val handlePopup:
 
     override fun screen(): LegendScreen {
         val bitmap = imageUtils.getSourceBitmap()
-        return legendScreenOf({ dialogScreen(bitmap) }) { bitmap.shows(it) }
+        return legendScreenOf(
+            dialogScreen = { dialogScreen(bitmap) },
+            dialogBannerVisible = DialogUtils.check(imageUtils, sourceBitmap = bitmap),
+        ) { bitmap.shows(it) }
     }
 
     private fun Bitmap.shows(component: ComponentInterface): Boolean = component.check(imageUtils, sourceBitmap = this)
@@ -474,7 +486,7 @@ internal class GameLegendDevice(private val game: Game, private val handlePopup:
                 LegendTarget.LEGEND_CARD -> ButtonDailyLegendRacesCard.click(imageUtils)
                 LegendTarget.TOP_RACE_ROW -> tapTopRaceRow()
                 LegendTarget.RACE -> ButtonRaceConfirm.click(imageUtils, region = Region.bottomHalf)
-                LegendTarget.CONFIRM -> ButtonConfirm.click(imageUtils, region = Region.bottomHalf)
+                LegendTarget.CONFIRM -> tapRunnerConfirm()
                 LegendTarget.NEXT -> tapNext()
                 LegendTarget.ITEMS_RACE -> tapItemsRace()
                 LegendTarget.VIEW_RESULTS -> ButtonViewResults.click(imageUtils)
@@ -488,6 +500,18 @@ internal class GameLegendDevice(private val game: Game, private val handlePopup:
             }
         if (clicked) game.wait(1.0)
         return clicked
+    }
+
+    /** Confirms Runner Selection only when the same fresh frame shows Runner Selection with no covering modal dialog banner. */
+    private fun tapRunnerConfirm(): Boolean {
+        val bitmap = imageUtils.getSourceBitmap()
+        val allowed =
+            legendRunnerConfirmAllowed(
+                runnerSelectionVisible = bitmap.shows(LabelLegendRunnerSelection),
+                dialogBannerVisible = DialogUtils.check(imageUtils, sourceBitmap = bitmap),
+            )
+        if (!allowed) return false
+        return ButtonConfirm.click(imageUtils, sourceBitmap = bitmap, region = Region.bottomHalf)
     }
 
     /** The results pages end on Next; a Race Results page that offers only Close, as the Daily Races total does, closes instead. */

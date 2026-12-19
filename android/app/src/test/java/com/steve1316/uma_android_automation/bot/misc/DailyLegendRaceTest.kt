@@ -435,4 +435,29 @@ class DailyLegendRaceTest {
         val miscSrc = repoFile("android/app/src/main/java/com/steve1316/uma_android_automation/bot/misc/MiscTask.kt").readText().replace("\r\n", "\n")
         assertTrue(miscSrc.contains("GameLegendDevice.runFromSettings(game, ::handleLegendRacePopup)"))
     }
+
+    @Test
+    fun `a modal dialog banner over Legend Runner Selection hides RUNNER_SELECTION and blocks Confirm`() {
+        val covered =
+            legendScreenOf(
+                dialogScreen = { null },
+                dialogBannerVisible = true,
+            ) { it == com.steve1316.uma_android_automation.components.LabelLegendRunnerSelection }
+        assertEquals(UNKNOWN, covered, "an unlisted or unreadable modal banner over Runner Selection must read UNKNOWN instead of RUNNER_SELECTION")
+
+        val clear =
+            legendScreenOf(
+                dialogScreen = { null },
+                dialogBannerVisible = false,
+            ) { it == com.steve1316.uma_android_automation.components.LabelLegendRunnerSelection }
+        assertEquals(RUNNER_SELECTION, clear)
+
+        assertFalse(legendRunnerConfirmAllowed(runnerSelectionVisible = true, dialogBannerVisible = true))
+        assertFalse(legendRunnerConfirmAllowed(runnerSelectionVisible = false, dialogBannerVisible = false))
+        assertTrue(legendRunnerConfirmAllowed(runnerSelectionVisible = true, dialogBannerVisible = false))
+
+        val src = repoFile("android/app/src/main/java/com/steve1316/uma_android_automation/bot/misc/DailyLegendRace.kt").readText().replace("\r\n", "\n")
+        assertTrue(src.contains("LegendTarget.CONFIRM -> tapRunnerConfirm()"))
+        assertTrue(src.contains("legendRunnerConfirmAllowed("))
+    }
 }
