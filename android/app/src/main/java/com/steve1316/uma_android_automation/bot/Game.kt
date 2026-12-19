@@ -373,6 +373,18 @@ class Game(
                 !navResult.careerLaunched &&
                 (navResult.reasonKey == "CAREER_NOT_FINISHED" || navResult.careerResumed)
 
+        /**
+         * True when attaching to an active career at [Game.start]'s career-attachment boundary
+         * should invoke [onNewCareerLaunched] to persist PHASE_CAREER if an earlier write did not
+         * land. Never fires on a pre-existing career-end screen or while unfinished-career refusal
+         * is still armed without a launched career.
+         */
+        internal fun shouldPersistPhaseOnCareerAttach(
+            careerLaunched: Boolean,
+            refuseUnfinishedPriorCareer: Boolean,
+            enteredOnCareerEndScreen: Boolean,
+        ): Boolean = !enteredOnCareerEndScreen && (careerLaunched || !refuseUnfinishedPriorCareer)
+
         internal fun allowsResumedAlarmClockPurchase(disableRaceRetries: Boolean, alarmClockPolicy: String): Boolean =
             !disableRaceRetries && Racing.alarmClockPurchaseAllowed(alarmClockPolicy, grade = null, lostGoalRace = false)
 
@@ -1465,6 +1477,7 @@ class Game(
                     return if (unsettled.careerStarted) stopForUnsettledResumeDialog(unsettled.message) else unsettled
                 }
             }
+        var enteredOnCareerEndScreen = false
         if (!isMiscTask && !isOnTrainingMenu()) {
             val postSettleScreen = readResumeScreen()
             if (isMidCareerResumeScreen(postSettleScreen)) {
@@ -1480,6 +1493,7 @@ class Game(
                     onCareerConfirmedStop = ::stopForUnsettledResumeDialog,
                 )!!
             } else if (isOnCareerEndScreen()) {
+                enteredOnCareerEndScreen = true
                 // Started on a career-end screen: the campaign loop buys skills and finishes the bookkeeping; the navigator would press Complete Career with points unspent.
                 MessageLog.i(TAG, "[INFO] Bot started on a career-end screen. Skipping auto-navigation; the campaign will buy skills and finish the career.")
             } else {
@@ -1605,6 +1619,9 @@ class Game(
         }
         // CAREER ATTACHMENT: the first point proving a real career exists, and the ONLY place a spark reroll transaction is created. Arming earlier lets the cold-start navigation's pass through Home destroy it. Misc tasks never arm.
         if (!isMiscTask) {
+            if (shouldPersistPhaseOnCareerAttach(careerLaunched, refuseUnfinishedPriorCareer, enteredOnCareerEndScreen)) {
+                onNewCareerLaunched()
+            }
             careerStartedInRun = true
             val queueRun =
                 if (SettingsHelper.getBooleanSetting("runQueue", "enableRunQueue", true)) {

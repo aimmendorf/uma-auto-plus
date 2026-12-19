@@ -43,6 +43,18 @@ class DuplicateCareerEndWindowTest {
         error("StartModule.kt not found")
     }
 
+    private fun gameSrc(): String {
+        var dir: File? = File(System.getProperty("user.dir") ?: ".")
+        repeat(5) {
+            val a = File(dir, "src/main/java/com/steve1316/uma_android_automation/bot/Game.kt")
+            if (a.isFile) return a.readText().replace("\r\n", "\n")
+            val b = File(dir, "android/app/src/main/java/com/steve1316/uma_android_automation/bot/Game.kt")
+            if (b.isFile) return b.readText().replace("\r\n", "\n")
+            dir = dir?.parentFile
+        }
+        error("Game.kt not found")
+    }
+
     @Test
     fun `stop during the duplicate finalize restores PHASE_LAUNCHING and the next Start does not double-credit X`() {
         // Start 2: resume PHASE_LAUNCHING(1) -> run 2; persisted CareerEndKey knows X was credited to run 1.
@@ -779,7 +791,101 @@ class DuplicateCareerEndWindowTest {
         // Retry re-arms launching resume guard and duplicate replacement launch persists PHASE_CAREER.
         val startSrc = startModuleSrc()
         assertTrue(startSrc.contains("onReplacementCareerLaunched = persistPhaseCareerOnLaunch"))
-        assertTrue(startSrc.contains("if (launchingPriorRunCreditedNow && !runCareerInFlight)"))
+        assertTrue(startSrc.contains("if (launchingPriorRunCreditedNow && !replacementCareerLaunched)"))
+    }
+
+    @Test
+    fun `retry after a non-launch failure keeps unfinished-career refusal armed and persists PHASE_CAREER on career attach`() {
+        val unsafeClass = Class.forName("sun.misc.Unsafe")
+        val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+        val startModule =
+            unsafeClass.getMethod("allocateInstance", Class::class.java)
+                .invoke(theUnsafe, StartModule::class.java) as StartModule
+        val refuseField = StartModule::class.java.getDeclaredField("nextRunRefuseUnfinishedPriorCareer").apply { isAccessible = true }
+        val callbackField = StartModule::class.java.getDeclaredField("nextRunOnNewCareerLaunched").apply { isAccessible = true }
+
+        var persistAttempts = 0
+        var persisted = false
+        val persistCallback: () -> Unit = {
+            persistAttempts++
+            persisted = true
+        }
+
+        // Attempt 1 entered with an unfinished prior career in flight but failed before launching run 2.
+        refuseField.setBoolean(startModule, false)
+        callbackField.set(startModule, null)
+        startModule.rearmRetryLaunchHandoff(
+            launchingPriorRunCreditedNow = true,
+            replacementCareerLaunched = false,
+            phaseCareerPersisted = false,
+            persistPhaseCareerOnLaunch = persistCallback,
+            retryCareerLaunched = false,
+        )
+        assertTrue(
+            refuseField.getBoolean(startModule),
+            "retry without a launched replacement career must keep nextRunRefuseUnfinishedPriorCareer armed even when a prior career was in flight",
+        )
+        assertEquals(0, persistAttempts, "non-launch retry must not persist PHASE_CAREER prematurely")
+        assertTrue(callbackField.get(startModule) != null)
+
+        // Attempt 1 launched run 2's career, but PHASE_CAREER persistence failed transiently before dying:
+        // retry turns refusal off, retries persistence immediately, and keeps callback armed for attach.
+        refuseField.setBoolean(startModule, false)
+        callbackField.set(startModule, null)
+        startModule.rearmRetryLaunchHandoff(
+            launchingPriorRunCreditedNow = true,
+            replacementCareerLaunched = true,
+            phaseCareerPersisted = false,
+            persistPhaseCareerOnLaunch = persistCallback,
+            retryCareerLaunched = true,
+        )
+        assertFalse(refuseField.getBoolean(startModule), "launched replacement career must not refuse its own career on retry")
+        assertEquals(1, persistAttempts, "launched replacement career retry must attempt PHASE_CAREER persistence immediately")
+        assertTrue(persisted)
+        assertTrue(callbackField.get(startModule) != null, "retry must keep onNewCareerLaunched armed if persistence fails again")
+
+        // Career attach helper persists PHASE_CAREER on launched or allowed attach, never on a pre-existing career-end screen or armed refusal.
+        assertTrue(
+            com.steve1316.uma_android_automation.bot.Game.shouldPersistPhaseOnCareerAttach(
+                careerLaunched = true,
+                refuseUnfinishedPriorCareer = true,
+                enteredOnCareerEndScreen = false,
+            ),
+        )
+        assertTrue(
+            com.steve1316.uma_android_automation.bot.Game.shouldPersistPhaseOnCareerAttach(
+                careerLaunched = false,
+                refuseUnfinishedPriorCareer = false,
+                enteredOnCareerEndScreen = false,
+            ),
+        )
+        assertFalse(
+            com.steve1316.uma_android_automation.bot.Game.shouldPersistPhaseOnCareerAttach(
+                careerLaunched = false,
+                refuseUnfinishedPriorCareer = true,
+                enteredOnCareerEndScreen = false,
+            ),
+        )
+        assertFalse(
+            com.steve1316.uma_android_automation.bot.Game.shouldPersistPhaseOnCareerAttach(
+                careerLaunched = false,
+                refuseUnfinishedPriorCareer = false,
+                enteredOnCareerEndScreen = true,
+            ),
+            "starting on a pre-existing career-end screen must never persist PHASE_CAREER on attach",
+        )
+        assertFalse(
+            com.steve1316.uma_android_automation.bot.Game.shouldPersistPhaseOnCareerAttach(
+                careerLaunched = true,
+                refuseUnfinishedPriorCareer = false,
+                enteredOnCareerEndScreen = true,
+            ),
+        )
+
+        // Career attach boundary in Game.kt invokes onNewCareerLaunched() through shouldPersistPhaseOnCareerAttach before SparkRerollGate.beginCareer.
+        val gameAttach = gameSrc().substringAfter("// CAREER ATTACHMENT:").substringBefore("SparkRerollGate.beginCareer(")
+        assertTrue(gameAttach.contains("shouldPersistPhaseOnCareerAttach(careerLaunched, refuseUnfinishedPriorCareer, enteredOnCareerEndScreen)"))
+        assertTrue(gameAttach.contains("onNewCareerLaunched()"))
     }
 
     @Test
@@ -1389,13 +1495,13 @@ class DuplicateCareerEndWindowTest {
 
         startModule.rearmRetryLaunchHandoff(
             launchingPriorRunCreditedNow = true,
-            runCareerInFlight = runCareerInFlight,
+            replacementCareerLaunched = false,
             phaseCareerPersisted = phaseCareerPersisted,
             persistPhaseCareerOnLaunch = persistPhaseCareerOnLaunch,
         )
 
-        // Refusal condition stays gated on !runCareerInFlight, while the phase callback is re-armed whenever !phaseCareerPersisted.
-        assertFalse(refuseField.getBoolean(startModule), "refusal stays off when runCareerInFlight is true")
+        // Without a launched replacement career, refusal stays ON even when runCareerInFlight is true, and the phase callback is re-armed.
+        assertTrue(refuseField.getBoolean(startModule), "refusal stays armed when no replacement career launched even if runCareerInFlight is true")
         @Suppress("UNCHECKED_CAST")
         val retryCallback = callbackField.get(startModule) as? (() -> Unit)
         assertTrue(retryCallback != null, "retry must re-arm nextRunOnNewCareerLaunched even when runReEntersCareer is true")
@@ -1405,23 +1511,24 @@ class DuplicateCareerEndWindowTest {
         assertEquals(StartModule.PHASE_CAREER, savedPhase)
         assertEquals(StartModule.PHASE_CAREER, ledger.phase)
 
-        // Once PHASE_CAREER has already been persisted, a subsequent re-arm must not re-attach the callback.
+        // Once PHASE_CAREER has already been persisted and replacement launched, neither refusal nor callback is re-armed.
         refuseField.setBoolean(startModule, false)
         callbackField.set(startModule, null)
         startModule.rearmRetryLaunchHandoff(
             launchingPriorRunCreditedNow = true,
-            runCareerInFlight = true,
+            replacementCareerLaunched = true,
             phaseCareerPersisted = true,
             persistPhaseCareerOnLaunch = persistPhaseCareerOnLaunch,
         )
+        assertFalse(refuseField.getBoolean(startModule))
         assertEquals(null, callbackField.get(startModule))
 
-        // When !runCareerInFlight and !phaseCareerPersisted, both refusal and phase callback are re-armed.
+        // When !replacementCareerLaunched and !phaseCareerPersisted, both refusal and phase callback are re-armed.
         refuseField.setBoolean(startModule, false)
         callbackField.set(startModule, null)
         startModule.rearmRetryLaunchHandoff(
             launchingPriorRunCreditedNow = true,
-            runCareerInFlight = false,
+            replacementCareerLaunched = false,
             phaseCareerPersisted = false,
             persistPhaseCareerOnLaunch = persistPhaseCareerOnLaunch,
         )

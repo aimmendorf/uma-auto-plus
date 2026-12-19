@@ -2988,17 +2988,24 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
     @Volatile
     private var lastRunLeftUnadoptedLaunch = false
 
+    /** True when the most recent [runSingleGame] ran with or launched a fresh career. */
+    @Volatile
+    private var lastRunCareerLaunched = false
+
     internal fun rearmRetryLaunchHandoff(
         launchingPriorRunCreditedNow: Boolean,
-        runCareerInFlight: Boolean,
+        replacementCareerLaunched: Boolean,
         phaseCareerPersisted: Boolean,
         persistPhaseCareerOnLaunch: (() -> Unit)?,
         retryCareerLaunched: Boolean = false,
     ) {
-        if (launchingPriorRunCreditedNow && !runCareerInFlight) {
+        if (launchingPriorRunCreditedNow && !replacementCareerLaunched) {
             nextRunRefuseUnfinishedPriorCareer = true
         }
         if (launchingPriorRunCreditedNow && !phaseCareerPersisted) {
+            if (replacementCareerLaunched) {
+                persistPhaseCareerOnLaunch?.invoke()
+            }
             nextRunOnNewCareerLaunched = persistPhaseCareerOnLaunch
         }
         if (retryCareerLaunched) {
@@ -3015,6 +3022,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
         var taskResult: TaskResult? = null
         lastRunPostedException = false
         lastRunLeftUnadoptedLaunch = false
+        lastRunCareerLaunched = false
         gameLoadingStalled = false
         val careerInFlight = nextRunCareerInFlight.also { nextRunCareerInFlight = false }
         val refuseUnfinishedPriorCareer = nextRunRefuseUnfinishedPriorCareer.also { nextRunRefuseUnfinishedPriorCareer = false }
@@ -3037,6 +3045,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         taskResult = entryPoint.start()
                     } finally {
                         if (entryPoint.careerStartedInRun) runCareerStarted = true
+                        if (careerLaunched || entryPoint.careerLaunchedInRun) lastRunCareerLaunched = true
                         if (shouldCarryLaunchToRetry(entryPoint.careerLaunchedInRun, com.steve1316.uma_android_automation.bot.LaunchTransactionGate.pending != null)) {
                             lastRunLeftUnadoptedLaunch = true
                         }
@@ -3048,6 +3057,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     }
                 } catch (e: Exception) {
                     if (entryPoint?.careerStartedInRun == true) runCareerStarted = true
+                    if (careerLaunched || entryPoint?.careerLaunchedInRun == true) lastRunCareerLaunched = true
                     if (entryPoint != null && shouldCarryLaunchToRetry(entryPoint.careerLaunchedInRun, com.steve1316.uma_android_automation.bot.LaunchTransactionGate.pending != null)) {
                         lastRunLeftUnadoptedLaunch = true
                     }
@@ -4476,7 +4486,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         currentRunCareerEndKey = null
                         rearmRetryLaunchHandoff(
                             launchingPriorRunCreditedNow = launchingPriorRunCreditedNow,
-                            runCareerInFlight = runCareerInFlight,
+                            replacementCareerLaunched = phaseCareerPersisted || lastRunCareerLaunched,
                             phaseCareerPersisted = phaseCareerPersisted,
                             persistPhaseCareerOnLaunch = persistPhaseCareerOnLaunch,
                             retryCareerLaunched = lastRunLeftUnadoptedLaunch,

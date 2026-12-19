@@ -264,7 +264,7 @@ class LaunchTransactionGateTest {
 
                 startModule.rearmRetryLaunchHandoff(
                     launchingPriorRunCreditedNow = false,
-                    runCareerInFlight = true,
+                    replacementCareerLaunched = true,
                     phaseCareerPersisted = true,
                     persistPhaseCareerOnLaunch = null,
                     retryCareerLaunched = carryLaunch,
