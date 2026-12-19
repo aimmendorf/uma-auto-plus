@@ -9,13 +9,11 @@ import com.steve1316.uma_android_automation.bot.TaskResult
 import com.steve1316.uma_android_automation.bot.TaskResultCode
 import com.steve1316.uma_android_automation.components.ButtonCancel
 import com.steve1316.uma_android_automation.components.ButtonClose
-import com.steve1316.uma_android_automation.components.ButtonConfirm
 import com.steve1316.uma_android_automation.components.ButtonMenuBarHomeSelected
 import com.steve1316.uma_android_automation.components.ButtonMenuBarRaceSelected
 import com.steve1316.uma_android_automation.components.ButtonNext
 import com.steve1316.uma_android_automation.components.ButtonNextWithImage
 import com.steve1316.uma_android_automation.components.ButtonNo
-import com.steve1316.uma_android_automation.components.ButtonOk
 import com.steve1316.uma_android_automation.components.ButtonRaceExclamationShiftedUp
 import com.steve1316.uma_android_automation.components.ButtonRestore
 import com.steve1316.uma_android_automation.components.ButtonSeeAllRaceResults
@@ -533,18 +531,6 @@ class TeamTrialsTask(game: Game) : MiscTask(game) {
 
         if (ButtonNext.click(game.imageUtils, region = Region.bottomHalf)) {
             MessageLog.v(TAG, "[STATE] handlePostMatchResults:: clicked generic Next.")
-            game.wait(2.0)
-            return
-        }
-
-        if (ButtonOk.click(game.imageUtils, region = Region.bottomHalf)) {
-            MessageLog.v(TAG, "[STATE] handlePostMatchResults:: clicked OK.")
-            game.wait(2.0)
-            return
-        }
-
-        if (ButtonConfirm.click(game.imageUtils, region = Region.bottomHalf)) {
-            MessageLog.v(TAG, "[STATE] handlePostMatchResults:: clicked Confirm.")
             game.wait(2.0)
             return
         }

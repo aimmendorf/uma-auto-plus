@@ -23,6 +23,7 @@ import com.steve1316.uma_android_automation.components.ButtonMultiRaceOff
 import com.steve1316.uma_android_automation.components.ButtonMultiRaceOn
 import com.steve1316.uma_android_automation.components.ButtonRaceConfirm
 import com.steve1316.uma_android_automation.components.ButtonSkip
+import com.steve1316.uma_android_automation.components.DialogUtils
 import com.steve1316.uma_android_automation.components.LabelDailyPrograms
 import com.steve1316.uma_android_automation.components.LabelDailyRacesHeader
 import com.steve1316.uma_android_automation.components.LabelDailySale
@@ -98,7 +99,8 @@ class DailyRaceTask(game: Game) : MiscTask(game) {
             multiRaceVerified: Boolean,
             sessionOver: Boolean,
             ticketsHeld: Int?,
-        ): Boolean = multiRaceVerified && !sessionOver && (ticketsHeld ?: 0) > 0
+            dialogBannerVisible: Boolean = false,
+        ): Boolean = multiRaceVerified && !sessionOver && (ticketsHeld ?: 0) > 0 && !dialogBannerVisible
 
         /** A difficulty list this task did not open from the configured race tile is never raced on: start over once, then stop. */
         internal fun difficultyListStep(
@@ -257,7 +259,7 @@ class DailyRaceTask(game: Game) : MiscTask(game) {
             }
 
             DailyRaceScreenState.RUNNER_SELECTION -> {
-                handleRunnerSelection()
+                handleRunnerSelection(sourceBitmap)
                 null
             }
 
@@ -562,18 +564,24 @@ class DailyRaceTask(game: Game) : MiscTask(game) {
      * Keeps the game's runner pick before racing. After the multi-race this screen returns under the Daily Sale;
      * Back heads for the Daily Races list so its counter is read once more, and any other screen still walks Home.
      */
-    private fun handleRunnerSelection() {
+    private fun handleRunnerSelection(sourceBitmap: Bitmap) {
         if (raceSequenceCommitted && finishReason == null) {
             if (!ButtonBack.click(game.imageUtils)) goHome() else game.wait(2.0)
             return
         }
-        if (!runnerConfirmAllowed(multiRaceVerified, sessionOver, ticketsHeld)) {
+        val dialogBannerVisible = DialogUtils.check(game.imageUtils, sourceBitmap = sourceBitmap)
+        if (dialogBannerVisible) {
+            MessageLog.w(TAG, "[WARN] handleRunnerSelection:: modal dialog visible over Runner Selection; waiting instead of confirming.")
+            game.wait(1.5)
+            return
+        }
+        if (!runnerConfirmAllowed(multiRaceVerified, sessionOver, ticketsHeld, dialogBannerVisible = dialogBannerVisible)) {
             if (!sessionOver) finish("Runner Selection reached without a verified Multi-Race; not racing.", failed = true)
             goHome()
             return
         }
         MessageLog.v(TAG, "[STATE] handleRunnerSelection:: Confirm.")
-        if (ButtonConfirm.click(game.imageUtils, region = Region.bottomHalf)) {
+        if (ButtonConfirm.click(game.imageUtils, sourceBitmap = sourceBitmap, region = Region.bottomHalf)) {
             game.wait(2.5)
         } else {
             MessageLog.w(TAG, "[WARN] handleRunnerSelection:: Confirm button not found; retrying.")

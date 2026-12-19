@@ -53,4 +53,12 @@ class TeamTrialsStoryUnlockedTest {
     fun `the dialog follows the results screen, where an unknown frame is never splash-tapped`() {
         for (unknowns in 1..6) assertFalse(splashTapAllowed(true, unknowns, TeamTrialsScreenState.POST_MATCH_RESULTS.name), "$unknowns")
     }
+
+    @Test
+    fun `post-match results never fall back to generic OK or Confirm taps`() {
+        val src = repoFile("android/app/src/main/java/com/steve1316/uma_android_automation/bot/misc/TeamTrialsTask.kt").readText().replace("\r\n", "\n")
+        val postMatch = src.substringAfter("private fun handlePostMatchResults() {").substringBefore("private fun handleHighScoreBanner(")
+        assertFalse(postMatch.contains("ButtonOk"), "handlePostMatchResults must not tap generic ButtonOk")
+        assertFalse(postMatch.contains("ButtonConfirm"), "handlePostMatchResults must not tap generic ButtonConfirm")
+    }
 }
