@@ -20,6 +20,8 @@ import com.steve1316.uma_android_automation.components.ButtonSeeAllRaceResults
 import com.steve1316.uma_android_automation.components.ButtonSkip
 import com.steve1316.uma_android_automation.components.ButtonTeamRace
 import com.steve1316.uma_android_automation.components.ButtonTeamTrials
+import com.steve1316.uma_android_automation.components.DialogItemsSelected
+import com.steve1316.uma_android_automation.components.DialogUtils
 import com.steve1316.uma_android_automation.components.LabelDailySale
 import com.steve1316.uma_android_automation.components.LabelItemsSelected
 import com.steve1316.uma_android_automation.components.LabelTeamTrials
@@ -102,7 +104,38 @@ class TeamTrialsTask(game: Game) : MiscTask(game) {
         }
     }
 
+    enum class ItemsSelectedAction {
+        TAP_RACE,
+        HANDLE_OTHER_DIALOG,
+        WAIT,
+    }
+
     companion object {
+        /** Only commits Race! on Items Selected when the fresh frame's top dialog title is still Items Selected. */
+        internal fun itemsSelectedAction(topDialogTitle: String?): ItemsSelectedAction =
+            when {
+                topDialogTitle == DialogItemsSelected.title -> ItemsSelectedAction.TAP_RACE
+                topDialogTitle != null -> ItemsSelectedAction.HANDLE_OTHER_DIALOG
+                else -> ItemsSelectedAction.WAIT
+            }
+
+        internal fun runItemsSelectedStep(
+            topDialogTitle: String?,
+            tapRace: () -> Boolean,
+            handleOtherDialog: () -> Boolean,
+            onCommitted: () -> Unit,
+        ): ItemsSelectedAction {
+            val action = itemsSelectedAction(topDialogTitle)
+            when (action) {
+                ItemsSelectedAction.TAP_RACE -> {
+                    if (tapRace()) onCommitted()
+                }
+                ItemsSelectedAction.HANDLE_OTHER_DIALOG -> handleOtherDialog()
+                ItemsSelectedAction.WAIT -> Unit
+            }
+            return action
+        }
+
         /** These are named states, not dismissed by the shared handler; every other frame, UNKNOWN included, is offered to it first. */
         internal fun ownDialog(state: TeamTrialsScreenState): Boolean =
             state == TeamTrialsScreenState.ITEMS_SELECTED_POPUP ||
@@ -453,19 +486,41 @@ class TeamTrialsTask(game: Game) : MiscTask(game) {
         }
     }
 
-    /** No item is picked. Race! by its template, else at its place; ButtonRaceConfirm would match the Next behind the popup. */
+    /** No item is picked. Only taps Race! when the fresh frame's top dialog title is still Items Selected. */
     private fun handleItemsSelected(bitmap: Bitmap) {
-        MessageLog.v(TAG, "[STATE] handleItemsSelected:: skipping item picker, clicking Race!.")
-        if (!ButtonRaceExclamationShiftedUp.click(game.imageUtils)) {
-            val y = gameY(TeamTrialsGeometry.ITEMS_RACE_Y.toDouble(), ScreenBand.DIALOG, bitmap.width, bitmap.height)
-            CoordinateTap.tap(game.gestureUtils, TeamTrialsGeometry.ITEMS_RACE_X.toDouble(), y, "items_selected_race_confirm")
+        val freshBitmap = game.imageUtils.getSourceBitmap()
+        val topDialogTitle = DialogUtils.getTitle(game.imageUtils, freshBitmap, logOnMiss = false)
+        val action =
+            runItemsSelectedStep(
+                topDialogTitle = topDialogTitle,
+                tapRace = {
+                    MessageLog.v(TAG, "[STATE] handleItemsSelected:: skipping item picker, clicking Race!.")
+                    if (!ButtonRaceExclamationShiftedUp.click(game.imageUtils, sourceBitmap = freshBitmap)) {
+                        val y = gameY(TeamTrialsGeometry.ITEMS_RACE_Y.toDouble(), ScreenBand.DIALOG, freshBitmap.width, freshBitmap.height)
+                        CoordinateTap.tap(game.gestureUtils, TeamTrialsGeometry.ITEMS_RACE_X.toDouble(), y, "items_selected_race_confirm")
+                    }
+                    true
+                },
+                handleOtherDialog = {
+                    MessageLog.w(TAG, "[WARN] handleItemsSelected:: top dialog is \"$topDialogTitle\", not Items Selected; routing to dialog handler.")
+                    handleIncidentalPopups()
+                },
+                onCommitted = {
+                    if (!matchInProgress) {
+                        matchInProgress = true
+                        matchesCompleted += 1
+                        MessageLog.i(TAG, "[TEAM_TRIALS] Match $matchesCompleted committed (1 RP).")
+                    }
+                },
+            )
+        when (action) {
+            ItemsSelectedAction.TAP_RACE -> game.wait(3.0)
+            ItemsSelectedAction.HANDLE_OTHER_DIALOG -> Unit
+            ItemsSelectedAction.WAIT -> {
+                MessageLog.w(TAG, "[WARN] handleItemsSelected:: top dialog title unreadable on fresh frame; waiting instead of tapping Race!.")
+                game.wait(1.5)
+            }
         }
-        if (!matchInProgress) {
-            matchInProgress = true
-            matchesCompleted += 1
-            MessageLog.i(TAG, "[TEAM_TRIALS] Match $matchesCompleted committed (1 RP).")
-        }
-        game.wait(3.0)
     }
 
     /** RP is never restored, with items or Carats. */

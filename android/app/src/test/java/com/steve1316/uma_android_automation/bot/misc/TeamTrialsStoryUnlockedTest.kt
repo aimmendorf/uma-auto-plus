@@ -61,4 +61,59 @@ class TeamTrialsStoryUnlockedTest {
         assertFalse(postMatch.contains("ButtonOk"), "handlePostMatchResults must not tap generic ButtonOk")
         assertFalse(postMatch.contains("ButtonConfirm"), "handlePostMatchResults must not tap generic ButtonConfirm")
     }
+
+    @Test
+    fun `Items Selected only taps Race when top dialog title is Items Selected and never blind-taps stacked or unreadable dialogs`() {
+        var raceTaps = 0
+        var dialogHandles = 0
+        var commits = 0
+
+        val stacked =
+            TeamTrialsTask.runItemsSelectedStep(
+                topDialogTitle = "Purchase Carats",
+                tapRace = {
+                    raceTaps++
+                    true
+                },
+                handleOtherDialog = {
+                    dialogHandles++
+                    true
+                },
+                onCommitted = { commits++ },
+            )
+        assertTrue(stacked == TeamTrialsTask.ItemsSelectedAction.HANDLE_OTHER_DIALOG)
+        assertTrue(raceTaps == 0 && commits == 0 && dialogHandles == 1, "stacked dialog over Items Selected must delegate to popup handler without tapping Race!")
+
+        val unreadable =
+            TeamTrialsTask.runItemsSelectedStep(
+                topDialogTitle = null,
+                tapRace = {
+                    raceTaps++
+                    true
+                },
+                handleOtherDialog = {
+                    dialogHandles++
+                    true
+                },
+                onCommitted = { commits++ },
+            )
+        assertTrue(unreadable == TeamTrialsTask.ItemsSelectedAction.WAIT)
+        assertTrue(raceTaps == 0 && commits == 0 && dialogHandles == 1, "unreadable top dialog must wait without blind coordinate tap or match commit")
+
+        val verified =
+            TeamTrialsTask.runItemsSelectedStep(
+                topDialogTitle = "Items Selected",
+                tapRace = {
+                    raceTaps++
+                    true
+                },
+                handleOtherDialog = {
+                    dialogHandles++
+                    true
+                },
+                onCommitted = { commits++ },
+            )
+        assertTrue(verified == TeamTrialsTask.ItemsSelectedAction.TAP_RACE)
+        assertTrue(raceTaps == 1 && commits == 1, "verified Items Selected popup taps Race! and commits the match")
+    }
 }
