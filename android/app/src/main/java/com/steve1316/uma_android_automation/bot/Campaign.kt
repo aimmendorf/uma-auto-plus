@@ -2814,8 +2814,10 @@ abstract class Campaign(game: Game) : Task(game) {
         return false
     }
 
-    /** The default is the URA-style Learn button; Grand Concert's Complete Career screen overrides it and may run scenario steps that must precede
-     * the skill spend. */
+    /** Scenario-specific cleanup that must run at career end even when the `careerComplete` skill plan is off; returns true to re-check Complete Career before skills or Details. */
+    open fun prepareCareerEnd(): Boolean = false
+
+    /** The default is the URA-style Learn button; Grand Concert's Complete Career screen overrides it to use its own Skills button. */
     open fun openCareerEndSkillScreen() {
         ButtonCareerEndSkills.click(game.imageUtils)
     }
@@ -6068,6 +6070,10 @@ abstract class Campaign(game: Game) : Task(game) {
                 }
             } else if (checkEndScreen()) {
                 resetRaceScreenAbortGuards()
+                if (prepareCareerEnd()) {
+                    game.wait(1.0)
+                    return null
+                }
                 // Stop when the bot has reached the screen where it details the overall result of the run.
                 if (!bCareerEndSkillsHandled && (skillPlan.skillPlans["careerComplete"]?.bIsEnabled ?: false)) {
                     // Open the Learn screen, then hand off: the next tick runs the plan once the screen is present (an inline buy after a fixed 1s wait failed when

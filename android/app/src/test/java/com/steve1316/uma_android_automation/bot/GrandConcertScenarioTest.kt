@@ -645,5 +645,82 @@ class GrandConcertScenarioTest {
                 "buySkill no longer records refused taps",
             )
         }
+
+        @Test
+        fun `career-end lesson drain runs before skill plan check so disabling careerComplete still drains and retries failed list opens`() {
+            // Behavioral checks on GrandConcert.runCareerEndDrainStep:
+            // 1. Failed fade-in drain (-1) returns shouldReturnAndRecheck=true with drainDone=false so next tick retries before Skills.
+            var drainCalls = 0
+            val miss1 =
+                com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.runCareerEndDrainStep(
+                    alreadyDone = false,
+                    attempts = 0,
+                    maxAttempts = 3,
+                    screenPresent = true,
+                    drain = {
+                        drainCalls++
+                        -1
+                    },
+                )
+            assertTrue(miss1.shouldReturnAndRecheck)
+            assertFalse(miss1.drainDone)
+            assertEquals(1, miss1.nextAttempts)
+
+            // 2. Second attempt succeeds (spent = 2) -> drainDone = true, third tick returns shouldReturnAndRecheck = false (moves on to Skills / Details).
+            val hit =
+                com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.runCareerEndDrainStep(
+                    alreadyDone = miss1.drainDone,
+                    attempts = miss1.nextAttempts,
+                    maxAttempts = 3,
+                    screenPresent = true,
+                    drain = {
+                        drainCalls++
+                        2
+                    },
+                )
+            assertTrue(hit.shouldReturnAndRecheck)
+            assertTrue(hit.drainDone)
+            assertEquals(2, hit.nextAttempts)
+
+            val done =
+                com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.runCareerEndDrainStep(
+                    alreadyDone = hit.drainDone,
+                    attempts = hit.nextAttempts,
+                    maxAttempts = 3,
+                    screenPresent = true,
+                    drain = { error("must not re-run drain after completion") },
+                )
+            assertFalse(done.shouldReturnAndRecheck)
+            assertTrue(done.drainDone)
+            assertEquals(2, drainCalls)
+
+            // 3. Exhausting maxAttempts stops retrying so career completion never wedges.
+            val exhausted =
+                com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.runCareerEndDrainStep(
+                    alreadyDone = false,
+                    attempts = 3,
+                    maxAttempts = 3,
+                    screenPresent = true,
+                    drain = { error("must not drain past maxAttempts") },
+                )
+            assertFalse(exhausted.shouldReturnAndRecheck)
+            assertFalse(exhausted.drainDone)
+
+            val campaignSrc = source("bot/Campaign.kt")
+            val endBranch = campaignSrc.substringAfter("} else if (checkEndScreen()) {").substringBefore("// Perform a final update of the fan count.")
+            val prepareIdx = endBranch.indexOf("if (prepareCareerEnd())")
+            val skillPlanIdx = endBranch.indexOf("skillPlan.skillPlans[\"careerComplete\"]")
+            assertTrue(
+                prepareIdx in 0 until skillPlanIdx,
+                "Campaign.process checkEndScreen must run prepareCareerEnd() before checking whether the careerComplete skill plan is enabled",
+            )
+            val gcSrc = source("bot/campaigns/GrandConcert.kt")
+            assertTrue(gcSrc.contains("override fun prepareCareerEnd(): Boolean"), "GrandConcert must override prepareCareerEnd()")
+            val openSkillsBody = gcSrc.substringAfter("override fun openCareerEndSkillScreen() {").substringBefore("private fun readLessonListSettled(")
+            assertFalse(
+                openSkillsBody.contains("drainLessonsAtCareerComplete()"),
+                "openCareerEndSkillScreen must not own the drain so failed drains retry via prepareCareerEnd before opening Skills",
+            )
+        }
     }
 }

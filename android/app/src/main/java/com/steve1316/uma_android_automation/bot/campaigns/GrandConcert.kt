@@ -167,6 +167,7 @@ class GrandConcert(game: Game) : Campaign(game) {
     private val purchasedSongTitles = mutableSetOf<String>()
 
     private var careerEndDrainDone = false
+    private var careerEndDrainAttempts = 0
 
     private val skillEconomy = GrandConcertSkillEconomy()
 
@@ -467,8 +468,44 @@ class GrandConcert(game: Game) : Campaign(game) {
     }
 
     /**
-     * The URA Learn-button template does not exist on the Complete Career screen: drain leftover points through Lessons
-     * once, then open Skills via the screen's own button. Other layouts use the shared entry.
+     * Drains leftover performance points through Lessons at Complete Career before either the optional
+     * `careerComplete` skill plan or final Details capture runs. Bounded retries let a fade-in miss
+     * retry on the next tick before Skills opens.
+     */
+    override fun prepareCareerEnd(): Boolean {
+        stopOnUnsupportedScreen()
+        if (careerEndDrainDone || careerEndDrainAttempts >= MAX_CAREER_END_DRAIN_ATTEMPTS) return false
+        val bitmap = game.imageUtils.getSourceBitmap()
+        val sampler = SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }
+        if (!grandConcertCareerCompleteScreenPresent(sampler, bitmap.width, bitmap.height)) return false
+        val step =
+            runCareerEndDrainStep(
+                alreadyDone = careerEndDrainDone,
+                attempts = careerEndDrainAttempts,
+                maxAttempts = MAX_CAREER_END_DRAIN_ATTEMPTS,
+                screenPresent = true,
+                drain = {
+                    MessageLog.i(
+                        TAG,
+                        "[GRAND_CONCERT] [CAREER_COMPLETE] Draining leftover performance points before career completion " +
+                            "(attempt ${careerEndDrainAttempts + 1}/$MAX_CAREER_END_DRAIN_ATTEMPTS).",
+                    )
+                    val spent = drainLessonsAtCareerComplete()
+                    careerEndDrainDone = spent >= 0
+                    spent
+                },
+            )
+        careerEndDrainAttempts = step.nextAttempts
+        careerEndDrainDone = step.drainDone
+        if (!careerEndDrainDone && careerEndDrainAttempts >= MAX_CAREER_END_DRAIN_ATTEMPTS) {
+            MessageLog.w(TAG, "[GRAND_CONCERT] [CAREER_COMPLETE] Could not open career-end Lessons after $MAX_CAREER_END_DRAIN_ATTEMPTS attempts; continuing career completion.")
+        }
+        return step.shouldReturnAndRecheck
+    }
+
+    /**
+     * The URA Learn-button template does not exist on the Complete Career screen: open Skills via the screen's own
+     * button. Other layouts use the shared entry.
      */
     override fun openCareerEndSkillScreen() {
         stopOnUnsupportedScreen()
@@ -477,14 +514,6 @@ class GrandConcert(game: Game) : Campaign(game) {
         if (!grandConcertCareerCompleteScreenPresent(sampler, bitmap.width, bitmap.height)) {
             super.openCareerEndSkillScreen()
             return
-        }
-        if (!careerEndDrainDone) {
-            MessageLog.i(TAG, "[GRAND_CONCERT] [CAREER_COMPLETE] Draining leftover performance points before the skill purchase.")
-            val spent = drainLessonsAtCareerComplete()
-            // Leave the flag unset when the drain never saw the list (the first attempt can run on a fade-in frame) so
-            // the bounded retry in Campaign.process gets a real second drain.
-            careerEndDrainDone = spent >= 0
-            game.wait(1.0)
         }
         MessageLog.i(TAG, "[GRAND_CONCERT] [CAREER_COMPLETE] Opening the skill screen via the Complete Career layout's Skills button.")
         tap(GrandConcertCareerComplete.SKILLS_X, GrandConcertCareerComplete.SKILLS_Y, ScreenBand.BOTTOM, "gc_career_complete_skills")
@@ -1294,6 +1323,12 @@ class GrandConcert(game: Game) : Campaign(game) {
         report.missingEvidence.forEach { MessageLog.w(TAG, "[GRAND_CONCERT] [LESSON_SCORE] missing: $it") }
     }
 
+    internal data class CareerEndDrainStepResult(
+        val shouldReturnAndRecheck: Boolean,
+        val drainDone: Boolean,
+        val nextAttempts: Int,
+    )
+
     internal enum class LessonShopVisitOutcome {
         ROLLBACK_NOT_OPENED,
         EXIT_UNREADABLE,
@@ -1499,6 +1534,23 @@ class GrandConcert(game: Game) : Campaign(game) {
 
         internal fun clearPersistedLessonVisitState(context: Context) {
             StartModule.setQueueStateValue(context, LESSON_VISIT_STATE_KEY, "")
+        }
+
+        private const val MAX_CAREER_END_DRAIN_ATTEMPTS = 3
+
+        internal fun runCareerEndDrainStep(
+            alreadyDone: Boolean,
+            attempts: Int,
+            maxAttempts: Int,
+            screenPresent: Boolean,
+            drain: () -> Int,
+        ): CareerEndDrainStepResult {
+            if (alreadyDone || attempts >= maxAttempts || !screenPresent) {
+                return CareerEndDrainStepResult(shouldReturnAndRecheck = false, drainDone = alreadyDone, nextAttempts = attempts)
+            }
+            val nextAttempts = attempts + 1
+            val spent = drain()
+            return CareerEndDrainStepResult(shouldReturnAndRecheck = true, drainDone = spent >= 0, nextAttempts = nextAttempts)
         }
 
         internal fun classifyLessonShopOpenResult(
