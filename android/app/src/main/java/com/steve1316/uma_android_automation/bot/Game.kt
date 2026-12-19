@@ -123,6 +123,11 @@ class Game(
     internal var careerStartedInRun: Boolean = careerInFlight || careerLaunched
         private set
 
+    /** True when a fresh career was launched before or during this run, even if navigation failed before career attachment. */
+    @Volatile
+    internal var careerLaunchedInRun: Boolean = careerLaunched
+        private set
+
     /** False when no navigation of this run picked its career's scenario (a resume, or a launch begun past Scenario Select); its scenario is checked at its first career screen. */
     var careerScenarioPicked: Boolean = careerScenarioPicked
         private set
@@ -1512,6 +1517,7 @@ class Game(
                         readNavCareerStarted = { navigator.careerStartTapped || navigator.careerResumed },
                         close = {
                             if (navigator.careerStartTapped && navigator.hasExportedCareerLaunch()) {
+                                careerLaunchedInRun = true
                                 onNewCareerLaunched()
                             }
                             if (navigator.careerStartTapped || navigator.careerResumed) careerStartedInRun = true
@@ -1555,6 +1561,7 @@ class Game(
                 }
                 if (navResult.careerLaunched) {
                     careerLaunched = true
+                    careerLaunchedInRun = true
                     onNewCareerLaunched()
                     // Game.task (Campaign) was built in Game's constructor before navigation ran,
                     // so Campaign.init saw careerLaunched == false. Clear any prior career's

@@ -949,6 +949,12 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
         fun retryCareerInFlight(runReEntersCareer: Boolean, firstAttemptCareerStarted: Boolean): Boolean =
             runReEntersCareer || firstAttemptCareerStarted
 
+        /** True when an interrupted run launched a fresh career before attaching it, leaving its pending launch transaction to carry into the retry. */
+        internal fun shouldCarryLaunchToRetry(
+            attemptCareerLaunched: Boolean,
+            hasPendingLaunchTransaction: Boolean,
+        ): Boolean = attemptCareerLaunched && hasPendingLaunchTransaction
+
         private val ACCESSIBILITY_HALT_REASON_KEYS: Set<String> =
             setOf(A11Y_GRANT_MISSING, A11Y_INPUT_DEAD, A11Y_TAPS_STOPPED, TAPS_HAD_NO_EFFECT, GAME_NOT_RESPONDING)
 
@@ -2944,17 +2950,25 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
     @Volatile
     private var lastExecutedRunScenario = ""
 
+    /** True when the most recent [runSingleGame] launched a fresh career that exited before adopting [com.steve1316.uma_android_automation.bot.LaunchTransactionGate.pending]. */
+    @Volatile
+    private var lastRunLeftUnadoptedLaunch = false
+
     internal fun rearmRetryLaunchHandoff(
         launchingPriorRunCreditedNow: Boolean,
         runCareerInFlight: Boolean,
         phaseCareerPersisted: Boolean,
         persistPhaseCareerOnLaunch: (() -> Unit)?,
+        retryCareerLaunched: Boolean = false,
     ) {
         if (launchingPriorRunCreditedNow && !runCareerInFlight) {
             nextRunRefuseUnfinishedPriorCareer = true
         }
         if (launchingPriorRunCreditedNow && !phaseCareerPersisted) {
             nextRunOnNewCareerLaunched = persistPhaseCareerOnLaunch
+        }
+        if (retryCareerLaunched) {
+            nextRunCareerLaunched = true
         }
     }
 
@@ -2966,6 +2980,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
     private fun runSingleGame(selection: DebugTestGate.Selection? = null): TaskResult {
         var taskResult: TaskResult? = null
         lastRunPostedException = false
+        lastRunLeftUnadoptedLaunch = false
         gameLoadingStalled = false
         val careerInFlight = nextRunCareerInFlight.also { nextRunCareerInFlight = false }
         val refuseUnfinishedPriorCareer = nextRunRefuseUnfinishedPriorCareer.also { nextRunRefuseUnfinishedPriorCareer = false }
@@ -2988,6 +3003,9 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         taskResult = entryPoint.start()
                     } finally {
                         if (entryPoint.careerStartedInRun) runCareerStarted = true
+                        if (shouldCarryLaunchToRetry(entryPoint.careerLaunchedInRun, com.steve1316.uma_android_automation.bot.LaunchTransactionGate.pending != null)) {
+                            lastRunLeftUnadoptedLaunch = true
+                        }
                         try {
                             entryPoint.memoryLog.gameEnd()
                         } finally {
@@ -2996,6 +3014,9 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     }
                 } catch (e: Exception) {
                     if (entryPoint?.careerStartedInRun == true) runCareerStarted = true
+                    if (entryPoint != null && shouldCarryLaunchToRetry(entryPoint.careerLaunchedInRun, com.steve1316.uma_android_automation.bot.LaunchTransactionGate.pending != null)) {
+                        lastRunLeftUnadoptedLaunch = true
+                    }
                     EventBus.getDefault().postSticky(ExceptionEvent(e))
                     lastRunPostedException = isCrash(e)
                     taskResult = resultForRunException(e, queueStopReason, runCareerStarted)
@@ -4417,6 +4438,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                             runCareerInFlight = runCareerInFlight,
                             phaseCareerPersisted = phaseCareerPersisted,
                             persistPhaseCareerOnLaunch = persistPhaseCareerOnLaunch,
+                            retryCareerLaunched = lastRunLeftUnadoptedLaunch,
                         )
                         if (enableRunQueue && rotation.enabled) reapplyLiveRotationSlot(i)
                         nextRunCareerInFlight = runCareerInFlight

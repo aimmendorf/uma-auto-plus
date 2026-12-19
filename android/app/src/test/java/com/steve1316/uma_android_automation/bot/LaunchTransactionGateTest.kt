@@ -210,6 +210,94 @@ class LaunchTransactionGateTest {
                 "Game.start must only adopt a pending launch id when careerLaunched is true",
             )
         }
+
+        @Test
+        fun `interrupted launch carries pending launch transaction and observed deck into the retry`() {
+            deterministicProcess()
+            // Attempt 1 minted tx1 and published LaunchDeckObservation under tx1 at Start Career, then failed before Game.start adopted tx1.
+            val tx1 = LaunchTransactionGate.beginLaunch(nowMs = 100L)
+            val deck =
+                LaunchDeckObservation(
+                    launchTransactionId = tx1.id,
+                    slot = 3,
+                    slotReason = null,
+                    typeCounts = listOf(2, 0, 1, 1, 2),
+                    typeCountsReason = null,
+                    borrow = null,
+                    borrowReason = null,
+                )
+            LaunchDeckObservation.latest = deck
+            try {
+                // Attempt 1 launched a career and left pending tx1 unadopted -> carry launch flag to retry.
+                val carryLaunch =
+                    com.steve1316.uma_android_automation.StartModule.shouldCarryLaunchToRetry(
+                        attemptCareerLaunched = true,
+                        hasPendingLaunchTransaction = LaunchTransactionGate.pending != null,
+                    )
+                assertTrue(carryLaunch, "unadopted launch must carry careerLaunched into the retry")
+                assertFalse(
+                    com.steve1316.uma_android_automation.StartModule.shouldCarryLaunchToRetry(
+                        attemptCareerLaunched = true,
+                        hasPendingLaunchTransaction = false,
+                    ),
+                    "mid-career retry after adoption must not carry careerLaunched",
+                )
+                assertFalse(
+                    com.steve1316.uma_android_automation.StartModule.shouldCarryLaunchToRetry(
+                        attemptCareerLaunched = false,
+                        hasPendingLaunchTransaction = true,
+                    ),
+                    "pre-Start-Career failure or resumed career must not carry careerLaunched",
+                )
+
+                val unsafeClass = Class.forName("sun.misc.Unsafe")
+                val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+                val startModule =
+                    unsafeClass.getMethod("allocateInstance", Class::class.java)
+                        .invoke(theUnsafe, com.steve1316.uma_android_automation.StartModule::class.java)
+                        as com.steve1316.uma_android_automation.StartModule
+                val launchedField =
+                    com.steve1316.uma_android_automation.StartModule::class.java
+                        .getDeclaredField("nextRunCareerLaunched")
+                        .apply { isAccessible = true }
+                launchedField.setBoolean(startModule, false)
+
+                startModule.rearmRetryLaunchHandoff(
+                    launchingPriorRunCreditedNow = false,
+                    runCareerInFlight = true,
+                    phaseCareerPersisted = true,
+                    persistPhaseCareerOnLaunch = null,
+                    retryCareerLaunched = carryLaunch,
+                )
+                val retryCareerLaunched = launchedField.getBoolean(startModule)
+                assertTrue(retryCareerLaunched, "rearmRetryLaunchHandoff must set nextRunCareerLaunched when retryCareerLaunched is true")
+
+                // Retry passes preservePendingLaunchTransaction = careerLaunched into secondary navigation and adopts tx1.
+                assertFalse(
+                    com.steve1316.uma_android_automation.CareerLaunchNavigator.shouldBeginLaunchTransaction(
+                        resumeInProgressCareer = false,
+                        finalizeToHome = false,
+                        preservePendingLaunchTransaction = retryCareerLaunched,
+                    ),
+                )
+                val adopted = LaunchTransactionGate.adopt(nowMs = 105L, acceptPending = retryCareerLaunched)
+                assertEquals(tx1.id, adopted.id, "retry must adopt tx1 rather than minting an unrelated transaction")
+                assertEquals(deck, LaunchDeckObservation.forCareer(adopted.id), "observed launch deck must remain joined to adopted tx1")
+
+                val startSrc = sourceFile("StartModule.kt").readText().replace("\r\n", "\n")
+                val gameSrc = sourceFile("bot/Game.kt").readText().replace("\r\n", "\n")
+                assertTrue(
+                    gameSrc.contains("var careerLaunchedInRun: Boolean = careerLaunched"),
+                    "Game must track careerLaunchedInRun without mutating careerLaunched before refusal checks",
+                )
+                assertTrue(
+                    startSrc.contains("retryCareerLaunched = lastRunLeftUnadoptedLaunch"),
+                    "StartModule retry must carry unadopted launch state into nextRunCareerLaunched",
+                )
+            } finally {
+                LaunchDeckObservation.latest = null
+            }
+        }
     }
 
     @Nested
