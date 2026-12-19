@@ -566,7 +566,11 @@ class FrozenGameTest {
         fun `the Main screen read and the energy stop reach the reopen before anything is logged, and never hold the gesture service`() {
             val campaign = source("bot/Campaign.kt")
             // Fed right after the date read; one watch per Campaign, so a new run (a resume) starts empty.
-            assertTrue(campaign.contains("val dateChanged = updateDate()\n            if (watchSameTurn(sourceBitmap)) return true\n"))
+            assertTrue(
+                campaign.contains(
+                    "preserveFreshPreHookDateRead(date, preHookFresh, preHookDayExact, preHookDay)\n            if (watchSameTurn(sourceBitmap)) return true\n",
+                ),
+            )
             assertTrue(campaign.contains("    private val sameTurn = SameTurnWatch()\n"))
 
             val watch = campaign.substring(campaign.indexOf("private fun watchSameTurn("), campaign.indexOf("private fun sameTurnProbe("))

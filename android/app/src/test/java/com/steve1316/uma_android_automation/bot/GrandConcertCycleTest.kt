@@ -741,6 +741,37 @@ class GrandConcertCycleTest {
     }
 
     @Test
+    fun `exact pre-hook date read skips redundant follow-up updateDate and preserves pre-hook date before watchSameTurn`() {
+        assertTrue(com.steve1316.uma_android_automation.bot.shouldSkipFollowUpDateRead(preHookFresh = true, preHookDayExact = true, dayObserved = true))
+        assertFalse(com.steve1316.uma_android_automation.bot.shouldSkipFollowUpDateRead(preHookFresh = true, preHookDayExact = false, dayObserved = true))
+        assertFalse(com.steve1316.uma_android_automation.bot.shouldSkipFollowUpDateRead(preHookFresh = false, preHookDayExact = true, dayObserved = true))
+        assertFalse(com.steve1316.uma_android_automation.bot.shouldSkipFollowUpDateRead(preHookFresh = true, preHookDayExact = true, dayObserved = false))
+
+        // Turn 74 pre-hook exact read followed by a Lessons visit keeps lastLessonVisitDay = 74 when the
+        // redundant follow-up read is skipped instead of letting a flaky inexact 73 clear the guard.
+        val cycle = GrandConcertCycle()
+        val date =
+            com.steve1316.uma_android_automation.types.GameDate(
+                com.steve1316.uma_android_automation.types.DateYear.SENIOR,
+                com.steve1316.uma_android_automation.types.DateMonth.DECEMBER,
+                com.steve1316.uma_android_automation.types.DatePhase.LATE,
+            )
+        assertTrue(date.applyParsedDay(74, exact = true))
+        cycle.noteDateRead()
+        val visitedDay = 74
+        assertEquals(74, cycle.noBuyMarkAfterDateRead(visitedDay, date.day))
+        assertEquals(73, cycle.noBuyMarkAfterDateRead(visitedDay, 73), "a flaky inexact 73 read would have clamped Turn 74's visit guard down to 73")
+        assertTrue(com.steve1316.uma_android_automation.bot.shouldSkipFollowUpDateRead(true, date.lastUpdateDayExact, date.dayObserved))
+
+        val campaignSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt")
+        val handleMain = method(campaignSrc, "open fun handleMainScreen(")
+        val preserveIdx = handleMain.indexOf("preserveFreshPreHookDateRead(date, preHookFresh, preHookDayExact, preHookDay)")
+        val watchIdx = handleMain.indexOf("if (watchSameTurn(sourceBitmap)) return true")
+        assertTrue(preserveIdx in 1 until watchIdx, "pre-hook date freshness must be restored before watchSameTurn can return early")
+        assertTrue(handleMain.contains("shouldSkipFollowUpDateRead(preHookFresh, preHookDayExact, date.dayObserved)"))
+    }
+
+    @Test
     fun `lessons waits for the turn date read and opens at most once per game turn even after a buy or same-turn date read`() {
         val gcSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/GrandConcert.kt")
         val hook = method(gcSrc, "override fun onBeforeMainScreenUpdate()")

@@ -931,6 +931,17 @@ internal fun preHookObservedDateChange(
 ): Boolean = observedAfter && (!observedBefore || dayAfter != dayBefore)
 
 /**
+ * True when [Campaign.onBeforeMainScreenUpdate] already obtained a fresh exact date read on this
+ * turn, so [Campaign.handleMainScreen] can skip a redundant follow-up `updateDate()` that could
+ * otherwise misread Finale turns (for example clobbering Turn 74 with an inexact 73).
+ */
+internal fun shouldSkipFollowUpDateRead(
+    preHookFresh: Boolean,
+    preHookDayExact: Boolean,
+    dayObserved: Boolean,
+): Boolean = preHookFresh && preHookDayExact && dayObserved
+
+/**
  * Keeps a fresh date read obtained during [Campaign.onBeforeMainScreenUpdate] intact when
  * [Campaign.handleMainScreen]'s follow-up date read on the same turn fails OCR, so Stop at Date
  * and Stop Before Finals are never skipped on that turn.
@@ -4894,9 +4905,14 @@ abstract class Campaign(game: Game) : Task(game) {
             bPreHookDateReadFresh = false
             val preHookChanged = pendingPreUpdateDateChange
             pendingPreUpdateDateChange = false
-            val dateChanged = updateDate()
-            if (watchSameTurn(sourceBitmap)) return true
+            val dateChanged =
+                if (shouldSkipFollowUpDateRead(preHookFresh, preHookDayExact, date.dayObserved)) {
+                    false
+                } else {
+                    updateDate()
+                }
             preserveFreshPreHookDateRead(date, preHookFresh, preHookDayExact, preHookDay)
+            if (watchSameTurn(sourceBitmap)) return true
             val effectiveDateChanged = dateChanged || preHookChanged
             val newTurn = effectiveDateChanged || !trainee.bHasUpdatedStats
             racing.encounteredRacingPopup = racingPopupTurn.armedAfterDateRead(newTurn, racing.encounteredRacingPopup)

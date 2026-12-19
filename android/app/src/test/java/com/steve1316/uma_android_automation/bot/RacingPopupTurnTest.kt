@@ -158,7 +158,7 @@ class RacingPopupTurnTest {
         assertEquals(1, Regex("""racing\.encounteredRacingPopup = true""").findAll(campaign).count(), "only markRacingPopup sets the flag")
         assertEquals(3, Regex("""markRacingPopup\("the game showed""").findAll(campaign).count())
         assertTrue(campaign.contains("racingPopupTurn.closed(dateReadThisTurn = bHasCheckedDateThisTurn)"))
-        val read = campaign.indexOf("val dateChanged = updateDate()")
+        val read = campaign.indexOf("val dateChanged =", campaign.indexOf("if (!bHasCheckedDateThisTurn)"))
         val arm = campaign.indexOf("racing.encounteredRacingPopup = racingPopupTurn.armedAfterDateRead(newTurn, racing.encounteredRacingPopup)")
         assertTrue(read in 1 until arm)
         assertTrue(campaign.indexOf("if (newTurn) {") > arm)
