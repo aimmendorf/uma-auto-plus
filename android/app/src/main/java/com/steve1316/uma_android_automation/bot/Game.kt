@@ -1531,7 +1531,9 @@ class Game(
                         readNavCareerStarted = { navigator.careerStartTapped || navigator.careerResumed },
                         close = {
                             if (navigator.careerStartTapped && navigator.hasExportedCareerLaunch()) {
-                                careerLaunchedInRun = true
+                                if (navigator.hasAcceptedCareerLaunch()) {
+                                    careerLaunchedInRun = true
+                                }
                                 onNewCareerLaunched()
                             }
                             if (navigator.careerStartTapped || navigator.careerResumed) careerStartedInRun = true

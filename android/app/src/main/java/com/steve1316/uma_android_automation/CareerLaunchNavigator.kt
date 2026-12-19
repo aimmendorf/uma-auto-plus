@@ -304,6 +304,7 @@ internal data class LaunchLatchUpdate(
     val newCareerLaunched: Boolean = false,
     val careerLaunchScreenSeen: Boolean = false,
     val careerStartTapped: Boolean = false,
+    val careerLaunchAccepted: Boolean = false,
 )
 
 /**
@@ -339,7 +340,15 @@ internal fun applyLaunchStateLatch(
         // Reaching a TP-short prompt after clicking Start Career proves the game rejected that
         // Start Career tap instead of starting a career; clear careerStartTapped until Start Career
         // is clicked again after TP is restored.
-        return current.copy(careerStartTapped = false)
+        return current.copy(careerStartTapped = false, careerLaunchAccepted = false)
+    }
+    if (detectedState == CareerLaunchNavigator.LaunchScreenState.GAME_LOADING &&
+        current.careerStartTapped &&
+        exportsCareerLaunched(current.careerLaunchInitiated, current.careerLaunchScreenSeen) &&
+        !previousCareerScreensAhead &&
+        !finalizeToHomeMode
+    ) {
+        return current.copy(careerLaunchAccepted = true)
     }
     val isLatchState =
         detectedState == CareerLaunchNavigator.LaunchScreenState.PRE_RUN_CONFIRMATION ||
@@ -350,11 +359,13 @@ internal fun applyLaunchStateLatch(
         return current
     }
     val enteredLaunchFlow = launchFlowEntered || current.careerLaunchScreenSeen
+    val postStart = enteredLaunchFlow && isPostStartCareerScreen(detectedState)
     return LaunchLatchUpdate(
         careerLaunchInitiated = true,
         newCareerLaunched = current.newCareerLaunched || launchesNewCareer(finalizeToHomeMode, homeSeen = launchFlowEntered),
         careerLaunchScreenSeen = current.careerLaunchScreenSeen || isRealCareerLaunchScreen(detectedState, finalizeToHomeMode, launchFlowEntered),
-        careerStartTapped = current.careerStartTapped || (enteredLaunchFlow && isPostStartCareerScreen(detectedState)),
+        careerStartTapped = current.careerStartTapped || postStart,
+        careerLaunchAccepted = current.careerLaunchAccepted || postStart,
     )
 }
 
@@ -2147,6 +2158,11 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
     var careerStartTapped: Boolean = false
         private set
 
+    /** True once the game accepted Start Career (reached a post-Start screen or post-tap loading) rather than stopping on a second confirmation or TP-short dialog. */
+    @Volatile
+    var careerLaunchAccepted: Boolean = false
+        private set
+
     // Set by a Resume tap in this pass; a launch started over from the title screen drives again.
     private var resumeHandoverPending = false
 
@@ -2463,6 +2479,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         // screen resets everything else below, as a fresh call would, so no latch from the abandoned
         // pass (Start Career, Auto-Select, the deck checks) can skip a check on the new one.
         if (!restartingLaunch) careerStartTapped = false
+        if (!restartingLaunch) careerLaunchAccepted = false
         if (!restartingLaunch) careerResumed = false
         resumeHandoverPending = false
         if (restartingLaunch) {
@@ -2962,6 +2979,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                                 newCareerLaunched = newCareerLaunched,
                                 careerLaunchScreenSeen = careerLaunchScreenSeen,
                                 careerStartTapped = careerStartTapped,
+                                careerLaunchAccepted = careerLaunchAccepted,
                             ),
                         previousCareerScreensAhead = previousCareerScreensAhead,
                     )
@@ -2969,6 +2987,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 newCareerLaunched = updatedLatch.newCareerLaunched
                 careerLaunchScreenSeen = updatedLatch.careerLaunchScreenSeen
                 careerStartTapped = updatedLatch.careerStartTapped
+                careerLaunchAccepted = updatedLatch.careerLaunchAccepted
             } else {
                 if (betweenRunRecovery.downloadingData(SystemClock.elapsedRealtime())) {
                     waitOutDataDownload()
@@ -3865,6 +3884,9 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
 
     /** True when this navigation latched on a real launch screen (not a resume Skip pill or TAP_TO_CONTINUE). */
     internal fun hasExportedCareerLaunch(): Boolean = exportsCareerLaunched(careerLaunchInitiated, careerLaunchScreenSeen)
+
+    /** True when this navigation saw the game accept a real career launch past Start Career. */
+    internal fun hasAcceptedCareerLaunch(): Boolean = careerLaunchAccepted && hasExportedCareerLaunch()
 
     internal fun buildTransitionSuccessResult(lastDetectedState: String): NavigationResult =
         NavigationResult(
@@ -12322,8 +12344,15 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 // also fire the offset variant. Without this guard, the offset click lands on
                 // whatever screen appeared after the first click (cinematic, dialog) and produces
                 // an unintended early tap. Same rule down the chain: at most ONE click fires.
-                if (!ButtonStartCareer.click(iu) && !ButtonStartCareerOffset.click(iu)) {
-                    ButtonStartCareerRight.click(iu)
+                val secondClicked = ButtonStartCareer.click(iu) || ButtonStartCareerOffset.click(iu) || ButtonStartCareerRight.click(iu)
+                if (!secondClicked) {
+                    careerStartTapped = false
+                    careerLaunchAccepted = false
+                    return TransitionResult.Failed(
+                        reason = "Second 'Start Career!' confirmation detected but click failed.",
+                        transition = "PRE_RUN_CONFIRMATION -> CINEMATIC_INTRO",
+                        recommendedAction = "Manually click 'Start Career!' and restart the queue.",
+                    )
                 }
                 waitSafe(3.0)
             }

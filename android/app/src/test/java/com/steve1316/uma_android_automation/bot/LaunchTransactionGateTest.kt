@@ -298,6 +298,69 @@ class LaunchTransactionGateTest {
                 LaunchDeckObservation.latest = null
             }
         }
+
+        @Test
+        fun `unaccepted Start Career tap or failed second confirmation does not carry a fresh launch into retry`() {
+            // 1. Pre-Run Confirmation alone does not mark careerLaunchAccepted even after the first Start Career tap.
+            val atPreRun =
+                com.steve1316.uma_android_automation.applyLaunchStateLatch(
+                    detectedState = com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.PRE_RUN_CONFIRMATION,
+                    rosterSelectionPending = false,
+                    finalizeToHomeMode = false,
+                    launchFlowEntered = true,
+                    current = com.steve1316.uma_android_automation.LaunchLatchUpdate(),
+                )
+            assertTrue(atPreRun.careerLaunchInitiated && atPreRun.careerLaunchScreenSeen)
+            assertFalse(atPreRun.careerLaunchAccepted, "PRE_RUN_CONFIRMATION alone must not mark careerLaunchAccepted")
+
+            // 2. Simulating an interrupt after the first tap (careerStartTapped = true) before the game responds:
+            // careerLaunchAccepted stays false, while a TP-short dialog clears both careerStartTapped and careerLaunchAccepted.
+            val tappedUnaccepted = atPreRun.copy(careerStartTapped = true)
+            assertFalse(tappedUnaccepted.careerLaunchAccepted)
+            val tpRejected =
+                com.steve1316.uma_android_automation.applyLaunchStateLatch(
+                    detectedState = com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.TP_RESTORE_DIALOG,
+                    rosterSelectionPending = false,
+                    finalizeToHomeMode = false,
+                    launchFlowEntered = true,
+                    current = tappedUnaccepted.copy(careerLaunchAccepted = true),
+                )
+            assertFalse(tpRejected.careerStartTapped)
+            assertFalse(tpRejected.careerLaunchAccepted)
+
+            // 3. Post-tap loading or a post-Start screen marks careerLaunchAccepted = true so genuine post-accept interrupts still carry.
+            val loadingAccepted =
+                com.steve1316.uma_android_automation.applyLaunchStateLatch(
+                    detectedState = com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.GAME_LOADING,
+                    rosterSelectionPending = false,
+                    finalizeToHomeMode = false,
+                    launchFlowEntered = true,
+                    current = tappedUnaccepted,
+                )
+            assertTrue(loadingAccepted.careerLaunchAccepted, "GAME_LOADING after Start Career proves the game accepted the launch")
+            val cinematicAccepted =
+                com.steve1316.uma_android_automation.applyLaunchStateLatch(
+                    detectedState = com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.CINEMATIC_INTRO,
+                    rosterSelectionPending = false,
+                    finalizeToHomeMode = false,
+                    launchFlowEntered = true,
+                    current = atPreRun,
+                )
+            assertTrue(cinematicAccepted.careerLaunchAccepted && cinematicAccepted.careerStartTapped)
+
+            val gameSrc = sourceFile("bot/Game.kt").readText().replace("\r\n", "\n")
+            val closeBlock = gameSrc.substringAfter("close = {").substringBefore("navigator.close()")
+            assertTrue(
+                closeBlock.contains("hasAcceptedCareerLaunch()"),
+                "Game close block must gate careerLaunchedInRun on an accepted launch rather than a raw first Start Career tap",
+            )
+            val navSrc = sourceFile("CareerLaunchNavigator.kt").readText().replace("\r\n", "\n")
+            val preRun = navSrc.substringAfter("private fun handlePreRunConfirmation(): TransitionResult {").substringBefore("\n    /**")
+            assertTrue(
+                preRun.contains("Second 'Start Career!' confirmation detected but click failed"),
+                "failed second Start Career confirmation must fail closed instead of returning Continue",
+            )
+        }
     }
 
     @Nested
