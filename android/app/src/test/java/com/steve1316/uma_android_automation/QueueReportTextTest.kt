@@ -347,6 +347,16 @@ class QueueReportTextTest {
             assertEquals("Run stopped", loadingStalled.title)
             assertEquals("The bot stopped the run: ${REPORT_REASON_KEYS.getValue("GAME_LOADING_STALLED").reason}", loadingStalled.reason)
 
+            // Accessibility halt keys on timeout or connection-error single runs still display their accessibility repair guidance.
+            for ((code, key) in listOf(
+                "TASK_RESULT_TIMED_OUT" to "A11Y_TAPS_STOPPED",
+                "TASK_RESULT_CONNECTION_ERROR" to "A11Y_GRANT_MISSING",
+            )) {
+                val a11yText = queueReportText(single(code, key))
+                assertEquals("Run stopped", a11yText.title, "code=$code key=$key")
+                assertEquals("The bot stopped the run: ${REPORT_REASON_KEYS.getValue(key).reason}", a11yText.reason, "code=$code key=$key")
+            }
+
             // Unrecoverable game, Stop Before Finals, and Stop at Date each report their own single-run stop reason.
             for ((code, key) in listOf(
                 "TASK_RESULT_UNHANDLED_EXCEPTION" to "GAME_UNRECOVERABLE",

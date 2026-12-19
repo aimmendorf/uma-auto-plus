@@ -671,6 +671,7 @@ private val ENDINGS_WITH_REASON_KEY =
         SessionEnd.STOPPED_BY_BOT,
         SessionEnd.RUN_HALTED,
         SessionEnd.STOP_ON_ERROR,
+        SessionEnd.GAME_UNRECOVERABLE,
     )
 
 internal fun runRecordJson(r: RunRecord): JSONObject =

@@ -82,7 +82,11 @@ private fun endingText(end: SessionEnd, r: JSONObject): ReportText {
             // GAME_LOADING_STALLED is the one connection-error stop thrown by Game.waitForLoading on a stuck loading screen.
             val canUseStopReason =
                 !r.optBoolean("errorPosted") &&
-                    (lastCode in SINGLE_RUN_STOP_CODES || (lastCode == "TASK_RESULT_CONNECTION_ERROR" && key == "GAME_LOADING_STALLED"))
+                    (
+                        lastCode in SINGLE_RUN_STOP_CODES ||
+                            (lastCode == "TASK_RESULT_CONNECTION_ERROR" && key == "GAME_LOADING_STALLED") ||
+                            (lastCode in RUN_ERROR_CODES && StartModule.isAccessibilityHaltReasonKey(key))
+                    )
             when {
                 key == ONLY_OTHER_OUTFIT && canUseStopReason -> singleRunOutfitText(r)
                 key.isNotEmpty() && canUseStopReason ->
