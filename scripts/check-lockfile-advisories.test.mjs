@@ -109,6 +109,12 @@ test("fixture lockfile with vulnerable versions fails and reports every offendin
         'node-forge@^1.3.1:',
         '  version "1.4.3"',
         "",
+        'semver@^6.3.0:',
+        '  version "6.3.1"',
+        "",
+        'semver@7.7.2:',
+        '  version "7.7.2"',
+        "",
     ].join("\n")
 
     const result = checkLockfileAdvisories(vulnerableFixture)
@@ -119,6 +125,8 @@ test("fixture lockfile with vulnerable versions fails and reports every offendin
         "glob@10.5.0",
         "minimatch@10.2.5",
         "node-forge@1.4.3",
+        "semver@6.3.1",
+        "semver@7.7.2",
         "tar@8.0.0",
         "terser@5.44.0",
     ])
@@ -175,6 +183,12 @@ test("patched boundary versions pass while one patch below each fix fails", () =
         'node-forge@^1.4.0:',
         '  version "1.4.4"',
         "",
+        'semver@^6.3.0:',
+        '  version "6.3.2"',
+        "",
+        'semver@^7.6.0:',
+        '  version "7.8.6"',
+        "",
     ].join("\n")
     assert.equal(checkLockfileAdvisories(fixedBoundary).ok, true)
 
@@ -197,6 +211,12 @@ test("patched boundary versions pass while one patch below each fix fails", () =
         'node-forge@^1.4.0:',
         '  version "1.4.3"',
         "",
+        'semver@^6.3.0:',
+        '  version "6.3.1"',
+        "",
+        'semver@^7.6.0:',
+        '  version "7.8.5"',
+        "",
     ].join("\n")
     const below = checkLockfileAdvisories(oneBelowBoundary)
     assert.equal(below.ok, false)
@@ -207,6 +227,8 @@ test("patched boundary versions pass while one patch below each fix fails", () =
             "glob@14.0.5",
             "minimatch@11.0.7",
             "node-forge@1.4.3",
+            "semver@6.3.1",
+            "semver@7.8.5",
             "tar@8.0.1",
             "terser@5.51.2",
         ],

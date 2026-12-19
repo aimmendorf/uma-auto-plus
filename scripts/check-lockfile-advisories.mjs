@@ -127,6 +127,8 @@ export const ADVISORIES = [
     { pkg: "minimatch", minInclusive: "7.4.0", maxInclusive: "11.0.7", fixedIn: "11.0.8" },
     { pkg: "glob", maxInclusive: "14.0.5", fixedIn: "14.0.6" },
     { pkg: "node-forge", maxInclusive: "1.4.3", fixedIn: "1.4.4" },
+    { pkg: "semver", minInclusive: "6.0.0", maxExclusive: "6.3.2", fixedIn: "6.3.2" },
+    { pkg: "semver", minInclusive: "7.0.0", maxExclusive: "7.8.6", fixedIn: "7.8.6" },
 ]
 
 /**
