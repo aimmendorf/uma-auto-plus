@@ -218,7 +218,7 @@ class DailyRaceSessionTest {
         val task = repoFile("android/app/src/main/java/com/steve1316/uma_android_automation/bot/misc/DailyRaceTask.kt").readText().replace("\r\n", "\n")
         val defaultSeam = task.substringAfter("private fun defaultCommitSeam():").substringBefore("/** The stepper defaults")
         val popup = task.substringAfter("private fun handleMultiRacePopup(").substringBefore("private fun handleRaceResults(")
-        assertTrue(defaultSeam.contains("DialogUtils.getTitle(game.imageUtils, frame, logOnMiss = false)"), "defaultCommitSeam must probe stacked dialogs quietly on a fresh frame")
+        assertTrue(defaultSeam.contains("DialogUtils.getTitle(game.imageUtils, frame.first, logOnMiss = false)"), "defaultCommitSeam must probe stacked dialogs quietly on a fresh frame")
         assertTrue(defaultSeam.contains("tryHandleAllDialogs("), "defaultCommitSeam must route stacked dialogs through tryHandleAllDialogs so Unhandled propagates")
         org.junit.jupiter.api.Assertions.assertFalse(defaultSeam.contains("handleDialogs(dialog =") || popup.contains("handleDialogs(dialog ="), "handleMultiRacePopup must not discard DialogHandlerResult.Unhandled by calling handleDialogs directly")
         assertTrue(popup.contains("multiRacePopupAction("), "handleMultiRacePopup must dispatch through multiRacePopupAction")
@@ -386,5 +386,64 @@ class DailyRaceSessionTest {
         val taskSrc = repoFile("android/app/src/main/java/com/steve1316/uma_android_automation/bot/misc/DailyRaceTask.kt").readText().replace("\r\n", "\n")
         val defaultSeam = taskSrc.substringAfter("private fun defaultCommitSeam():").substringBefore("/** The stepper defaults")
         assertTrue(defaultSeam.contains("DialogUtils.readDialogBannerTexts("), "defaultCommitSeam must read raw banner OCR text on the fresh frame")
+    }
+
+    @Test
+    fun `rejected Multi-Race Race! gesture does not set raceSequenceCommitted and retries cleanly`() {
+        val unsafeClass = Class.forName("sun.misc.Unsafe")
+        val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+        val task = unsafeClass.getMethod("allocateInstance", Class::class.java).invoke(theUnsafe, DailyRaceTask::class.java) as DailyRaceTask
+        MiscTask::class.java.getDeclaredField("TAG").apply { isAccessible = true }.set(task, "[TEST]DailyRaceTask")
+        DailyRaceTask::class.java.getDeclaredField("ticketsHeld").apply { isAccessible = true }.set(task, 3)
+        DailyRaceTask::class.java.getDeclaredField("multiRaceVerified").apply { isAccessible = true }.setBoolean(task, true)
+        DailyRaceTask::class.java.getDeclaredField("raceSequenceCommitted").apply { isAccessible = true }.setBoolean(task, false)
+
+        val committedField = DailyRaceTask::class.java.getDeclaredField("raceSequenceCommitted").apply { isAccessible = true }
+        var confirmResult = false
+        var confirmCalls = 0
+        val waits = mutableListOf<Double>()
+
+        val seam =
+            object : DailyRaceTask.DailyRaceCommitSeam<String> {
+                override fun captureFreshFrame(): String = "popup-frame"
+                override fun hasRunnerSelectionHeader(frame: String): Boolean = false
+                override fun hasDialogBanner(frame: String): Boolean = false
+                override fun clickRunnerConfirm(frame: String): Boolean = false
+                override fun clickBack(): Boolean = false
+                override fun goHome() {}
+                override fun readStackedDialogTitle(frame: String): String? = null
+                override fun hasMultiRaceLabel(frame: String): Boolean = true
+                override fun handleStackedDialogs(): Boolean = false
+                override fun clickPopupCancel(): Boolean = false
+                override fun dispatchMultiRaceConfirm(frame: String): Boolean {
+                    confirmCalls++
+                    return confirmResult
+                }
+                override fun waitSeconds(seconds: Double) {
+                    waits += seconds
+                }
+            }
+
+        // Tick 1: gesture rejected (or foreground changed before dispatch). Must NOT commit.
+        task.handleMultiRacePopupWith(seam)
+        assertEquals(1, confirmCalls)
+        org.junit.jupiter.api.Assertions.assertFalse(
+            committedField.getBoolean(task),
+            "rejected Multi-Race Race! gesture must not mark raceSequenceCommitted",
+        )
+        assertEquals(listOf(1.5), waits, "rejected Multi-Race Race! gesture should wait briefly for retry")
+
+        // Tick 2: gesture succeeds. Must retry and commit now.
+        confirmResult = true
+        task.handleMultiRacePopupWith(seam)
+        assertEquals(2, confirmCalls, "next tick must retry Race! after a rejected gesture")
+        assertTrue(committedField.getBoolean(task), "accepted Race! gesture must mark raceSequenceCommitted")
+        assertEquals(listOf(1.5, 3.0), waits)
+
+        val taskSrc = repoFile("android/app/src/main/java/com/steve1316/uma_android_automation/bot/misc/DailyRaceTask.kt").readText().replace("\r\n", "\n")
+        val defaultSeam = taskSrc.substringAfter("private fun defaultCommitSeam():").substringBefore("/** The stepper defaults")
+        assertTrue(defaultSeam.contains("OwnUiForeground.generation()"), "defaultCommitSeam must capture foreground generation with the fresh frame")
+        assertTrue(defaultSeam.contains("expectedGeneration ="), "clickRunnerConfirm must pass captured foreground generation")
+        assertTrue(defaultSeam.contains("CoordinateTap.tapIfForegroundUnchanged("), "dispatchMultiRaceConfirm must use CoordinateTap.tapIfForegroundUnchanged")
     }
 }

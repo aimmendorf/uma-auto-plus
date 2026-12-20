@@ -6,6 +6,7 @@ import com.steve1316.automation_library.utils.SettingsHelper
 import com.steve1316.automation_library.utils.TextUtils
 import com.steve1316.uma_android_automation.bot.CoordinateTap
 import com.steve1316.uma_android_automation.bot.Game
+import com.steve1316.uma_android_automation.bot.OwnUiForeground
 import com.steve1316.uma_android_automation.bot.TaskResult
 import com.steve1316.uma_android_automation.bot.TaskResultCode
 import com.steve1316.uma_android_automation.bot.dismissUmaOutingPopup
@@ -690,15 +691,21 @@ class DailyRaceTask(game: Game) : MiscTask(game) {
         }
     }
 
-    private fun defaultCommitSeam(): DailyRaceCommitSeam<Bitmap> =
-        object : DailyRaceCommitSeam<Bitmap> {
-            override fun captureFreshFrame(): Bitmap = game.imageUtils.getSourceBitmap()
+    private fun defaultCommitSeam(): DailyRaceCommitSeam<Pair<Bitmap, Long>> =
+        object : DailyRaceCommitSeam<Pair<Bitmap, Long>> {
+            override fun captureFreshFrame(): Pair<Bitmap, Long> {
+                val captureGen = OwnUiForeground.generation()
+                return Pair(game.imageUtils.getSourceBitmap(), captureGen)
+            }
 
-            override fun hasRunnerSelectionHeader(frame: Bitmap): Boolean = LabelRunnerSelection.check(game.imageUtils, sourceBitmap = frame, region = Region.topHalf)
+            override fun hasRunnerSelectionHeader(frame: Pair<Bitmap, Long>): Boolean =
+                LabelRunnerSelection.check(game.imageUtils, sourceBitmap = frame.first, region = Region.topHalf)
 
-            override fun hasDialogBanner(frame: Bitmap): Boolean = DialogUtils.check(game.imageUtils, sourceBitmap = frame)
+            override fun hasDialogBanner(frame: Pair<Bitmap, Long>): Boolean =
+                DialogUtils.check(game.imageUtils, sourceBitmap = frame.first)
 
-            override fun clickRunnerConfirm(frame: Bitmap): Boolean = ButtonConfirm.click(game.imageUtils, sourceBitmap = frame, region = Region.bottomHalf)
+            override fun clickRunnerConfirm(frame: Pair<Bitmap, Long>): Boolean =
+                ButtonConfirm.click(game.imageUtils, sourceBitmap = frame.first, region = Region.bottomHalf, expectedGeneration = frame.second)
 
             override fun clickBack(): Boolean = ButtonBack.click(game.imageUtils)
 
@@ -706,20 +713,29 @@ class DailyRaceTask(game: Game) : MiscTask(game) {
                 this@DailyRaceTask.goHome()
             }
 
-            override fun readStackedDialogTitle(frame: Bitmap): String? = DialogUtils.getTitle(game.imageUtils, frame, logOnMiss = false)
+            override fun readStackedDialogTitle(frame: Pair<Bitmap, Long>): String? =
+                DialogUtils.getTitle(game.imageUtils, frame.first, logOnMiss = false)
 
-            override fun readBannerTexts(frame: Bitmap): List<String> = DialogUtils.readDialogBannerTexts(game.imageUtils, frame)
+            override fun readBannerTexts(frame: Pair<Bitmap, Long>): List<String> =
+                DialogUtils.readDialogBannerTexts(game.imageUtils, frame.first)
 
-            override fun hasMultiRaceLabel(frame: Bitmap): Boolean = LabelMultiRacePopup.check(game.imageUtils, sourceBitmap = frame)
+            override fun hasMultiRaceLabel(frame: Pair<Bitmap, Long>): Boolean =
+                LabelMultiRacePopup.check(game.imageUtils, sourceBitmap = frame.first)
 
             override fun handleStackedDialogs(): Boolean = tryHandleAllDialogs(timeoutMs = 5000)
 
             override fun clickPopupCancel(): Boolean = ButtonCancel.click(game.imageUtils, region = Region.bottomHalf)
 
-            override fun dispatchMultiRaceConfirm(frame: Bitmap): Boolean {
-                val y = gameY(DailyRaceGeometry.POPUP_RACE_Y.toDouble(), ScreenBand.DIALOG, frame.width, frame.height)
-                CoordinateTap.tap(game.gestureUtils, DailyRaceGeometry.POPUP_RACE_X.toDouble(), y, "multi_race_popup_race_confirm")
-                return true
+            override fun dispatchMultiRaceConfirm(frame: Pair<Bitmap, Long>): Boolean {
+                val bitmap = frame.first
+                val y = gameY(DailyRaceGeometry.POPUP_RACE_Y.toDouble(), ScreenBand.DIALOG, bitmap.width, bitmap.height)
+                return CoordinateTap.tapIfForegroundUnchanged(
+                    game.gestureUtils,
+                    DailyRaceGeometry.POPUP_RACE_X.toDouble(),
+                    y,
+                    "multi_race_popup_race_confirm",
+                    captureGeneration = frame.second,
+                ) != null
             }
 
             override fun waitSeconds(seconds: Double) {
@@ -764,12 +780,16 @@ class DailyRaceTask(game: Game) : MiscTask(game) {
                 seam.waitSeconds(2.0)
             }
             MultiRacePopupAction.TAP_RACE -> {
-                seam.dispatchMultiRaceConfirm(freshFrame)
-                if (!raceSequenceCommitted) {
-                    raceSequenceCommitted = true
-                    MessageLog.i(TAG, "[DAILY_RACES] Multi-race committed: $ticketsHeld race(s), $ticketsHeld ticket(s).")
+                if (seam.dispatchMultiRaceConfirm(freshFrame)) {
+                    if (!raceSequenceCommitted) {
+                        raceSequenceCommitted = true
+                        MessageLog.i(TAG, "[DAILY_RACES] Multi-race committed: $ticketsHeld race(s), $ticketsHeld ticket(s).")
+                    }
+                    seam.waitSeconds(3.0)
+                } else {
+                    MessageLog.w(TAG, "[WARN] handleMultiRacePopup:: Multi-Race confirm tap did not dispatch; waiting before retry.")
+                    seam.waitSeconds(1.5)
                 }
-                seam.waitSeconds(3.0)
             }
         }
     }

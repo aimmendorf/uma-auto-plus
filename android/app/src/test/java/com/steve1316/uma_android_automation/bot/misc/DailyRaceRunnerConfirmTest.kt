@@ -97,10 +97,9 @@ class DailyRaceRunnerConfirmTest {
         assertFalse(src.contains("handleRunnerSelection(sourceBitmap)"), "handleRunnerSelection must capture a fresh post-popup frame instead of reusing pre-popup sourceBitmap")
         assertTrue(handler.contains("confirmRunnerSelectionOnFreshFrame("))
         assertTrue(handler.contains("game.imageUtils.getSourceBitmap()"))
-        assertTrue(handler.contains("DialogUtils.check(game.imageUtils, sourceBitmap = it)") || handler.contains("DialogUtils.check(game.imageUtils, sourceBitmap = frame)"))
+        assertTrue(handler.contains("DialogUtils.check(game.imageUtils, sourceBitmap = frame.first)"))
         assertTrue(
-            handler.contains("ButtonConfirm.click(game.imageUtils, sourceBitmap = it, region = Region.bottomHalf)") ||
-                handler.contains("ButtonConfirm.click(game.imageUtils, sourceBitmap = frame, region = Region.bottomHalf)"),
+            handler.contains("ButtonConfirm.click(game.imageUtils, sourceBitmap = frame.first, region = Region.bottomHalf, expectedGeneration = frame.second)"),
         )
     }
 
