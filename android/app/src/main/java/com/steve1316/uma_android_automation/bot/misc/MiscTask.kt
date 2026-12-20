@@ -192,7 +192,7 @@ abstract class MiscTask(game: Game) : Task(game) {
         frozenGameReopens++
         val reopen = game.reopenGame(attempt = 2)
         MessageLog.w(TAG, "[RECOVERY] The game stopped responding on a screen the bot knows (its own taps still reach the screen): ${reopenOutcomeWords(reopen)}.")
-        if (reopen == GameReopen.NOT_DISPATCHED) return FrozenGameRecovery.NotTriggered
+        if (reopen == GameReopen.NOT_DISPATCHED) return FrozenGameRecovery.Failed(miscFrozenReopenNotDispatchedResult())
         val home = CareerLaunchNavigator(game.myContext).use { it.navigate(reuseLastLaunchSetup = true, finalizeToHome = true, previousCareerComplete = false) }
         if (!StartModule.finalFinalizeReachedHome(home.success, home.lastDetectedState)) {
             MessageLog.w(TAG, "[RECOVERY] The restarted game did not reach Home (state=${home.lastDetectedState}, ${home.failureReason}); stopping this run.")
@@ -247,11 +247,20 @@ abstract class MiscTask(game: Game) : Task(game) {
         }
 }
 
+internal fun miscFrozenReopenNotDispatchedResult(): TaskResult.Error {
+    StartModule.gameRecoveryFailed = true
+    return TaskResult.Error(
+        code = TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION,
+        message = "The frozen game could not be reopened.",
+        reasonKey = "GAME_UNRECOVERABLE",
+    )
+}
+
 internal fun miscFrozenRecoveryFailureResult(home: NavigationResult): TaskResult.Error {
     val key = home.reasonKey.ifEmpty { "GAME_UNRECOVERABLE" }
     if (StartModule.isAccessibilityHaltReasonKey(key)) {
         requestAccessibilityHalt(key)
-    } else if (key == "GAME_UNRECOVERABLE") {
+    } else if (home.lastDetectedState != "STOPPED") {
         StartModule.gameRecoveryFailed = true
     }
     return TaskResult.Error(

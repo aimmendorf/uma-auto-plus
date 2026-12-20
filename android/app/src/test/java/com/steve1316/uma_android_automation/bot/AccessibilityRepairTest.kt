@@ -737,12 +737,40 @@ class AccessibilityRepairTest {
                     )
                 assertEquals(com.steve1316.uma_android_automation.StartModule.Companion.RunErrorHaltKind.GAME_UNRECOVERABLE, plan.kind)
 
-                // Non-GAME_UNRECOVERABLE specific keys (e.g. STUCK_ON_SCREEN) do not force gameRecoveryFailed.
+                // Normal finalize-to-Home failures after misc restart (STUCK_ON_SCREEN, GAME_LOADING_TIMEOUT)
+                // must also raise gameRecoveryFailed so stopOnError=false halts instead of advancing onto a dead screen,
+                // while preserving the navigation reasonKey on the TaskResult.Error.
+                for (navKey in listOf("STUCK_ON_SCREEN", "GAME_LOADING_TIMEOUT")) {
+                    com.steve1316.uma_android_automation.StartModule.gameRecoveryFailed = false
+                    val navErr =
+                        com.steve1316.uma_android_automation.bot.misc.miscFrozenRecoveryFailureResult(
+                            defaultUnrecoverable.copy(reasonKey = navKey),
+                        )
+                    assertEquals(navKey, navErr.reasonKey)
+                    assertTrue(
+                        com.steve1316.uma_android_automation.StartModule.gameRecoveryFailed,
+                        "$navKey after misc frozen restart must raise gameRecoveryFailed",
+                    )
+                }
+
+                // User/bot STOPPED navigation exit must NOT set gameRecoveryFailed.
                 com.steve1316.uma_android_automation.StartModule.gameRecoveryFailed = false
                 com.steve1316.uma_android_automation.bot.misc.miscFrozenRecoveryFailureResult(
-                    defaultUnrecoverable.copy(reasonKey = "STUCK_ON_SCREEN"),
+                    defaultUnrecoverable.copy(lastDetectedState = "STOPPED", reasonKey = "STUCK_ON_SCREEN"),
                 )
-                assertFalse(com.steve1316.uma_android_automation.StartModule.gameRecoveryFailed)
+                assertFalse(com.steve1316.uma_android_automation.StartModule.gameRecoveryFailed, "STOPPED navigation must not raise gameRecoveryFailed")
+
+                // recoverFrozenGame must also fail closed when reopenGame returns NOT_DISPATCHED.
+                com.steve1316.uma_android_automation.StartModule.gameRecoveryFailed = false
+                val notDispatchedErr = com.steve1316.uma_android_automation.bot.misc.miscFrozenReopenNotDispatchedResult()
+                assertEquals("GAME_UNRECOVERABLE", notDispatchedErr.reasonKey)
+                assertTrue(com.steve1316.uma_android_automation.StartModule.gameRecoveryFailed)
+                val miscSrc = source("$main/bot/misc/MiscTask.kt")
+                val recoverFn = miscSrc.substringAfter("private fun recoverFrozenGame(): FrozenGameRecovery {").substringBefore("protected fun tapRaceTab()")
+                assertTrue(
+                    recoverFn.contains("if (reopen == GameReopen.NOT_DISPATCHED) return FrozenGameRecovery.Failed(miscFrozenReopenNotDispatchedResult())"),
+                    "NOT_DISPATCHED reopen on a confirmed frozen game must halt unrecoverable instead of returning NotTriggered",
+                )
             } finally {
                 com.steve1316.uma_android_automation.StartModule.accessibilityHaltKey = prevKey
                 com.steve1316.uma_android_automation.StartModule.gameRecoveryFailed = prevFailed
