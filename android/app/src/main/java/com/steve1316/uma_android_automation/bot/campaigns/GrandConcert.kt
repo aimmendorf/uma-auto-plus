@@ -247,14 +247,70 @@ class GrandConcert(game: Game) : Campaign(game) {
         return false
     }
 
+    internal data class SampledFrame(
+        val sampler: SparkPixelSampler,
+        val width: Int,
+        val height: Int,
+    )
+
+    internal interface LessonRecoveryDevice {
+        fun captureFrame(): SampledFrame
+
+        fun isMainScreen(): Boolean
+
+        fun isCareerCompletePresent(): Boolean
+
+        fun isLessonListPresent(): Boolean
+
+        fun tapCareerCompleteLessons(): Boolean
+
+        fun readLessonList(): LessonList?
+
+        fun waitSeconds(seconds: Double)
+
+        fun exitLessonShop(isReturned: () -> Boolean)
+    }
+
+    internal var lessonRecoveryDeviceOverride: LessonRecoveryDevice? = null
+
+    private fun lessonRecoveryDevice(): LessonRecoveryDevice = lessonRecoveryDeviceOverride ?: defaultLessonRecoveryDevice()
+
+    private fun defaultLessonRecoveryDevice(): LessonRecoveryDevice =
+        object : LessonRecoveryDevice {
+            override fun captureFrame(): SampledFrame {
+                val frame = game.imageUtils.getSourceBitmap()
+                return SampledFrame(SparkPixelSampler { x, y -> frame.getPixel(x, y) }, frame.width, frame.height)
+            }
+
+            override fun isMainScreen(): Boolean = checkMainScreen()
+
+            override fun isCareerCompletePresent(): Boolean = isGrandConcertCareerCompletePresent()
+
+            override fun isLessonListPresent(): Boolean = isGrandConcertLessonListPresent()
+
+            override fun tapCareerCompleteLessons(): Boolean =
+                tap(GrandConcertCareerComplete.LESSONS_X, GrandConcertCareerComplete.LESSONS_Y, ScreenBand.BOTTOM, "gc_career_complete_lessons")
+
+            override fun readLessonList(): LessonList? = readLessonListSettled()
+
+            override fun waitSeconds(seconds: Double) {
+                game.wait(seconds)
+            }
+
+            override fun exitLessonShop(isReturned: () -> Boolean) {
+                this@GrandConcert.exitLessonShop(isReturned)
+            }
+        }
+
     /**
      * Owns the concert-pending screen; any unrecognized escort state ends in a career-preserving handoff. Complete
      * Career is handled earlier by [checkEndScreen].
      */
     override fun checkCampaignSpecificConditions(): Boolean {
         stopOnUnsupportedScreen()
-        val bitmap = game.imageUtils.getSourceBitmap()
-        val sampler = SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }
+        val recovery = lessonRecoveryDevice()
+        val bitmap = recovery.captureFrame()
+        val sampler = bitmap.sampler
 
         if (grandConcertConcertPendingScreenPresent(sampler, bitmap.width, bitmap.height)) {
             stopBeforeUnmeasuredFinale(bitmap.width, bitmap.height)
@@ -308,9 +364,10 @@ class GrandConcert(game: Game) : Campaign(game) {
                 listPresent = grandConcertLessonListPresent(sampler, bitmap.width, bitmap.height),
                 exitList = {
                     MessageLog.w(TAG, "[GRAND_CONCERT] [LESSON_READ] Stray Lesson list detected outside shop visit; closing back to career screen.")
-                    exitLessonShop { checkMainScreen() || isGrandConcertCareerCompletePresent() }
+                    recovery.exitLessonShop { recovery.isMainScreen() || recovery.isCareerCompletePresent() }
                 },
-                isStillOnList = { isGrandConcertLessonListPresent() },
+                isReturnedToCareerScreen = { recovery.isMainScreen() || recovery.isCareerCompletePresent() },
+                isStillOnList = { recovery.isLessonListPresent() },
             )
         ) {
             return true
@@ -488,7 +545,7 @@ class GrandConcert(game: Game) : Campaign(game) {
     override fun prepareCareerEnd(): Boolean {
         stopOnUnsupportedScreen()
         if (careerEndDrainDone || careerEndDrainAttempts >= MAX_CAREER_END_DRAIN_ATTEMPTS) return false
-        val screenPresent = isGrandConcertCareerCompletePresent()
+        val screenPresent = lessonRecoveryDevice().isCareerCompletePresent()
         val step =
             runCareerEndDrainStep(
                 alreadyDone = careerEndDrainDone,
@@ -586,30 +643,31 @@ class GrandConcert(game: Game) : Campaign(game) {
      * the caller keeps the drain retryable.
      */
     private fun drainLessonsAtCareerComplete(): Int {
-        val tapped = tap(GrandConcertCareerComplete.LESSONS_X, GrandConcertCareerComplete.LESSONS_Y, ScreenBand.BOTTOM, "gc_career_complete_lessons")
+        val recovery = lessonRecoveryDevice()
+        val tapped = recovery.tapCareerCompleteLessons()
         val list =
             if (tapped) {
-                game.wait(1.5)
-                readLessonListSettled()
+                recovery.waitSeconds(1.5)
+                recovery.readLessonList()
             } else {
                 null
             }
-        val stillOnComplete = list == null && (!tapped || isGrandConcertCareerCompletePresent())
+        val stillOnComplete = list == null && (!tapped || recovery.isCareerCompletePresent())
         when (classifyLessonShopOpenResult(tapDispatched = tapped, listOpened = list != null, stillOnMainScreen = stillOnComplete)) {
             LessonShopVisitOutcome.ROLLBACK_NOT_OPENED -> {
                 if (
                     tapped &&
                     confirmLateLessonShopOpen(
-                        waitBeforeRecheck = { game.wait(0.5) },
-                        isMainScreen = { isGrandConcertCareerCompletePresent() },
-                        isLessonListPresent = { isGrandConcertLessonListPresent() },
+                        waitBeforeRecheck = { recovery.waitSeconds(0.5) },
+                        isMainScreen = { recovery.isCareerCompletePresent() },
+                        isLessonListPresent = { recovery.isLessonListPresent() },
                     )
                 ) {
                     MessageLog.w(
                         TAG,
                         "[GRAND_CONCERT] [CAREER_COMPLETE] The Lessons shop finished opening late from Complete Career; closing back before retrying drain.",
                     )
-                    exitLessonShop { isGrandConcertCareerCompletePresent() }
+                    recovery.exitLessonShop { recovery.isCareerCompletePresent() }
                 } else {
                     MessageLog.w(
                         TAG,
@@ -1708,10 +1766,11 @@ class GrandConcert(game: Game) : Campaign(game) {
             listPresent: Boolean,
             exitList: () -> Unit,
             isStillOnList: () -> Boolean,
+            isReturnedToCareerScreen: () -> Boolean = { true },
         ): Boolean {
             if (!listPresent) return false
             exitList()
-            return !isStillOnList()
+            return !isStillOnList() && isReturnedToCareerScreen()
         }
 
         internal fun shouldClampLessonVisitMarks(

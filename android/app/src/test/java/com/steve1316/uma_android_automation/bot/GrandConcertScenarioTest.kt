@@ -832,7 +832,7 @@ class GrandConcertScenarioTest {
             val drainBody = gcSrc.substringAfter("private fun drainLessonsAtCareerComplete(): Int {").substringBefore("override fun performTurnStartUpdates(")
             val rollbackBranch = drainBody.substringAfter("LessonShopVisitOutcome.ROLLBACK_NOT_OPENED -> {").substringBefore("LessonShopVisitOutcome.EXIT_UNREADABLE -> {")
             assertTrue(
-                rollbackBranch.contains("confirmLateLessonShopOpen(") && rollbackBranch.contains("exitLessonShop { isGrandConcertCareerCompletePresent() }"),
+                rollbackBranch.contains("confirmLateLessonShopOpen(") && rollbackBranch.contains("recovery.exitLessonShop { recovery.isCareerCompletePresent() }"),
                 "career-end ROLLBACK_NOT_OPENED must recheck for a late-opening Lesson list and close it before returning sentinel",
             )
             val campaignSpecific = gcSrc.substringAfter("override fun checkCampaignSpecificConditions(): Boolean {").substringBefore("private fun logHypeAtEntry(")
@@ -840,6 +840,155 @@ class GrandConcertScenarioTest {
                 campaignSpecific.contains("recoverStrayLessonList("),
                 "checkCampaignSpecificConditions must include a stray Lesson list exit backstop",
             )
+            val defaultDevice = gcSrc.substringAfter("private fun defaultLessonRecoveryDevice(): LessonRecoveryDevice =").substringBefore("override fun checkCampaignSpecificConditions(): Boolean {")
+            assertTrue(defaultDevice.contains("checkMainScreen()"))
+            assertTrue(defaultDevice.contains("isGrandConcertCareerCompletePresent()"))
+            assertTrue(defaultDevice.contains("isGrandConcertLessonListPresent()"))
+            assertTrue(defaultDevice.contains("this@GrandConcert.exitLessonShop(isReturned)"))
+        }
+
+        private fun loadGrandConcertFrame(name: String): com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.SampledFrame {
+            val stream = requireNotNull(javaClass.classLoader?.getResourceAsStream("fixtures/grandconcert/$name")) { "missing fixture $name" }
+            val image = stream.use { com.steve1316.uma_android_automation.utils.FixturePng.read(it) }
+            val sampler = com.steve1316.uma_android_automation.utils.SparkPixelSampler { x, y -> image.getRGB(x, y) }
+            return com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.SampledFrame(sampler, image.width, image.height)
+        }
+
+        private fun allocateGrandConcert(): com.steve1316.uma_android_automation.bot.campaigns.GrandConcert {
+            val unsafeClass = Class.forName("sun.misc.Unsafe")
+            val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+            return unsafeClass
+                .getMethod("allocateInstance", Class::class.java)
+                .invoke(theUnsafe, com.steve1316.uma_android_automation.bot.campaigns.GrandConcert::class.java)
+                as com.steve1316.uma_android_automation.bot.campaigns.GrandConcert
+        }
+
+        @Test
+        fun `checkCampaignSpecificConditions exits a stray Lesson list only when present and confirmed returned to a career screen`() {
+            val songListFrame = loadGrandConcertFrame("song_list.png")
+            val mainFrame = loadGrandConcertFrame("career_main_turn1.png")
+            val prevW = com.steve1316.automation_library.data.SharedData.displayWidth
+            val prevH = com.steve1316.automation_library.data.SharedData.displayHeight
+            com.steve1316.automation_library.data.SharedData.displayWidth = 1080
+            com.steve1316.automation_library.data.SharedData.displayHeight = 1920
+            try {
+                fun runCase(
+                    frame: com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.SampledFrame,
+                    mainAfter: Boolean,
+                    completeAfter: Boolean,
+                    stillOnList: Boolean,
+                ): Pair<Boolean, Int> {
+                    val gc = allocateGrandConcert()
+                    var exitCalls = 0
+                    var exitReturnCheck: Boolean? = null
+                    gc.lessonRecoveryDeviceOverride =
+                        object : com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.LessonRecoveryDevice {
+                            override fun captureFrame() = frame
+                            override fun isMainScreen() = mainAfter
+                            override fun isCareerCompletePresent() = completeAfter
+                            override fun isLessonListPresent() = stillOnList
+                            override fun tapCareerCompleteLessons() = false
+                            override fun readLessonList() = null
+                            override fun waitSeconds(seconds: Double) {}
+                            override fun exitLessonShop(isReturned: () -> Boolean) {
+                                exitCalls++
+                                exitReturnCheck = isReturned()
+                            }
+                        }
+                    val handled = gc.checkCampaignSpecificConditions()
+                    if (exitCalls > 0) {
+                        assertEquals(mainAfter || completeAfter, exitReturnCheck, "exitLessonShop return check must consult main and career-complete screens")
+                    }
+                    return handled to exitCalls
+                }
+
+                // 1. Stray Lesson list exiting to Main confirms recovery.
+                assertEquals(true to 1, runCase(songListFrame, mainAfter = true, completeAfter = false, stillOnList = false))
+                // 2. Stray Lesson list exiting to Complete Career confirms recovery.
+                assertEquals(true to 1, runCase(songListFrame, mainAfter = false, completeAfter = true, stillOnList = false))
+                // 3. Still on Lesson list after exit fails recovery so unknown-screen escalation still fires.
+                assertEquals(false to 1, runCase(songListFrame, mainAfter = false, completeAfter = false, stillOnList = true))
+                // 4. Unknown screen after exit (list absent, but neither Main nor Complete Career present) must NOT count as recovered.
+                assertEquals(false to 1, runCase(songListFrame, mainAfter = false, completeAfter = false, stillOnList = false))
+                // 5. Normal Main screen (no Lesson list) never invokes exitLessonShop.
+                assertEquals(false to 0, runCase(mainFrame, mainAfter = true, completeAfter = false, stillOnList = false))
+            } finally {
+                com.steve1316.automation_library.data.SharedData.displayWidth = prevW
+                com.steve1316.automation_library.data.SharedData.displayHeight = prevH
+            }
+        }
+
+        @Test
+        fun `prepareCareerEnd closes a late-opening Lesson list on ROLLBACK_NOT_OPENED only after a dispatched tap and positive list recheck`() {
+            val prevW = com.steve1316.automation_library.data.SharedData.displayWidth
+            val prevH = com.steve1316.automation_library.data.SharedData.displayHeight
+            com.steve1316.automation_library.data.SharedData.displayWidth = 1080
+            com.steve1316.automation_library.data.SharedData.displayHeight = 1920
+            try {
+                fun runCareerEndCase(
+                    tapDispatched: Boolean,
+                    completeReads: List<Boolean>,
+                    recheckListPresent: Boolean,
+                ): Triple<Boolean, Int, List<Double>> {
+                    val gc = allocateGrandConcert()
+                    var completeIdx = 0
+                    var exitCalls = 0
+                    val waits = mutableListOf<Double>()
+                    gc.lessonRecoveryDeviceOverride =
+                        object : com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.LessonRecoveryDevice {
+                            override fun captureFrame() = loadGrandConcertFrame("career_complete.png")
+                            override fun isMainScreen() = false
+                            override fun isCareerCompletePresent(): Boolean = completeReads.getOrElse(completeIdx++) { completeReads.last() }
+                            override fun isLessonListPresent() = recheckListPresent
+                            override fun tapCareerCompleteLessons() = tapDispatched
+                            override fun readLessonList() = null
+                            override fun waitSeconds(seconds: Double) {
+                                waits += seconds
+                            }
+                            override fun exitLessonShop(isReturned: () -> Boolean) {
+                                exitCalls++
+                            }
+                        }
+                    val recheck = gc.prepareCareerEnd()
+                    return Triple(recheck, exitCalls, waits)
+                }
+
+                // 1. Dispatched tap, still on Complete Career initially (ROLLBACK_NOT_OPENED), then recheck sees Complete gone and Lesson list present -> closes shop.
+                val (lateRecheck, lateExits, lateWaits) =
+                    runCareerEndCase(
+                        tapDispatched = true,
+                        completeReads = listOf(true, true, false),
+                        recheckListPresent = true,
+                    )
+                assertTrue(lateRecheck, "late-opening drain retry must return true to recheck")
+                assertEquals(1, lateExits, "late-opening Lesson list on ROLLBACK_NOT_OPENED must call exitLessonShop")
+                assertEquals(listOf(1.5, 0.5), lateWaits)
+
+                // 2. Complete Career disappeared on recheck, but Lesson list is NOT present (e.g. covering dialog) -> must NOT call exitLessonShop.
+                val (noListRecheck, noListExits, noListWaits) =
+                    runCareerEndCase(
+                        tapDispatched = true,
+                        completeReads = listOf(true, true, false),
+                        recheckListPresent = false,
+                    )
+                assertTrue(noListRecheck)
+                assertEquals(0, noListExits, "must not close Lesson shop when recheck does not confirm Lesson list presence")
+                assertEquals(listOf(1.5, 0.5), noListWaits)
+
+                // 3. Unsent tap (tapped == false) -> never waits or closes shop even if recheck would report list present.
+                val (unsentRecheck, unsentExits, unsentWaits) =
+                    runCareerEndCase(
+                        tapDispatched = false,
+                        completeReads = listOf(true, false),
+                        recheckListPresent = true,
+                    )
+                assertTrue(unsentRecheck)
+                assertEquals(0, unsentExits, "unsent tap must never invoke late-open exitLessonShop")
+                assertEquals(emptyList<Double>(), unsentWaits)
+            } finally {
+                com.steve1316.automation_library.data.SharedData.displayWidth = prevW
+                com.steve1316.automation_library.data.SharedData.displayHeight = prevH
+            }
         }
     }
 }
