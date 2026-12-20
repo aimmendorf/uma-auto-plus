@@ -1949,4 +1949,124 @@ class DuplicateCareerEndWindowTest {
         val text = queueReportText(report)
         assertTrue(text.reason.contains("save its queue state"), "QueueReportText must render player words for QUEUE_STATE_WRITE_FAILED, got: ${text.reason}")
     }
+
+    @Test
+    fun `credit mark fallback rejects mismatched, conflicting, or missing careerEndKey before writing lastCreditedRun`() {
+        val current =
+            com.steve1316.uma_android_automation.bot.CareerEndKey(
+                trainee = "Oguri Cap",
+                scenario = "URA Finale",
+                fans = 95_000,
+                atMs = 2_000L,
+                credited = false,
+                creditedRun = null,
+            )
+        val olderCareer =
+            com.steve1316.uma_android_automation.bot.CareerEndKey(
+                trainee = "King Halo",
+                scenario = "URA Finale",
+                fans = 80_000,
+                atMs = 1_000L,
+                credited = false,
+                creditedRun = null,
+            )
+        val creditedToOtherRun = current.copy(credited = true, creditedRun = 1)
+
+        var lastCreditedWrites = 0
+        var keyWrites = 0
+        assertFalse(
+            StartModule.executeMarkCareerEndCreditFallback(
+                expectedKey = current,
+                creditedRun = 2,
+                writeLastCredited = {
+                    lastCreditedWrites++
+                    true
+                },
+                readSavedKey = { olderCareer },
+                writeCreditedKey = {
+                    keyWrites++
+                    true
+                },
+            ),
+            "fallback must fail when persisted careerEndKey belongs to a different career",
+        )
+        assertEquals(0, lastCreditedWrites, "mismatched careerEndKey must not write lastCreditedRun")
+        assertEquals(0, keyWrites)
+
+        assertFalse(
+            StartModule.executeMarkCareerEndCreditFallback(
+                expectedKey = current,
+                creditedRun = 2,
+                writeLastCredited = {
+                    lastCreditedWrites++
+                    true
+                },
+                readSavedKey = { creditedToOtherRun },
+                writeCreditedKey = {
+                    keyWrites++
+                    true
+                },
+            ),
+            "fallback must fail when persisted careerEndKey is already credited to another run",
+        )
+        assertEquals(0, lastCreditedWrites, "conflicting credit owner must not write lastCreditedRun")
+        assertEquals(0, keyWrites)
+
+        assertFalse(
+            StartModule.executeMarkCareerEndCreditFallback(
+                expectedKey = current,
+                creditedRun = 2,
+                writeLastCredited = {
+                    lastCreditedWrites++
+                    true
+                },
+                readSavedKey = { null },
+                writeCreditedKey = {
+                    keyWrites++
+                    true
+                },
+            ),
+            "fallback must fail when careerEndKey cannot be read for a non-null expected key",
+        )
+        assertEquals(0, lastCreditedWrites, "missing/unreadable careerEndKey must not write lastCreditedRun")
+
+        // Atomic resolver: recovers a blank row left by a transient Campaign write failure, and throws
+        // (rolling back the SQLite transaction) on unparseable, mismatched, or conflicting saved rows.
+        val recovered =
+            StartModule.resolveCareerEndKeyWriteForCredit(
+                rawSaved = "",
+                expectedKey = current,
+                creditedRun = 2,
+                matchAndCredit = { saved -> com.steve1316.uma_android_automation.bot.markCareerEndKeyCreditedIfMatches(saved, current, 2) },
+            )
+        assertEquals(current.copy(credited = true, creditedRun = 2, legacyUnversioned = false), recovered)
+        assertEquals(
+            null,
+            StartModule.resolveCareerEndKeyWriteForCredit(
+                rawSaved = com.steve1316.uma_android_automation.bot.careerEndKeyValue(olderCareer),
+                expectedKey = null,
+                creditedRun = 2,
+                matchAndCredit = { saved -> com.steve1316.uma_android_automation.bot.markCareerEndKeyCreditedIfMatches(saved, null, 2) },
+            ),
+            "null expectedKey must leave any unrelated persisted careerEndKey untouched",
+        )
+        for (badRow in listOf(
+            "corrupt-row",
+            com.steve1316.uma_android_automation.bot.careerEndKeyValue(olderCareer),
+            com.steve1316.uma_android_automation.bot.careerEndKeyValue(creditedToOtherRun),
+        )) {
+            var threw = false
+            try {
+                StartModule.resolveCareerEndKeyWriteForCredit(
+                    rawSaved = badRow,
+                    expectedKey = current,
+                    creditedRun = 2,
+                    matchAndCredit = { saved -> com.steve1316.uma_android_automation.bot.markCareerEndKeyCreditedIfMatches(saved, current, 2) },
+                )
+            } catch (_: IllegalStateException) {
+                threw = true
+            }
+            assertTrue(threw, "atomic credit mark must throw and roll back for bad persisted row: $badRow")
+        }
+    }
 }

@@ -287,7 +287,7 @@ class CareerEndRecordOnceTest {
             assertTrue(ledgerLine.contains("StartModule.lastCareerEndAlreadyRecorded = true"))
             assertTrue(ledgerLine.contains("StartModule.lastCareerEndKey = null"))
             assertTrue(ledgerLine.contains("StartModule.lastCareerEndKey = recordedKey"))
-            assertTrue(ledgerLine.contains("StartModule.lastCareerEndKey = if (keyPersisted) writtenKey else null"))
+            assertTrue(ledgerLine.contains("StartModule.lastCareerEndKey = writtenKey"))
             val startSrc = source("StartModule.kt")
             assertTrue(startSrc.contains("markPersistedCareerEndCredited(context, i, currentRunCareerEndKey)"))
             assertTrue(startSrc.contains("revokeCareerEndCreditAndSaveQueueState("))

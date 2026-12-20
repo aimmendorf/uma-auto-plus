@@ -62,6 +62,7 @@ import com.steve1316.uma_android_automation.bot.careerEndKeyAlreadyCredited
 import com.steve1316.uma_android_automation.bot.careerEndKeyValue
 import com.steve1316.uma_android_automation.bot.clearCareerEndKeyCreditIfMatches
 import com.steve1316.uma_android_automation.bot.hasSecureSettingsGrant as secureSettingsGranted
+import com.steve1316.uma_android_automation.bot.markCareerEndKeyCredited
 import com.steve1316.uma_android_automation.bot.markCareerEndKeyCreditedIfMatches
 import com.steve1316.uma_android_automation.bot.migrateLegacyCareerEndKeyForLaunchingResume
 import com.steve1316.uma_android_automation.bot.parseCareerEndKey
@@ -1439,6 +1440,23 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             if (phase != null) ledger.phase = phase
         }
 
+        internal inline fun resolveCareerEndKeyWriteForCredit(
+            rawSaved: String?,
+            expectedKey: CareerEndKey?,
+            creditedRun: Int,
+            matchAndCredit: (CareerEndKey) -> CareerEndKey?,
+        ): CareerEndKey? {
+            if (expectedKey == null) return null
+            if (rawSaved.isNullOrBlank()) {
+                return markCareerEndKeyCredited(expectedKey, creditedRun)
+                    ?: throw IllegalStateException("Failed to mark recovered careerEndKey credited")
+            }
+            val saved = parseCareerEndKey(rawSaved)
+                ?: throw IllegalStateException("Unparseable persisted careerEndKey during credit mark")
+            return matchAndCredit(saved)
+                ?: throw IllegalStateException("Persisted careerEndKey did not match expected career or was already credited to another run")
+        }
+
         internal inline fun executeMarkCareerEndCreditFallback(
             expectedKey: CareerEndKey?,
             creditedRun: Int,
@@ -1446,20 +1464,12 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             readSavedKey: () -> CareerEndKey?,
             writeCreditedKey: (CareerEndKey) -> Boolean,
         ): Boolean {
-            val lastCreditedOk = writeLastCredited()
-            val keyOk =
-                if (expectedKey == null) {
-                    true
-                } else {
-                    val saved = readSavedKey()
-                    if (saved == null) {
-                        false
-                    } else {
-                        val updated = markCareerEndKeyCreditedIfMatches(saved, expectedKey, creditedRun)
-                        if (updated != null) writeCreditedKey(updated) else true
-                    }
-                }
-            return lastCreditedOk && keyOk
+            if (expectedKey != null) {
+                val saved = readSavedKey() ?: return false
+                val updated = markCareerEndKeyCreditedIfMatches(saved, expectedKey, creditedRun) ?: return false
+                if (!writeCreditedKey(updated)) return false
+            }
+            return writeLastCredited()
         }
 
         internal inline fun shouldPersistLaunchingPhase(
@@ -1484,11 +1494,17 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             executeMarkCareerEndCredited(
                 runAtomic = {
                     runQueueStateTransaction(context, "mark career-end credit") { db ->
-                        writeQueueStateValueInDb(db, LAST_CREDITED_RUN_SETTING, creditedRun.toString())
-                        val saved = parseCareerEndKey(readQueueStateValueFromDb(db, CAREER_END_KEY_SETTING)) ?: return@runQueueStateTransaction
-                        markCareerEndKeyCreditedIfMatches(saved, expectedKey, creditedRun)?.let {
-                            writeQueueStateValueInDb(db, CAREER_END_KEY_SETTING, careerEndKeyValue(it))
+                        val updated =
+                            resolveCareerEndKeyWriteForCredit(
+                                rawSaved = readQueueStateValueFromDb(db, CAREER_END_KEY_SETTING),
+                                expectedKey = expectedKey,
+                                creditedRun = creditedRun,
+                                matchAndCredit = { saved -> markCareerEndKeyCreditedIfMatches(saved, expectedKey, creditedRun) },
+                            )
+                        if (updated != null) {
+                            writeQueueStateValueInDb(db, CAREER_END_KEY_SETTING, careerEndKeyValue(updated))
                         }
+                        writeQueueStateValueInDb(db, LAST_CREDITED_RUN_SETTING, creditedRun.toString())
                     }
                 },
                 writeLastCreditedFallback = {

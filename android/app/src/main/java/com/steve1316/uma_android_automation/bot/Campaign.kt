@@ -5929,9 +5929,8 @@ abstract class Campaign(game: Game) : Task(game) {
             scenarioCareerEndRecord(careerEndFp, resolvedName, scenarioToken, outcome)?.let { OutcomeCorpus.append(game.myContext, it) }
         }.onFailure { MessageLog.w(TAG, "[OUTCOME] Failed to append the scenario career-end record: $it") }
         val writtenKey = if (completed && trainee.fans > 0) CareerEndKey(resolvedName, scenarioToken, trainee.fans, nowMs) else null
-        val keyPersisted =
-            if (completed && trainee.fans > 0) StartModule.setQueueStateValue(game.myContext, CAREER_END_KEY_SETTING, careerEndKeyValue(writtenKey!!)) else false
-        StartModule.lastCareerEndKey = if (keyPersisted) writtenKey else null
+        if (completed && trainee.fans > 0) StartModule.setQueueStateValue(game.myContext, CAREER_END_KEY_SETTING, careerEndKeyValue(writtenKey!!))
+        StartModule.lastCareerEndKey = writtenKey
         if (completed) {
             runCatching { StartModule.setQueueStateValue(game.myContext, CAREER_PROGRESS_SETTING, "") }
             runCatching { Racing.resetStallRestartBudget(game.myContext) }
