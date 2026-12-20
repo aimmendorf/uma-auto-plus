@@ -2125,6 +2125,65 @@ class GrandConcertCycleTest {
     }
 
     @Test
+    fun `inexact Finale date read after a Turn 74 lesson visit does not clamp visit marks down to 73 or reopen Lessons on Turn 74`() {
+        val cycle = GrandConcertCycle()
+        var lastNoBuy = 74
+        var lastVisited = 74
+
+        // Inexact Finale read (day=73, exact=false) after a failed training/race on Turn 74 must NOT clamp marks down to 73.
+        assertFalse(
+            com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.shouldClampLessonVisitMarks(
+                dateReadFresh = true,
+                dateDayExact = false,
+            ),
+            "inexact Finale read must not clamp a recorded Turn 74 visit down to 73",
+        )
+        assertFalse(
+            com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.shouldClampLessonVisitMarks(
+                dateReadFresh = false,
+                dateDayExact = true,
+            ),
+            "failed date read must not clamp recorded visit marks",
+        )
+        if (com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.shouldClampLessonVisitMarks(true, false)) {
+            lastNoBuy = cycle.noBuyMarkAfterDateRead(lastNoBuy, 73)
+            lastVisited = cycle.noBuyMarkAfterDateRead(lastVisited, 73)
+        }
+        assertEquals(74, lastNoBuy)
+        assertEquals(74, lastVisited)
+
+        // Subsequent exact Turn 74 read sees visit already recorded and refuses a second visit on Turn 74.
+        assertFalse(
+            com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.shouldOpenLessonShopForDate(
+                dayObserved = true,
+                dayExact = true,
+                dateReadFresh = true,
+                visitDay = 74,
+                lastNoBuyVisitDay = lastNoBuy,
+                visitsThisRun = 1,
+                lastVisitedDay = lastVisited,
+            ),
+            "second exact Turn 74 read must not reopen the Lessons shop",
+        )
+
+        // A genuine exact earlier turn read still clamps normally.
+        assertTrue(
+            com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.shouldClampLessonVisitMarks(
+                dateReadFresh = true,
+                dateDayExact = true,
+            ),
+        )
+        assertEquals(35, cycle.noBuyMarkAfterDateRead(36, 35))
+
+        val gcSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/GrandConcert.kt")
+        val updateDate = method(gcSrc, "override fun updateDate(")
+        assertTrue(
+            updateDate.contains("if (shouldClampLessonVisitMarks(date.lastUpdateSucceeded, date.lastUpdateDayExact)) {"),
+            "updateDate must gate noBuyMarkAfterDateRead clamps on shouldClampLessonVisitMarks",
+        )
+    }
+
+    @Test
     fun `Stop Before Finals backtracks across earlier unreadable turns when first fresh read lands on turn 72 or later`() {
         // Behavioral check: started on Turn 71 (date unreadable, 1 turn advance observed), first fresh read on Turn 72 -> seeds 71 < 72 and stops.
         val backtracker = com.steve1316.uma_android_automation.bot.InexactPreDebutStopBacktracker()

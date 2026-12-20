@@ -1254,8 +1254,10 @@ class GrandConcert(game: Game) : Campaign(game) {
         if (date.lastUpdateSucceeded) {
             cycle.noteDateRead()
         }
-        lastNoBuyVisitDay = cycle.noBuyMarkAfterDateRead(lastNoBuyVisitDay, date.day)
-        lastLessonVisitDay = cycle.noBuyMarkAfterDateRead(lastLessonVisitDay, date.day)
+        if (shouldClampLessonVisitMarks(date.lastUpdateSucceeded, date.lastUpdateDayExact)) {
+            lastNoBuyVisitDay = cycle.noBuyMarkAfterDateRead(lastNoBuyVisitDay, date.day)
+            lastLessonVisitDay = cycle.noBuyMarkAfterDateRead(lastLessonVisitDay, date.day)
+        }
         return changed
     }
 
@@ -1709,6 +1711,11 @@ class GrandConcert(game: Game) : Campaign(game) {
             exitList()
             return !isStillOnList()
         }
+
+        internal fun shouldClampLessonVisitMarks(
+            dateReadFresh: Boolean,
+            dateDayExact: Boolean,
+        ): Boolean = dateReadFresh && dateDayExact
 
         internal inline fun gateLessonShopWithTurnStops(
             dateReadFresh: Boolean,
