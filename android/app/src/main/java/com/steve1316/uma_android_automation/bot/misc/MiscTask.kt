@@ -260,7 +260,7 @@ internal fun miscFrozenRecoveryFailureResult(home: NavigationResult): TaskResult
     val key = home.reasonKey.ifEmpty { "GAME_UNRECOVERABLE" }
     if (StartModule.isAccessibilityHaltReasonKey(key)) {
         requestAccessibilityHalt(key)
-    } else if (home.lastDetectedState != "STOPPED") {
+    } else if (home.lastDetectedState != "STOPPED" && home.failureReason != CareerLaunchNavigator.STOPPED_DURING_NAVIGATION) {
         StartModule.gameRecoveryFailed = true
     }
     return TaskResult.Error(

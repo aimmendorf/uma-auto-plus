@@ -753,12 +753,24 @@ class AccessibilityRepairTest {
                     )
                 }
 
-                // User/bot STOPPED navigation exit must NOT set gameRecoveryFailed.
+                // User/bot STOPPED navigation exit (either lastDetectedState=="STOPPED" or navigate()'s STOPPED_DURING_NAVIGATION) must NOT set gameRecoveryFailed.
                 com.steve1316.uma_android_automation.StartModule.gameRecoveryFailed = false
                 com.steve1316.uma_android_automation.bot.misc.miscFrozenRecoveryFailureResult(
                     defaultUnrecoverable.copy(lastDetectedState = "STOPPED", reasonKey = "STUCK_ON_SCREEN"),
                 )
                 assertFalse(com.steve1316.uma_android_automation.StartModule.gameRecoveryFailed, "STOPPED navigation must not raise gameRecoveryFailed")
+                com.steve1316.uma_android_automation.StartModule.gameRecoveryFailed = false
+                com.steve1316.uma_android_automation.bot.misc.miscFrozenRecoveryFailureResult(
+                    defaultUnrecoverable.copy(
+                        lastDetectedState = "TITLE_SCREEN",
+                        failureReason = com.steve1316.uma_android_automation.CareerLaunchNavigator.STOPPED_DURING_NAVIGATION,
+                        reasonKey = "",
+                    ),
+                )
+                assertFalse(
+                    com.steve1316.uma_android_automation.StartModule.gameRecoveryFailed,
+                    "CareerLaunchNavigator STOPPED_DURING_NAVIGATION must not raise gameRecoveryFailed",
+                )
 
                 // recoverFrozenGame must also fail closed when reopenGame returns NOT_DISPATCHED.
                 com.steve1316.uma_android_automation.StartModule.gameRecoveryFailed = false
