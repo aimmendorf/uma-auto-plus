@@ -3,6 +3,7 @@ package com.steve1316.uma_android_automation.bot
 import com.steve1316.automation_library.utils.MessageLog
 import com.steve1316.automation_library.utils.MyAccessibilityService
 import com.steve1316.uma_android_automation.MainActivity
+import com.steve1316.uma_android_automation.components.isStopOrInterruptRequested
 import com.steve1316.uma_android_automation.utils.ProgressTracker
 import com.steve1316.uma_android_automation.utils.tapCanonical
 import kotlin.random.Random
@@ -57,12 +58,14 @@ object CoordinateTap {
         currentGeneration: () -> Long = { OwnUiForeground.generation() },
         ownUiInFront: () -> Boolean = { OwnUiForeground.resumed },
         waitForGame: () -> Boolean = { OwnUiForeground.waitForGame() },
+        isStopped: () -> Boolean = ::isStopOrInterruptRequested,
     ): Boolean {
+        if (isStopped()) return false
         if (!shouldAllowCoordinateFallback(captureGeneration, currentGeneration, ownUiInFront)) {
             if (ownUiInFront()) waitForGame()
             return false
         }
-        if (waitForGame() || !shouldAllowCoordinateFallback(captureGeneration, currentGeneration, ownUiInFront)) {
+        if (waitForGame() || isStopped() || !shouldAllowCoordinateFallback(captureGeneration, currentGeneration, ownUiInFront)) {
             return false
         }
         if (!dispatch()) return false
@@ -84,12 +87,15 @@ object CoordinateTap {
         currentGeneration: () -> Long = { OwnUiForeground.generation() },
         ownUiInFront: () -> Boolean = { OwnUiForeground.resumed },
         waitForGame: () -> Boolean = { OwnUiForeground.waitForGame() },
+        isStopped: () -> Boolean = ::isStopOrInterruptRequested,
     ): Boolean {
+        if (isStopped()) return false
         if (!shouldAllowCoordinateFallback(captureGeneration, currentGeneration, ownUiInFront)) {
             if (ownUiInFront()) waitForGame()
             return false
         }
         val point = findTemplatePoint()
+        if (isStopped()) return false
         if (!shouldAllowCoordinateFallback(captureGeneration, currentGeneration, ownUiInFront)) {
             if (ownUiInFront()) waitForGame()
             return false
@@ -102,8 +108,8 @@ object CoordinateTap {
 
     /**
      * Dispatches a coordinate tap only when [shouldAllowCoordinateFallback] still holds for
-     * [captureGeneration]. Returns null when own UI entered or flickered since capture or when
-     * the accessibility gesture was rejected.
+     * [captureGeneration]. Returns null when own UI entered or flickered since capture, when
+     * [isStopped] becomes true, or when the accessibility gesture was rejected.
      */
     fun tapIfForegroundUnchanged(
         service: MyAccessibilityService,
@@ -112,6 +118,7 @@ object CoordinateTap {
         label: String,
         captureGeneration: Long,
         taps: Int = 1,
+        isStopped: () -> Boolean = ::isStopOrInterruptRequested,
     ): Pair<Int, Int>? {
         var tappedPoint: Pair<Int, Int>? = null
         val dispatched =
@@ -122,6 +129,7 @@ object CoordinateTap {
                     tappedPoint = Pair(jx, jy)
                     dispatchResolvedTap(service, jx, jy, taps)
                 },
+                isStopped = isStopped,
             )
         return if (dispatched) tappedPoint else null
     }

@@ -280,5 +280,86 @@ class CoordinateTapTest {
             )
             assertEquals(2, fallbackTaps)
         }
+
+        @Test
+        fun `dispatchCoordinateTapIfForegroundUnchanged and tapTemplateOrCoordinateFallback abort on Stop`() {
+            val prevStop = com.steve1316.uma_android_automation.StartModule.queueStopRequested
+            try {
+                com.steve1316.uma_android_automation.StartModule.queueStopRequested = true
+                var coordTaps = 0
+                assertFalse(
+                    CoordinateTap.dispatchCoordinateTapIfForegroundUnchanged(
+                        captureGeneration = 10L,
+                        dispatch = {
+                            coordTaps++
+                            true
+                        },
+                        currentGeneration = { 10L },
+                        ownUiInFront = { false },
+                        waitForGame = { false },
+                    ),
+                    "dispatchCoordinateTapIfForegroundUnchanged must abort when queueStopRequested is set",
+                )
+                assertEquals(0, coordTaps)
+
+                var templateTaps = 0
+                var fallbackTaps = 0
+                assertFalse(
+                    CoordinateTap.tapTemplateOrCoordinateFallback(
+                        captureGeneration = 10L,
+                        findTemplatePoint = { "matched-point" },
+                        tapTemplatePoint = {
+                            templateTaps++
+                            true
+                        },
+                        fallbackCoordinateTap = {
+                            fallbackTaps++
+                            true
+                        },
+                        currentGeneration = { 10L },
+                        ownUiInFront = { false },
+                        waitForGame = { false },
+                    ),
+                    "tapTemplateOrCoordinateFallback must abort when queueStopRequested is set",
+                )
+                assertEquals(0, templateTaps)
+                assertEquals(0, fallbackTaps)
+
+                // Custom isStopped (e.g. ::isGestureAborted on queue skip) also aborts coordinate tap and fallback.
+                com.steve1316.uma_android_automation.StartModule.queueStopRequested = false
+                assertFalse(
+                    CoordinateTap.dispatchCoordinateTapIfForegroundUnchanged(
+                        captureGeneration = 10L,
+                        dispatch = {
+                            coordTaps++
+                            true
+                        },
+                        currentGeneration = { 10L },
+                        ownUiInFront = { false },
+                        waitForGame = { false },
+                        isStopped = { true },
+                    ),
+                )
+                assertFalse(
+                    CoordinateTap.tapTemplateOrCoordinateFallback(
+                        captureGeneration = 10L,
+                        findTemplatePoint = { null },
+                        tapTemplatePoint = { true },
+                        fallbackCoordinateTap = {
+                            fallbackTaps++
+                            true
+                        },
+                        currentGeneration = { 10L },
+                        ownUiInFront = { false },
+                        waitForGame = { false },
+                        isStopped = { true },
+                    ),
+                )
+                assertEquals(0, coordTaps)
+                assertEquals(0, fallbackTaps)
+            } finally {
+                com.steve1316.uma_android_automation.StartModule.queueStopRequested = prevStop
+            }
+        }
     }
 }

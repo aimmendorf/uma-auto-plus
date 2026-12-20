@@ -169,7 +169,16 @@ interface BaseComponentInterface {
      * @param confidence The threshold (0.0, 1.0] to use when performing OCR.
      * @return True if the component was detected and clicked.
      */
-    fun click(imageUtils: CustomImageUtils, region: IntArray? = null, sourceBitmap: Bitmap? = null, tries: Int = 1, taps: Int = 1, confidence: Double? = null, expectedGeneration: Long? = null): Boolean
+    fun click(
+        imageUtils: CustomImageUtils,
+        region: IntArray? = null,
+        sourceBitmap: Bitmap? = null,
+        tries: Int = 1,
+        taps: Int = 1,
+        confidence: Double? = null,
+        expectedGeneration: Long? = null,
+        isStopped: () -> Boolean = ::isStopOrInterruptRequested,
+    ): Boolean
 
     /**
      * Performs a tap on the screen at the coordinates and then will wait until the game processes the server request and gets a response back.
@@ -226,12 +235,14 @@ internal fun <P> dispatchComponentClick(
     currentGeneration: () -> Long = { OwnUiForeground.generation() },
     ownUiInFront: () -> Boolean = { OwnUiForeground.resumed },
     waitForGame: () -> Boolean = { OwnUiForeground.waitForGame() },
+    isStopped: () -> Boolean = ::isStopOrInterruptRequested,
 ): Boolean {
-    if (point == null) return false
+    if (point == null || isStopped()) return false
     if (startGeneration != null && (ownUiInFront() || currentGeneration() != startGeneration)) {
         if (ownUiInFront()) waitForGame()
         return false
     }
+    if (isStopped()) return false
     if (!performTap(point)) return false
     afterTap()
     return true
@@ -446,7 +457,17 @@ interface ComponentInterface : BaseComponentInterface {
         return res > 0
     }
 
-    override fun click(imageUtils: CustomImageUtils, region: IntArray?, sourceBitmap: Bitmap?, tries: Int, taps: Int, confidence: Double?, expectedGeneration: Long?): Boolean {
+    override fun click(
+        imageUtils: CustomImageUtils,
+        region: IntArray?,
+        sourceBitmap: Bitmap?,
+        tries: Int,
+        taps: Int,
+        confidence: Double?,
+        expectedGeneration: Long?,
+        isStopped: () -> Boolean,
+    ): Boolean {
+        if (isStopped()) return false
         val startGen = expectedGeneration ?: OwnUiForeground.generation()
         val point =
             if (sourceBitmap == null) {
@@ -458,6 +479,7 @@ interface ComponentInterface : BaseComponentInterface {
             point = point,
             performTap = { point -> tap(point.x, point.y, template.path, taps = taps) },
             startGeneration = startGen,
+            isStopped = isStopped,
         )
     }
 
@@ -545,7 +567,9 @@ interface ButtonInterface : ComponentInterface {
         handleDialogs: ((dialog: DialogInterface?, args: Map<String, Any>) -> DialogHandlerResult)? = null,
         bTriggersLoading: Boolean = false,
         expectedGeneration: Long? = null,
+        isStopped: () -> Boolean = ::isStopOrInterruptRequested,
     ): Boolean {
+        if (isStopped()) return false
         val startGen = expectedGeneration ?: OwnUiForeground.generation()
         val point =
             if (sourceBitmap == null) {
@@ -568,6 +592,7 @@ interface ButtonInterface : ComponentInterface {
                 }
             },
             startGeneration = startGen,
+            isStopped = isStopped,
         )
     }
 }
@@ -688,7 +713,17 @@ interface ComplexComponentInterface : BaseComponentInterface {
         return true
     }
 
-    override fun click(imageUtils: CustomImageUtils, region: IntArray?, sourceBitmap: Bitmap?, tries: Int, taps: Int, confidence: Double?, expectedGeneration: Long?): Boolean {
+    override fun click(
+        imageUtils: CustomImageUtils,
+        region: IntArray?,
+        sourceBitmap: Bitmap?,
+        tries: Int,
+        taps: Int,
+        confidence: Double?,
+        expectedGeneration: Long?,
+        isStopped: () -> Boolean,
+    ): Boolean {
+        if (isStopped()) return false
         val startGen = expectedGeneration ?: OwnUiForeground.generation()
         var resultTemplate: Template? = null
         var resultPoint: Point? = null
@@ -726,6 +761,7 @@ interface ComplexComponentInterface : BaseComponentInterface {
             point = resultPoint,
             performTap = { tap(it.x, it.y, resultTemplate.path, taps = taps) },
             startGeneration = startGen,
+            isStopped = isStopped,
         )
     }
 }
@@ -747,12 +783,20 @@ interface MultiStateButtonInterface : ComplexComponentInterface {
     }
 }
 
+/** True when a user/bot Stop or thread interrupt has requested an abort. */
+internal fun isStopOrInterruptRequested(): Boolean =
+    StartModule.queueStopRequested ||
+        Thread.currentThread().isInterrupted
+
+/** True when the bot service is not running, a Stop was requested, or the thread is interrupted (ignores queue skip). */
+internal fun isHardStopped(): Boolean =
+    !BotService.isRunning ||
+        isStopOrInterruptRequested()
+
 /** True when a stop, queue skip, or thread interrupt has aborted pending gesture dispatch. */
 internal fun isGestureAborted(): Boolean =
-    !BotService.isRunning ||
-        StartModule.queueStopRequested ||
-        StartModule.queueSkipRequested ||
-        Thread.currentThread().isInterrupted
+    isHardStopped() ||
+        StartModule.queueSkipRequested
 
 /**
  * Looks up a click target and dispatches it only when [isStopped] stays false and foreground

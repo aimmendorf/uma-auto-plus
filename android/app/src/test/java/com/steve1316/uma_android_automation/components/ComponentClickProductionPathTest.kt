@@ -937,4 +937,51 @@ class ComponentClickProductionPathTest {
             com.steve1316.uma_android_automation.StartModule.queueStopRequested = prevStop
         }
     }
+
+    @Test
+    fun `dispatchComponentClick aborts tap when Stop or interrupt is active`() {
+        val prevStop = com.steve1316.uma_android_automation.StartModule.queueStopRequested
+        try {
+            com.steve1316.uma_android_automation.StartModule.queueStopRequested = true
+            var tapped = 0
+            var afterCalled = 0
+            val result =
+                dispatchComponentClick(
+                    point = Point(540.0, 960.0),
+                    performTap = {
+                        tapped++
+                        true
+                    },
+                    afterTap = { afterCalled++ },
+                    startGeneration = 1L,
+                    currentGeneration = { 1L },
+                    ownUiInFront = { false },
+                    waitForGame = { false },
+                )
+            assertFalse(result, "dispatchComponentClick must abort when queueStopRequested is set")
+            assertEquals(0, tapped, "stopped click must never invoke performTap")
+            assertEquals(0, afterCalled)
+
+            // Custom isStopped predicate (e.g. isGestureAborted with queueSkipRequested) also aborts before performTap.
+            com.steve1316.uma_android_automation.StartModule.queueStopRequested = false
+            assertFalse(
+                dispatchComponentClick(
+                    point = Point(540.0, 960.0),
+                    performTap = {
+                        tapped++
+                        true
+                    },
+                    afterTap = { afterCalled++ },
+                    startGeneration = 1L,
+                    currentGeneration = { 1L },
+                    ownUiInFront = { false },
+                    waitForGame = { false },
+                    isStopped = { true },
+                ),
+            )
+            assertEquals(0, tapped)
+        } finally {
+            com.steve1316.uma_android_automation.StartModule.queueStopRequested = prevStop
+        }
+    }
 }
