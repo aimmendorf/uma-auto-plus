@@ -502,6 +502,31 @@ class LaunchTransactionGateTest {
         }
 
         @Test
+        fun `unaccepted Start Career tap does not invoke onNewCareerLaunched or persist PHASE_CAREER`() {
+            var launchedMarked = false
+            var persistedCalls = 0
+            Game.applyLaunchCloseHandoff(
+                hasAcceptedLaunch = false,
+                onAcceptedLaunch = { launchedMarked = true },
+                onNewCareerLaunched = { persistedCalls++ },
+            )
+            assertFalse(launchedMarked, "unaccepted tap must not mark careerLaunchedInRun")
+            assertEquals(0, persistedCalls, "unaccepted tap must not invoke onNewCareerLaunched to persist PHASE_CAREER")
+
+            Game.applyLaunchCloseHandoff(
+                hasAcceptedLaunch = true,
+                onAcceptedLaunch = { launchedMarked = true },
+                onNewCareerLaunched = { persistedCalls++ },
+            )
+            assertTrue(launchedMarked, "accepted launch must mark careerLaunchedInRun")
+            assertEquals(1, persistedCalls, "accepted launch must invoke onNewCareerLaunched")
+
+            val gameSrc = sourceFile("bot/Game.kt").readText().replace("\r\n", "\n")
+            val closeBlock = gameSrc.substringAfter("close = {").substringBefore("navigator.close()")
+            assertTrue(closeBlock.contains("applyLaunchCloseHandoff("), "Game close block must route launch handoff through applyLaunchCloseHandoff")
+        }
+
+        @Test
         fun `constructor failure during runSingleGame preserves an already-carried launch for retry`() {
             // Game constructor threw before assigning entryPoint (entryPoint == null), while careerLaunched was carried in:
             // resolveAttemptCareerLaunched stays true so shouldCarryLaunchToRetry keeps the pending transaction for the next retry.

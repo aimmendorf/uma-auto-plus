@@ -198,6 +198,17 @@ class Game(
     companion object {
         private val TAG: String = "[${MainActivity.loggerTag}]Game"
 
+        internal inline fun applyLaunchCloseHandoff(
+            hasAcceptedLaunch: Boolean,
+            onAcceptedLaunch: () -> Unit,
+            onNewCareerLaunched: () -> Unit,
+        ) {
+            if (hasAcceptedLaunch) {
+                onAcceptedLaunch()
+                onNewCareerLaunched()
+            }
+        }
+
         /** Stops the run when the scenario setting names no mode this version plays, with the bot's own stop reason. */
         internal fun stopForUnknownScenario(scenario: String): Nothing {
             val reason = "The selected scenario is not one this version of UMA Auto+ plays. Select another preset on Home, then press Start again."
@@ -1531,10 +1542,11 @@ class Game(
                         readNavCareerStarted = { navigator.careerStartTapped || navigator.careerResumed },
                         close = {
                             if (navigator.careerStartTapped && navigator.hasExportedCareerLaunch()) {
-                                if (navigator.hasAcceptedCareerLaunch()) {
-                                    careerLaunchedInRun = true
-                                }
-                                onNewCareerLaunched()
+                                applyLaunchCloseHandoff(
+                                    hasAcceptedLaunch = navigator.hasAcceptedCareerLaunch(),
+                                    onAcceptedLaunch = { careerLaunchedInRun = true },
+                                    onNewCareerLaunched = { onNewCareerLaunched() },
+                                )
                             }
                             if (navigator.careerStartTapped || navigator.careerResumed) careerStartedInRun = true
                             navigator.close()
