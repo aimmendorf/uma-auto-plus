@@ -1668,6 +1668,8 @@ class GrandConcert(game: Game) : Campaign(game) {
         /**
          * Rolls back the pre-persisted lesson visit if [dispatchTap] throws [InterruptedException]
          * before gesture dispatch returns (for example inside foreground or run-liveness checks).
+         * Library tap() also sleeps 0.10 s after dispatchGesture returns, so an interrupt inside
+         * that short window rolls back the visit as well.
          * Post-tap waiting runs in [afterDispatch] outside the rollback catch so an interrupt after
          * a dispatched tap keeps the persisted visit intact.
          */
