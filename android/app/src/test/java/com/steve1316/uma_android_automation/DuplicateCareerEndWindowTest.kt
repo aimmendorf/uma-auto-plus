@@ -1707,4 +1707,116 @@ class DuplicateCareerEndWindowTest {
         val dupRevoke = startSrc.substringAfter("if (priorRunToRevoke != null) {").substringBefore("} else {")
         assertTrue(dupRevoke.contains("applyCreditRevocation("))
     }
+
+    @Test
+    fun `credit mark fallback persists credited career-end key and gates PHASE_LAUNCHING save when disk write fails`() {
+        val uncredited =
+            com.steve1316.uma_android_automation.bot.CareerEndKey(
+                trainee = "Oguri Cap",
+                scenario = "URA Finale",
+                fans = 120_000,
+                atMs = 1_000L,
+                credited = false,
+                creditedRun = null,
+            )
+        var persistedKey: com.steve1316.uma_android_automation.bot.CareerEndKey? = uncredited
+        var persistedLastCredited: Int? = null
+        val recovered =
+            StartModule.executeMarkCareerEndCredited(
+                runAtomic = { false },
+                writeLastCreditedFallback = {
+                    StartModule.executeMarkCareerEndCreditFallback(
+                        expectedKey = uncredited,
+                        creditedRun = 1,
+                        writeLastCredited = {
+                            persistedLastCredited = 1
+                            true
+                        },
+                        readSavedKey = { persistedKey },
+                        writeCreditedKey = { updated ->
+                            persistedKey = updated
+                            true
+                        },
+                    )
+                },
+            )
+        assertTrue(recovered, "fallback must succeed when both lastCreditedRun and careerEndKey writes succeed")
+        assertEquals(1, persistedLastCredited)
+        assertTrue(persistedKey?.credited == true && persistedKey?.creditedRun == 1, "fallback must mark the career-end key credited to run 1")
+        assertTrue(
+            com.steve1316.uma_android_automation.bot.careerEndKeyAlreadyCredited(persistedKey, currentRun = 2, resumedQueue = true),
+            "after fallback persistence, run 2 resuming on run 1's summary must detect duplicate credit",
+        )
+
+        val failedLastWrite =
+            StartModule.executeMarkCareerEndCredited(
+                runAtomic = { false },
+                writeLastCreditedFallback = {
+                    StartModule.executeMarkCareerEndCreditFallback(
+                        expectedKey = uncredited,
+                        creditedRun = 1,
+                        writeLastCredited = { false },
+                        readSavedKey = { uncredited },
+                        writeCreditedKey = { true },
+                    )
+                },
+            )
+        assertFalse(failedLastWrite, "failed lastCreditedRun write must return false")
+
+        val failedKeyWrite =
+            StartModule.executeMarkCareerEndCredited(
+                runAtomic = { false },
+                writeLastCreditedFallback = {
+                    StartModule.executeMarkCareerEndCreditFallback(
+                        expectedKey = uncredited,
+                        creditedRun = 1,
+                        writeLastCredited = { true },
+                        readSavedKey = { uncredited },
+                        writeCreditedKey = { false },
+                    )
+                },
+            )
+        assertFalse(failedKeyWrite, "failed careerEndKey write must return false")
+
+        var retries = 0
+        assertFalse(
+            StartModule.shouldPersistLaunchingPhase(
+                runFinished = true,
+                careerFinished = true,
+                creditMarkedOnDisk = false,
+                retryMarkCredit = {
+                    retries++
+                    false
+                },
+            ),
+            "must refuse PHASE_LAUNCHING save while career-end credit could not be persisted",
+        )
+        assertEquals(1, retries)
+        assertTrue(
+            StartModule.shouldPersistLaunchingPhase(
+                runFinished = true,
+                careerFinished = true,
+                creditMarkedOnDisk = false,
+                retryMarkCredit = {
+                    retries++
+                    true
+                },
+            ),
+            "recovering the credit write on retry allows PHASE_LAUNCHING save",
+        )
+        assertEquals(2, retries)
+        assertTrue(
+            StartModule.shouldPersistLaunchingPhase(
+                runFinished = true,
+                careerFinished = false,
+                creditMarkedOnDisk = false,
+                retryMarkCredit = {
+                    retries++
+                    false
+                },
+            ),
+            "non-career runs (misc) do not wait for career-end credit",
+        )
+        assertEquals(2, retries)
+    }
 }

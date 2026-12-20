@@ -1439,12 +1439,38 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             if (phase != null) ledger.phase = phase
         }
 
+        internal inline fun executeMarkCareerEndCreditFallback(
+            expectedKey: CareerEndKey?,
+            creditedRun: Int,
+            writeLastCredited: () -> Boolean,
+            readSavedKey: () -> CareerEndKey?,
+            writeCreditedKey: (CareerEndKey) -> Boolean,
+        ): Boolean {
+            val lastCreditedOk = writeLastCredited()
+            val keyOk =
+                if (expectedKey == null) {
+                    true
+                } else {
+                    val saved = readSavedKey()
+                    val updated = if (saved != null) markCareerEndKeyCreditedIfMatches(saved, expectedKey, creditedRun) else null
+                    if (updated != null) writeCreditedKey(updated) else true
+                }
+            return lastCreditedOk && keyOk
+        }
+
+        internal inline fun shouldPersistLaunchingPhase(
+            runFinished: Boolean,
+            careerFinished: Boolean,
+            creditMarkedOnDisk: Boolean,
+            retryMarkCredit: () -> Boolean,
+        ): Boolean = !runFinished || !careerFinished || creditMarkedOnDisk || retryMarkCredit()
+
         /** Marks the recorded `careerEndKey` row credited to [creditedRun] when `completedRuns` increments, only if it matches [expectedKey]. Also persists [LAST_CREDITED_RUN_SETTING] so unreadable fan counts still stay guarded. */
         internal fun markPersistedCareerEndCredited(
             context: Context,
             creditedRun: Int,
             expectedKey: CareerEndKey?,
-        ) {
+        ): Boolean =
             executeMarkCareerEndCredited(
                 runAtomic = {
                     runQueueStateTransaction(context, "mark career-end credit") { db ->
@@ -1456,11 +1482,15 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     }
                 },
                 writeLastCreditedFallback = {
-                    setQueueStateValue(context, LAST_CREDITED_RUN_SETTING, creditedRun.toString())
-                    true
+                    executeMarkCareerEndCreditFallback(
+                        expectedKey = expectedKey,
+                        creditedRun = creditedRun,
+                        writeLastCredited = { setQueueStateValue(context, LAST_CREDITED_RUN_SETTING, creditedRun.toString()) },
+                        readSavedKey = { parseCareerEndKey(queueStateValue(context, CAREER_END_KEY_SETTING)) },
+                        writeCreditedKey = { updated -> setQueueStateValue(context, CAREER_END_KEY_SETTING, careerEndKeyValue(updated)) },
+                    )
                 },
             )
-        }
 
         /** Clears `careerEndKey` once a freshly launched career replaces the previous one in the single slot. */
         internal fun clearPersistedCareerEndKey(context: Context) {
@@ -4753,6 +4783,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     // Evaluate the result.
                     currentRunCareerEndKey = if (lastCareerEndSeq != careerEndSeqBeforeRun) lastCareerEndKey else null
                     val enteredWithCareerInFlight = runEnteredWithCareerInFlight(runCareerInFlight, i, startFromRun, coldStartConfirmedCareer)
+                    var creditMarkedOnDisk = true
                     when (effectiveResult.code) {
                         TaskResultCode.TASK_RESULT_MANUALLY_STOPPED -> {
                             // A genuine user Stop OR a deliberate internal queue-stop (e.g. the
@@ -4781,7 +4812,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                             completedRuns++
                             refreshOpenLedger(ledger, completedRuns)
                             if (runsCareerFinalizeForScenario(runScenario)) {
-                                markPersistedCareerEndCredited(context, i, currentRunCareerEndKey)
+                                creditMarkedOnDisk = markPersistedCareerEndCredited(context, i, currentRunCareerEndKey)
                             }
                         }
                         TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE -> {
@@ -5000,7 +5031,11 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         val runFinished = effectiveResult.code == TaskResultCode.TASK_RESULT_COMPLETE
                         var careerFinished = completedCareerForScenario(effectiveResult.code, runScenario)
                         var careerInSlot = runLeftCareerInFlight(effectiveResult, enteredWithCareerInFlight)
-                        if (runFinished || advancesQueuePhaseOnSkip(effectiveResult.code, careerInSlot)) {
+                        if ((runFinished || advancesQueuePhaseOnSkip(effectiveResult.code, careerInSlot)) &&
+                            shouldPersistLaunchingPhase(runFinished, careerFinished, creditMarkedOnDisk) {
+                                markPersistedCareerEndCredited(context, i, currentRunCareerEndKey)
+                            }
+                        ) {
                             saveQueueState(context, active = true, currentRun = i, totalRuns = totalRuns, phase = PHASE_LAUNCHING, completedRuns = completedRuns)
                             ledger.phase = StartModule.PHASE_LAUNCHING
                         }
