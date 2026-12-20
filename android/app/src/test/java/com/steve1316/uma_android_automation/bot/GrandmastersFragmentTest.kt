@@ -887,6 +887,71 @@ class GrandmastersFragmentTest {
             )
         }
 
+        @Test
+        fun `Wisdom Ready veto blocks training fragment projection and Progenitors steering on a contradictory sidebar`() {
+            val unsafeClass = Class.forName("sun.misc.Unsafe")
+            val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+            val gmClass = com.steve1316.uma_android_automation.bot.campaigns.Grandmasters::class.java
+            val gm = unsafeClass.getMethod("allocateInstance", Class::class.java).invoke(theUnsafe, gmClass) as com.steve1316.uma_android_automation.bot.campaigns.Grandmasters
+
+            val contradictorySlots =
+                listOf(
+                    GoddessColor.BLUE,
+                    GoddessColor.YELLOW,
+                    GoddessColor.RED,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                )
+            val slotsField = gmClass.getDeclaredField("carriedFragmentSlots").apply { isAccessible = true }
+            val slotStatesField = gmClass.getDeclaredField("carriedFragmentSlotStates").apply { isAccessible = true }
+            val observedField = gmClass.getDeclaredField("carriedFragmentSlotsObserved").apply { isAccessible = true }
+            val heldField = gmClass.getDeclaredField("wisdomReadyHeldThisTurn").apply { isAccessible = true }
+            val badgesField = gmClass.getDeclaredField("turnTrainingFragments").apply { isAccessible = true }
+            val dateField = Campaign::class.java.getDeclaredField("date").apply { isAccessible = true }
+
+            slotsField.set(gm, contradictorySlots)
+            slotStatesField.set(gm, contradictorySlots.map { com.steve1316.uma_android_automation.utils.FragmentSlotState.fromGoddessColorOrEmpty(it) })
+            observedField.setBoolean(gm, true)
+            heldField.setBoolean(gm, true)
+            badgesField.set(gm, mapOf(StatName.SPEED to com.steve1316.uma_android_automation.utils.FragmentRead(GoddessColor.BLUE, FragmentStat.SPEED, isDouble = false)))
+            dateField.set(
+                gm,
+                com.steve1316.uma_android_automation.types.GameDate(45).apply {
+                    dayObserved = true
+                },
+            )
+
+            gm.onTrainingExecuted(StatName.SPEED)
+            @Suppress("UNCHECKED_CAST")
+            val afterTraining = slotsField.get(gm) as List<GoddessColor?>
+            assertEquals(3, afterTraining.count { it != null }, "Wisdom Ready veto must block projecting a 4th fragment onto a contradictory sidebar")
+
+            // Even with 4 coloured + 4 EMPTY (slot 5 next), Wisdom Ready must veto Progenitors steering.
+            val fourSlots =
+                listOf(
+                    GoddessColor.BLUE,
+                    GoddessColor.YELLOW,
+                    GoddessColor.RED,
+                    GoddessColor.BLUE,
+                    null,
+                    null,
+                    null,
+                    null,
+                )
+            slotsField.set(gm, fourSlots)
+            slotStatesField.set(gm, fourSlots.map { com.steve1316.uma_android_automation.utils.FragmentSlotState.fromGoddessColorOrEmpty(it) })
+            assertNull(
+                gm.selectScenarioEventOptionOverride(eventTitle, shippedRewards, typicalStatWeights),
+                "Wisdom Ready veto must disable Progenitors event steering on a contradictory sidebar",
+            )
+            // Control: when Wisdom Ready is NOT held, Progenitors steers slot 5 to Red (index 0) on day 45.
+            heldField.setBoolean(gm, false)
+            assertEquals(0, gm.selectScenarioEventOptionOverride(eventTitle, shippedRewards, typicalStatWeights))
+        }
+
         private fun fourSlotsRedLeadOr(fallback: List<GoddessColor?>): List<GoddessColor?> = fallback
     }
 

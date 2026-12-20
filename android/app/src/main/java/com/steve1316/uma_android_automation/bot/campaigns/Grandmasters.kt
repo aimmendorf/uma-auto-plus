@@ -81,6 +81,9 @@ class Grandmasters(game: Game) : Campaign(game) {
     /** True when the main screen showed the Wisdom Ready pill this turn (tree is full until turn end). */
     internal var wisdomReadyHeldThisTurn: Boolean = false
 
+    /** Turn on which Wisdom Ready was observed full, preserved across same-turn Main re-entry after absorb. */
+    internal var wisdomFullOnDay: Int = -1
+
     /** Passive per-turn training badge read used to advance [carriedFragmentSlots] before post-training events fire. */
     private var turnTrainingFragments: Map<StatName, FragmentRead?>? = null
 
@@ -157,6 +160,7 @@ class Grandmasters(game: Game) : Campaign(game) {
         carriedFragmentSlotStates = List(8) { FragmentSlotState.UNREADABLE }
         carriedFragmentSlotsObserved = false
         wisdomReadyHeldThisTurn = false
+        wisdomFullOnDay = -1
         turnTrainingFragments = null
         lastAcquiredWisdomColor = null
     }
@@ -313,7 +317,8 @@ class Grandmasters(game: Game) : Campaign(game) {
         carriedFragmentSlotStates = slotStates
         carriedFragmentSlots = slots
         carriedFragmentSlotsObserved = slotStates.none { it == FragmentSlotState.UNREADABLE }
-        wisdomReadyHeldThisTurn = false
+        val day = if (date.dayObserved) date.day else -1
+        wisdomReadyHeldThisTurn = day > 0 && day == wisdomFullOnDay
         turnTrainingFragments = null
         val treeLayout = grandmastersWisdomReadyLayoutOnMain(sampler, bitmap.width, bitmap.height)
         if (treeLayout == null) {
@@ -321,7 +326,7 @@ class Grandmasters(game: Game) : Campaign(game) {
             return
         }
         wisdomReadyHeldThisTurn = true
-        val day = if (date.dayObserved) date.day else -1
+        if (day > 0) wisdomFullOnDay = day
         if (day > 0 && day == lastWisdomHeldDay) return
 
         val (treeTapX, treeTapY) = mainTreeTapPoint(treeLayout)
@@ -409,6 +414,8 @@ class Grandmasters(game: Game) : Campaign(game) {
         if (!grandmastersWisdomReadyOnRaceDay(sampler, bitmap.width, bitmap.height)) return
 
         val day = if (date.dayObserved) date.day else -1
+        wisdomReadyHeldThisTurn = true
+        if (day > 0) wisdomFullOnDay = day
         val slots = readGrandmastersFragmentSlots(sampler, bitmap.width, bitmap.height)
         val predicted = resolveReadyWisdomColor(slots, lastAcquiredWisdomColor)
 
@@ -587,7 +594,7 @@ class Grandmasters(game: Game) : Campaign(game) {
     }
 
     override fun onTrainingExecuted(statName: StatName) {
-        if (carriedFragmentSlotsObserved) {
+        if (carriedFragmentSlotsObserved && !wisdomReadyHeldThisTurn) {
             carriedFragmentSlots = projectSlotsAfterTraining(carriedFragmentSlots, turnTrainingFragments?.get(statName))
             carriedFragmentSlotStates = carriedFragmentSlots.map { FragmentSlotState.fromGoddessColorOrEmpty(it) }
         }
@@ -599,7 +606,7 @@ class Grandmasters(game: Game) : Campaign(game) {
         eventRewards: List<String>,
         selectionWeights: List<Int>,
     ): Int? {
-        if (!carriedFragmentSlotsObserved) return null
+        if (!carriedFragmentSlotsObserved || wisdomReadyHeldThisTurn) return null
         val day = if (date.dayObserved) date.day else -1
         val chosen = selectProgenitorsFragmentEventOption(eventTitle, eventRewards, selectionWeights, carriedFragmentSlots, day) ?: return null
         MessageLog.i(
