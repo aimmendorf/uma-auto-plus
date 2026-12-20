@@ -164,6 +164,7 @@ open class DialogHandler(val game: Game) {
                 "overwrite",
                 "quick_mode_settings",
                 "race_details",
+                "race_playback",
                 "race_recommendations",
                 "recreation",
                 "rest",

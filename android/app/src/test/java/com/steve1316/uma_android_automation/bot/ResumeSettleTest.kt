@@ -2437,6 +2437,7 @@ class ResumeSettleTest {
                     "overwrite",
                     "quick_mode_settings",
                     "race_details",
+                    "race_playback",
                     "race_recommendations",
                     "recreation",
                     "rest",
