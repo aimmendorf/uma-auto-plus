@@ -135,6 +135,12 @@ internal interface LegendDevice {
     /** Offers a frame the step does not know to the shared dialog handler; true when it closed something. */
     fun handlePopup(): Boolean
 
+    /** True when the last [handlePopup] call caught an unhandled dialog exception. */
+    fun popupWasUnhandled(): Boolean = false
+
+    /** True when a modal dialog banner is visible on screen (blocks blind splash taps). */
+    fun dialogBannerVisible(): Boolean = false
+
     fun pause(seconds: Double)
 }
 
@@ -327,7 +333,12 @@ internal class DailyLegendRace(private val device: LegendDevice, private val pre
                 LegendScreen.RACE_DETAILS, LegendScreen.RUNNER_SELECTION -> return "Race! was tapped for $legend, but the game went back to its race screens"
 
                 // A result splash has no buttons, only a "TAP" prompt; a dialog over the results goes to the shared handler first.
-                LegendScreen.UNKNOWN -> if (!device.handlePopup() && ++unknowns >= 2) device.press(LegendTarget.TAP_PROMPT)
+                LegendScreen.UNKNOWN -> {
+                    if (!device.handlePopup()) {
+                        if (device.popupWasUnhandled()) return "an unhandled dialog appeared during $legend's results"
+                        if (!device.dialogBannerVisible() && ++unknowns >= 2) device.press(LegendTarget.TAP_PROMPT)
+                    }
+                }
             }
             device.pause(1.0)
         }
@@ -542,10 +553,15 @@ internal class GameLegendDevice(private val game: Game, private val handlePopup:
 
     private fun tapPrompt(): Boolean {
         val bitmap = imageUtils.getSourceBitmap()
+        if (DialogUtils.check(imageUtils, sourceBitmap = bitmap)) return false
         val y = gameY(TeamTrialsGeometry.SPLASH_TAP_Y.toDouble(), ScreenBand.BOTTOM, bitmap.width, bitmap.height)
         CoordinateTap.tap(game.gestureUtils, TeamTrialsGeometry.SPLASH_TAP_X.toDouble(), y, "legend_result_splash_tap")
         return true
     }
+
+    override fun popupWasUnhandled(): Boolean = (game.task as? MiscTask)?.lastLegendPopupUnhandled == true
+
+    override fun dialogBannerVisible(): Boolean = DialogUtils.check(imageUtils)
 
     /** The counter is read on a few frames: an event can raise the daily tickets, so the count is read, never assumed. */
     override fun legendCard(): LegendCardStatus {

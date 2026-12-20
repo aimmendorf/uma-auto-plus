@@ -74,6 +74,10 @@ private class FakeLegendGame(
     val listOpens: Boolean = true,
     /** Popup callback used when an unknown screen checks incidental popups. */
     val onHandlePopup: () -> Boolean = { false },
+    /** Reports whether the last [onHandlePopup] call caught an unhandled dialog. */
+    val onPopupWasUnhandled: () -> Boolean = { false },
+    /** Simulates a visible modal dialog banner on UNKNOWN screens. */
+    val dialogBannerOnUnknown: Boolean = false,
     /** Screen reached when Close is pressed on an UNKNOWN screen during cleanup. */
     val unknownCloseTo: LegendScreen? = null,
 ) : LegendDevice {
@@ -154,6 +158,10 @@ private class FakeLegendGame(
     override fun viewResultsLocked(): Boolean? = viewResultsLocked
 
     override fun handlePopup(): Boolean = onHandlePopup()
+
+    override fun popupWasUnhandled(): Boolean = onPopupWasUnhandled()
+
+    override fun dialogBannerVisible(): Boolean = dialogBannerOnUnknown && screen() == UNKNOWN
 
     override fun pause(seconds: Double) {}
 }
@@ -434,6 +442,50 @@ class DailyLegendRaceTest {
 
         val miscSrc = repoFile("android/app/src/main/java/com/steve1316/uma_android_automation/bot/misc/MiscTask.kt").readText().replace("\r\n", "\n")
         assertTrue(miscSrc.contains("GameLegendDevice.runFromSettings(game, ::handleLegendRacePopup)"))
+    }
+
+    @Test
+    fun `an unhandled dialog during Legend Race results does not blind-tap the splash prompt and exits cleanly to Home`() {
+        val unsafeClass = Class.forName("sun.misc.Unsafe")
+        val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+        val dummyGame =
+            unsafeClass
+                .getMethod("allocateInstance", Class::class.java)
+                .invoke(theUnsafe, com.steve1316.uma_android_automation.bot.Game::class.java) as com.steve1316.uma_android_automation.bot.Game
+
+        var popupCalls = 0
+        val throwingTask =
+            object : MiscTask(dummyGame) {
+                override fun process(): TaskResult? = null
+
+                override fun handleIncidentalPopups(): Boolean {
+                    popupCalls++
+                    throw IllegalStateException("Unhandled dialog: unknown_results_modal")
+                }
+            }
+
+        val game =
+            FakeLegendGame(
+                unknownAfter = VIEW_RESULTS,
+                unknownCloseTo = HOME,
+                onHandlePopup = throwingTask::handleLegendRacePopup,
+                onPopupWasUnhandled = { throwingTask.lastLegendPopupUnhandled },
+            )
+        DailyLegendRace(game, DailyLegendRace.ANY_LEGEND).run()
+        assertTrue(popupCalls >= 1, "results UNKNOWN screen must consult handleLegendRacePopup")
+        assertFalse(TAP_PROMPT in game.taps, "an unhandled dialog over Legend Race results must never receive blind TAP_PROMPT taps")
+        assertTrue(LegendTarget.CLOSE in game.taps, "safe cleanup must close the unhandled dialog")
+        assertEquals(HOME, game.screen, "cleanup must return cleanly to Home")
+
+        // Even without an exception, a visible modal dialog banner on UNKNOWN during results must never receive TAP_PROMPT.
+        val bannerGame =
+            FakeLegendGame(
+                unknownAfter = VIEW_RESULTS,
+                unknownCloseTo = HOME,
+                dialogBannerOnUnknown = true,
+            )
+        DailyLegendRace(bannerGame, DailyLegendRace.ANY_LEGEND).run()
+        assertFalse(TAP_PROMPT in bannerGame.taps, "a visible modal dialog banner on UNKNOWN during results must block blind TAP_PROMPT taps")
     }
 
     @Test

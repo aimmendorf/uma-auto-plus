@@ -87,14 +87,20 @@ abstract class MiscTask(game: Game) : Task(game) {
         return null
     }
 
+    @Volatile
+    internal var lastLegendPopupUnhandled: Boolean = false
+
     /** Popup callback for the post-run Daily Legend Race follow-up: keeps its Close/Cancel/Back cleanup running when an unhandled dialog throws. */
-    internal fun handleLegendRacePopup(): Boolean =
-        try {
+    internal fun handleLegendRacePopup(): Boolean {
+        lastLegendPopupUnhandled = false
+        return try {
             handleIncidentalPopups()
         } catch (e: IllegalStateException) {
+            lastLegendPopupUnhandled = true
             MessageLog.w(TAG, "[LEGEND_RACE] Unhandled popup during follow-up: ${e.message}")
             false
         }
+    }
 
     /** Dismisses incidental popups (login bonus, gift, announcement) that can interrupt any misc flow; subclasses may override. */
     protected open fun handleIncidentalPopups(): Boolean {
