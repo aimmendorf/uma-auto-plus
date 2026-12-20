@@ -602,4 +602,38 @@ class DailyLegendRaceTest {
             "tapItemsRace must check DialogUtils.hasStackedDialogBanners and legendItemsRaceAllowed on the fresh bitmap before tapping Race!",
         )
     }
+
+    @Test
+    fun `tapGrid and tapTopRaceRow reject a stale run generation via checkCurrentRun before capturing or tapping`() {
+        val unsafeClass = Class.forName("sun.misc.Unsafe")
+        val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+        val staleGame =
+            unsafeClass.getMethod("allocateInstance", Class::class.java)
+                .invoke(theUnsafe, com.steve1316.uma_android_automation.bot.Game::class.java)
+                as com.steve1316.uma_android_automation.bot.Game
+        val staleGen = com.steve1316.uma_android_automation.bot.GameGeneration.claim()
+        com.steve1316.uma_android_automation.bot.GameGeneration.claim()
+        com.steve1316.uma_android_automation.bot.Game::class.java
+            .getDeclaredField("runGeneration")
+            .apply { isAccessible = true }
+            .setInt(staleGame, staleGen)
+
+        val device = GameLegendDevice(staleGame) { false }
+
+        val gridErr =
+            org.junit.jupiter.api.Assertions.assertThrows(InterruptedException::class.java) {
+                device.tapGrid(540 to 960)
+            }
+        assertTrue(gridErr.message?.contains("replaced") == true, "expected stale-run InterruptedException, got: ${gridErr.message}")
+
+        val rowMethod = GameLegendDevice::class.java.getDeclaredMethod("tapTopRaceRow").apply { isAccessible = true }
+        val invErr =
+            org.junit.jupiter.api.Assertions.assertThrows(java.lang.reflect.InvocationTargetException::class.java) {
+                rowMethod.invoke(device)
+            }
+        assertTrue(
+            invErr.targetException is InterruptedException,
+            "tapTopRaceRow must throw InterruptedException on a stale run generation before touching capture/dispatch, got: ${invErr.targetException}",
+        )
+    }
 }

@@ -564,6 +564,7 @@ internal class GameLegendDevice(private val game: Game, private val handlePopup:
 
     /** The top row of the race list, which upstream races as the hardest difficulty. */
     private fun tapTopRaceRow(): Boolean {
+        game.checkCurrentRun()
         val captureGen = OwnUiForeground.generation()
         val bitmap = imageUtils.getSourceBitmap()
         if (DialogUtils.check(imageUtils, sourceBitmap = bitmap)) return false
@@ -708,6 +709,7 @@ internal class GameLegendDevice(private val game: Game, private val handlePopup:
     }
 
     override fun tapGrid(point: Pair<Int, Int>) {
+        game.checkCurrentRun()
         val captureGen = OwnUiForeground.generation()
         val bitmap = imageUtils.getSourceBitmap()
         if (DialogUtils.check(imageUtils, sourceBitmap = bitmap)) return

@@ -652,7 +652,7 @@ class Game(
         runGeneration = GameGeneration.claim()
     }
 
-    private fun checkCurrentRun() {
+    internal fun checkCurrentRun() {
         if (GameGeneration.isStale(runGeneration)) throw InterruptedException("This run was replaced by a newer one.")
     }
 
