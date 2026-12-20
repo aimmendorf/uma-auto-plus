@@ -387,6 +387,59 @@ class CareerNotFinishedTest {
         }
 
         @Test
+        fun `single-run CAREER_NOT_FINISHED revocation keeps ledger intact when SQLite clear fails`() {
+            val ledger =
+                SessionLedger("single-revoke", 1_000L, "1.10.3", 10).apply {
+                    queueEnabled = false
+                    totalRuns = 1
+                    addRun(RunRecord(1, 1_000L, 2_000L, "TASK_RESULT_COMPLETE", null, null, "COMPLETED", 75))
+                    completedRuns = 1
+                }
+            var completedRuns = 1
+            var failureCalls = 0
+            val failedRevoke =
+                StartModule.applySingleRunCreditRevocation(
+                    revokePersisted = { false },
+                    onRevoked = {
+                        completedRuns = (completedRuns - 1).coerceAtLeast(0)
+                        ledger.completedRuns = completedRuns
+                        ledger.markFinishLost(1)
+                    },
+                    onFailure = { failureCalls++ },
+                )
+            assertFalse(failedRevoke, "failed SQLite clear must abort single-run credit revocation")
+            assertEquals(1, completedRuns, "completedRuns must stay aligned with SQLite on failed clear")
+            assertEquals(1, ledger.completedRuns, "ledger.completedRuns must not decrement on failed clear")
+            assertFalse(ledger.openJson(now = 2_500L).getJSONArray("runs").getJSONObject(0).optBoolean("finishLost"))
+            assertEquals(1, failureCalls)
+
+            val okRevoke =
+                StartModule.applySingleRunCreditRevocation(
+                    revokePersisted = { true },
+                    onRevoked = {
+                        completedRuns = (completedRuns - 1).coerceAtLeast(0)
+                        ledger.completedRuns = completedRuns
+                        ledger.markFinishLost(1)
+                    },
+                    onFailure = { failureCalls++ },
+                )
+            assertTrue(okRevoke)
+            assertEquals(0, completedRuns)
+            assertEquals(0, ledger.completedRuns)
+            assertTrue(ledger.openJson(now = 2_500L).getJSONArray("runs").getJSONObject(0).optBoolean("finishLost"))
+            assertEquals(1, failureCalls)
+
+            val clearHelper = body(start, "internal fun clearPersistedCareerEndCredit(")
+            assertTrue(clearHelper.contains("): Boolean"), "clearPersistedCareerEndCredit must return Boolean from runQueueStateTransaction")
+            val singleBranch =
+                start
+                    .substring(start.indexOf("val finalizeResult = navigateWithDeadline(reuseLastLaunchSetup, finalizeToHome = true, previousCareerComplete = finishedCareer)"))
+                    .substringAfter("} else if (enableRunQueue && finalizeResult.reasonKey == \"CAREER_NOT_FINISHED\") {")
+                    .substringAfter("} else {")
+            assertTrue(singleBranch.contains("applySingleRunCreditRevocation("))
+        }
+
+        @Test
         fun `between-run navigation on a mid-career skill list halts with CAREER_NOT_FINISHED without tapping Reset or Back`() {
             var resumedCalled = false
             var exitCalled = false

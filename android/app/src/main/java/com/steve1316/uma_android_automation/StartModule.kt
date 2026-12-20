@@ -1524,16 +1524,28 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             runCatching { clearStalePersistedLaunchDeck(context) }
         }
 
+        internal inline fun applySingleRunCreditRevocation(
+            revokePersisted: () -> Boolean,
+            onRevoked: () -> Unit,
+            onFailure: () -> Unit = {},
+        ): Boolean {
+            if (!revokePersisted()) {
+                onFailure()
+                return false
+            }
+            onRevoked()
+            return true
+        }
+
         /** Clears the credited flag on `careerEndKey` when `haltCareerNotFinished` / `markFinishLost` revokes credit, only if it matches [expectedKey] and [expectedCreditedRun]. */
         internal fun clearPersistedCareerEndCredit(
             context: Context,
             expectedKey: CareerEndKey?,
             expectedCreditedRun: Int? = null,
-        ) {
+        ): Boolean =
             runQueueStateTransaction(context, "clear career-end credit") { db ->
                 clearCareerEndCreditInDb(db, expectedKey, expectedCreditedRun)
             }
-        }
 
         /**
          * Promotes a legacy 4-field `careerEndKey` to credited when resuming a saved
@@ -5002,13 +5014,20 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                             if (finalizeResult.lastDetectedState != "STOPPED") ledger.finalizeStopScreen = reportableNavigationScreen(finalizeResult.lastDetectedState).takeIf { it.isNotEmpty() }
                             if (finalizeResult.reasonKey == "CAREER_NOT_FINISHED") {
                                 lastCareerFinished = false
-                                completedRuns = (completedRuns - 1).coerceAtLeast(0)
-                                ledger.completedRuns = completedRuns
-                                clearPersistedCareerEndCredit(context, currentRunCareerEndKey, i)
-                                ledger.markFinishLost(i)?.let {
-                                    StatusBoard.runUpdated(it)
-                                    QueueLedger.refreshOpenSession(context, ledger.sessionId, ledger.openJson())
-                                }
+                                applySingleRunCreditRevocation(
+                                    revokePersisted = { clearPersistedCareerEndCredit(context, currentRunCareerEndKey, i) },
+                                    onRevoked = {
+                                        completedRuns = (completedRuns - 1).coerceAtLeast(0)
+                                        ledger.completedRuns = completedRuns
+                                        ledger.markFinishLost(i)?.let {
+                                            StatusBoard.runUpdated(it)
+                                            QueueLedger.refreshOpenSession(context, ledger.sessionId, ledger.openJson())
+                                        }
+                                    },
+                                    onFailure = {
+                                        MessageLog.e(TAG, "[QUEUE] Failed to clear persisted career-end credit for single run $i; keeping prior ledger count.")
+                                    },
+                                )
                             }
                             MessageLog.w(TAG, "[QUEUE] Career-end finalize did not reach the home screen; the game stays where it stopped.")
                         }
