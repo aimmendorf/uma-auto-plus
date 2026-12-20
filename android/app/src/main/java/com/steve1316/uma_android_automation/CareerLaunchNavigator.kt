@@ -362,18 +362,16 @@ internal fun applyLaunchStateLatch(
             detectedState == CareerLaunchNavigator.LaunchScreenState.CINEMATIC_INTRO ||
             detectedState == CareerLaunchNavigator.LaunchScreenState.QUICK_MODE_PROMPT ||
             detectedState == CareerLaunchNavigator.LaunchScreenState.TAP_TO_CONTINUE
-    if (!isLatchState || previousCareerScreensAhead || !RosterLivenessPolicy.mayLatchCareerLaunch(rosterSelectionPending)) {
-        return current
-    }
-    val enteredLaunchFlow = launchFlowEntered || current.careerLaunchScreenSeen
-    val postStart = enteredLaunchFlow && isPostStartCareerScreen(detectedState)
-    val returnedConfirmation = detectedState == CareerLaunchNavigator.LaunchScreenState.PRE_RUN_CONFIRMATION
+    if (!isLatchState || previousCareerScreensAhead || !RosterLivenessPolicy.mayLatchCareerLaunch(rosterSelectionPending)) return current
+    val entered = launchFlowEntered || current.careerLaunchScreenSeen
+    val postStart = entered && isPostStartCareerScreen(detectedState)
+    val atConfirm = detectedState == CareerLaunchNavigator.LaunchScreenState.PRE_RUN_CONFIRMATION
     return LaunchLatchUpdate(
         careerLaunchInitiated = true,
         newCareerLaunched = current.newCareerLaunched || launchesNewCareer(finalizeToHomeMode, homeSeen = launchFlowEntered),
         careerLaunchScreenSeen = current.careerLaunchScreenSeen || isRealCareerLaunchScreen(detectedState, finalizeToHomeMode, launchFlowEntered),
-        careerStartTapped = if (returnedConfirmation) false else current.careerStartTapped || postStart,
-        careerLaunchAccepted = if (returnedConfirmation) false else current.careerLaunchAccepted || postStart,
+        careerStartTapped = if (atConfirm) false else current.careerStartTapped || postStart,
+        careerLaunchAccepted = if (atConfirm) false else current.careerLaunchAccepted || postStart,
     )
 }
 

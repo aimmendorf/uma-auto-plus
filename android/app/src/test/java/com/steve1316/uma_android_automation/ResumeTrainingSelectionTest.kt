@@ -131,7 +131,7 @@ class ResumeTrainingSelectionTest {
             assertTrue(navigator.contains("isLaunchQuickModePrompt(resumeInProgressCareerMode || careerInFlightMode || careerResumed, skipToggleAlreadyDone, previousCareerScreensAhead)"))
             // A launch that starts over from the title screen keeps both preservePendingLaunchTransaction and careerInFlight by name.
             val startOverBody = body(navigator, "private fun startLaunchOver(")
-            assertTrue(startOverBody.contains("preservePendingLaunchTransaction = preservePendingLaunchTransaction,"))
+            assertTrue(startOverBody.contains("preservePendingLaunchTransaction = preservePendingOnLaunchRestart(preservePendingLaunchTransaction, careerLaunchAccepted),"))
             assertTrue(startOverBody.contains("careerInFlight = careerInFlight,"))
         }
 

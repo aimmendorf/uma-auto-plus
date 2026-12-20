@@ -126,6 +126,15 @@ object CoordinateTap {
         return if (dispatched) tappedPoint else null
     }
 
+    /** Raw coordinate tap without the post-tap loading wait; use [Game.tapCoordinate] when that wait is needed. */
+    fun tap(service: MyAccessibilityService, x: Double, y: Double, label: String, taps: Int = 1): Pair<Int, Int> {
+        // A hold can outlast an accessibility rebind, which would leave the passed service dead.
+        val live = if (OwnUiForeground.waitForGame()) MyAccessibilityService.getInstance() else service
+        val (jx, jy) = resolve(x, y, label)
+        dispatchResolvedTap(live, jx, jy, taps)
+        return Pair(jx, jy)
+    }
+
     private fun dispatchResolvedTap(
         live: MyAccessibilityService,
         jx: Int,
@@ -138,13 +147,4 @@ object CoordinateTap {
                 ProgressTracker.noteAction()
             },
         )
-
-    /** Raw coordinate tap without the post-tap loading wait; use [Game.tapCoordinate] when that wait is needed. */
-    fun tap(service: MyAccessibilityService, x: Double, y: Double, label: String, taps: Int = 1): Pair<Int, Int> {
-        // A hold can outlast an accessibility rebind, which would leave the passed service dead.
-        val live = if (OwnUiForeground.waitForGame()) MyAccessibilityService.getInstance() else service
-        val (jx, jy) = resolve(x, y, label)
-        dispatchResolvedTap(live, jx, jy, taps)
-        return Pair(jx, jy)
-    }
 }
