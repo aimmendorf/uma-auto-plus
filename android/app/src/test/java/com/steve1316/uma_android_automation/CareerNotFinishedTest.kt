@@ -440,6 +440,25 @@ class CareerNotFinishedTest {
         }
 
         @Test
+        fun `single-run CAREER_NOT_FINISHED still marks lastRunIncomplete and careerInFlight when SQLite credit clear fails`() {
+            val ledger =
+                SessionLedger("single-revoke-failed-report", 1_000L, "1.10.3", 10).apply {
+                    queueEnabled = false
+                    totalRuns = 1
+                    addRun(RunRecord(1, 1_000L, 2_000L, "TASK_RESULT_COMPLETE", "Oguri_Cap", "Oguri Cap", "COMPLETED", 75))
+                    completedRuns = 1
+                    finalizeStopKey = "CAREER_NOT_FINISHED"
+                }
+            val facts = ledger.facts(stopRequested = false, stopByBot = false, serviceRunning = true, queueStateActive = false)
+            assertTrue(facts.lastRunIncomplete, "finalizeStopKey=CAREER_NOT_FINISHED must mark lastRunIncomplete even when markFinishLost was skipped")
+            val verdict = classifySessionEnd(facts)
+            assertEquals(SessionEnd.SINGLE_RUN_ENDED, verdict.end)
+            assertTrue(verdict.careerInFlight, "single-run CAREER_NOT_FINISHED must report careerInFlight=true even when SQLite credit clear failed")
+            val reportJson = ledger.report(verdict, 2_500L).toJson()
+            assertEquals("Career not finished", queueReportText(reportJson).title)
+        }
+
+        @Test
         fun `between-run navigation on a mid-career skill list halts with CAREER_NOT_FINISHED without tapping Reset or Back`() {
             var resumedCalled = false
             var exitCalled = false
