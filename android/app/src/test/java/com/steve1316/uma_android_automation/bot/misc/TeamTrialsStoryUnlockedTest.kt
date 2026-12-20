@@ -92,58 +92,101 @@ class TeamTrialsStoryUnlockedTest {
         assertFalse(postMatch.contains("ButtonConfirm"), "handlePostMatchResults must not tap generic ButtonConfirm")
     }
 
+    private fun allocateTask(): TeamTrialsTask {
+        val unsafeClass = Class.forName("sun.misc.Unsafe")
+        val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+        val task = unsafeClass.getMethod("allocateInstance", Class::class.java).invoke(theUnsafe, TeamTrialsTask::class.java) as TeamTrialsTask
+        MiscTask::class.java.getDeclaredField("TAG").apply { isAccessible = true }.set(task, "[TEST]TeamTrialsTask")
+        return task
+    }
+
+    private fun intField(task: TeamTrialsTask, name: String): Int =
+        TeamTrialsTask::class.java.getDeclaredField(name).apply { isAccessible = true }.getInt(task)
+
+    private fun boolField(task: TeamTrialsTask, name: String): Boolean =
+        TeamTrialsTask::class.java.getDeclaredField(name).apply { isAccessible = true }.getBoolean(task)
+
     @Test
     fun `Items Selected only taps Race when top dialog title is Items Selected and never blind-taps stacked or unreadable dialogs`() {
-        var raceTaps = 0
-        var dialogHandles = 0
-        var commits = 0
+        fun runScenario(title: String?, tapResult: Boolean = true): Triple<TeamTrialsTask, Map<String, Any?>, Any> {
+            val task = allocateTask()
+            val freshToken = Any()
+            var readFrame: Any? = null
+            var tappedFrame: Any? = null
+            var raceTaps = 0
+            var otherDialogCalls = 0
+            val waits = mutableListOf<Double>()
+            val device =
+                object : TeamTrialsTask.TeamTrialsItemsDevice {
+                    override fun captureFreshFrame(): Any = freshToken
 
-        val stacked =
-            TeamTrialsTask.runItemsSelectedStep(
-                topDialogTitle = "Purchase Carats",
-                tapRace = {
-                    raceTaps++
-                    true
-                },
-                handleOtherDialog = {
-                    dialogHandles++
-                    true
-                },
-                onCommitted = { commits++ },
-            )
-        assertTrue(stacked == TeamTrialsTask.ItemsSelectedAction.HANDLE_OTHER_DIALOG)
-        assertTrue(raceTaps == 0 && commits == 0 && dialogHandles == 1, "stacked dialog over Items Selected must delegate to popup handler without tapping Race!")
+                    override fun readTopDialogTitle(frame: Any?): String? {
+                        readFrame = frame
+                        return title
+                    }
 
-        val unreadable =
-            TeamTrialsTask.runItemsSelectedStep(
-                topDialogTitle = null,
-                tapRace = {
-                    raceTaps++
-                    true
-                },
-                handleOtherDialog = {
-                    dialogHandles++
-                    true
-                },
-                onCommitted = { commits++ },
-            )
-        assertTrue(unreadable == TeamTrialsTask.ItemsSelectedAction.WAIT)
-        assertTrue(raceTaps == 0 && commits == 0 && dialogHandles == 1, "unreadable top dialog must wait without blind coordinate tap or match commit")
+                    override fun tapRace(frame: Any?): Boolean {
+                        tappedFrame = frame
+                        raceTaps++
+                        return tapResult
+                    }
 
-        val verified =
-            TeamTrialsTask.runItemsSelectedStep(
-                topDialogTitle = "Items Selected",
-                tapRace = {
-                    raceTaps++
-                    true
-                },
-                handleOtherDialog = {
-                    dialogHandles++
-                    true
-                },
-                onCommitted = { commits++ },
+                    override fun handleOtherDialog(): Boolean {
+                        otherDialogCalls++
+                        return true
+                    }
+
+                    override fun waitSeconds(seconds: Double) {
+                        waits += seconds
+                    }
+                }
+            task.handleItemsSelected(device)
+            return Triple(
+                task,
+                mapOf(
+                    "readFrame" to readFrame,
+                    "tappedFrame" to tappedFrame,
+                    "raceTaps" to raceTaps,
+                    "otherDialogCalls" to otherDialogCalls,
+                    "waits" to waits,
+                ),
+                freshToken,
             )
-        assertTrue(verified == TeamTrialsTask.ItemsSelectedAction.TAP_RACE)
-        assertTrue(raceTaps == 1 && commits == 1, "verified Items Selected popup taps Race! and commits the match")
+        }
+
+        // Race Details or any stacked dialog over Items Selected must delegate to popup handler without tapping Race!.
+        for (otherTitle in listOf("Race Details", "Purchase Carats")) {
+            val (task, log, freshToken) = runScenario(otherTitle)
+            assertTrue(log["readFrame"] === freshToken, "$otherTitle: must read title from fresh frame")
+            assertTrue(log["raceTaps"] == 0, "$otherTitle: must not tap Race!")
+            assertTrue(log["otherDialogCalls"] == 1, "$otherTitle: must route to popup handler")
+            assertTrue((log["waits"] as List<*>).isEmpty(), "$otherTitle: must not sleep after popup delegation")
+            assertTrue(intField(task, "matchesCompleted") == 0 && !boolField(task, "matchInProgress"), "$otherTitle: must not commit match")
+        }
+
+        // Unreadable top dialog (null) must wait without tapping Race! or committing the match.
+        val (unreadableTask, unreadableLog, unreadableToken) = runScenario(null)
+        assertTrue(unreadableLog["readFrame"] === unreadableToken)
+        assertTrue(unreadableLog["raceTaps"] == 0, "null title must not blind-tap Race!")
+        assertTrue(unreadableLog["otherDialogCalls"] == 0, "null title must wait rather than invoking popup handler")
+        assertTrue(unreadableLog["waits"] == listOf(1.5), "null title must wait 1.5s")
+        assertTrue(intField(unreadableTask, "matchesCompleted") == 0 && !boolField(unreadableTask, "matchInProgress"))
+
+        // Verified Items Selected popup taps Race! on the same fresh frame and commits the match.
+        val (verifiedTask, verifiedLog, verifiedToken) = runScenario("Items Selected")
+        assertTrue(verifiedLog["readFrame"] === verifiedToken)
+        assertTrue(verifiedLog["tappedFrame"] === verifiedToken, "Race! tap must use the same verified fresh frame")
+        assertTrue(verifiedLog["raceTaps"] == 1)
+        assertTrue(verifiedLog["otherDialogCalls"] == 0)
+        assertTrue(verifiedLog["waits"] == listOf(3.0))
+        assertTrue(intField(verifiedTask, "matchesCompleted") == 1 && boolField(verifiedTask, "matchInProgress"))
+
+        // Default production device reads DialogUtils.getTitle on the fresh frame.
+        val src = repoFile("android/app/src/main/java/com/steve1316/uma_android_automation/bot/misc/TeamTrialsTask.kt").readText().replace("\r\n", "\n")
+        val defaultDevice = src.substringAfter("private fun defaultItemsDevice(): TeamTrialsItemsDevice =").substringBefore("/** No item is picked.")
+        assertTrue(
+            defaultDevice.contains("DialogUtils.getTitle(game.imageUtils, frame as Bitmap, logOnMiss = false)"),
+            "defaultItemsDevice must read top dialog title via DialogUtils.getTitle on the fresh frame",
+        )
     }
 }

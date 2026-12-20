@@ -250,7 +250,7 @@ class TeamTrialsTask(game: Game) : MiscTask(game) {
             }
 
             TeamTrialsScreenState.ITEMS_SELECTED_POPUP -> {
-                handleItemsSelected(sourceBitmap)
+                handleItemsSelected()
                 null
             }
 
@@ -504,24 +504,53 @@ class TeamTrialsTask(game: Game) : MiscTask(game) {
         }
     }
 
+    internal interface TeamTrialsItemsDevice {
+        fun captureFreshFrame(): Any?
+
+        fun readTopDialogTitle(frame: Any?): String?
+
+        fun tapRace(frame: Any?): Boolean
+
+        fun handleOtherDialog(): Boolean
+
+        fun waitSeconds(seconds: Double)
+    }
+
+    private fun defaultItemsDevice(): TeamTrialsItemsDevice =
+        object : TeamTrialsItemsDevice {
+            override fun captureFreshFrame(): Any = game.imageUtils.getSourceBitmap()
+
+            override fun readTopDialogTitle(frame: Any?): String? =
+                DialogUtils.getTitle(game.imageUtils, frame as Bitmap, logOnMiss = false)
+
+            override fun tapRace(frame: Any?): Boolean {
+                val freshBitmap = frame as Bitmap
+                MessageLog.v(TAG, "[STATE] handleItemsSelected:: skipping item picker, clicking Race!.")
+                if (!ButtonRaceExclamationShiftedUp.click(game.imageUtils, sourceBitmap = freshBitmap)) {
+                    val y = gameY(TeamTrialsGeometry.ITEMS_RACE_Y.toDouble(), ScreenBand.DIALOG, freshBitmap.width, freshBitmap.height)
+                    CoordinateTap.tap(game.gestureUtils, TeamTrialsGeometry.ITEMS_RACE_X.toDouble(), y, "items_selected_race_confirm")
+                }
+                return true
+            }
+
+            override fun handleOtherDialog(): Boolean = handleIncidentalPopups()
+
+            override fun waitSeconds(seconds: Double) {
+                game.wait(seconds)
+            }
+        }
+
     /** No item is picked. Only taps Race! when the fresh frame's top dialog title is still Items Selected. */
-    private fun handleItemsSelected(bitmap: Bitmap) {
-        val freshBitmap = game.imageUtils.getSourceBitmap()
-        val topDialogTitle = DialogUtils.getTitle(game.imageUtils, freshBitmap, logOnMiss = false)
+    internal fun handleItemsSelected(device: TeamTrialsItemsDevice = defaultItemsDevice()) {
+        val freshFrame = device.captureFreshFrame()
+        val topDialogTitle = device.readTopDialogTitle(freshFrame)
         val action =
             runItemsSelectedStep(
                 topDialogTitle = topDialogTitle,
-                tapRace = {
-                    MessageLog.v(TAG, "[STATE] handleItemsSelected:: skipping item picker, clicking Race!.")
-                    if (!ButtonRaceExclamationShiftedUp.click(game.imageUtils, sourceBitmap = freshBitmap)) {
-                        val y = gameY(TeamTrialsGeometry.ITEMS_RACE_Y.toDouble(), ScreenBand.DIALOG, freshBitmap.width, freshBitmap.height)
-                        CoordinateTap.tap(game.gestureUtils, TeamTrialsGeometry.ITEMS_RACE_X.toDouble(), y, "items_selected_race_confirm")
-                    }
-                    true
-                },
+                tapRace = { device.tapRace(freshFrame) },
                 handleOtherDialog = {
                     MessageLog.w(TAG, "[WARN] handleItemsSelected:: top dialog is \"$topDialogTitle\", not Items Selected; routing to dialog handler.")
-                    handleIncidentalPopups()
+                    device.handleOtherDialog()
                 },
                 onCommitted = {
                     if (!matchInProgress) {
@@ -532,11 +561,11 @@ class TeamTrialsTask(game: Game) : MiscTask(game) {
                 },
             )
         when (action) {
-            ItemsSelectedAction.TAP_RACE -> game.wait(3.0)
+            ItemsSelectedAction.TAP_RACE -> device.waitSeconds(3.0)
             ItemsSelectedAction.HANDLE_OTHER_DIALOG -> Unit
             ItemsSelectedAction.WAIT -> {
                 MessageLog.w(TAG, "[WARN] handleItemsSelected:: top dialog title unreadable on fresh frame; waiting instead of tapping Race!.")
-                game.wait(1.5)
+                device.waitSeconds(1.5)
             }
         }
     }
