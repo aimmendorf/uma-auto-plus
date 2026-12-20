@@ -446,6 +446,12 @@ internal fun legendDialogScreen(title: String?): LegendScreen? =
  * header without race rows. The Items Selected Race! is read only after the Race Details header, whose own Race! sits at the
  * bottom of the screen.
  */
+/** True only when the fresh frame shows a single unstacked Items Selected dialog banner. */
+internal fun legendItemsRaceAllowed(
+    topDialogTitle: String?,
+    stackedBanners: Boolean,
+): Boolean = !stackedBanners && topDialogTitle == DialogItemsSelected.title
+
 internal fun legendRunnerConfirmAllowed(
     runnerSelectionVisible: Boolean,
     dialogBannerVisible: Boolean,
@@ -579,7 +585,9 @@ internal class GameLegendDevice(private val game: Game, private val handlePopup:
     private fun tapItemsRace(): Boolean {
         val captureGen = OwnUiForeground.generation()
         val bitmap = imageUtils.getSourceBitmap()
-        if (DialogUtils.getTitle(imageUtils, bitmap, logOnMiss = false) != DialogItemsSelected.title) return false
+        val stackedBanners = DialogUtils.hasStackedDialogBanners(imageUtils, bitmap)
+        val topTitle = if (stackedBanners) null else DialogUtils.getTitle(imageUtils, bitmap, logOnMiss = false)
+        if (!legendItemsRaceAllowed(topTitle, stackedBanners)) return false
         return CoordinateTap.tapTemplateOrCoordinateFallback(
             captureGeneration = captureGen,
             findTemplatePoint = { ButtonRaceExclamationShiftedUp.findImageWithBitmap(imageUtils, sourceBitmap = bitmap) },

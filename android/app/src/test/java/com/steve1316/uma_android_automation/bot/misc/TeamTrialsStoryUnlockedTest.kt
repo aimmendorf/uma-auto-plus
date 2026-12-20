@@ -3,6 +3,7 @@ package com.steve1316.uma_android_automation.bot.misc
 import com.steve1316.uma_android_automation.bot.misc.TeamTrialsTask.Companion.ownDialog
 import com.steve1316.uma_android_automation.bot.misc.TeamTrialsTask.Companion.splashTapAllowed
 import com.steve1316.uma_android_automation.bot.misc.TeamTrialsTask.TeamTrialsScreenState
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -253,5 +254,62 @@ class TeamTrialsStoryUnlockedTest {
         assertTrue(defaultDevice.contains("CoordinateTap.tapIfForegroundUnchanged("), "coordinate fallback must use tapIfForegroundUnchanged")
         assertTrue(defaultDevice.contains("isStopped = ::isGestureAborted"), "Team Trials Race! spend tap must honor Stop/Skip via isGestureAborted")
         assertFalse(defaultDevice.contains("CoordinateTap.tap("), "defaultItemsDevice must not call unguarded CoordinateTap.tap")
+    }
+
+    @Test
+    fun `Team Trials Items Selected refuses stacked dialog banners so a dimmer covering modal never triggers Race!`() {
+        // Dimmer covering modal stacked over Items Selected -> refused to null (WAIT, 0 taps).
+        assertEquals(
+            null,
+            TeamTrialsTask.teamTrialsItemsDialogTitle(
+                com.steve1316.uma_android_automation.components.DialogItemsSelected.title,
+                stackedBanners = true,
+            ),
+        )
+        // Brighter covering modal identified as Story Unlocked -> passed through for HANDLE_OTHER_DIALOG.
+        assertEquals(
+            "Story Unlocked",
+            TeamTrialsTask.teamTrialsItemsDialogTitle("Story Unlocked", stackedBanners = true),
+        )
+        // Clean single Items Selected dialog -> allowed.
+        assertEquals(
+            com.steve1316.uma_android_automation.components.DialogItemsSelected.title,
+            TeamTrialsTask.teamTrialsItemsDialogTitle(
+                com.steve1316.uma_android_automation.components.DialogItemsSelected.title,
+                stackedBanners = false,
+            ),
+        )
+
+        var raceTaps = 0
+        var handledOther = 0
+        var committed = 0
+        val stackedAction =
+            TeamTrialsTask.runItemsSelectedStep(
+                topDialogTitle =
+                    TeamTrialsTask.teamTrialsItemsDialogTitle(
+                        com.steve1316.uma_android_automation.components.DialogItemsSelected.title,
+                        stackedBanners = true,
+                    ),
+                tapRace = {
+                    raceTaps++
+                    true
+                },
+                handleOtherDialog = {
+                    handledOther++
+                    true
+                },
+                onCommitted = { committed++ },
+            )
+        assertEquals(TeamTrialsTask.ItemsSelectedAction.WAIT, stackedAction)
+        assertEquals(0, raceTaps)
+        assertEquals(0, handledOther)
+        assertEquals(0, committed)
+
+        val src = repoFile("android/app/src/main/java/com/steve1316/uma_android_automation/bot/misc/TeamTrialsTask.kt").readText().replace("\r\n", "\n")
+        val defaultDevice = src.substringAfter("private fun defaultItemsDevice(): TeamTrialsItemsDevice =").substringBefore("/** No item is picked.")
+        assertTrue(
+            defaultDevice.contains("DialogUtils.hasStackedDialogBanners(") && defaultDevice.contains("teamTrialsItemsDialogTitle("),
+            "defaultItemsDevice.readTopDialogTitle must check DialogUtils.hasStackedDialogBanners via teamTrialsItemsDialogTitle",
+        )
     }
 }

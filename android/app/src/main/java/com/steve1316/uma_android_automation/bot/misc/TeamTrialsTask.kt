@@ -122,6 +122,14 @@ class TeamTrialsTask(game: Game) : MiscTask(game) {
     }
 
     companion object {
+        /**
+         * Refuses an "Items Selected" title read when stacked dialog banners are present (for example
+         * when a dimmer covering modal lets the underlying Items Selected banner win luminance), while
+         * still passing through an identified covering dialog title so the dialog handler can act on it.
+         */
+        internal fun teamTrialsItemsDialogTitle(topDialogTitle: String?, stackedBanners: Boolean): String? =
+            if (stackedBanners && topDialogTitle == DialogItemsSelected.title) null else topDialogTitle
+
         /** Only commits Race! on Items Selected when the fresh frame's top dialog title is still Items Selected. */
         internal fun itemsSelectedAction(topDialogTitle: String?): ItemsSelectedAction =
             when {
@@ -533,7 +541,9 @@ class TeamTrialsTask(game: Game) : MiscTask(game) {
 
             override fun readTopDialogTitle(frame: Any?): String? {
                 val (freshBitmap, _) = frame as Pair<*, *>
-                return DialogUtils.getTitle(game.imageUtils, freshBitmap as Bitmap, logOnMiss = false)
+                val stackedBanners = DialogUtils.hasStackedDialogBanners(game.imageUtils, freshBitmap as Bitmap)
+                val title = DialogUtils.getTitle(game.imageUtils, freshBitmap as Bitmap, logOnMiss = false)
+                return teamTrialsItemsDialogTitle(title, stackedBanners)
             }
 
             override fun tapRace(frame: Any?): Boolean {

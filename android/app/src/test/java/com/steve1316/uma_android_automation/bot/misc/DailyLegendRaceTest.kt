@@ -584,4 +584,22 @@ class DailyLegendRaceTest {
         val gridFn = src.substringAfter("override fun tapGrid(point: Pair<Int, Int>) {").substringBefore("override fun viewResultsLocked()")
         assertTrue(gridFn.contains("DialogUtils.check(") && gridFn.contains("CoordinateTap.tapIfForegroundUnchanged("), "tapGrid must reject covering banners and guard foreground generation")
     }
+
+    @Test
+    fun `tapItemsRace refuses to spend a Legend ticket when stacked dialog banners cover Items Selected`() {
+        assertFalse(
+            legendItemsRaceAllowed(com.steve1316.uma_android_automation.components.DialogItemsSelected.title, stackedBanners = true),
+            "stacked banners over Items Selected must refuse Race! even if luminance picked the underlying banner",
+        )
+        assertFalse(legendItemsRaceAllowed(null, stackedBanners = false))
+        assertFalse(legendItemsRaceAllowed("Connection Error", stackedBanners = false))
+        assertTrue(legendItemsRaceAllowed(com.steve1316.uma_android_automation.components.DialogItemsSelected.title, stackedBanners = false))
+
+        val src = repoFile("android/app/src/main/java/com/steve1316/uma_android_automation/bot/misc/DailyLegendRace.kt").readText().replace("\r\n", "\n")
+        val itemsFn = src.substringAfter("private fun tapItemsRace(): Boolean {").substringBefore("private fun tapPrompt()")
+        assertTrue(
+            itemsFn.contains("DialogUtils.hasStackedDialogBanners(") && itemsFn.contains("legendItemsRaceAllowed("),
+            "tapItemsRace must check DialogUtils.hasStackedDialogBanners and legendItemsRaceAllowed on the fresh bitmap before tapping Race!",
+        )
+    }
 }
