@@ -5064,13 +5064,14 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         val runFinished = effectiveResult.code == TaskResultCode.TASK_RESULT_COMPLETE
                         var careerFinished = completedCareerForScenario(effectiveResult.code, runScenario)
                         var careerInSlot = runLeftCareerInFlight(effectiveResult, enteredWithCareerInFlight)
-                        if ((runFinished || advancesQueuePhaseOnSkip(effectiveResult.code, careerInSlot)) &&
-                            shouldPersistLaunchingPhase(runFinished, careerFinished, creditMarkedOnDisk) {
-                                markPersistedCareerEndCredited(context, i, currentRunCareerEndKey)
+                        if (runFinished || advancesQueuePhaseOnSkip(effectiveResult.code, careerInSlot)) {
+                            if (shouldPersistLaunchingPhase(runFinished, careerFinished, creditMarkedOnDisk) {
+                                    markPersistedCareerEndCredited(context, i, currentRunCareerEndKey)
+                                }
+                            ) {
+                                saveQueueState(context, active = true, currentRun = i, totalRuns = totalRuns, phase = PHASE_LAUNCHING, completedRuns = completedRuns)
+                                ledger.phase = StartModule.PHASE_LAUNCHING
                             }
-                        ) {
-                            saveQueueState(context, active = true, currentRun = i, totalRuns = totalRuns, phase = PHASE_LAUNCHING, completedRuns = completedRuns)
-                            ledger.phase = StartModule.PHASE_LAUNCHING
                         }
                         ledger.completedRuns = completedRuns
                         QueueLedger.refreshOpenSession(context, ledger.sessionId, ledger.openJson())

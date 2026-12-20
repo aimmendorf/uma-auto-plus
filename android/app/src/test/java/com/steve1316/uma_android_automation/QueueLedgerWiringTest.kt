@@ -359,7 +359,7 @@ class QueueLedgerWiringTest {
         @Test
         fun `the launching phase refreshes the open record too`() {
             val launching = after("saveQueueState(context, active = true, currentRun = i, totalRuns = totalRuns, phase = PHASE_LAUNCHING, completedRuns = completedRuns)")
-            val next = launching.lineSequence().drop(1).take(4).joinToString("\n")
+            val next = launching.lineSequence().drop(1).take(5).joinToString("\n")
             assertTrue(next.contains("ledger.phase = StartModule.PHASE_LAUNCHING") && next.contains("QueueLedger.refreshOpenSession("), next)
         }
     }

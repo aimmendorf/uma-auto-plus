@@ -198,7 +198,8 @@ class RunRetryAndResumeTest {
             val gate = loop.indexOf("val runFinished = effectiveResult.code == TaskResultCode.TASK_RESULT_COMPLETE\n                        var careerFinished = completedCareerForScenario(effectiveResult.code, runScenario)\n                        var careerInSlot = runLeftCareerInFlight(effectiveResult, enteredWithCareerInFlight)\n                        if (runFinished || advancesQueuePhaseOnSkip(effectiveResult.code, careerInSlot)) {")
             val save = loop.indexOf("saveQueueState(context, active = true, currentRun = i, totalRuns = totalRuns, phase = PHASE_LAUNCHING, completedRuns = completedRuns)", gate)
             assertTrue(gate in 0 until save, "gate $gate, save $save")
-            assertTrue(loop.substring(gate, save).count { it == '\n' } == 4, "the save is the first thing inside the gate")
+            assertTrue(loop.substring(gate, save).contains("shouldPersistLaunchingPhase("), "career-end credit persistence must gate the PHASE_LAUNCHING save")
+            assertTrue(loop.substring(gate, save).count { it == '\n' } <= 8, "the save stays directly inside the finished-run and credit gate")
         }
 
         @Test
