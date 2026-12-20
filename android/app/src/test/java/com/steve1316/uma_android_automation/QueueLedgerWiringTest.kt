@@ -106,7 +106,7 @@ class QueueLedgerWiringTest {
             val reasons =
                 setOf(
                     "ledger.reasonKey = \"CAREER_NOT_FINISHED\"",
-                    "ledger.reasonKey = accessibilityKey",
+                    "ledger.reasonKey = errorHaltPlan.reasonKey",
                     "ledger.reasonKey = \"GAME_LOADING_STALLED\"",
                     "ledger.reasonKey = inFlightCareerErrorReasonKey(runError)",
                 )

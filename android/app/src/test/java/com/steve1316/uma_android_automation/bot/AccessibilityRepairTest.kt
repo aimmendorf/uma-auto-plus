@@ -821,6 +821,71 @@ class AccessibilityRepairTest {
                 "gameRecoveryFailed halt branch must read errorHaltPlan.careerInFlight",
             )
         }
+
+        @Test
+        fun `accessibility halt classifier and ledger preserve a specific error reasonKey instead of overwriting it`() {
+            val keyedError =
+                TaskResult.Error(
+                    TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED,
+                    "unspent skill points",
+                    reasonKey = "UNSPENT_SKILL_POINTS",
+                    careerStarted = true,
+                )
+            val effective =
+                com.steve1316.uma_android_automation.StartModule.resolveEffectiveRunResult(
+                    result = keyedError,
+                    queueStopRequested = false,
+                    queueStopReason = null,
+                    queueSkipRequested = false,
+                    accessibilityHaltKey = A11Y_TAPS_STOPPED,
+                    unplayable = null,
+                    runNumber = 1,
+                )
+            val plan =
+                com.steve1316.uma_android_automation.StartModule.classifyRunErrorHalt(
+                    result = effective,
+                    gameRecoveryFailed = false,
+                    accessibilityHaltKey = A11Y_TAPS_STOPPED,
+                    gameLoadingStalled = false,
+                    stopOnError = true,
+                    enableRunQueue = true,
+                    enteredWithCareerInFlight = false,
+                    runScenario = "URA Finale",
+                    runNumber = 1,
+                    startFromRun = 1,
+                    coldStartConfirmedCareer = false,
+                )
+            assertEquals(com.steve1316.uma_android_automation.StartModule.Companion.RunErrorHaltKind.ACCESSIBILITY_HALT, plan.kind)
+            assertEquals(
+                "UNSPENT_SKILL_POINTS",
+                plan.reasonKey,
+                "classifyRunErrorHalt must keep a specific error reasonKey when an accessibility halt also fired",
+            )
+
+            // When the error has no specific key, the accessibility key still applies.
+            val unkeyedPlan =
+                com.steve1316.uma_android_automation.StartModule.classifyRunErrorHalt(
+                    result = TaskResult.Error(TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION, "boom", reasonKey = "", careerStarted = true),
+                    gameRecoveryFailed = false,
+                    accessibilityHaltKey = A11Y_TAPS_STOPPED,
+                    gameLoadingStalled = false,
+                    stopOnError = true,
+                    enableRunQueue = true,
+                    enteredWithCareerInFlight = false,
+                    runScenario = "URA Finale",
+                    runNumber = 1,
+                    startFromRun = 1,
+                    coldStartConfirmedCareer = false,
+                )
+            assertEquals(A11Y_TAPS_STOPPED, unkeyedPlan.reasonKey)
+
+            val start = source("$main/StartModule.kt")
+            val a11yBranch = start.substringAfter("val accessibilityKey = effectiveAccessibilityHaltKey(accessibilityHaltKey, effectiveResult)").substringBefore("if (gameLoadingStalled)")
+            assertTrue(
+                a11yBranch.contains("ledger.reasonKey = errorHaltPlan.reasonKey"),
+                "StartModule accessibility halt branch must write errorHaltPlan.reasonKey to the ledger",
+            )
+        }
     }
 
     @Nested

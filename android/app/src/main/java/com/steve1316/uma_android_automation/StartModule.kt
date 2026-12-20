@@ -1079,7 +1079,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                 accessibilityKey != null ->
                     RunErrorHaltPlan(
                         kind = RunErrorHaltKind.ACCESSIBILITY_HALT,
-                        reasonKey = accessibilityKey,
+                        reasonKey = runError?.reasonKey?.trim().orEmpty().ifEmpty { accessibilityKey },
                         careerInFlight =
                             runLeftCareerInFlight(result, enteredWithCareerInFlight) ||
                                 runNumber > startFromRun ||
@@ -4896,7 +4896,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                                 MessageLog.e(TAG, "[QUEUE] Run $i stopped because its taps changed nothing and could not be repaired ($accessibilityKey). Pausing the queue.")
                                 queueHaltReason = "run $i stopped because its taps changed nothing and could not be repaired ($accessibilityKey)"
                                 ledger.haltEnd = SessionEnd.RUN_HALTED
-                                ledger.reasonKey = accessibilityKey
+                                ledger.reasonKey = errorHaltPlan.reasonKey
                                 applyInFlightRunErrorContext(ledger, runError)
                                 queueHaltResultCode = effectiveResult.code.name
                                 queueHaltRun = i
