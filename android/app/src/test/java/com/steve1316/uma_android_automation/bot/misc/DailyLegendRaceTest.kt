@@ -532,4 +532,52 @@ class DailyLegendRaceTest {
         assertTrue(promptFn.contains("CoordinateTap.tapIfForegroundUnchanged("), "tapPrompt must dispatch via tapIfForegroundUnchanged")
         assertFalse(promptFn.contains("CoordinateTap.tap("), "tapPrompt must not call unguarded CoordinateTap.tap")
     }
+
+    @Test
+    fun `a modal dialog banner over non-banner Legend Race screens resolves to UNKNOWN instead of leaking background screens`() {
+        val coveredComponents =
+            listOf(
+                com.steve1316.uma_android_automation.components.LabelDailyPrograms,
+                com.steve1316.uma_android_automation.components.LabelDailyLegendRacesHeader,
+                com.steve1316.uma_android_automation.components.LabelMainRewards,
+                com.steve1316.uma_android_automation.components.ButtonViewResults,
+                com.steve1316.uma_android_automation.components.ButtonSkip,
+                com.steve1316.uma_android_automation.components.ButtonNext,
+                com.steve1316.uma_android_automation.components.ButtonMenuBarRaceSelected,
+                com.steve1316.uma_android_automation.components.ButtonMenuBarHomeSelected,
+            )
+        for (component in coveredComponents) {
+            val covered =
+                legendScreenOf(
+                    dialogScreen = { null },
+                    dialogBannerVisible = true,
+                ) { it == component }
+            assertEquals(
+                UNKNOWN,
+                covered,
+                "a visible modal banner over ${component::class.simpleName} must resolve to UNKNOWN so popup recovery runs instead of tapping through the modal",
+            )
+        }
+
+        // Own banner-bearing modals (Items Selected, Race Details, Race Results) still resolve when no unmapped/stacked dialog covers them.
+        assertEquals(ITEMS_SELECTED, legendScreenOf(dialogScreen = { null }, dialogBannerVisible = true, unmappedDialogVisible = false) { it == com.steve1316.uma_android_automation.components.LabelItemsSelected })
+        assertEquals(RACE_DETAILS, legendScreenOf(dialogScreen = { null }, dialogBannerVisible = true, unmappedDialogVisible = false) { it == com.steve1316.uma_android_automation.components.LabelRaceDetails })
+        assertEquals(NEXT, legendScreenOf(dialogScreen = { null }, dialogBannerVisible = true, unmappedDialogVisible = false) { it == com.steve1316.uma_android_automation.components.LabelRaceResultsHeader })
+
+        // An unmapped dialog (e.g. Race Playback / Connection Error) or stacked dialog banners over own modals resolves to UNKNOWN.
+        assertTrue(isUnmappedLegendDialog(title = "Connection Error", mappedDialog = null, stackedBanners = false))
+        assertTrue(isUnmappedLegendDialog(title = null, mappedDialog = null, stackedBanners = true))
+        assertFalse(isUnmappedLegendDialog(title = com.steve1316.uma_android_automation.components.DialogItemsSelected.title, mappedDialog = null, stackedBanners = false))
+        assertFalse(isUnmappedLegendDialog(title = com.steve1316.uma_android_automation.components.DialogRaceDetails.title, mappedDialog = null, stackedBanners = false))
+        assertEquals(
+            UNKNOWN,
+            legendScreenOf(dialogScreen = { null }, dialogBannerVisible = true, unmappedDialogVisible = true) { it == com.steve1316.uma_android_automation.components.LabelItemsSelected },
+        )
+
+        val src = repoFile("android/app/src/main/java/com/steve1316/uma_android_automation/bot/misc/DailyLegendRace.kt").readText().replace("\r\n", "\n")
+        val rowFn = src.substringAfter("private fun tapTopRaceRow(): Boolean {").substringBefore("private fun tapItemsRace()")
+        assertTrue(rowFn.contains("DialogUtils.check(") && rowFn.contains("CoordinateTap.tapIfForegroundUnchanged("), "tapTopRaceRow must reject covering banners and guard foreground generation")
+        val gridFn = src.substringAfter("override fun tapGrid(point: Pair<Int, Int>) {").substringBefore("override fun viewResultsLocked()")
+        assertTrue(gridFn.contains("DialogUtils.check(") && gridFn.contains("CoordinateTap.tapIfForegroundUnchanged("), "tapGrid must reject covering banners and guard foreground generation")
+    }
 }

@@ -31,6 +31,7 @@ import com.steve1316.uma_android_automation.components.DialogDataUpdate
 import com.steve1316.uma_android_automation.components.DialogItemsSelected
 import com.steve1316.uma_android_automation.components.DialogObjects
 import com.steve1316.uma_android_automation.components.DialogPurchaseCarats
+import com.steve1316.uma_android_automation.components.DialogRaceDetails
 import com.steve1316.uma_android_automation.components.DialogUtils
 import com.steve1316.uma_android_automation.components.LabelDailyLegendLogos
 import com.steve1316.uma_android_automation.components.LabelDailyLegendRacesHeader
@@ -449,19 +450,34 @@ internal fun legendRunnerConfirmAllowed(
     dialogBannerVisible: Boolean,
 ): Boolean = runnerSelectionVisible && !dialogBannerVisible
 
+/** True when a recognized dialog other than Legend Race's own modals (or two stacked dialog banners) is covering the screen. */
+internal fun isUnmappedLegendDialog(
+    title: String?,
+    mappedDialog: LegendScreen?,
+    stackedBanners: Boolean = false,
+): Boolean =
+    stackedBanners ||
+        (title != null &&
+            mappedDialog == null &&
+            title != DialogItemsSelected.title &&
+            title != DialogRaceDetails.title)
+
 internal fun legendScreenOf(
     dialogScreen: () -> LegendScreen?,
     dialogBannerVisible: Boolean = false,
+    unmappedDialogVisible: Boolean = false,
     shows: (ComponentInterface) -> Boolean,
 ): LegendScreen =
     dialogScreen()
         ?: when {
+            unmappedDialogVisible -> LegendScreen.UNKNOWN
             shows(LabelItemsSelected) -> LegendScreen.ITEMS_SELECTED
+            shows(LabelRaceDetails) -> LegendScreen.RACE_DETAILS
+            shows(LabelRaceResultsHeader) -> LegendScreen.NEXT
+            dialogBannerVisible -> LegendScreen.UNKNOWN
             shows(LabelDailyPrograms) -> LegendScreen.DAILY_PROGRAMS
             shows(LabelDailyLegendRacesHeader) && !shows(LabelMainRewards) -> LegendScreen.LEGEND_GRID
-            shows(LabelRaceResultsHeader) -> LegendScreen.NEXT
-            shows(LabelRaceDetails) -> LegendScreen.RACE_DETAILS
-            shows(LabelLegendRunnerSelection) && !dialogBannerVisible -> LegendScreen.RUNNER_SELECTION
+            shows(LabelLegendRunnerSelection) -> LegendScreen.RUNNER_SELECTION
             shows(LabelMainRewards) -> LegendScreen.RACE_LIST
             shows(ButtonRaceExclamationShiftedUp) -> LegendScreen.ITEMS_SELECTED
             shows(ButtonViewResults) -> LegendScreen.RACE_PREP
@@ -478,16 +494,23 @@ internal class GameLegendDevice(private val game: Game, private val handlePopup:
 
     override fun screen(): LegendScreen {
         val bitmap = imageUtils.getSourceBitmap()
+        val bannerVisible = DialogUtils.check(imageUtils, sourceBitmap = bitmap)
+        val title = if (bannerVisible) DialogUtils.getTitle(imageUtils, bitmap, logOnMiss = false) else null
+        val mapped = legendDialogScreen(title)
+        val unmapped =
+            isUnmappedLegendDialog(
+                title = title,
+                mappedDialog = mapped,
+                stackedBanners = if (bannerVisible) DialogUtils.hasStackedDialogBanners(imageUtils, bitmap) else false,
+            )
         return legendScreenOf(
-            dialogScreen = { dialogScreen(bitmap) },
-            dialogBannerVisible = DialogUtils.check(imageUtils, sourceBitmap = bitmap),
+            dialogScreen = { mapped },
+            dialogBannerVisible = bannerVisible,
+            unmappedDialogVisible = unmapped,
         ) { bitmap.shows(it) }
     }
 
     private fun Bitmap.shows(component: ComponentInterface): Boolean = component.check(imageUtils, sourceBitmap = this)
-
-    /** Reads the dialog title quietly: most unknown frames are transitions, not dialogs. */
-    private fun dialogScreen(bitmap: Bitmap): LegendScreen? = legendDialogScreen(DialogUtils.getTitle(imageUtils, bitmap, logOnMiss = false))
 
     override fun press(target: LegendTarget): Boolean {
         val clicked =
@@ -534,9 +557,17 @@ internal class GameLegendDevice(private val game: Game, private val handlePopup:
 
     /** The top row of the race list, which upstream races as the hardest difficulty. */
     private fun tapTopRaceRow(): Boolean {
-        val top = LabelMainRewards.findAll(imageUtils).minByOrNull { it.y } ?: return false
-        game.tap(imageUtils.relX(top.x, ROW_BANNER_DX).toDouble(), imageUtils.relY(top.y, ROW_BANNER_DY).toDouble())
-        return true
+        val captureGen = OwnUiForeground.generation()
+        val bitmap = imageUtils.getSourceBitmap()
+        if (DialogUtils.check(imageUtils, sourceBitmap = bitmap)) return false
+        val top = LabelMainRewards.findAllWithBitmap(imageUtils, bitmap).minByOrNull { it.y } ?: return false
+        return CoordinateTap.tapIfForegroundUnchanged(
+            game.gestureUtils,
+            imageUtils.relX(top.x, ROW_BANNER_DX).toDouble(),
+            imageUtils.relY(top.y, ROW_BANNER_DY).toDouble(),
+            "legend_top_race_row",
+            captureGeneration = captureGen,
+        ) != null
     }
 
     /**
@@ -664,7 +695,16 @@ internal class GameLegendDevice(private val game: Game, private val handlePopup:
     }
 
     override fun tapGrid(point: Pair<Int, Int>) {
-        game.tap(point.first.toDouble(), point.second.toDouble())
+        val captureGen = OwnUiForeground.generation()
+        val bitmap = imageUtils.getSourceBitmap()
+        if (DialogUtils.check(imageUtils, sourceBitmap = bitmap)) return
+        CoordinateTap.tapIfForegroundUnchanged(
+            game.gestureUtils,
+            point.first.toDouble(),
+            point.second.toDouble(),
+            "legend_grid_card",
+            captureGeneration = captureGen,
+        )
         game.wait(1.0)
     }
 
