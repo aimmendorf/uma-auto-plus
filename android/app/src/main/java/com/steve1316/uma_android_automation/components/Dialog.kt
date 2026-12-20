@@ -285,11 +285,17 @@ object DialogUtils {
         val matches = mutableListOf<DialogBannerMatch>()
         for (template in titleGradientTemplates) {
             if (template == "components/label/trophy_won") continue
-            val hits = imageUtils.findAllWithBitmap(template, sourceBitmap = bitmap)
+            val hits = imageUtils.findAllWithBitmap(template, sourceBitmap = bitmap, region = Region.topHalf)
             if (hits.isEmpty()) continue
             val templateBitmap = imageUtils.getTemplateBitmap(template.substringAfterLast('/'), "images/" + template.substringBeforeLast('/')) ?: continue
-            val w = templateBitmap.width
-            val h = templateBitmap.height
+            val (w, h) =
+                try {
+                    templateBitmap.width to templateBitmap.height
+                } finally {
+                    if (!templateBitmap.isRecycled) {
+                        templateBitmap.recycle()
+                    }
+                }
             for (hit in hits) {
                 matches += DialogBannerMatch(hit, w, h)
             }

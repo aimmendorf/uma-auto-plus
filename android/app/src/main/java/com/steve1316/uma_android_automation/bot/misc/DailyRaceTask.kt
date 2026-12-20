@@ -140,7 +140,10 @@ class DailyRaceTask(game: Game) : MiscTask(game) {
             if (!matchesMultiRace) return false
             val conflictingCoherent =
                 trimmed.any { text ->
-                    text.length >= 6 && TextUtils.matchStringInList(text, listOf("Multi-Race"), threshold = 0.85) == null
+                    val compact = text.filter { it.isLetterOrDigit() }
+                    compact.length >= 8 &&
+                        TextUtils.matchStringInList(text, listOf("Multi-Race"), threshold = 0.85) == null &&
+                        !"MultiRace".contains(compact, ignoreCase = true)
                 }
             return !conflictingCoherent
         }

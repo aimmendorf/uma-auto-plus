@@ -376,7 +376,7 @@ class DailyRaceSessionTest {
             assertEquals(listOf(1.5), seam.waits, "banner $badBanner must wait instead of committing")
         }
 
-        for (goodBanner in listOf(listOf("Multi-Race"), listOf("A R", "Multi Race"), listOf("Multi-Races"))) {
+        for (goodBanner in listOf(listOf("Multi-Race"), listOf("A R", "Multi Race"), listOf("M u l t i", "Multi-Race"), listOf("Multi-Races"))) {
             val task = allocateTask()
             val seam = BannerSeam(goodBanner)
             task.handleMultiRacePopupWith(seam)
@@ -422,6 +422,11 @@ class DailyRaceSessionTest {
             },
             "readTitle must select the brighter undimmed foreground banner over a dimmed background banner",
         )
+
+        val dialogSrc = repoFile("android/app/src/main/java/com/steve1316/uma_android_automation/components/Dialog.kt").readText().replace("\r\n", "\n")
+        val collectFn = dialogSrc.substringAfter("private fun collectGradientBannerClusters(").substringBefore("/** True when two or more")
+        assertTrue(collectFn.contains("region = Region.topHalf"), "collectGradientBannerClusters must restrict gradient hits to Region.topHalf so bottom-half green buttons never fake stacked dialogs")
+        assertTrue(collectFn.contains("templateBitmap.recycle()"), "collectGradientBannerClusters must recycle decoded template bitmaps")
     }
 
     @Test
