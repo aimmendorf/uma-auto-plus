@@ -130,11 +130,19 @@ class DailyRaceTask(game: Game) : MiscTask(game) {
     }
 
     companion object {
-        internal fun isMultiRaceDialogTitle(bannerTexts: List<String>): Boolean =
-            bannerTexts.any { raw ->
-                val trimmed = raw.trim()
-                trimmed.length in 7..13 && TextUtils.matchStringInList(trimmed, listOf("Multi-Race"), threshold = 0.85) != null
-            }
+        internal fun isMultiRaceDialogTitle(bannerTexts: List<String>): Boolean {
+            val trimmed = bannerTexts.map { it.trim() }.filter { it.isNotEmpty() }
+            val matchesMultiRace =
+                trimmed.any { text ->
+                    text.length in 7..13 && TextUtils.matchStringInList(text, listOf("Multi-Race"), threshold = 0.85) != null
+                }
+            if (!matchesMultiRace) return false
+            val conflictingCoherent =
+                trimmed.any { text ->
+                    text.length >= 6 && TextUtils.matchStringInList(text, listOf("Multi-Race"), threshold = 0.85) == null
+                }
+            return !conflictingCoherent
+        }
 
         internal fun multiRacePopupAction(
             finishReason: String?,

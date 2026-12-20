@@ -368,7 +368,7 @@ class DailyRaceSessionTest {
             }
         }
 
-        for (badBanner in listOf(emptyList(), listOf("A R"), listOf("Confirm Reroll"), listOf("Multi-Race Error"))) {
+        for (badBanner in listOf(emptyList(), listOf("A R"), listOf("Confirm Reroll"), listOf("Multi-Race Error"), listOf("Multi-Race", "Purchase Carats"), listOf("Confirm Reroll", "Multi-Race"))) {
             val task = allocateTask()
             val seam = BannerSeam(badBanner)
             task.handleMultiRacePopupWith(seam)
@@ -386,6 +386,42 @@ class DailyRaceSessionTest {
         val taskSrc = repoFile("android/app/src/main/java/com/steve1316/uma_android_automation/bot/misc/DailyRaceTask.kt").readText().replace("\r\n", "\n")
         val defaultSeam = taskSrc.substringAfter("private fun defaultCommitSeam():").substringBefore("/** The stepper defaults")
         assertTrue(defaultSeam.contains("DialogUtils.readDialogBannerTexts("), "defaultCommitSeam must read raw banner OCR text on the fresh frame")
+
+        // DialogUtils vertical clustering: repeated horizontal hits along one banner stay a single cluster,
+        // while two stacked dialogs at distinct Y rows pick the brighter foreground banner for getTitle()
+        // and refuse stacked banners in readDialogBannerTexts().
+        val sameBanner =
+            listOf(
+                com.steve1316.uma_android_automation.components.DialogUtils.DialogBannerMatch(org.opencv.core.Point(120.0, 560.0), 40, 92),
+                com.steve1316.uma_android_automation.components.DialogUtils.DialogBannerMatch(org.opencv.core.Point(480.0, 566.0), 40, 92),
+                com.steve1316.uma_android_automation.components.DialogUtils.DialogBannerMatch(org.opencv.core.Point(920.0, 558.0), 40, 92),
+            )
+        val singleClusters = com.steve1316.uma_android_automation.components.DialogUtils.clusterBannerRows(sameBanner)
+        assertEquals(1, singleClusters.size, "horizontal repeats on one dialog banner must form a single cluster")
+        assertEquals(
+            120.0,
+            com.steve1316.uma_android_automation.components.DialogUtils.resolveBannerClustersForTitleRead(singleClusters, rejectStacked = true) { 180.0 }?.location?.x,
+            "single banner cluster must pick the outermost edge hit for full banner width",
+        )
+
+        val backgroundHit = com.steve1316.uma_android_automation.components.DialogUtils.DialogBannerMatch(org.opencv.core.Point(110.0, 420.0), 40, 92)
+        val foregroundHit = com.steve1316.uma_android_automation.components.DialogUtils.DialogBannerMatch(org.opencv.core.Point(110.0, 680.0), 40, 92)
+        val stackedClusters = com.steve1316.uma_android_automation.components.DialogUtils.clusterBannerRows(listOf(backgroundHit, foregroundHit))
+        assertEquals(2, stackedClusters.size, "two stacked modals at distinct Y coordinates must form two clusters")
+        assertEquals(
+            null,
+            com.steve1316.uma_android_automation.components.DialogUtils.resolveBannerClustersForTitleRead(stackedClusters, rejectStacked = true) {
+                if (it.location.y > 600.0) 210.0 else 95.0
+            },
+            "readDialogBannerTexts must refuse stacked dialog banners so Multi-Race cannot tap through a foreground modal",
+        )
+        assertEquals(
+            foregroundHit,
+            com.steve1316.uma_android_automation.components.DialogUtils.resolveBannerClustersForTitleRead(stackedClusters, rejectStacked = false) {
+                if (it.location.y > 600.0) 210.0 else 95.0
+            },
+            "readTitle must select the brighter undimmed foreground banner over a dimmed background banner",
+        )
     }
 
     @Test

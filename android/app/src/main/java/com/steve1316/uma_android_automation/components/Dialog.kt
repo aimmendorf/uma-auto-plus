@@ -206,43 +206,124 @@ object DialogUtils {
         return readTitle(imageUtils, bitmap, logOnMiss) ?: titleFromPixels(bitmap)
     }
 
-    private fun readTitle(imageUtils: CustomImageUtils, bitmap: Bitmap, logOnMiss: Boolean): String? {
-        var templateBitmap: Bitmap? = null
-        var titleLocation: Point? = null
+    internal data class DialogBannerMatch(
+        val location: Point,
+        val templateWidth: Int,
+        val templateHeight: Int,
+    )
+
+    /**
+     * Groups dialog title-banner hits into vertical row clusters so repeated horizontal hits on one
+     * banner stay one dialog while stacked modals at distinct Y coordinates form separate clusters.
+     */
+    internal fun clusterBannerRows(
+        matches: List<DialogBannerMatch>,
+        rowTolerancePx: Double = 60.0,
+    ): List<List<DialogBannerMatch>> {
+        if (matches.isEmpty()) return emptyList()
+        val sorted = matches.sortedBy { it.location.y }
+        val clusters = mutableListOf<MutableList<DialogBannerMatch>>()
+        for (match in sorted) {
+            val last = clusters.lastOrNull()
+            if (last != null && kotlin.math.abs(match.location.y - last.first().location.y) <= rowTolerancePx) {
+                last += match
+            } else {
+                clusters += mutableListOf(match)
+            }
+        }
+        return clusters
+    }
+
+    /**
+     * Picks the active dialog banner from vertical [clusters]. When [rejectStacked] is true and
+     * multiple vertical banner rows are visible, returns null so callers such as Multi-Race confirm
+     * refuse to act on a stacked modal. Otherwise selects the brightest cluster so an undimmed
+     * foreground modal beats a dimmed background dialog under brightness-invariant template matching.
+     */
+    internal fun resolveBannerClustersForTitleRead(
+        clusters: List<List<DialogBannerMatch>>,
+        rejectStacked: Boolean,
+        screenWidth: Int = 1080,
+        meanLuminanceAt: (DialogBannerMatch) -> Double,
+    ): DialogBannerMatch? {
+        if (clusters.isEmpty()) return null
+        if (rejectStacked && clusters.size > 1) return null
+        val reps =
+            clusters.map { cluster ->
+                cluster.minBy { match ->
+                    val x = match.location.x - (match.templateWidth / 2.0)
+                    minOf(x, screenWidth - x).coerceAtLeast(0.0)
+                }
+            }
+        if (reps.size == 1) return reps.first()
+        return reps.maxByOrNull { meanLuminanceAt(it) }
+    }
+
+    private fun meanBannerLuminance(bitmap: Bitmap, match: DialogBannerMatch): Double {
+        val halfW = (match.templateWidth / 2).coerceAtLeast(1)
+        val halfH = (match.templateHeight / 2).coerceAtLeast(1)
+        val left = (match.location.x.toInt() - halfW).coerceIn(0, (bitmap.width - 1).coerceAtLeast(0))
+        val top = (match.location.y.toInt() - halfH).coerceIn(0, (bitmap.height - 1).coerceAtLeast(0))
+        val right = (match.location.x.toInt() + halfW).coerceIn(left, (bitmap.width - 1).coerceAtLeast(0))
+        val bottom = (match.location.y.toInt() + halfH).coerceIn(top, (bitmap.height - 1).coerceAtLeast(0))
+        var sum = 0.0
+        var count = 0
+        for (py in top..bottom step 4) {
+            for (px in left..right step 4) {
+                val argb = bitmap.getPixel(px, py)
+                val r = (argb shr 16) and 0xFF
+                val g = (argb shr 8) and 0xFF
+                val b = argb and 0xFF
+                sum += 0.299 * r + 0.587 * g + 0.114 * b
+                count++
+            }
+        }
+        return if (count > 0) sum / count else 0.0
+    }
+
+    private fun collectGradientBannerClusters(imageUtils: CustomImageUtils, bitmap: Bitmap): List<List<DialogBannerMatch>> {
+        val matches = mutableListOf<DialogBannerMatch>()
         for (template in titleGradientTemplates) {
-            // Find the location of the title gradient in the given bitmap.
-            titleLocation =
+            if (template == "components/label/trophy_won") continue
+            val hits = imageUtils.findAllWithBitmap(template, sourceBitmap = bitmap)
+            if (hits.isEmpty()) continue
+            val templateBitmap = imageUtils.getTemplateBitmap(template.substringAfterLast('/'), "images/" + template.substringBeforeLast('/')) ?: continue
+            val w = templateBitmap.width
+            val h = templateBitmap.height
+            for (hit in hits) {
+                matches += DialogBannerMatch(hit, w, h)
+            }
+        }
+        val rowTolerancePx = (bitmap.height * 0.032).coerceAtLeast(36.0)
+        return clusterBannerRows(matches, rowTolerancePx = rowTolerancePx)
+    }
+
+    /** True when two or more vertically separated dialog title banners are visible simultaneously (stacked modals). */
+    internal fun hasStackedDialogBanners(imageUtils: CustomImageUtils, bitmap: Bitmap): Boolean =
+        collectGradientBannerClusters(imageUtils, bitmap).size > 1
+
+    private fun readTitle(imageUtils: CustomImageUtils, bitmap: Bitmap, logOnMiss: Boolean): String? {
+        val clusters = collectGradientBannerClusters(imageUtils, bitmap)
+        val banner =
+            resolveBannerClustersForTitleRead(clusters, rejectStacked = false, screenWidth = bitmap.width) {
+                meanBannerLuminance(bitmap, it)
+            }
+        if (banner == null) {
+            // The trophy banner anchor names its dialog outright: the "TROPHY WON!" WordArt
+            // defeats OCR (reads empty, tripping the empty-text bail below), so the popup
+            // can never be identified through the text pipeline.
+            val trophyHit =
                 imageUtils.findImageWithBitmap(
-                    template,
+                    "components/label/trophy_won",
                     sourceBitmap = bitmap,
                     suppressError = true,
                 )
-            if (titleLocation != null) {
-                // The trophy banner anchor names its dialog outright: the "TROPHY WON!" WordArt
-                // defeats OCR (reads empty, tripping the empty-text bail below), so the popup
-                // can never be identified through the text pipeline.
-                if (template == "components/label/trophy_won") {
-                    return DialogTrophyWon.title
-                }
-                // Retrieve the template bitmap to calculate the bounding box.
-                templateBitmap = imageUtils.getTemplateBitmap(template.substringAfterLast('/'), "images/" + template.substringBeforeLast('/'))
-                break
-            }
-        }
-
-        // Return null if the title location could not be determined.
-        if (titleLocation == null) {
-            return null
-        }
-
-        // Return null if we failed to find the template bitmap for calculations.
-        if (templateBitmap == null) {
-            return null
+            return if (trophyHit != null) DialogTrophyWon.title else null
         }
 
         // Calculate the top-left coordinates and the bounding box of the title.
-        val x = titleLocation.x - (templateBitmap.width / 2.0)
-        val y = titleLocation.y - (templateBitmap.height / 2.0)
+        val x = banner.location.x - (banner.templateWidth / 2.0)
+        val y = banner.location.y - (banner.templateHeight / 2.0)
 
         // The title bar's gradient pattern repeats, so a template match can land anywhere along
         // the bar rather than strictly at its left edge. The bar is horizontally centered, so
@@ -256,7 +337,7 @@ object DialogUtils {
                 imageUtils.relX(leftEdgeX, 0),
                 imageUtils.relY(y, 0),
                 imageUtils.relWidth((CanonicalScreen.width - (leftEdgeX * 2)).toInt()),
-                imageUtils.relHeight(templateBitmap.height),
+                imageUtils.relHeight(banner.templateHeight),
             )
 
         // Perform OCR on the identified title region.
@@ -368,28 +449,24 @@ object DialogUtils {
      * produces no text, or [DialogTrophyWon.title] when the trophy header anchor matches.
      */
     internal fun readDialogBannerTexts(imageUtils: CustomImageUtils, bitmap: Bitmap): List<String> {
-        var templateBitmap: Bitmap? = null
-        var titleLocation: Point? = null
-        for (template in titleGradientTemplates) {
-            titleLocation = imageUtils.findImageWithBitmap(template, sourceBitmap = bitmap, suppressError = true)
-            if (titleLocation != null) {
-                if (template == "components/label/trophy_won") {
-                    return listOf(DialogTrophyWon.title)
-                }
-                templateBitmap = imageUtils.getTemplateBitmap(template.substringAfterLast('/'), "images/" + template.substringBeforeLast('/'))
-                break
-            }
+        val clusters = collectGradientBannerClusters(imageUtils, bitmap)
+        if (clusters.isEmpty()) {
+            val trophyHit = imageUtils.findImageWithBitmap("components/label/trophy_won", sourceBitmap = bitmap, suppressError = true)
+            return if (trophyHit != null) listOf(DialogTrophyWon.title) else emptyList()
         }
-        if (titleLocation == null || templateBitmap == null) return emptyList()
-        val x = titleLocation.x - (templateBitmap.width / 2.0)
-        val y = titleLocation.y - (templateBitmap.height / 2.0)
+        val banner =
+            resolveBannerClustersForTitleRead(clusters, rejectStacked = true, screenWidth = bitmap.width) {
+                meanBannerLuminance(bitmap, it)
+            } ?: return emptyList()
+        val x = banner.location.x - (banner.templateWidth / 2.0)
+        val y = banner.location.y - (banner.templateHeight / 2.0)
         val leftEdgeX = minOf(x, CanonicalScreen.width - x)
         val bbox =
             BoundingBox(
                 imageUtils.relX(leftEdgeX, 0),
                 imageUtils.relY(y, 0),
                 imageUtils.relWidth((CanonicalScreen.width - (leftEdgeX * 2)).toInt()),
-                imageUtils.relHeight(templateBitmap.height),
+                imageUtils.relHeight(banner.templateHeight),
             )
         val results = mutableListOf<String>()
         val thresholded =
