@@ -2095,6 +2095,36 @@ class GrandConcertCycleTest {
     }
 
     @Test
+    fun `late-opening lesson shop recheck requires Lesson list presence instead of treating any non-Main frame as open`() {
+        var waits = 0
+        assertFalse(
+            com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.confirmLateLessonShopOpen(
+                waitBeforeRecheck = { waits++ },
+                isMainScreen = { false },
+                isLessonListPresent = { false },
+            ),
+            "transient dialog or template miss with no Lesson list must roll back instead of tapping Lesson Back",
+        )
+        assertEquals(1, waits)
+        assertTrue(
+            com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.confirmLateLessonShopOpen(
+                waitBeforeRecheck = { waits++ },
+                isMainScreen = { false },
+                isLessonListPresent = { true },
+            ),
+            "Main gone with Lesson list positively present proves the shop opened late",
+        )
+        assertEquals(2, waits)
+
+        val gcSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/GrandConcert.kt")
+        val hook = method(gcSrc, "override fun onBeforeMainScreenUpdate()")
+        assertTrue(
+            hook.contains("isLessonListPresent = { isGrandConcertLessonListPresent() }"),
+            "onBeforeMainScreenUpdate must verify Lesson list presence before treating a late open as successful",
+        )
+    }
+
+    @Test
     fun `Stop Before Finals backtracks across earlier unreadable turns when first fresh read lands on turn 72 or later`() {
         // Behavioral check: started on Turn 71 (date unreadable, 1 turn advance observed), first fresh read on Turn 72 -> seeds 71 < 72 and stops.
         val backtracker = com.steve1316.uma_android_automation.bot.InexactPreDebutStopBacktracker()

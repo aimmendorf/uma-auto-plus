@@ -66,6 +66,7 @@ import com.steve1316.uma_android_automation.utils.grandConcertConcertConfirmPres
 import com.steve1316.uma_android_automation.utils.grandConcertConcertPendingScreenPresent
 import com.steve1316.uma_android_automation.utils.grandConcertCutsceneCheckboxState
 import com.steve1316.uma_android_automation.utils.grandConcertDialogHeaderPresent
+import com.steve1316.uma_android_automation.utils.grandConcertLessonListPresent
 import com.steve1316.uma_android_automation.utils.grandConcertLessonSlotState
 import com.steve1316.uma_android_automation.utils.grandConcertOnStagePresent
 import com.steve1316.uma_android_automation.utils.grandConcertPendingHypeTier
@@ -876,7 +877,14 @@ class GrandConcert(game: Game) : Campaign(game) {
                     exitLessonShop()
                 }
                 LessonShopVisitOutcome.ROLLBACK_NOT_OPENED -> {
-                    if (tapped && confirmLateLessonShopOpen(waitBeforeRecheck = { game.wait(0.5) }, isMainScreen = { checkMainScreen() })) {
+                    if (
+                        tapped &&
+                        confirmLateLessonShopOpen(
+                            waitBeforeRecheck = { game.wait(0.5) },
+                            isMainScreen = { checkMainScreen() },
+                            isLessonListPresent = { isGrandConcertLessonListPresent() },
+                        )
+                    ) {
                         MessageLog.w(TAG, "[GRAND_CONCERT] [LESSON_READ] Lesson shop finished opening after initial read window; closing back to the career screen.")
                         exitLessonShop()
                     } else {
@@ -1339,6 +1347,12 @@ class GrandConcert(game: Game) : Campaign(game) {
         game.wait(0.5)
     }
 
+    private fun isGrandConcertLessonListPresent(): Boolean {
+        val bitmap = game.imageUtils.getSourceBitmap()
+        val sampler = SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }
+        return grandConcertLessonListPresent(sampler, bitmap.width, bitmap.height)
+    }
+
     /** A point measured on 1080x1920, tapped where its band puts it on this screen. */
     private fun tap(
         x: Int,
@@ -1653,9 +1667,10 @@ class GrandConcert(game: Game) : Campaign(game) {
         internal fun confirmLateLessonShopOpen(
             waitBeforeRecheck: () -> Unit,
             isMainScreen: () -> Boolean,
+            isLessonListPresent: () -> Boolean = { true },
         ): Boolean {
             waitBeforeRecheck()
-            return !isMainScreen()
+            return !isMainScreen() && isLessonListPresent()
         }
 
         internal inline fun gateLessonShopWithTurnStops(
