@@ -984,4 +984,95 @@ class ComponentClickProductionPathTest {
             com.steve1316.uma_android_automation.StartModule.queueStopRequested = prevStop
         }
     }
+
+    @Test
+    fun `CoordinateTap tap and TP restore picker refuse dispatch on Stop, service stop, or launch skip`() {
+        val prevStop = com.steve1316.uma_android_automation.StartModule.queueStopRequested
+        val prevSkip = com.steve1316.uma_android_automation.StartModule.queueSkipRequested
+        val prevRunning = com.steve1316.automation_library.utils.BotService.isRunning
+        val prevOwnUi = OwnUiForeground.resumed
+        try {
+            OwnUiForeground.resumed = false
+            com.steve1316.automation_library.utils.BotService.isRunning = true
+            com.steve1316.uma_android_automation.StartModule.queueStopRequested = true
+            com.steve1316.uma_android_automation.StartModule.queueSkipRequested = false
+            val deadService = allocate(com.steve1316.automation_library.utils.MyAccessibilityService::class.java)
+
+            // 1. CoordinateTap.tap refuses dispatch and returns null when queueStopRequested is set.
+            val stoppedResult =
+                com.steve1316.uma_android_automation.bot.CoordinateTap.tap(
+                    deadService,
+                    540.0,
+                    960.0,
+                    "tp_use_button",
+                )
+            assertEquals(null, stoppedResult, "CoordinateTap.tap must refuse dispatch and return null when queueStopRequested is set")
+
+            // 2. Custom isStopped (overlay Stop with BotService.isRunning = false) also aborts before and after waitForGame.
+            com.steve1316.uma_android_automation.StartModule.queueStopRequested = false
+            com.steve1316.automation_library.utils.BotService.isRunning = false
+            val serviceDownResult =
+                com.steve1316.uma_android_automation.bot.CoordinateTap.tap(
+                    deadService,
+                    540.0,
+                    960.0,
+                    "tp_use_button",
+                    isStopped = ::isHardStopped,
+                )
+            assertEquals(null, serviceDownResult, "CoordinateTap.tap with isHardStopped must refuse dispatch when BotService.isRunning is false")
+
+            var dispatchCalls = 0
+            var stopAfterWait = false
+            assertFalse(
+                com.steve1316.uma_android_automation.bot.CoordinateTap.dispatchCoordinateTap(
+                    isStopped = { stopAfterWait },
+                    waitForGame = {
+                        stopAfterWait = true
+                        true
+                    },
+                    dispatch = {
+                        dispatchCalls++
+                        true
+                    },
+                ),
+                "dispatchCoordinateTap must re-check isStopped after waitForGame",
+            )
+            assertEquals(0, dispatchCalls)
+
+            // 3. CareerLaunchNavigator.isLaunchSpendAborted honors service down, Stop, and launch-mode Skip (but not finalize-mode Skip).
+            val nav = allocate(com.steve1316.uma_android_automation.CareerLaunchNavigator::class.java)
+            val finalizeField =
+                com.steve1316.uma_android_automation.CareerLaunchNavigator::class.java
+                    .getDeclaredField("finalizeToHomeMode")
+                    .apply { isAccessible = true }
+            finalizeField.setBoolean(nav, false)
+            assertTrue(nav.isLaunchSpendAborted(), "service down must abort TP restore spend")
+
+            com.steve1316.automation_library.utils.BotService.isRunning = true
+            assertFalse(nav.isLaunchSpendAborted())
+            com.steve1316.uma_android_automation.StartModule.queueSkipRequested = true
+            assertTrue(nav.isLaunchSpendAborted(), "launch-mode Skip must abort TP restore spend")
+            finalizeField.setBoolean(nav, true)
+            assertFalse(nav.isLaunchSpendAborted(), "finalize-mode Skip must not block post-career finalize")
+            com.steve1316.uma_android_automation.StartModule.queueStopRequested = true
+            assertTrue(nav.isLaunchSpendAborted(), "Stop must abort even in finalize mode")
+
+            val navSrc = mainSource("CareerLaunchNavigator.kt")
+            val picker = methodBody(navSrc, "    private fun driveTpRestorePicker(anchorX: Double, anchorY: Double, purpose: String): TpRestoreOutcome {")
+            assertTrue(picker.contains("\"tp_restore_button\", isStopped = ::isLaunchSpendAborted"))
+            assertTrue(picker.contains("\"tp_use_button\",\n            isStopped = ::isLaunchSpendAborted"))
+            assertTrue(picker.contains("ButtonMax.click(iu, expectedGeneration = quantityGen, isStopped = ::isLaunchSpendAborted)"))
+            assertTrue(picker.contains("ButtonOk.click(iu, isStopped = ::isLaunchSpendAborted)"))
+            val qty = methodBody(navSrc, "    private fun handleRecoverTpQuantity(): TransitionResult {")
+            assertTrue(qty.contains("ButtonMax.click(iu, isStopped = ::isLaunchSpendAborted)"))
+            assertTrue(qty.contains("ButtonOk.click(iu, isStopped = ::isLaunchSpendAborted)"))
+            val sparkConf = methodBody(navSrc, "    private fun handleSparkSelectionConfirmation(): TransitionResult {")
+            assertTrue(sparkConf.contains("if (!confirmDispatched)"), "handleSparkSelectionConfirmation must not complete transaction when both template and coordinate confirm were aborted")
+        } finally {
+            OwnUiForeground.resumed = prevOwnUi
+            com.steve1316.automation_library.utils.BotService.isRunning = prevRunning
+            com.steve1316.uma_android_automation.StartModule.queueStopRequested = prevStop
+            com.steve1316.uma_android_automation.StartModule.queueSkipRequested = prevSkip
+        }
+    }
 }

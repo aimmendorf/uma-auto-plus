@@ -134,13 +134,39 @@ object CoordinateTap {
         return if (dispatched) tappedPoint else null
     }
 
+    internal fun dispatchCoordinateTap(
+        isStopped: () -> Boolean = ::isStopOrInterruptRequested,
+        waitForGame: () -> Boolean = { OwnUiForeground.waitForGame() },
+        dispatch: (held: Boolean) -> Boolean,
+    ): Boolean {
+        if (isStopped()) return false
+        val held = waitForGame()
+        if (isStopped()) return false
+        return dispatch(held)
+    }
+
     /** Raw coordinate tap without the post-tap loading wait; use [Game.tapCoordinate] when that wait is needed. */
-    fun tap(service: MyAccessibilityService, x: Double, y: Double, label: String, taps: Int = 1): Pair<Int, Int> {
-        // A hold can outlast an accessibility rebind, which would leave the passed service dead.
-        val live = if (OwnUiForeground.waitForGame()) MyAccessibilityService.getInstance() else service
-        val (jx, jy) = resolve(x, y, label)
-        dispatchResolvedTap(live, jx, jy, taps)
-        return Pair(jx, jy)
+    fun tap(
+        service: MyAccessibilityService,
+        x: Double,
+        y: Double,
+        label: String,
+        taps: Int = 1,
+        isStopped: () -> Boolean = ::isStopOrInterruptRequested,
+    ): Pair<Int, Int>? {
+        var tappedPoint: Pair<Int, Int>? = null
+        val dispatched =
+            dispatchCoordinateTap(
+                isStopped = isStopped,
+                dispatch = { held ->
+                    // A hold can outlast an accessibility rebind, which would leave the passed service dead.
+                    val live = if (held) MyAccessibilityService.getInstance() else service
+                    val (jx, jy) = resolve(x, y, label)
+                    tappedPoint = Pair(jx, jy)
+                    dispatchResolvedTap(live, jx, jy, taps)
+                },
+            )
+        return if (dispatched) tappedPoint else null
     }
 
     private fun dispatchResolvedTap(
