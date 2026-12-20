@@ -55,8 +55,8 @@ class QueueLedgerWiringTest {
         @Test
         fun `each queueHaltReason assignment records its ending right beside it`() {
             val sites = Regex("queueHaltReason = (?!null\\b)").findAll(session).map { it.range.first }.toList()
-            // Twenty-two: the original sixteen plus three duplicate-resolver pending-run halts, one career-to-misc finalize halt, one in-flight career error halt, and one queue-state write failure halt.
-            assertEquals(22, sites.size, "the halt sites")
+            // Twenty-three: the original sixteen plus three duplicate-resolver pending-run halts, one career-to-misc finalize halt, one in-flight career error halt, one queue-state write failure halt, and one actionable recovery halt.
+            assertEquals(23, sites.size, "the halt sites")
             val ends =
                 sites.map { site ->
                     val block = session.substring(site, session.indexOf('\n', session.indexOf('\n', site) + 1))
@@ -112,7 +112,7 @@ class QueueLedgerWiringTest {
                     "ledger.reasonKey = \"QUEUE_STATE_WRITE_FAILED\"",
                 )
             val sites = Regex(Regex.escape("ledger.haltEnd = SessionEnd.RUN_HALTED")).findAll(session).toList()
-            assertEquals(6, sites.size, "all six RUN_HALTED sites")
+            assertEquals(7, sites.size, "all seven RUN_HALTED sites")
             val observed =
                 sites.map { site ->
                     val next = session.substring(site.range.last).lineSequence().drop(1).first().trim()

@@ -790,6 +790,79 @@ class AccessibilityRepairTest {
         }
 
         @Test
+        fun `misc recovery halt preserves actionable failure reason keys and leaves careerInFlight false on later misc queue runs`() {
+            for (actionableKey in listOf("PURCHASE_PROMPT", "GAME_UPDATE_REQUIRED", "DATA_UPDATE")) {
+                val err =
+                    TaskResult.Error(
+                        TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION,
+                        "The restarted game did not reach Home ($actionableKey)",
+                        reasonKey = actionableKey,
+                        careerStarted = false,
+                    )
+                val plan =
+                    com.steve1316.uma_android_automation.StartModule.classifyRunErrorHalt(
+                        result = err,
+                        gameRecoveryFailed = true,
+                        accessibilityHaltKey = null,
+                        gameLoadingStalled = false,
+                        stopOnError = false,
+                        enableRunQueue = true,
+                        enteredWithCareerInFlight = false,
+                        runScenario = "Daily Races",
+                        runNumber = 2,
+                        startFromRun = 1,
+                        coldStartConfirmedCareer = false,
+                    )
+                assertEquals(
+                    actionableKey,
+                    plan.reasonKey,
+                    "classifyRunErrorHalt must preserve actionable recovery reasonKey $actionableKey instead of overwriting with GAME_UNRECOVERABLE",
+                )
+                assertFalse(
+                    plan.careerInFlight,
+                    "later misc queue run ($actionableKey) must not claim careerInFlight = true",
+                )
+            }
+
+            // Generic unkeyed gameRecoveryFailed on a career run still defaults to GAME_UNRECOVERABLE and keeps careerInFlight.
+            val unkeyedCareerErr =
+                TaskResult.Error(
+                    TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION,
+                    "Could not reach Home",
+                    reasonKey = "",
+                    careerStarted = false,
+                )
+            val careerPlan =
+                com.steve1316.uma_android_automation.StartModule.classifyRunErrorHalt(
+                    result = unkeyedCareerErr,
+                    gameRecoveryFailed = true,
+                    accessibilityHaltKey = null,
+                    gameLoadingStalled = false,
+                    stopOnError = false,
+                    enableRunQueue = true,
+                    enteredWithCareerInFlight = false,
+                    runScenario = "URA Finale",
+                    runNumber = 2,
+                    startFromRun = 1,
+                    coldStartConfirmedCareer = false,
+                )
+            assertEquals("GAME_UNRECOVERABLE", careerPlan.reasonKey)
+            assertTrue(careerPlan.careerInFlight)
+
+            val startSrc = source("$main/StartModule.kt")
+            val recoveryBlock =
+                startSrc
+                    .substringAfter("if (gameRecoveryFailed) {")
+                    .substringBefore("val accessibilityKey = effectiveAccessibilityHaltKey(")
+            assertTrue(
+                recoveryBlock.contains("val recoveryKey = errorHaltPlan.reasonKey") &&
+                    recoveryBlock.contains("ledger.haltEnd = SessionEnd.RUN_HALTED") &&
+                    recoveryBlock.contains("ledger.reasonKey = errorHaltPlan.reasonKey"),
+                "gameRecoveryFailed halt block must preserve actionable reasonKeys instead of overwriting them with GAME_UNRECOVERABLE",
+            )
+        }
+
+        @Test
         fun `unrecoverable game keeps careerInFlight for careers started on run 1 and resolveEffectiveRunResult preserves accessibilityHaltKey on unkeyed errors`() {
             // Part 1: Run 1 launched a career inside Game.start() (coldStartConfirmedCareer=false, careerStarted=true), then hit gameRecoveryFailed.
             val startedError =

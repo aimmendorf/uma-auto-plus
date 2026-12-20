@@ -1121,8 +1121,10 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                 gameRecoveryFailed ->
                     RunErrorHaltPlan(
                         kind = RunErrorHaltKind.GAME_UNRECOVERABLE,
-                        reasonKey = "GAME_UNRECOVERABLE",
-                        careerInFlight = runLeftCareerInFlight(result, enteredWithCareerInFlight) || runNumber > startFromRun || coldStartConfirmedCareer,
+                        reasonKey = runError?.reasonKey?.trim().orEmpty().ifEmpty { "GAME_UNRECOVERABLE" },
+                        careerInFlight =
+                            runsCareerFinalizeForScenario(runScenario) &&
+                                (runLeftCareerInFlight(result, enteredWithCareerInFlight) || runNumber > startFromRun || coldStartConfirmedCareer),
                     )
                 accessibilityKey != null ->
                     RunErrorHaltPlan(
@@ -4952,10 +4954,19 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                                 // screen). Continuing the queue would launch the next run onto a dead or
                                 // foreign screen, which can only fail - so pause regardless of stopOnError
                                 // and leave the game where it is for the user to look at.
-                                MessageLog.e(TAG, "[QUEUE] Run $i stopped because the game could not be recovered. Pausing the queue instead of starting the next run on a dead or foreign screen.")
-                                queueHaltReason = "run $i stopped because the game could not be recovered"
-                                ledger.haltEnd = SessionEnd.GAME_UNRECOVERABLE
-                                ledger.reasonKey = "GAME_UNRECOVERABLE"
+                                val recoveryKey = errorHaltPlan.reasonKey
+                                if (recoveryKey == "GAME_UNRECOVERABLE") {
+                                    MessageLog.e(TAG, "[QUEUE] Run $i stopped because the game could not be recovered. Pausing the queue instead of starting the next run on a dead or foreign screen.")
+                                    queueHaltReason = "run $i stopped because the game could not be recovered"
+                                    ledger.haltEnd = SessionEnd.GAME_UNRECOVERABLE
+                                    ledger.reasonKey = "GAME_UNRECOVERABLE"
+                                } else {
+                                    MessageLog.e(TAG, "[QUEUE] Run $i stopped during game recovery ($recoveryKey). Pausing the queue.")
+                                    queueHaltReason = "run $i stopped during game recovery ($recoveryKey)"
+                                    ledger.haltEnd = SessionEnd.RUN_HALTED
+                                    ledger.reasonKey = errorHaltPlan.reasonKey
+                                    applyInFlightRunErrorContext(ledger, runError)
+                                }
                                 queueHaltResultCode = effectiveResult.code.name
                                 queueHaltRun = i
                                 queueHaltCareerInFlight = errorHaltPlan.careerInFlight
