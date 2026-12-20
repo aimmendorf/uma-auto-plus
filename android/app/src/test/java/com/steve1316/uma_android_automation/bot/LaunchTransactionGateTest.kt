@@ -357,9 +357,148 @@ class LaunchTransactionGateTest {
             val navSrc = sourceFile("CareerLaunchNavigator.kt").readText().replace("\r\n", "\n")
             val preRun = navSrc.substringAfter("private fun handlePreRunConfirmation(): TransitionResult {").substringBefore("\n    /**")
             assertTrue(
-                preRun.contains("Second 'Start Career!' confirmation detected but click failed"),
-                "failed second Start Career confirmation must fail closed instead of returning Continue",
+                preRun.contains("return handleSecondStartCareerConfirmation("),
+                "handlePreRunConfirmation must delegate the optional second confirmation check to handleSecondStartCareerConfirmation",
             )
+        }
+
+        @Test
+        fun `failed second Start Career click continues navigation so loading or post-Start screen latches acceptance`() {
+            val unsafeClass = Class.forName("sun.misc.Unsafe")
+            val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+            val allocate = unsafeClass.getMethod("allocateInstance", Class::class.java)
+            val navClass = com.steve1316.uma_android_automation.CareerLaunchNavigator::class.java
+            val tappedField = navClass.getDeclaredField("careerStartTapped").apply { isAccessible = true }
+            val acceptedField = navClass.getDeclaredField("careerLaunchAccepted").apply { isAccessible = true }
+            val initiatedField = navClass.getDeclaredField("careerLaunchInitiated").apply { isAccessible = true }
+            val launchScreenField = navClass.getDeclaredField("careerLaunchScreenSeen").apply { isAccessible = true }
+
+            fun newNavigatorAfterFirstTap(): com.steve1316.uma_android_automation.CareerLaunchNavigator {
+                val nav = allocate.invoke(theUnsafe, navClass) as com.steve1316.uma_android_automation.CareerLaunchNavigator
+                initiatedField.setBoolean(nav, true)
+                launchScreenField.setBoolean(nav, true)
+                tappedField.setBoolean(nav, true)
+                acceptedField.setBoolean(nav, false)
+                return nav
+            }
+
+            // Second confirmation seen, all three clicks fail (e.g. button vanished because tap 1 was already accepted):
+            // must continue instead of failing or clearing careerStartTapped, keep careerLaunchAccepted false, and let the
+            // next tick's GAME_LOADING or post-Start screen latch acceptance.
+            for (nextState in listOf(
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.GAME_LOADING,
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.CINEMATIC_INTRO,
+            )) {
+                val nav = newNavigatorAfterFirstTap()
+                var clicks = 0
+                var waits = 0
+                val result =
+                    nav.handleSecondStartCareerConfirmation(
+                        checkSecondConfirmation = { true },
+                        clickPrimary = {
+                            clicks++
+                            false
+                        },
+                        clickOffset = {
+                            clicks++
+                            false
+                        },
+                        clickRight = {
+                            clicks++
+                            false
+                        },
+                        waitAfterSecondClick = { waits++ },
+                        logInfo = {},
+                        logWarn = {},
+                    )
+                assertEquals(
+                    com.steve1316.uma_android_automation.CareerLaunchNavigator.TransitionResult.Continue,
+                    result,
+                    "missed second confirmation click must return Continue ($nextState)",
+                )
+                assertEquals(3, clicks, "all three templates must be tried before giving up the second click")
+                assertEquals(0, waits, "missed second click must not sleep 3s before re-detecting")
+                assertTrue(nav.careerStartTapped, "missed second click must not clear careerStartTapped ($nextState)")
+                assertFalse(nav.careerLaunchAccepted, "missed second click alone must leave careerLaunchAccepted false")
+                assertFalse(nav.hasAcceptedCareerLaunch(), "launch is not accepted until the next frame proves it")
+
+                val latched =
+                    com.steve1316.uma_android_automation.applyLaunchStateLatch(
+                        detectedState = nextState,
+                        rosterSelectionPending = false,
+                        finalizeToHomeMode = false,
+                        launchFlowEntered = true,
+                        current =
+                            com.steve1316.uma_android_automation.LaunchLatchUpdate(
+                                careerLaunchInitiated = true,
+                                careerLaunchScreenSeen = true,
+                                careerStartTapped = nav.careerStartTapped,
+                                careerLaunchAccepted = nav.careerLaunchAccepted,
+                            ),
+                    )
+                assertTrue(latched.careerStartTapped, "next state $nextState must keep careerStartTapped")
+                assertTrue(latched.careerLaunchAccepted, "next state $nextState must latch careerLaunchAccepted")
+            }
+
+            // If TP Restore appears on the next tick instead, both flags still clear cleanly.
+            val tpNav = newNavigatorAfterFirstTap()
+            assertEquals(
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.TransitionResult.Continue,
+                tpNav.handleSecondStartCareerConfirmation(
+                    checkSecondConfirmation = { true },
+                    clickPrimary = { false },
+                    clickOffset = { false },
+                    clickRight = { false },
+                    waitAfterSecondClick = {},
+                    logInfo = {},
+                    logWarn = {},
+                ),
+            )
+            val tpCleared =
+                com.steve1316.uma_android_automation.applyLaunchStateLatch(
+                    detectedState = com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.TP_RESTORE_DIALOG,
+                    rosterSelectionPending = false,
+                    finalizeToHomeMode = false,
+                    launchFlowEntered = true,
+                    current =
+                        com.steve1316.uma_android_automation.LaunchLatchUpdate(
+                            careerLaunchInitiated = true,
+                            careerLaunchScreenSeen = true,
+                            careerStartTapped = tpNav.careerStartTapped,
+                            careerLaunchAccepted = tpNav.careerLaunchAccepted,
+                        ),
+                )
+            assertFalse(tpCleared.careerStartTapped)
+            assertFalse(tpCleared.careerLaunchAccepted)
+
+            // Short-circuit preserved when the primary second-confirmation click succeeds.
+            val clickedNav = newNavigatorAfterFirstTap()
+            var offsetCalls = 0
+            var rightCalls = 0
+            var clickWaits = 0
+            assertEquals(
+                com.steve1316.uma_android_automation.CareerLaunchNavigator.TransitionResult.Continue,
+                clickedNav.handleSecondStartCareerConfirmation(
+                    checkSecondConfirmation = { true },
+                    clickPrimary = { true },
+                    clickOffset = {
+                        offsetCalls++
+                        true
+                    },
+                    clickRight = {
+                        rightCalls++
+                        true
+                    },
+                    waitAfterSecondClick = { clickWaits++ },
+                    logInfo = {},
+                    logWarn = {},
+                ),
+            )
+            assertEquals(0, offsetCalls)
+            assertEquals(0, rightCalls)
+            assertEquals(1, clickWaits)
+            assertTrue(clickedNav.careerStartTapped)
+            assertFalse(clickedNav.careerLaunchAccepted)
         }
 
         @Test

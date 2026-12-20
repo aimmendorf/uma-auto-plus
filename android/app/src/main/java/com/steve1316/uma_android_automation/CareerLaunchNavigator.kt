@@ -12337,26 +12337,13 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 publishLaunchDeck = { publishLaunchDeckObservation(launchDeck) },
             )
             waitSafe(3.0)
-            // Check for a second "Start Career!" confirmation screen.
-            if (ButtonStartCareer.check(iu) || ButtonStartCareerOffset.check(iu) || ButtonStartCareerRight.check(iu)) {
-                MessageLog.i(TAG, "[NAV] Second 'Start Career!' confirmation detected. Clicking...")
-                // Short-circuit: if the primary template clicks the button successfully, do NOT
-                // also fire the offset variant. Without this guard, the offset click lands on
-                // whatever screen appeared after the first click (cinematic, dialog) and produces
-                // an unintended early tap. Same rule down the chain: at most ONE click fires.
-                val secondClicked = ButtonStartCareer.click(iu) || ButtonStartCareerOffset.click(iu) || ButtonStartCareerRight.click(iu)
-                if (!secondClicked) {
-                    careerStartTapped = false
-                    careerLaunchAccepted = false
-                    return TransitionResult.Failed(
-                        reason = "Second 'Start Career!' confirmation detected but click failed.",
-                        transition = "PRE_RUN_CONFIRMATION -> CINEMATIC_INTRO",
-                        recommendedAction = "Manually click 'Start Career!' and restart the queue.",
-                    )
-                }
-                waitSafe(3.0)
-            }
-            return TransitionResult.Continue
+            return handleSecondStartCareerConfirmation(
+                checkSecondConfirmation = { ButtonStartCareer.check(iu) || ButtonStartCareerOffset.check(iu) || ButtonStartCareerRight.check(iu) },
+                clickPrimary = { ButtonStartCareer.click(iu) },
+                clickOffset = { ButtonStartCareerOffset.click(iu) },
+                clickRight = { ButtonStartCareerRight.click(iu) },
+                waitAfterSecondClick = { waitSafe(3.0) },
+            )
         }
 
         return TransitionResult.Failed(
@@ -12364,6 +12351,40 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             transition = "PRE_RUN_CONFIRMATION -> CINEMATIC_INTRO",
             recommendedAction = "Manually click 'Start Career!' and restart the queue.",
         )
+    }
+
+    /**
+     * Handles an optional second "Start Career!" confirmation after the first tap.
+     *
+     * When all click templates miss (for example the first tap was already accepted and the
+     * confirmation left the screen between check and click), leaves [careerStartTapped] intact
+     * and [careerLaunchAccepted] false, returning [TransitionResult.Continue] so the next
+     * detection tick observes whether the game entered loading/intro, showed TP Restore, or
+     * stayed on confirmation.
+     */
+    internal fun handleSecondStartCareerConfirmation(
+        checkSecondConfirmation: () -> Boolean,
+        clickPrimary: () -> Boolean,
+        clickOffset: () -> Boolean,
+        clickRight: () -> Boolean,
+        waitAfterSecondClick: () -> Unit,
+        logInfo: (String) -> Unit = { MessageLog.i(TAG, it) },
+        logWarn: (String) -> Unit = { MessageLog.w(TAG, it) },
+    ): TransitionResult {
+        if (checkSecondConfirmation()) {
+            logInfo("[NAV] Second 'Start Career!' confirmation detected. Clicking...")
+            // Short-circuit: if the primary template clicks the button successfully, do NOT
+            // also fire the offset variant. Without this guard, the offset click lands on
+            // whatever screen appeared after the first click (cinematic, dialog) and produces
+            // an unintended early tap. Same rule down the chain: at most ONE click fires.
+            val secondClicked = clickPrimary() || clickOffset() || clickRight()
+            if (secondClicked) {
+                waitAfterSecondClick()
+            } else {
+                logWarn("[NAV] Second 'Start Career!' confirmation click missed; continuing to re-detect screen state.")
+            }
+        }
+        return TransitionResult.Continue
     }
 
     /**
