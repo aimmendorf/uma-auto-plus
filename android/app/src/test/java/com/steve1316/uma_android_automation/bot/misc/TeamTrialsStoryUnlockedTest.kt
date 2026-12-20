@@ -205,8 +205,52 @@ class TeamTrialsStoryUnlockedTest {
         val src = repoFile("android/app/src/main/java/com/steve1316/uma_android_automation/bot/misc/TeamTrialsTask.kt").readText().replace("\r\n", "\n")
         val defaultDevice = src.substringAfter("private fun defaultItemsDevice(): TeamTrialsItemsDevice =").substringBefore("/** No item is picked.")
         assertTrue(
-            defaultDevice.contains("DialogUtils.getTitle(game.imageUtils, frame as Bitmap, logOnMiss = false)"),
+            defaultDevice.contains("DialogUtils.getTitle(game.imageUtils, frame as Bitmap, logOnMiss = false)") ||
+                defaultDevice.contains("DialogUtils.getTitle(game.imageUtils, freshBitmap as Bitmap, logOnMiss = false)"),
             "defaultItemsDevice must read top dialog title via DialogUtils.getTitle on the fresh frame",
         )
+    }
+
+    @Test
+    fun `rejected Items Selected Race! tap does not commit match and default device guards template fallback with foreground generation`() {
+        val unsafeClass = Class.forName("sun.misc.Unsafe")
+        val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+        val task = unsafeClass.getMethod("allocateInstance", Class::class.java).invoke(theUnsafe, TeamTrialsTask::class.java) as TeamTrialsTask
+        MiscTask::class.java.getDeclaredField("TAG").apply { isAccessible = true }.set(task, "[TEST]TeamTrialsTask")
+
+        val waits = mutableListOf<Double>()
+        var raceTaps = 0
+        val device =
+            object : TeamTrialsTask.TeamTrialsItemsDevice {
+                override fun captureFreshFrame(): Any = "items-frame"
+
+                override fun readTopDialogTitle(frame: Any?): String = "Items Selected"
+
+                override fun tapRace(frame: Any?): Boolean {
+                    raceTaps++
+                    return false
+                }
+
+                override fun handleOtherDialog(): Boolean = false
+
+                override fun waitSeconds(seconds: Double) {
+                    waits += seconds
+                }
+            }
+
+        task.handleItemsSelected(device)
+        val matches = TeamTrialsTask::class.java.getDeclaredField("matchesCompleted").apply { isAccessible = true }.getInt(task)
+        val inProgress = TeamTrialsTask::class.java.getDeclaredField("matchInProgress").apply { isAccessible = true }.getBoolean(task)
+        assertTrue(raceTaps == 1)
+        assertTrue(matches == 0 && !inProgress, "rejected Race! tap must not count a Team Trials match or spend RP bookkeeping")
+        assertTrue(waits == listOf(1.5), "rejected Race! tap should wait 1.5s to retry instead of 3.0s post-commit wait, got $waits")
+
+        val src = repoFile("android/app/src/main/java/com/steve1316/uma_android_automation/bot/misc/TeamTrialsTask.kt").readText().replace("\r\n", "\n")
+        val defaultDevice = src.substringAfter("private fun defaultItemsDevice(): TeamTrialsItemsDevice =").substringBefore("/** No item is picked.")
+        assertTrue(defaultDevice.contains("OwnUiForeground.generation()"), "defaultItemsDevice must capture foreground generation with the fresh frame")
+        assertTrue(defaultDevice.contains("CoordinateTap.tapTemplateOrCoordinateFallback("), "tapRace must dispatch through tapTemplateOrCoordinateFallback")
+        assertTrue(defaultDevice.contains("expectedGeneration = captureGen"), "template Race! click must pass captured foreground generation")
+        assertTrue(defaultDevice.contains("CoordinateTap.tapIfForegroundUnchanged("), "coordinate fallback must use tapIfForegroundUnchanged")
+        assertFalse(defaultDevice.contains("CoordinateTap.tap("), "defaultItemsDevice must not call unguarded CoordinateTap.tap")
     }
 }

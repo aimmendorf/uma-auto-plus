@@ -515,6 +515,7 @@ internal class GameLegendDevice(private val game: Game, private val handlePopup:
 
     /** Confirms Runner Selection only when the same fresh frame shows Runner Selection with no covering modal dialog banner. */
     private fun tapRunnerConfirm(): Boolean {
+        val captureGen = OwnUiForeground.generation()
         val bitmap = imageUtils.getSourceBitmap()
         val allowed =
             legendRunnerConfirmAllowed(
@@ -522,7 +523,7 @@ internal class GameLegendDevice(private val game: Game, private val handlePopup:
                 dialogBannerVisible = DialogUtils.check(imageUtils, sourceBitmap = bitmap),
             )
         if (!allowed) return false
-        return ButtonConfirm.click(imageUtils, sourceBitmap = bitmap, region = Region.bottomHalf)
+        return ButtonConfirm.click(imageUtils, sourceBitmap = bitmap, region = Region.bottomHalf, expectedGeneration = captureGen)
     }
 
     /** The results pages end on Next; a Race Results page that offers only Close, as the Daily Races total does, closes instead. */
@@ -543,20 +544,38 @@ internal class GameLegendDevice(private val game: Game, private val handlePopup:
      * and often its Race! visible beneath. Race! by its template, else at its place, as Team Trials does on the same popup.
      */
     private fun tapItemsRace(): Boolean {
+        val captureGen = OwnUiForeground.generation()
         val bitmap = imageUtils.getSourceBitmap()
         if (DialogUtils.getTitle(imageUtils, bitmap, logOnMiss = false) != DialogItemsSelected.title) return false
-        if (ButtonRaceExclamationShiftedUp.click(imageUtils, sourceBitmap = bitmap)) return true
-        val y = gameY(TeamTrialsGeometry.ITEMS_RACE_Y.toDouble(), ScreenBand.DIALOG, bitmap.width, bitmap.height)
-        CoordinateTap.tap(game.gestureUtils, TeamTrialsGeometry.ITEMS_RACE_X.toDouble(), y, "legend_items_selected_race")
-        return true
+        return CoordinateTap.tapTemplateOrCoordinateFallback(
+            captureGeneration = captureGen,
+            findTemplatePoint = { ButtonRaceExclamationShiftedUp.findImageWithBitmap(imageUtils, sourceBitmap = bitmap) },
+            tapTemplatePoint = { ButtonRaceExclamationShiftedUp.click(imageUtils, sourceBitmap = bitmap, expectedGeneration = captureGen) },
+            fallbackCoordinateTap = {
+                val y = gameY(TeamTrialsGeometry.ITEMS_RACE_Y.toDouble(), ScreenBand.DIALOG, bitmap.width, bitmap.height)
+                CoordinateTap.tapIfForegroundUnchanged(
+                    game.gestureUtils,
+                    TeamTrialsGeometry.ITEMS_RACE_X.toDouble(),
+                    y,
+                    "legend_items_selected_race",
+                    captureGeneration = captureGen,
+                ) != null
+            },
+        )
     }
 
     private fun tapPrompt(): Boolean {
+        val captureGen = OwnUiForeground.generation()
         val bitmap = imageUtils.getSourceBitmap()
         if (DialogUtils.check(imageUtils, sourceBitmap = bitmap)) return false
         val y = gameY(TeamTrialsGeometry.SPLASH_TAP_Y.toDouble(), ScreenBand.BOTTOM, bitmap.width, bitmap.height)
-        CoordinateTap.tap(game.gestureUtils, TeamTrialsGeometry.SPLASH_TAP_X.toDouble(), y, "legend_result_splash_tap")
-        return true
+        return CoordinateTap.tapIfForegroundUnchanged(
+            game.gestureUtils,
+            TeamTrialsGeometry.SPLASH_TAP_X.toDouble(),
+            y,
+            "legend_result_splash_tap",
+            captureGeneration = captureGen,
+        ) != null
     }
 
     override fun popupWasUnhandled(): Boolean = (game.task as? MiscTask)?.lastLegendPopupUnhandled == true

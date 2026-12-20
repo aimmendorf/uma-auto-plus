@@ -512,4 +512,24 @@ class DailyLegendRaceTest {
         assertTrue(src.contains("LegendTarget.CONFIRM -> tapRunnerConfirm()"))
         assertTrue(src.contains("legendRunnerConfirmAllowed("))
     }
+
+    @Test
+    fun `Legend Race confirm, Items Selected, and splash taps bind foreground generation and guard coordinate fallback`() {
+        val src = repoFile("android/app/src/main/java/com/steve1316/uma_android_automation/bot/misc/DailyLegendRace.kt").readText().replace("\r\n", "\n")
+        val confirmFn = src.substringAfter("private fun tapRunnerConfirm(): Boolean {").substringBefore("private fun tapNext()")
+        assertTrue(confirmFn.contains("val captureGen = OwnUiForeground.generation()"), "tapRunnerConfirm must capture foreground generation before bitmap capture")
+        assertTrue(confirmFn.contains("expectedGeneration = captureGen"), "tapRunnerConfirm must pass captured foreground generation to ButtonConfirm.click")
+
+        val itemsFn = src.substringAfter("private fun tapItemsRace(): Boolean {").substringBefore("private fun tapPrompt()")
+        assertTrue(itemsFn.contains("val captureGen = OwnUiForeground.generation()"), "tapItemsRace must capture foreground generation before bitmap capture")
+        assertTrue(itemsFn.contains("CoordinateTap.tapTemplateOrCoordinateFallback("), "tapItemsRace must guard fallback via tapTemplateOrCoordinateFallback")
+        assertTrue(itemsFn.contains("expectedGeneration = captureGen"), "tapItemsRace template click must pass captured foreground generation")
+        assertTrue(itemsFn.contains("CoordinateTap.tapIfForegroundUnchanged("), "tapItemsRace coordinate fallback must use tapIfForegroundUnchanged")
+        assertFalse(itemsFn.contains("CoordinateTap.tap("), "tapItemsRace must not call unguarded CoordinateTap.tap")
+
+        val promptFn = src.substringAfter("private fun tapPrompt(): Boolean {").substringBefore("override fun popupWasUnhandled()")
+        assertTrue(promptFn.contains("val captureGen = OwnUiForeground.generation()"), "tapPrompt must capture foreground generation before bitmap capture")
+        assertTrue(promptFn.contains("CoordinateTap.tapIfForegroundUnchanged("), "tapPrompt must dispatch via tapIfForegroundUnchanged")
+        assertFalse(promptFn.contains("CoordinateTap.tap("), "tapPrompt must not call unguarded CoordinateTap.tap")
+    }
 }

@@ -525,19 +525,36 @@ class TeamTrialsTask(game: Game) : MiscTask(game) {
 
     private fun defaultItemsDevice(): TeamTrialsItemsDevice =
         object : TeamTrialsItemsDevice {
-            override fun captureFreshFrame(): Any = game.imageUtils.getSourceBitmap()
+            override fun captureFreshFrame(): Any {
+                val captureGen = OwnUiForeground.generation()
+                return Pair(game.imageUtils.getSourceBitmap(), captureGen)
+            }
 
-            override fun readTopDialogTitle(frame: Any?): String? =
-                DialogUtils.getTitle(game.imageUtils, frame as Bitmap, logOnMiss = false)
+            override fun readTopDialogTitle(frame: Any?): String? {
+                val (freshBitmap, _) = frame as Pair<*, *>
+                return DialogUtils.getTitle(game.imageUtils, freshBitmap as Bitmap, logOnMiss = false)
+            }
 
             override fun tapRace(frame: Any?): Boolean {
-                val freshBitmap = frame as Bitmap
+                val (rawBitmap, rawGen) = frame as Pair<*, *>
+                val freshBitmap = rawBitmap as Bitmap
+                val captureGen = rawGen as Long
                 MessageLog.v(TAG, "[STATE] handleItemsSelected:: skipping item picker, clicking Race!.")
-                if (!ButtonRaceExclamationShiftedUp.click(game.imageUtils, sourceBitmap = freshBitmap)) {
-                    val y = gameY(TeamTrialsGeometry.ITEMS_RACE_Y.toDouble(), ScreenBand.DIALOG, freshBitmap.width, freshBitmap.height)
-                    CoordinateTap.tap(game.gestureUtils, TeamTrialsGeometry.ITEMS_RACE_X.toDouble(), y, "items_selected_race_confirm")
-                }
-                return true
+                return CoordinateTap.tapTemplateOrCoordinateFallback(
+                    captureGeneration = captureGen,
+                    findTemplatePoint = { ButtonRaceExclamationShiftedUp.findImageWithBitmap(game.imageUtils, sourceBitmap = freshBitmap) },
+                    tapTemplatePoint = { ButtonRaceExclamationShiftedUp.click(game.imageUtils, sourceBitmap = freshBitmap, expectedGeneration = captureGen) },
+                    fallbackCoordinateTap = {
+                        val y = gameY(TeamTrialsGeometry.ITEMS_RACE_Y.toDouble(), ScreenBand.DIALOG, freshBitmap.width, freshBitmap.height)
+                        CoordinateTap.tapIfForegroundUnchanged(
+                            game.gestureUtils,
+                            TeamTrialsGeometry.ITEMS_RACE_X.toDouble(),
+                            y,
+                            "items_selected_race_confirm",
+                            captureGeneration = captureGen,
+                        ) != null
+                    },
+                )
             }
 
             override fun handleOtherDialog(): Boolean = handleIncidentalPopups()
@@ -551,10 +568,13 @@ class TeamTrialsTask(game: Game) : MiscTask(game) {
     internal fun handleItemsSelected(device: TeamTrialsItemsDevice = defaultItemsDevice()) {
         val freshFrame = device.captureFreshFrame()
         val topDialogTitle = device.readTopDialogTitle(freshFrame)
+        var raceDispatched = false
         val action =
             runItemsSelectedStep(
                 topDialogTitle = topDialogTitle,
-                tapRace = { device.tapRace(freshFrame) },
+                tapRace = {
+                    device.tapRace(freshFrame).also { raceDispatched = it }
+                },
                 handleOtherDialog = {
                     MessageLog.w(TAG, "[WARN] handleItemsSelected:: top dialog is \"$topDialogTitle\", not Items Selected; routing to dialog handler.")
                     device.handleOtherDialog()
@@ -568,7 +588,13 @@ class TeamTrialsTask(game: Game) : MiscTask(game) {
                 },
             )
         when (action) {
-            ItemsSelectedAction.TAP_RACE -> device.waitSeconds(3.0)
+            ItemsSelectedAction.TAP_RACE ->
+                if (raceDispatched) {
+                    device.waitSeconds(3.0)
+                } else {
+                    MessageLog.w(TAG, "[WARN] handleItemsSelected:: Race! tap did not dispatch; waiting before retry.")
+                    device.waitSeconds(1.5)
+                }
             ItemsSelectedAction.HANDLE_OTHER_DIALOG -> Unit
             ItemsSelectedAction.WAIT -> {
                 MessageLog.w(TAG, "[WARN] handleItemsSelected:: top dialog title unreadable on fresh frame; waiting instead of tapping Race!.")
