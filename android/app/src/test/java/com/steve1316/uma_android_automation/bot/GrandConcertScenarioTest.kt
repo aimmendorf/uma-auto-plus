@@ -794,5 +794,52 @@ class GrandConcertScenarioTest {
             assertTrue(drainBody.contains("exitLessonShop { isGrandConcertCareerCompletePresent() }"))
             assertTrue(drainBody.contains("careerEndDrainResult("))
         }
+
+        @Test
+        fun `career-end late-opening Lessons and stray Lesson list recover cleanly without livelocking`() {
+            var exits = 0
+            assertTrue(
+                com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.recoverStrayLessonList(
+                    listPresent = true,
+                    exitList = { exits++ },
+                    isStillOnList = { false },
+                ),
+                "a stray open Lesson list that exits cleanly must return true",
+            )
+            assertEquals(1, exits)
+
+            assertFalse(
+                com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.recoverStrayLessonList(
+                    listPresent = true,
+                    exitList = { exits++ },
+                    isStillOnList = { true },
+                ),
+                "when taps cannot leave a stray Lesson list, recovery must return false so unknown-screen escalation still fires",
+            )
+            assertEquals(2, exits)
+
+            assertFalse(
+                com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.recoverStrayLessonList(
+                    listPresent = false,
+                    exitList = { exits++ },
+                    isStillOnList = { false },
+                ),
+                "when no Lesson list is present, exitList must not be called",
+            )
+            assertEquals(2, exits)
+
+            val gcSrc = source("bot/campaigns/GrandConcert.kt")
+            val drainBody = gcSrc.substringAfter("private fun drainLessonsAtCareerComplete(): Int {").substringBefore("override fun performTurnStartUpdates(")
+            val rollbackBranch = drainBody.substringAfter("LessonShopVisitOutcome.ROLLBACK_NOT_OPENED -> {").substringBefore("LessonShopVisitOutcome.EXIT_UNREADABLE -> {")
+            assertTrue(
+                rollbackBranch.contains("confirmLateLessonShopOpen(") && rollbackBranch.contains("exitLessonShop { isGrandConcertCareerCompletePresent() }"),
+                "career-end ROLLBACK_NOT_OPENED must recheck for a late-opening Lesson list and close it before returning sentinel",
+            )
+            val campaignSpecific = gcSrc.substringAfter("override fun checkCampaignSpecificConditions(): Boolean {").substringBefore("private fun logHypeAtEntry(")
+            assertTrue(
+                campaignSpecific.contains("recoverStrayLessonList("),
+                "checkCampaignSpecificConditions must include a stray Lesson list exit backstop",
+            )
+        }
     }
 }

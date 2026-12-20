@@ -303,6 +303,18 @@ class GrandConcert(game: Game) : Campaign(game) {
 
         // No concert pending: reset the budget so the next concert does not inherit a spent attempt.
         concertEscortAttempts = 0
+        if (
+            recoverStrayLessonList(
+                listPresent = grandConcertLessonListPresent(sampler, bitmap.width, bitmap.height),
+                exitList = {
+                    MessageLog.w(TAG, "[GRAND_CONCERT] [LESSON_READ] Stray Lesson list detected outside shop visit; closing back to career screen.")
+                    exitLessonShop { checkMainScreen() || isGrandConcertCareerCompletePresent() }
+                },
+                isStillOnList = { isGrandConcertLessonListPresent() },
+            )
+        ) {
+            return true
+        }
         return false
     }
 
@@ -585,10 +597,25 @@ class GrandConcert(game: Game) : Campaign(game) {
         val stillOnComplete = list == null && (!tapped || isGrandConcertCareerCompletePresent())
         when (classifyLessonShopOpenResult(tapDispatched = tapped, listOpened = list != null, stillOnMainScreen = stillOnComplete)) {
             LessonShopVisitOutcome.ROLLBACK_NOT_OPENED -> {
-                MessageLog.w(
-                    TAG,
-                    "[GRAND_CONCERT] [CAREER_COMPLETE] The Lessons shop did not open from Complete Career (tapped=$tapped); keeping drain retryable.",
-                )
+                if (
+                    tapped &&
+                    confirmLateLessonShopOpen(
+                        waitBeforeRecheck = { game.wait(0.5) },
+                        isMainScreen = { isGrandConcertCareerCompletePresent() },
+                        isLessonListPresent = { isGrandConcertLessonListPresent() },
+                    )
+                ) {
+                    MessageLog.w(
+                        TAG,
+                        "[GRAND_CONCERT] [CAREER_COMPLETE] The Lessons shop finished opening late from Complete Career; closing back before retrying drain.",
+                    )
+                    exitLessonShop { isGrandConcertCareerCompletePresent() }
+                } else {
+                    MessageLog.w(
+                        TAG,
+                        "[GRAND_CONCERT] [CAREER_COMPLETE] The Lessons shop did not open from Complete Career (tapped=$tapped); keeping drain retryable.",
+                    )
+                }
                 return DRAIN_LIST_NEVER_SEEN
             }
             LessonShopVisitOutcome.EXIT_UNREADABLE -> {
@@ -1671,6 +1698,16 @@ class GrandConcert(game: Game) : Campaign(game) {
         ): Boolean {
             waitBeforeRecheck()
             return !isMainScreen() && isLessonListPresent()
+        }
+
+        internal fun recoverStrayLessonList(
+            listPresent: Boolean,
+            exitList: () -> Unit,
+            isStillOnList: () -> Boolean,
+        ): Boolean {
+            if (!listPresent) return false
+            exitList()
+            return !isStillOnList()
         }
 
         internal inline fun gateLessonShopWithTurnStops(
