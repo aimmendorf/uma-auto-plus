@@ -251,6 +251,7 @@ class TeamTrialsStoryUnlockedTest {
         assertTrue(defaultDevice.contains("CoordinateTap.tapTemplateOrCoordinateFallback("), "tapRace must dispatch through tapTemplateOrCoordinateFallback")
         assertTrue(defaultDevice.contains("expectedGeneration = captureGen"), "template Race! click must pass captured foreground generation")
         assertTrue(defaultDevice.contains("CoordinateTap.tapIfForegroundUnchanged("), "coordinate fallback must use tapIfForegroundUnchanged")
+        assertTrue(defaultDevice.contains("isStopped = ::isGestureAborted"), "Team Trials Race! spend tap must honor Stop/Skip via isGestureAborted")
         assertFalse(defaultDevice.contains("CoordinateTap.tap("), "defaultItemsDevice must not call unguarded CoordinateTap.tap")
     }
 }

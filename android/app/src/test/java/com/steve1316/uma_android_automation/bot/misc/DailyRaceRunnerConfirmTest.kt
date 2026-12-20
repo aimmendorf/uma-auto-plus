@@ -99,7 +99,7 @@ class DailyRaceRunnerConfirmTest {
         assertTrue(handler.contains("game.imageUtils.getSourceBitmap()"))
         assertTrue(handler.contains("DialogUtils.check(game.imageUtils, sourceBitmap = frame.first)"))
         assertTrue(
-            handler.contains("ButtonConfirm.click(game.imageUtils, sourceBitmap = frame.first, region = Region.bottomHalf, expectedGeneration = frame.second)"),
+            handler.contains("ButtonConfirm.click(game.imageUtils, sourceBitmap = frame.first, region = Region.bottomHalf, expectedGeneration = frame.second, isStopped = ::isGestureAborted)"),
         )
     }
 

@@ -481,5 +481,6 @@ class DailyRaceSessionTest {
         assertTrue(defaultSeam.contains("OwnUiForeground.generation()"), "defaultCommitSeam must capture foreground generation with the fresh frame")
         assertTrue(defaultSeam.contains("expectedGeneration ="), "clickRunnerConfirm must pass captured foreground generation")
         assertTrue(defaultSeam.contains("CoordinateTap.tapIfForegroundUnchanged("), "dispatchMultiRaceConfirm must use CoordinateTap.tapIfForegroundUnchanged")
+        assertTrue(defaultSeam.contains("isStopped = ::isGestureAborted"), "Daily Race ticket spend taps must honor Stop/Skip via isGestureAborted")
     }
 }

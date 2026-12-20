@@ -35,6 +35,7 @@ import com.steve1316.uma_android_automation.components.LabelRaceResultsHeader
 import com.steve1316.uma_android_automation.components.LabelRunnerSelection
 import com.steve1316.uma_android_automation.components.LabelUmaOutingBanner
 import com.steve1316.uma_android_automation.components.Region
+import com.steve1316.uma_android_automation.components.isGestureAborted
 import com.steve1316.uma_android_automation.utils.DailyRaceGeometry
 import com.steve1316.uma_android_automation.utils.ScreenBand
 import com.steve1316.uma_android_automation.utils.difficultyRow
@@ -713,7 +714,7 @@ class DailyRaceTask(game: Game) : MiscTask(game) {
                 DialogUtils.check(game.imageUtils, sourceBitmap = frame.first)
 
             override fun clickRunnerConfirm(frame: Pair<Bitmap, Long>): Boolean =
-                ButtonConfirm.click(game.imageUtils, sourceBitmap = frame.first, region = Region.bottomHalf, expectedGeneration = frame.second)
+                ButtonConfirm.click(game.imageUtils, sourceBitmap = frame.first, region = Region.bottomHalf, expectedGeneration = frame.second, isStopped = ::isGestureAborted)
 
             override fun clickBack(): Boolean = ButtonBack.click(game.imageUtils)
 
@@ -743,6 +744,7 @@ class DailyRaceTask(game: Game) : MiscTask(game) {
                     y,
                     "multi_race_popup_race_confirm",
                     captureGeneration = frame.second,
+                    isStopped = ::isGestureAborted,
                 ) != null
             }
 

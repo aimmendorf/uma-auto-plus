@@ -29,6 +29,7 @@ import com.steve1316.uma_android_automation.components.LabelItemsSelected
 import com.steve1316.uma_android_automation.components.LabelTeamTrials
 import com.steve1316.uma_android_automation.components.LabelWithEveryWin
 import com.steve1316.uma_android_automation.components.Region
+import com.steve1316.uma_android_automation.components.isGestureAborted
 import com.steve1316.uma_android_automation.utils.ScreenBand
 import com.steve1316.uma_android_automation.utils.SparkPixelSampler
 import com.steve1316.uma_android_automation.utils.TeamTrialsGeometry
@@ -543,7 +544,7 @@ class TeamTrialsTask(game: Game) : MiscTask(game) {
                 return CoordinateTap.tapTemplateOrCoordinateFallback(
                     captureGeneration = captureGen,
                     findTemplatePoint = { ButtonRaceExclamationShiftedUp.findImageWithBitmap(game.imageUtils, sourceBitmap = freshBitmap) },
-                    tapTemplatePoint = { ButtonRaceExclamationShiftedUp.click(game.imageUtils, sourceBitmap = freshBitmap, expectedGeneration = captureGen) },
+                    tapTemplatePoint = { ButtonRaceExclamationShiftedUp.click(game.imageUtils, sourceBitmap = freshBitmap, expectedGeneration = captureGen, isStopped = ::isGestureAborted) },
                     fallbackCoordinateTap = {
                         val y = gameY(TeamTrialsGeometry.ITEMS_RACE_Y.toDouble(), ScreenBand.DIALOG, freshBitmap.width, freshBitmap.height)
                         CoordinateTap.tapIfForegroundUnchanged(
@@ -552,8 +553,10 @@ class TeamTrialsTask(game: Game) : MiscTask(game) {
                             y,
                             "items_selected_race_confirm",
                             captureGeneration = captureGen,
+                            isStopped = ::isGestureAborted,
                         ) != null
                     },
+                    isStopped = ::isGestureAborted,
                 )
             }
 
