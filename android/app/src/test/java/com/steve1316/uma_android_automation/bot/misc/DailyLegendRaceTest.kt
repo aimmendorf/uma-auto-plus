@@ -581,8 +581,38 @@ class DailyLegendRaceTest {
         val src = repoFile("android/app/src/main/java/com/steve1316/uma_android_automation/bot/misc/DailyLegendRace.kt").readText().replace("\r\n", "\n")
         val rowFn = src.substringAfter("private fun tapTopRaceRow(): Boolean {").substringBefore("private fun tapItemsRace()")
         assertTrue(rowFn.contains("DialogUtils.check(") && rowFn.contains("CoordinateTap.tapIfForegroundUnchanged("), "tapTopRaceRow must reject covering banners and guard foreground generation")
+        assertTrue(rowFn.contains("isStopped = ::isGestureAborted"), "tapTopRaceRow must honor Stop/Skip via isGestureAborted")
         val gridFn = src.substringAfter("override fun tapGrid(point: Pair<Int, Int>) {").substringBefore("override fun viewResultsLocked()")
         assertTrue(gridFn.contains("DialogUtils.check(") && gridFn.contains("CoordinateTap.tapIfForegroundUnchanged("), "tapGrid must reject covering banners and guard foreground generation")
+        assertTrue(gridFn.contains("isStopped = ::isGestureAborted"), "tapGrid must honor Stop/Skip via isGestureAborted")
+
+        val prevRunning = com.steve1316.automation_library.utils.BotService.isRunning
+        val prevStop = com.steve1316.uma_android_automation.StartModule.queueStopRequested
+        val prevSkip = com.steve1316.uma_android_automation.StartModule.queueSkipRequested
+        try {
+            com.steve1316.automation_library.utils.BotService.isRunning = true
+            com.steve1316.uma_android_automation.StartModule.queueStopRequested = false
+            com.steve1316.uma_android_automation.StartModule.queueSkipRequested = true
+            var dispatches = 0
+            assertFalse(
+                com.steve1316.uma_android_automation.bot.CoordinateTap.dispatchCoordinateTapIfForegroundUnchanged(
+                    captureGeneration = 1L,
+                    currentGeneration = { 1L },
+                    ownUiInFront = { false },
+                    isStopped = { com.steve1316.uma_android_automation.components.isGestureAborted() },
+                    dispatch = {
+                        dispatches++
+                        true
+                    },
+                ),
+                "isGestureAborted must refuse Legend row/grid coordinate taps when queueSkipRequested is set",
+            )
+            assertEquals(0, dispatches)
+        } finally {
+            com.steve1316.automation_library.utils.BotService.isRunning = prevRunning
+            com.steve1316.uma_android_automation.StartModule.queueStopRequested = prevStop
+            com.steve1316.uma_android_automation.StartModule.queueSkipRequested = prevSkip
+        }
     }
 
     @Test

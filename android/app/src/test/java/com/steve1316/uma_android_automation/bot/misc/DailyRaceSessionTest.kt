@@ -427,6 +427,11 @@ class DailyRaceSessionTest {
         val collectFn = dialogSrc.substringAfter("private fun collectGradientBannerClusters(").substringBefore("/** True when two or more")
         assertTrue(collectFn.contains("region = Region.topHalf"), "collectGradientBannerClusters must restrict gradient hits to Region.topHalf so bottom-half green buttons never fake stacked dialogs")
         assertTrue(collectFn.contains("templateBitmap.recycle()"), "collectGradientBannerClusters must recycle decoded template bitmaps")
+        val readBannerFn = dialogSrc.substringAfter("internal fun readDialogBannerTexts(").substringBefore("/** The known dialog title")
+        assertTrue(
+            readBannerFn.contains("resolveBannerClustersForTitleRead(clusters, rejectStacked = true"),
+            "readDialogBannerTexts must pass rejectStacked = true so stacked modals never return underlying banner text",
+        )
     }
 
     @Test
@@ -484,8 +489,39 @@ class DailyRaceSessionTest {
         val taskSrc = repoFile("android/app/src/main/java/com/steve1316/uma_android_automation/bot/misc/DailyRaceTask.kt").readText().replace("\r\n", "\n")
         val defaultSeam = taskSrc.substringAfter("private fun defaultCommitSeam():").substringBefore("/** The stepper defaults")
         assertTrue(defaultSeam.contains("OwnUiForeground.generation()"), "defaultCommitSeam must capture foreground generation with the fresh frame")
-        assertTrue(defaultSeam.contains("expectedGeneration ="), "clickRunnerConfirm must pass captured foreground generation")
-        assertTrue(defaultSeam.contains("CoordinateTap.tapIfForegroundUnchanged("), "dispatchMultiRaceConfirm must use CoordinateTap.tapIfForegroundUnchanged")
-        assertTrue(defaultSeam.contains("isStopped = ::isGestureAborted"), "Daily Race ticket spend taps must honor Stop/Skip via isGestureAborted")
+        val runnerConfirmFn = defaultSeam.substringAfter("override fun clickRunnerConfirm(").substringBefore("override fun clickBack(")
+        assertTrue(runnerConfirmFn.contains("expectedGeneration ="), "clickRunnerConfirm must pass captured foreground generation")
+        assertTrue(runnerConfirmFn.contains("isStopped = ::isGestureAborted"), "clickRunnerConfirm must honor Stop/Skip via isGestureAborted")
+        val multiRaceConfirmFn = defaultSeam.substringAfter("override fun dispatchMultiRaceConfirm(").substringBefore("override fun waitSeconds(")
+        assertTrue(multiRaceConfirmFn.contains("CoordinateTap.tapIfForegroundUnchanged("), "dispatchMultiRaceConfirm must use CoordinateTap.tapIfForegroundUnchanged")
+        assertTrue(multiRaceConfirmFn.contains("isStopped = ::isGestureAborted"), "dispatchMultiRaceConfirm coordinate tap must honor Stop/Skip via isGestureAborted")
+
+        // Behavioural Stop-vs-Skip proof: queueSkipRequested aborts isGestureAborted coordinate taps (unlike default isStopOrInterruptRequested).
+        val prevRunning = com.steve1316.automation_library.utils.BotService.isRunning
+        val prevStop = com.steve1316.uma_android_automation.StartModule.queueStopRequested
+        val prevSkip = com.steve1316.uma_android_automation.StartModule.queueSkipRequested
+        try {
+            com.steve1316.automation_library.utils.BotService.isRunning = true
+            com.steve1316.uma_android_automation.StartModule.queueStopRequested = false
+            com.steve1316.uma_android_automation.StartModule.queueSkipRequested = true
+            var skipDispatches = 0
+            val skipped =
+                com.steve1316.uma_android_automation.bot.CoordinateTap.dispatchCoordinateTapIfForegroundUnchanged(
+                    captureGeneration = 1L,
+                    currentGeneration = { 1L },
+                    ownUiInFront = { false },
+                    isStopped = { com.steve1316.uma_android_automation.components.isGestureAborted() },
+                    dispatch = {
+                        skipDispatches++
+                        true
+                    },
+                )
+            org.junit.jupiter.api.Assertions.assertFalse(skipped, "isGestureAborted must refuse Multi-Race coordinate tap when queueSkipRequested is set")
+            assertEquals(0, skipDispatches)
+        } finally {
+            com.steve1316.automation_library.utils.BotService.isRunning = prevRunning
+            com.steve1316.uma_android_automation.StartModule.queueStopRequested = prevStop
+            com.steve1316.uma_android_automation.StartModule.queueSkipRequested = prevSkip
+        }
     }
 }

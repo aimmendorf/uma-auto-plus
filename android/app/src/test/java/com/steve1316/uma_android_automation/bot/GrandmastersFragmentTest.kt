@@ -1052,6 +1052,36 @@ class GrandmastersFragmentTest {
             gm.onTrainingExecuted(StatName.SPEED)
             gm.applyMainScreenFragmentObservation(fourStates, wisdomReadyPillPresent = false)
             assertFalse(gm.wisdomReadyHeldThisTurn, "turn advance clears absorb veto even when date.dayObserved remained false")
+
+            // Case 4: Infirmary visit and recovery dialog turn-completion hooks also clear the absorb hold.
+            Campaign::class.java
+                .getDeclaredField("careerStateLatch")
+                .apply { isAccessible = true }
+                .set(gm, com.steve1316.uma_android_automation.bot.CareerStateTurnLatch())
+            Campaign::class.java
+                .getDeclaredField("unmovedEnergyRecoveries")
+                .apply { isAccessible = true }
+                .set(gm, com.steve1316.uma_android_automation.bot.UnmovedEnergyRecoveries())
+            val infirmaryDone = gmClass.getDeclaredMethod("onInfirmaryVisitCompletedTurn").apply { isAccessible = true }
+            val recoveryDone = gmClass.getDeclaredMethod("onRecoveryDialogCompletedTurn", String::class.java).apply { isAccessible = true }
+            gm.applyMainScreenFragmentObservation(fullStates, wisdomReadyPillPresent = true)
+            gm.onWisdomAbsorbed()
+            infirmaryDone.invoke(gm)
+            gm.applyMainScreenFragmentObservation(fourStates, wisdomReadyPillPresent = false)
+            assertFalse(gm.wisdomReadyHeldThisTurn, "infirmary completion must clear the absorb veto for the next turn")
+
+            gm.applyMainScreenFragmentObservation(fullStates, wisdomReadyPillPresent = true)
+            gm.onWisdomAbsorbed()
+            recoveryDone.invoke(gm, "rest")
+            gm.applyMainScreenFragmentObservation(fourStates, wisdomReadyPillPresent = false)
+            assertFalse(gm.wisdomReadyHeldThisTurn, "recovery dialog completion must clear the absorb veto for the next turn")
+
+            val gmSrc = repoFile("android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/Grandmasters.kt").readText().replace("\r\n", "\n")
+            val executeFn = gmSrc.substringAfter("override fun executeAction(").substringBefore("override fun onInfirmaryVisitCompletedTurn()")
+            assertTrue(
+                executeFn.contains("if (bLastActionTurnAdvanced) clearAbsorbedWisdomHold()"),
+                "Grandmasters.executeAction must clear the absorbed-wisdom hold whenever the action advances the turn",
+            )
         }
 
         private fun fourSlotsRedLeadOr(fallback: List<GoddessColor?>): List<GoddessColor?> = fallback
