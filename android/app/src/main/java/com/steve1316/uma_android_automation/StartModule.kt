@@ -1064,6 +1064,17 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             }
         }
 
+        internal fun accessibilityHaltReason(
+            runNumber: Int,
+            planReasonKey: String,
+            accessibilityKey: String,
+        ): String =
+            if (planReasonKey.isNotBlank() && planReasonKey != accessibilityKey) {
+                "run $runNumber stopped ($planReasonKey; taps also could not be repaired: $accessibilityKey)"
+            } else {
+                "run $runNumber stopped because its taps changed nothing and could not be repaired ($accessibilityKey)"
+            }
+
         /**
          * Classifies a non-complete, non-breakpoint run error into the queue halt action.
          */
@@ -4932,8 +4943,9 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                             if (accessibilityKey != null) {
                                 // The repair could not help, so the next run would fail the same way: pause regardless of
                                 // stopOnError, keeping the saved queue.
-                                MessageLog.e(TAG, "[QUEUE] Run $i stopped because its taps changed nothing and could not be repaired ($accessibilityKey). Pausing the queue.")
-                                queueHaltReason = "run $i stopped because its taps changed nothing and could not be repaired ($accessibilityKey)"
+                                val haltReason = accessibilityHaltReason(i, errorHaltPlan.reasonKey, accessibilityKey)
+                                MessageLog.e(TAG, "[QUEUE] ${haltReason.replaceFirstChar { it.uppercaseChar() }}. Pausing the queue.")
+                                queueHaltReason = haltReason
                                 ledger.haltEnd = SessionEnd.RUN_HALTED
                                 ledger.reasonKey = errorHaltPlan.reasonKey
                                 applyInFlightRunErrorContext(ledger, runError)

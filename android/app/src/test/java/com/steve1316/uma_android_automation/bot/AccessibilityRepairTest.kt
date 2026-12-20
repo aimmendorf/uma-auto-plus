@@ -906,12 +906,30 @@ class AccessibilityRepairTest {
                     coldStartConfirmedCareer = false,
                 )
             assertEquals(A11Y_TAPS_STOPPED, unkeyedPlan.reasonKey)
+            val specificReason =
+                com.steve1316.uma_android_automation.StartModule.accessibilityHaltReason(
+                    runNumber = 1,
+                    planReasonKey = plan.reasonKey,
+                    accessibilityKey = A11Y_TAPS_STOPPED,
+                )
+            assertTrue(specificReason.contains("UNSPENT_SKILL_POINTS"), "expected preserved key in halt reason, got: $specificReason")
+            val defaultReason =
+                com.steve1316.uma_android_automation.StartModule.accessibilityHaltReason(
+                    runNumber = 1,
+                    planReasonKey = unkeyedPlan.reasonKey,
+                    accessibilityKey = A11Y_TAPS_STOPPED,
+                )
+            assertEquals("run 1 stopped because its taps changed nothing and could not be repaired ($A11Y_TAPS_STOPPED)", defaultReason)
 
             val start = source("$main/StartModule.kt")
             val a11yBranch = start.substringAfter("val accessibilityKey = effectiveAccessibilityHaltKey(accessibilityHaltKey, effectiveResult)").substringBefore("if (gameLoadingStalled)")
             assertTrue(
                 a11yBranch.contains("ledger.reasonKey = errorHaltPlan.reasonKey"),
                 "StartModule accessibility halt branch must write errorHaltPlan.reasonKey to the ledger",
+            )
+            assertTrue(
+                a11yBranch.contains("accessibilityHaltReason(i, errorHaltPlan.reasonKey, accessibilityKey)"),
+                "StartModule accessibility halt log and queueHaltReason must surface preserved errorHaltPlan.reasonKey",
             )
         }
 
