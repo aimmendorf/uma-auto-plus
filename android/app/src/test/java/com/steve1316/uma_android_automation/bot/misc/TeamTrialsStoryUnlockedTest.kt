@@ -87,9 +87,29 @@ class TeamTrialsStoryUnlockedTest {
 
         val src = repoFile("android/app/src/main/java/com/steve1316/uma_android_automation/bot/misc/TeamTrialsTask.kt").readText().replace("\r\n", "\n")
         val postMatch = src.substringAfter("private fun handlePostMatchResults() {").substringBefore("private fun handleHighScoreBanner(")
-        assertTrue(postMatch.contains("resolvePostMatchAction {"), "handlePostMatchResults must delegate to resolvePostMatchAction")
+        assertTrue(postMatch.contains("resolvePostMatchAction("), "handlePostMatchResults must delegate to resolvePostMatchAction")
         assertFalse(postMatch.contains("ButtonOk"), "handlePostMatchResults must not tap generic ButtonOk")
         assertFalse(postMatch.contains("ButtonConfirm"), "handlePostMatchResults must not tap generic ButtonConfirm")
+    }
+
+    @Test
+    fun `visible Cancel or Close whose click fails waits instead of advancing to Next`() {
+        for (dismissBtn in listOf(
+            com.steve1316.uma_android_automation.components.ButtonCancel,
+            com.steve1316.uma_android_automation.components.ButtonClose,
+        )) {
+            val clicked = mutableListOf<com.steve1316.uma_android_automation.components.ComponentInterface>()
+            val action =
+                TeamTrialsTask.resolvePostMatchAction(
+                    isVisible = { it == dismissBtn || it == com.steve1316.uma_android_automation.components.ButtonNext },
+                    tryClick = { btn ->
+                        clicked += btn
+                        btn == com.steve1316.uma_android_automation.components.ButtonNext
+                    },
+                )
+            assertTrue(action == TeamTrialsTask.PostMatchAction.WAIT, "failed click on visible ${dismissBtn::class.simpleName} must WAIT, not advance")
+            assertTrue(clicked == listOf(dismissBtn), "must not probe Next or NextWithImage after visible ${dismissBtn::class.simpleName} click failed: $clicked")
+        }
     }
 
     private fun allocateTask(): TeamTrialsTask {

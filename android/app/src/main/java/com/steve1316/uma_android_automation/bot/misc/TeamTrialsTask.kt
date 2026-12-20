@@ -5,6 +5,7 @@ import com.steve1316.automation_library.utils.MessageLog
 import com.steve1316.automation_library.utils.SettingsHelper
 import com.steve1316.uma_android_automation.bot.CoordinateTap
 import com.steve1316.uma_android_automation.bot.Game
+import com.steve1316.uma_android_automation.bot.OwnUiForeground
 import com.steve1316.uma_android_automation.bot.TaskResult
 import com.steve1316.uma_android_automation.bot.TaskResultCode
 import com.steve1316.uma_android_automation.components.ButtonCancel
@@ -145,14 +146,20 @@ class TeamTrialsTask(game: Game) : MiscTask(game) {
             return action
         }
 
-        internal fun resolvePostMatchAction(tryClick: (ComponentInterface) -> Boolean): PostMatchAction =
-            when {
+        internal fun resolvePostMatchAction(
+            isVisible: (ComponentInterface) -> Boolean = { false },
+            tryClick: (ComponentInterface) -> Boolean,
+        ): PostMatchAction {
+            if (isVisible(ButtonCancel)) return if (tryClick(ButtonCancel)) PostMatchAction.CANCEL else PostMatchAction.WAIT
+            if (isVisible(ButtonClose)) return if (tryClick(ButtonClose)) PostMatchAction.CLOSE else PostMatchAction.WAIT
+            return when {
                 tryClick(ButtonCancel) -> PostMatchAction.CANCEL
                 tryClick(ButtonClose) -> PostMatchAction.CLOSE
                 tryClick(ButtonNextWithImage) -> PostMatchAction.NEXT_WITH_IMAGE
                 tryClick(ButtonNext) -> PostMatchAction.NEXT
                 else -> PostMatchAction.WAIT
             }
+        }
 
         /** These are named states, not dismissed by the shared handler; every other frame, UNKNOWN included, is offered to it first. */
         internal fun ownDialog(state: TeamTrialsScreenState): Boolean =
@@ -611,7 +618,13 @@ class TeamTrialsTask(game: Game) : MiscTask(game) {
 
     /** Post-match tail: RACE FINISHED Next, rewards Next, WINNINGS Next, then the chibi Next (not Race Again) to TT home. */
     private fun handlePostMatchResults() {
-        val action = resolvePostMatchAction { it.click(game.imageUtils, region = Region.bottomHalf) }
+        val captureGen = OwnUiForeground.generation()
+        val freshBitmap = game.imageUtils.getSourceBitmap()
+        val action =
+            resolvePostMatchAction(
+                isVisible = { it.check(game.imageUtils, sourceBitmap = freshBitmap, region = Region.bottomHalf) },
+                tryClick = { it.click(game.imageUtils, sourceBitmap = freshBitmap, region = Region.bottomHalf, expectedGeneration = captureGen) },
+            )
         when (action) {
             PostMatchAction.CANCEL -> MessageLog.v(TAG, "[STATE] handlePostMatchResults:: dismissing popup via Cancel.")
             PostMatchAction.CLOSE -> MessageLog.v(TAG, "[STATE] handlePostMatchResults:: dismissing popup via Close.")
