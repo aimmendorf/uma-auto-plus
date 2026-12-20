@@ -1819,4 +1819,59 @@ class DuplicateCareerEndWindowTest {
         )
         assertEquals(2, retries)
     }
+
+    @Test
+    fun `duplicate-end relaunch re-arms nextRunOnNewCareerLaunched so attach-time persistence recovers a failed first write`() {
+        val unsafeClass = Class.forName("sun.misc.Unsafe")
+        val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+        val startModule = unsafeClass.getMethod("allocateInstance", Class::class.java).invoke(theUnsafe, StartModule::class.java) as StartModule
+        val callbackField = StartModule::class.java.getDeclaredField("nextRunOnNewCareerLaunched").apply { isAccessible = true }
+        val launchedField = StartModule::class.java.getDeclaredField("nextRunCareerLaunched").apply { isAccessible = true }
+
+        // Initial runSingleGame consumed nextRunOnNewCareerLaunched (now null), and direct write in duplicate recovery failed transiently.
+        callbackField.set(startModule, null)
+        var phaseCareerPersisted = false
+        var persistAttempts = 0
+        val persistPhaseCareerOnLaunch: () -> Unit = {
+            persistAttempts++
+            if (persistAttempts >= 2) phaseCareerPersisted = true
+        }
+        // Attempt 1 (direct call inside resolveDuplicateCareerEndCredit) failed transiently:
+        persistPhaseCareerOnLaunch()
+        assertFalse(phaseCareerPersisted)
+
+        // armDuplicateRelaunchHandoff must re-arm nextRunOnNewCareerLaunched when navResult.careerLaunched is true.
+        startModule.armDuplicateRelaunchHandoff(
+            NavigationResult(success = true, careerLaunched = true, scenarioPicked = true, pickedScenario = "URA Finale"),
+            persistPhaseCareerOnLaunch,
+        )
+        assertTrue(launchedField.getBoolean(startModule))
+        @Suppress("UNCHECKED_CAST")
+        val rearmed = callbackField.get(startModule) as? (() -> Unit)
+        assertTrue(rearmed != null, "duplicate-end relaunch must re-arm nextRunOnNewCareerLaunched for Game.start attach-time retry")
+        assertTrue(
+            com.steve1316.uma_android_automation.bot.Game.shouldPersistPhaseOnCareerAttach(
+                careerLaunched = true,
+                refuseUnfinishedPriorCareer = false,
+                enteredOnCareerEndScreen = false,
+            ),
+        )
+        rearmed!!.invoke()
+        assertTrue(phaseCareerPersisted, "invoking the re-armed attach callback must persist PHASE_CAREER")
+
+        // When navResult.careerLaunched is false (e.g. resumed career), callback must not be armed.
+        callbackField.set(startModule, null)
+        startModule.armDuplicateRelaunchHandoff(
+            NavigationResult(success = true, careerLaunched = false, careerResumed = true),
+            persistPhaseCareerOnLaunch,
+        )
+        assertTrue(callbackField.get(startModule) == null)
+
+        val startSrc = startModuleSrc()
+        val dupFn = startSrc.substringAfter("private fun resolveDuplicateCareerEndCredit(").substringBefore("private fun runSingleGame(")
+        assertTrue(
+            dupFn.contains("armDuplicateRelaunchHandoff(navResult, onReplacementCareerLaunched)"),
+            "resolveDuplicateCareerEndCredit must hand off relaunch state via armDuplicateRelaunchHandoff",
+        )
+    }
 }

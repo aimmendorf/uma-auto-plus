@@ -3040,6 +3040,19 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
     @Volatile
     private var lastRunCareerLaunched = false
 
+    internal fun armDuplicateRelaunchHandoff(
+        navResult: NavigationResult,
+        onReplacementCareerLaunched: (() -> Unit)?,
+    ) {
+        nextRunCareerLaunched = navResult.careerLaunched
+        nextRunScenarioPicked = navResult.scenarioPicked
+        nextRunPickedScenario = navResult.pickedScenario
+        nextRunCareerInFlight = navResult.careerResumed
+        if (navResult.careerLaunched && onReplacementCareerLaunched != null) {
+            nextRunOnNewCareerLaunched = onReplacementCareerLaunched
+        }
+    }
+
     internal fun rearmRetryLaunchHandoff(
         launchingPriorRunCreditedNow: Boolean,
         replacementCareerLaunched: Boolean,
@@ -3623,10 +3636,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             )
         }
         if (rotation.enabled) reapplyLiveRotationSlot(runIndex)
-        nextRunCareerLaunched = navResult.careerLaunched
-        nextRunScenarioPicked = navResult.scenarioPicked
-        nextRunPickedScenario = navResult.pickedScenario
-        nextRunCareerInFlight = navResult.careerResumed
+        armDuplicateRelaunchHandoff(navResult, onReplacementCareerLaunched)
         CareerFinalizeGate.beginCareer(
             nonce = java.util.UUID.randomUUID().toString().substring(0, 8),
             queueRun = runIndex,
