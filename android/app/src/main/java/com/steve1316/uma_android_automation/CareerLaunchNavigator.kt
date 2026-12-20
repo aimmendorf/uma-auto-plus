@@ -909,7 +909,6 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
 
         /** [navigate]'s failure text when the bot stopped under it. */
         const val STOPPED_DURING_NAVIGATION = "Queue was stopped during navigation."
-        const val SKIPPED_DURING_NAVIGATION = "Queue run was skipped during navigation."
 
         /** Maximum consecutive UNKNOWN detections before failing. */
         private const val MAX_CONSECUTIVE_UNKNOWNS = 5
@@ -2658,15 +2657,6 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 recommendedAction = "Restart the queue when ready.",
             )
         }
-        if (!finalizeToHomeMode && StartModule.queueSkipRequested) {
-            return NavigationResult(
-                success = false,
-                lastDetectedState = LaunchScreenState.POST_RUN_RESULTS.name,
-                failureReason = SKIPPED_DURING_NAVIGATION,
-                isRecoverable = false,
-                recommendedAction = "Restart the queue when ready.",
-            )
-        }
 
         if (!ensureInitialised()) {
             return NavigationResult(
@@ -2732,15 +2722,6 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                     success = false,
                     lastDetectedState = currentState.name,
                     failureReason = STOPPED_DURING_NAVIGATION,
-                    isRecoverable = false,
-                    recommendedAction = "Restart the queue when ready.",
-                )
-            }
-            if (!finalizeToHomeMode && StartModule.queueSkipRequested) {
-                return NavigationResult(
-                    success = false,
-                    lastDetectedState = currentState.name,
-                    failureReason = SKIPPED_DURING_NAVIGATION,
                     isRecoverable = false,
                     recommendedAction = "Restart the queue when ready.",
                 )
@@ -5865,11 +5846,8 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             }
         }
         MessageLog.i(TAG, "[SPARKS] [CHOOSER] Confirmation header verified (${pillSide.wire}); pressing the final Confirm.")
-        val confirmDispatched =
-            ButtonConfirm.click(iu, sourceBitmap = bitmap) ||
-                CoordinateTap.tap(gestureUtils, SPARK_CONFIRMATION_CONFIRM_X.toDouble(), gameY(SPARK_CONFIRMATION_CONFIRM_Y.toDouble(), ScreenBand.DIALOG, bitmap.width, bitmap.height), "spark_conf_confirm") != null
-        if (!confirmDispatched) {
-            return TransitionResult.Continue
+        if (!ButtonConfirm.click(iu, sourceBitmap = bitmap)) {
+            CoordinateTap.tap(gestureUtils, SPARK_CONFIRMATION_CONFIRM_X.toDouble(), gameY(SPARK_CONFIRMATION_CONFIRM_Y.toDouble(), ScreenBand.DIALOG, bitmap.width, bitmap.height), "spark_conf_confirm")
         }
         val completed = transaction.complete()
         transaction.markFinalConfirmPressed(System.currentTimeMillis())
@@ -6728,10 +6706,6 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         }
     }
 
-    /** True when a hard stop (service down, Stop, interrupt) or a launch-mode Skip must abort spend taps. */
-    internal fun isLaunchSpendAborted(): Boolean =
-        isHardStopped() || (!finalizeToHomeMode && StartModule.queueSkipRequested)
-
     /** Outcome of driving the Recover TP picker (see [driveTpRestorePicker]). */
     private enum class TpRestoreOutcome { RESTORED, NO_ROW, CARATS_NOT_ALLOWED, NO_QUANTITY_OK }
 
@@ -6744,11 +6718,8 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
      * picker before returning; NO_QUANTITY_OK leaves the screen as-is for the caller to re-detect.
      */
     private fun driveTpRestorePicker(anchorX: Double, anchorY: Double, purpose: String): TpRestoreOutcome {
-        if (isLaunchSpendAborted()) return TpRestoreOutcome.NO_QUANTITY_OK
-        CoordinateTap.tap(gestureUtils, anchorX + TP_RESTORE_FROM_NO_DX, anchorY, "tp_restore_button", isStopped = ::isLaunchSpendAborted)
-            ?: return TpRestoreOutcome.NO_QUANTITY_OK
+        CoordinateTap.tap(gestureUtils, anchorX + TP_RESTORE_FROM_NO_DX, anchorY, "tp_restore_button")
         waitSafe(1.5)
-        if (isLaunchSpendAborted()) return TpRestoreOutcome.NO_QUANTITY_OK
 
         // Rows shift up as stocks empty - the game hides depleted item rows outright - so each
         // rung is anchored by its own template, never by row position. With Carats turned off the
@@ -6776,17 +6747,9 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             MessageLog.w(TAG, "[NAV] No Toughness 30 or Star Fruit stock left. Max-filling TP with Carats (allowed by the Carats setting).")
         }
 
-        if (isLaunchSpendAborted()) return TpRestoreOutcome.NO_QUANTITY_OK
         pendingTpRestoreItem = item
-        CoordinateTap.tap(
-            gestureUtils,
-            rowLocation.x + TP_USE_FROM_DRINK_DX,
-            rowLocation.y + TP_USE_FROM_DRINK_DY,
-            "tp_use_button",
-            isStopped = ::isLaunchSpendAborted,
-        ) ?: return TpRestoreOutcome.NO_QUANTITY_OK
+        CoordinateTap.tap(gestureUtils, rowLocation.x + TP_USE_FROM_DRINK_DX, rowLocation.y + TP_USE_FROM_DRINK_DY, "tp_use_button")
         waitSafe(1.2)
-        if (isLaunchSpendAborted()) return TpRestoreOutcome.NO_QUANTITY_OK
 
         val quantityGen = OwnUiForeground.generation()
         val okLocation = ButtonOk.find(iu).first
@@ -6798,8 +6761,8 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         // but an Event Boost (TP Usage x2) career costs 60 - more than one use covers - and
         // Max-filling means fewer restore round-trips across a long unattended chain.
         // Max not found: fall back to a single +30 via the plus button above OK.
-        if (!ButtonMax.click(iu, expectedGeneration = quantityGen, isStopped = ::isLaunchSpendAborted)) {
-            if (isLaunchSpendAborted() || !CoordinateTap.shouldAllowCoordinateFallback(quantityGen)) {
+        if (!ButtonMax.click(iu, expectedGeneration = quantityGen)) {
+            if (!CoordinateTap.shouldAllowCoordinateFallback(quantityGen)) {
                 if (OwnUiForeground.resumed) OwnUiForeground.waitForGame()
                 return TpRestoreOutcome.NO_QUANTITY_OK
             }
@@ -6810,11 +6773,10 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 okLocation.y + TP_PLUS_FROM_OK_DY,
                 "tp_plus_one",
                 captureGeneration = quantityGen,
-                isStopped = ::isLaunchSpendAborted,
             ) ?: return TpRestoreOutcome.NO_QUANTITY_OK
         }
         waitSafe(0.6)
-        if (!ButtonOk.click(iu, isStopped = ::isLaunchSpendAborted)) return TpRestoreOutcome.NO_QUANTITY_OK
+        ButtonOk.click(iu)
         waitSafe(1.2)
         // The Max/OK clicks above can silently no-op (dead gesture dispatch, or the Carats
         // rung's quantity popup rendering slower than the item rungs' - seen live 2026-07-11
@@ -6822,14 +6784,12 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         // to the quantity popup: still visible means nothing was spent. Retry the pair once in
         // place - the 07-12 failure completed cleanly when the recovery state re-drove it two
         // minutes later, but by then the reroll window was gone, so the retry has to happen here.
-        if (isLaunchSpendAborted()) return TpRestoreOutcome.NO_QUANTITY_OK
         if (ButtonMax.find(iu).first != null) {
             MessageLog.w(TAG, "[NAV] Recover TP quantity popup still open after Max+OK (${item.label}) - retrying the pair once.")
             waitSafe(1.5)
-            ButtonMax.click(iu, isStopped = ::isLaunchSpendAborted)
+            ButtonMax.click(iu)
             waitSafe(0.6)
-            val retryOkDispatched = ButtonOk.click(iu, isStopped = ::isLaunchSpendAborted)
-            if (!retryOkDispatched) return TpRestoreOutcome.NO_QUANTITY_OK
+            ButtonOk.click(iu)
             waitSafe(1.2)
             if (ButtonMax.find(iu).first != null) {
                 MessageLog.w(TAG, "[NAV] Recover TP quantity popup still open after the retry (${item.label}) - the restore did not go through. Re-detecting...")
@@ -6882,13 +6842,12 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             pendingTpRestoreItem = null
             return TransitionResult.Continue
         }
-        if (isLaunchSpendAborted()) return TransitionResult.Continue
-        if (!ButtonMax.click(iu, isStopped = ::isLaunchSpendAborted)) {
+        if (!ButtonMax.click(iu)) {
             // Max is this state's own detection cue - a miss means the popup closed under us.
             return TransitionResult.Continue
         }
         waitSafe(0.6)
-        if (!ButtonOk.click(iu, isStopped = ::isLaunchSpendAborted)) return TransitionResult.Continue
+        ButtonOk.click(iu)
         waitSafe(1.2)
         if (ButtonMax.find(iu).first != null) {
             // Clicks are not landing. Keep re-detecting: the stuck-state counter force-rebinds
@@ -12410,13 +12369,9 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         val launchDeck = buildLaunchDeckObservation(deckTypeCountsAtStart)
 
         MessageLog.i(TAG, "[NAV] Clicking 'Start Career!'...")
-        if (isGestureAborted()) return TransitionResult.Continue
+        if (isHardStopped()) return TransitionResult.Continue
 
-        if (
-            ButtonStartCareer.click(iu, isStopped = ::isGestureAborted) ||
-            ButtonStartCareerOffset.click(iu, isStopped = ::isGestureAborted) ||
-            ButtonStartCareerRight.click(iu, isStopped = ::isGestureAborted)
-        ) {
+        if (ButtonStartCareer.click(iu) || ButtonStartCareerOffset.click(iu) || ButtonStartCareerRight.click(iu)) {
             careerStartTapped = true
             onStartCareerTapped(
                 clearPriorCareerState = { StartModule.clearPriorCareerInFlightState(context) },
@@ -12425,11 +12380,11 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             waitSafe(3.0)
             return handleSecondStartCareerConfirmation(
                 checkSecondConfirmation = { ButtonStartCareer.check(iu) || ButtonStartCareerOffset.check(iu) || ButtonStartCareerRight.check(iu) },
-                clickPrimary = { ButtonStartCareer.click(iu, isStopped = ::isGestureAborted) },
-                clickOffset = { ButtonStartCareerOffset.click(iu, isStopped = ::isGestureAborted) },
-                clickRight = { ButtonStartCareerRight.click(iu, isStopped = ::isGestureAborted) },
+                clickPrimary = { ButtonStartCareer.click(iu, isStopped = ::isHardStopped) },
+                clickOffset = { ButtonStartCareerOffset.click(iu, isStopped = ::isHardStopped) },
+                clickRight = { ButtonStartCareerRight.click(iu, isStopped = ::isHardStopped) },
                 waitAfterSecondClick = { waitSafe(3.0) },
-                isStopped = ::isGestureAborted,
+                isStopped = ::isHardStopped,
             )
         }
 
@@ -13010,7 +12965,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         val checkInterval = 100L
         var remaining = totalMs
         while (remaining > 0) {
-            if (!BotService.isRunning || StartModule.queueStopRequested || (!finalizeToHomeMode && StartModule.queueSkipRequested)) return
+            if (!BotService.isRunning || StartModule.queueStopRequested) return
             Game.heartbeat()
             val sleep = minOf(checkInterval, remaining)
             Thread.sleep(sleep)

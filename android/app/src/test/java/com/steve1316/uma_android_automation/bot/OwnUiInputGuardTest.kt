@@ -48,13 +48,8 @@ class OwnUiInputGuardTest {
             val gameTap = game.substringAfter("fun tap(x: Double, y: Double, imageName: String? = null, taps: Int = 1, ignoreWaiting: Boolean = false): Boolean {\n")
             assertTrue(gameTap.trimStart().startsWith("OwnUiForeground.waitForGame()"), "Game.tap guards before its run check and dispatch")
 
-            val coordinateSrc = sourceFile("bot/CoordinateTap.kt").readText().replace("\r\n", "\n")
-            val dispatchHelper = coordinateSrc.substringAfter("internal fun dispatchCoordinateTap(").substringBefore("fun tap(")
-            assertTrue(dispatchHelper.contains("waitForGame: () -> Boolean = { OwnUiForeground.waitForGame() }"))
-            assertTrue(dispatchHelper.indexOf("val held = waitForGame()") in 0 until dispatchHelper.indexOf("return dispatch(held)"))
-            val coordinate = coordinateSrc.substringAfter("fun tap(")
-            assertTrue(coordinate.contains("dispatchCoordinateTap("))
-            assertTrue(coordinate.contains("val live = if (held) MyAccessibilityService.getInstance() else service"))
+            val coordinate = sourceFile("bot/CoordinateTap.kt").readText().replace("\r\n", "\n").substringAfter("fun tap(service: MyAccessibilityService,")
+            assertTrue(coordinate.contains("val live = if (OwnUiForeground.waitForGame()) MyAccessibilityService.getInstance() else service"))
             assertTrue(coordinate.indexOf("val live =") < coordinate.indexOf("live.tapCanonical("))
 
             val components = sourceFile("components/Components.kt").readText().replace("\r\n", "\n")
