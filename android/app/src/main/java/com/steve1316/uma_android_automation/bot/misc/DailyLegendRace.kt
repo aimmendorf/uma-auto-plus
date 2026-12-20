@@ -44,6 +44,7 @@ import com.steve1316.uma_android_automation.components.LabelRaceDetails
 import com.steve1316.uma_android_automation.components.LabelRaceResultsHeader
 import com.steve1316.uma_android_automation.components.LabelStarUnlockText
 import com.steve1316.uma_android_automation.components.Region
+import com.steve1316.uma_android_automation.components.isGestureAborted
 import com.steve1316.uma_android_automation.utils.ScreenBand
 import com.steve1316.uma_android_automation.utils.TeamTrialsGeometry
 import com.steve1316.uma_android_automation.utils.gameY
@@ -546,7 +547,7 @@ internal class GameLegendDevice(private val game: Game, private val handlePopup:
                 dialogBannerVisible = DialogUtils.check(imageUtils, sourceBitmap = bitmap),
             )
         if (!allowed) return false
-        return ButtonConfirm.click(imageUtils, sourceBitmap = bitmap, region = Region.bottomHalf, expectedGeneration = captureGen)
+        return ButtonConfirm.click(imageUtils, sourceBitmap = bitmap, region = Region.bottomHalf, expectedGeneration = captureGen, isStopped = ::isGestureAborted)
     }
 
     /** The results pages end on Next; a Race Results page that offers only Close, as the Daily Races total does, closes instead. */
@@ -567,6 +568,7 @@ internal class GameLegendDevice(private val game: Game, private val handlePopup:
             imageUtils.relY(top.y, ROW_BANNER_DY).toDouble(),
             "legend_top_race_row",
             captureGeneration = captureGen,
+            isStopped = ::isGestureAborted,
         ) != null
     }
 
@@ -581,7 +583,7 @@ internal class GameLegendDevice(private val game: Game, private val handlePopup:
         return CoordinateTap.tapTemplateOrCoordinateFallback(
             captureGeneration = captureGen,
             findTemplatePoint = { ButtonRaceExclamationShiftedUp.findImageWithBitmap(imageUtils, sourceBitmap = bitmap) },
-            tapTemplatePoint = { ButtonRaceExclamationShiftedUp.click(imageUtils, sourceBitmap = bitmap, expectedGeneration = captureGen) },
+            tapTemplatePoint = { ButtonRaceExclamationShiftedUp.click(imageUtils, sourceBitmap = bitmap, expectedGeneration = captureGen, isStopped = ::isGestureAborted) },
             fallbackCoordinateTap = {
                 val y = gameY(TeamTrialsGeometry.ITEMS_RACE_Y.toDouble(), ScreenBand.DIALOG, bitmap.width, bitmap.height)
                 CoordinateTap.tapIfForegroundUnchanged(
@@ -590,8 +592,10 @@ internal class GameLegendDevice(private val game: Game, private val handlePopup:
                     y,
                     "legend_items_selected_race",
                     captureGeneration = captureGen,
+                    isStopped = ::isGestureAborted,
                 ) != null
             },
+            isStopped = ::isGestureAborted,
         )
     }
 
@@ -606,6 +610,7 @@ internal class GameLegendDevice(private val game: Game, private val handlePopup:
             y,
             "legend_result_splash_tap",
             captureGeneration = captureGen,
+            isStopped = ::isGestureAborted,
         ) != null
     }
 
@@ -704,6 +709,7 @@ internal class GameLegendDevice(private val game: Game, private val handlePopup:
             point.second.toDouble(),
             "legend_grid_card",
             captureGeneration = captureGen,
+            isStopped = ::isGestureAborted,
         )
         game.wait(1.0)
     }

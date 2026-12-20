@@ -499,6 +499,48 @@ class LaunchTransactionGateTest {
             assertEquals(1, clickWaits)
             assertTrue(clickedNav.careerStartTapped)
             assertFalse(clickedNav.careerLaunchAccepted)
+
+            // Stop raised during the 3 s wait after tap 1 must abort the second Start Career confirmation without clicking.
+            val prevStop = com.steve1316.uma_android_automation.StartModule.queueStopRequested
+            try {
+                com.steve1316.uma_android_automation.StartModule.queueStopRequested = true
+                val stoppedNav = newNavigatorAfterFirstTap()
+                var stopChecks = 0
+                var stopClicks = 0
+                assertEquals(
+                    com.steve1316.uma_android_automation.CareerLaunchNavigator.TransitionResult.Continue,
+                    stoppedNav.handleSecondStartCareerConfirmation(
+                        checkSecondConfirmation = {
+                            stopChecks++
+                            true
+                        },
+                        clickPrimary = {
+                            stopClicks++
+                            true
+                        },
+                        clickOffset = {
+                            stopClicks++
+                            true
+                        },
+                        clickRight = {
+                            stopClicks++
+                            true
+                        },
+                        waitAfterSecondClick = {},
+                        logInfo = {},
+                        logWarn = {},
+                    ),
+                )
+                assertEquals(0, stopChecks, "second Start Career confirmation must not even probe when Stop is active")
+                assertEquals(0, stopClicks, "second Start Career confirmation must never spend TP after Stop")
+
+                val navSrc = sourceFile("CareerLaunchNavigator.kt").readText().replace("\r\n", "\n")
+                val preRun = navSrc.substringAfter("private fun handlePreRunConfirmation(): TransitionResult {").substringBefore("\n    /**")
+                assertTrue(preRun.contains("if (isHardStopped()) return TransitionResult.Continue"), "handlePreRunConfirmation must check isHardStopped before tap 1")
+                assertTrue(preRun.contains("isStopped = ::isHardStopped"), "handlePreRunConfirmation must pass isHardStopped to second confirmation clicks")
+            } finally {
+                com.steve1316.uma_android_automation.StartModule.queueStopRequested = prevStop
+            }
         }
 
         @Test

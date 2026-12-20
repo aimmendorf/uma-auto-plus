@@ -12369,6 +12369,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         val launchDeck = buildLaunchDeckObservation(deckTypeCountsAtStart)
 
         MessageLog.i(TAG, "[NAV] Clicking 'Start Career!'...")
+        if (isHardStopped()) return TransitionResult.Continue
 
         if (ButtonStartCareer.click(iu) || ButtonStartCareerOffset.click(iu) || ButtonStartCareerRight.click(iu)) {
             careerStartTapped = true
@@ -12379,10 +12380,11 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             waitSafe(3.0)
             return handleSecondStartCareerConfirmation(
                 checkSecondConfirmation = { ButtonStartCareer.check(iu) || ButtonStartCareerOffset.check(iu) || ButtonStartCareerRight.check(iu) },
-                clickPrimary = { ButtonStartCareer.click(iu) },
-                clickOffset = { ButtonStartCareerOffset.click(iu) },
-                clickRight = { ButtonStartCareerRight.click(iu) },
+                clickPrimary = { ButtonStartCareer.click(iu, isStopped = ::isHardStopped) },
+                clickOffset = { ButtonStartCareerOffset.click(iu, isStopped = ::isHardStopped) },
+                clickRight = { ButtonStartCareerRight.click(iu, isStopped = ::isHardStopped) },
                 waitAfterSecondClick = { waitSafe(3.0) },
+                isStopped = ::isHardStopped,
             )
         }
 
@@ -12408,10 +12410,13 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         clickOffset: () -> Boolean,
         clickRight: () -> Boolean,
         waitAfterSecondClick: () -> Unit,
+        isStopped: () -> Boolean = ::isStopOrInterruptRequested,
         logInfo: (String) -> Unit = { MessageLog.i(TAG, it) },
         logWarn: (String) -> Unit = { MessageLog.w(TAG, it) },
     ): TransitionResult {
+        if (isStopped()) return TransitionResult.Continue
         if (checkSecondConfirmation()) {
+            if (isStopped()) return TransitionResult.Continue
             logInfo("[NAV] Second 'Start Career!' confirmation detected. Clicking...")
             // Short-circuit: if the primary template clicks the button successfully, do NOT
             // also fire the offset variant. Without this guard, the offset click lands on
