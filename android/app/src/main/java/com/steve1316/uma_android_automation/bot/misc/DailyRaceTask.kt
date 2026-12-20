@@ -99,6 +99,32 @@ class DailyRaceTask(game: Game) : MiscTask(game) {
         TAP_RACE,
     }
 
+    internal interface DailyRaceCommitSeam<F> {
+        fun captureFreshFrame(): F
+
+        fun hasRunnerSelectionHeader(frame: F): Boolean
+
+        fun hasDialogBanner(frame: F): Boolean
+
+        fun clickRunnerConfirm(frame: F): Boolean
+
+        fun clickBack(): Boolean
+
+        fun goHome()
+
+        fun readStackedDialogTitle(frame: F): String?
+
+        fun hasMultiRaceLabel(frame: F): Boolean
+
+        fun handleStackedDialogs(): Boolean
+
+        fun clickPopupCancel(): Boolean
+
+        fun dispatchMultiRaceConfirm(frame: F): Boolean
+
+        fun waitSeconds(seconds: Double)
+    }
+
     companion object {
         internal fun multiRacePopupAction(
             finishReason: String?,
@@ -613,8 +639,12 @@ class DailyRaceTask(game: Game) : MiscTask(game) {
      * Back heads for the Daily Races list so its counter is read once more, and any other screen still walks Home.
      */
     private fun handleRunnerSelection() {
+        handleRunnerSelectionWith(defaultCommitSeam())
+    }
+
+    internal fun <F> handleRunnerSelectionWith(seam: DailyRaceCommitSeam<F>) {
         if (raceSequenceCommitted && finishReason == null) {
-            if (!ButtonBack.click(game.imageUtils)) goHome() else game.wait(2.0)
+            if (!seam.clickBack()) seam.goHome() else seam.waitSeconds(2.0)
             return
         }
         when (
@@ -622,40 +652,79 @@ class DailyRaceTask(game: Game) : MiscTask(game) {
                 multiRaceVerified = multiRaceVerified,
                 sessionOver = sessionOver,
                 ticketsHeld = ticketsHeld,
-                captureFresh = { game.imageUtils.getSourceBitmap() },
-                hasRunnerSelectionHeader = { LabelRunnerSelection.check(game.imageUtils, sourceBitmap = it, region = Region.topHalf) },
-                hasDialogBanner = { DialogUtils.check(game.imageUtils, sourceBitmap = it) },
-                clickConfirmOnFrame = { ButtonConfirm.click(game.imageUtils, sourceBitmap = it, region = Region.bottomHalf) },
+                captureFresh = { seam.captureFreshFrame() },
+                hasRunnerSelectionHeader = { seam.hasRunnerSelectionHeader(it) },
+                hasDialogBanner = { seam.hasDialogBanner(it) },
+                clickConfirmOnFrame = { seam.clickRunnerConfirm(it) },
             )
         ) {
             RunnerConfirmOutcome.DIALOG_COVERED -> {
                 MessageLog.w(TAG, "[WARN] handleRunnerSelection:: modal dialog visible over Runner Selection; waiting instead of confirming.")
-                game.wait(1.5)
+                seam.waitSeconds(1.5)
             }
             RunnerConfirmOutcome.SCREEN_CHANGED -> {
                 MessageLog.w(TAG, "[WARN] handleRunnerSelection:: Runner Selection no longer visible on fresh frame; retrying.")
-                game.wait(1.5)
+                seam.waitSeconds(1.5)
             }
             RunnerConfirmOutcome.NOT_ALLOWED -> {
                 if (!sessionOver) finish("Runner Selection reached without a verified Multi-Race; not racing.", failed = true)
-                goHome()
+                seam.goHome()
             }
             RunnerConfirmOutcome.CONFIRMED -> {
                 MessageLog.v(TAG, "[STATE] handleRunnerSelection:: Confirm.")
-                game.wait(2.5)
+                seam.waitSeconds(2.5)
             }
             RunnerConfirmOutcome.CONFIRM_NOT_FOUND -> {
                 MessageLog.w(TAG, "[WARN] handleRunnerSelection:: Confirm button not found; retrying.")
-                game.wait(1.5)
+                seam.waitSeconds(1.5)
             }
         }
     }
 
+    private fun defaultCommitSeam(): DailyRaceCommitSeam<Bitmap> =
+        object : DailyRaceCommitSeam<Bitmap> {
+            override fun captureFreshFrame(): Bitmap = game.imageUtils.getSourceBitmap()
+
+            override fun hasRunnerSelectionHeader(frame: Bitmap): Boolean = LabelRunnerSelection.check(game.imageUtils, sourceBitmap = frame, region = Region.topHalf)
+
+            override fun hasDialogBanner(frame: Bitmap): Boolean = DialogUtils.check(game.imageUtils, sourceBitmap = frame)
+
+            override fun clickRunnerConfirm(frame: Bitmap): Boolean = ButtonConfirm.click(game.imageUtils, sourceBitmap = frame, region = Region.bottomHalf)
+
+            override fun clickBack(): Boolean = ButtonBack.click(game.imageUtils)
+
+            override fun goHome() {
+                this@DailyRaceTask.goHome()
+            }
+
+            override fun readStackedDialogTitle(frame: Bitmap): String? = DialogUtils.getTitle(game.imageUtils, frame, logOnMiss = false)
+
+            override fun hasMultiRaceLabel(frame: Bitmap): Boolean = LabelMultiRacePopup.check(game.imageUtils, sourceBitmap = frame)
+
+            override fun handleStackedDialogs(): Boolean = tryHandleAllDialogs(timeoutMs = 5000)
+
+            override fun clickPopupCancel(): Boolean = ButtonCancel.click(game.imageUtils, region = Region.bottomHalf)
+
+            override fun dispatchMultiRaceConfirm(frame: Bitmap): Boolean {
+                val y = gameY(DailyRaceGeometry.POPUP_RACE_Y.toDouble(), ScreenBand.DIALOG, frame.width, frame.height)
+                CoordinateTap.tap(game.gestureUtils, DailyRaceGeometry.POPUP_RACE_X.toDouble(), y, "multi_race_popup_race_confirm")
+                return true
+            }
+
+            override fun waitSeconds(seconds: Double) {
+                game.wait(seconds)
+            }
+        }
+
     /** The stepper defaults to every held ticket and is left there. Race! is tapped at its place: its "Consumes n" line varies. */
     private fun handleMultiRacePopup() {
-        val freshBitmap = game.imageUtils.getSourceBitmap()
-        val stackedTitle = DialogUtils.getTitle(game.imageUtils, freshBitmap, logOnMiss = false)
-        val popupStillVisible = stackedTitle == null && LabelMultiRacePopup.check(game.imageUtils, sourceBitmap = freshBitmap)
+        handleMultiRacePopupWith(defaultCommitSeam())
+    }
+
+    internal fun <F> handleMultiRacePopupWith(seam: DailyRaceCommitSeam<F>) {
+        val freshFrame = seam.captureFreshFrame()
+        val stackedTitle = seam.readStackedDialogTitle(freshFrame)
+        val popupStillVisible = stackedTitle == null && seam.hasMultiRaceLabel(freshFrame)
         when (
             multiRacePopupAction(
                 finishReason = finishReason,
@@ -668,26 +737,25 @@ class DailyRaceTask(game: Game) : MiscTask(game) {
         ) {
             MultiRacePopupAction.HANDLE_STACKED_DIALOG -> {
                 MessageLog.w(TAG, "[WARN] handleMultiRacePopup:: stacked dialog \"$stackedTitle\" detected over Multi-Race popup; routing to dialog handler.")
-                tryHandleAllDialogs(timeoutMs = 5000)
-                game.wait(1.5)
+                seam.handleStackedDialogs()
+                seam.waitSeconds(1.5)
             }
             MultiRacePopupAction.WAIT -> {
                 MessageLog.v(TAG, "[STATE] handleMultiRacePopup:: waiting (committed=$raceSequenceCommitted, visible=$popupStillVisible).")
-                game.wait(1.5)
+                seam.waitSeconds(1.5)
             }
             MultiRacePopupAction.CANCEL -> {
                 if (finishReason == null) finish("Multi-Race popup reached without a verified Multi-Race; not racing.", failed = true)
-                ButtonCancel.click(game.imageUtils, region = Region.bottomHalf)
-                game.wait(2.0)
+                seam.clickPopupCancel()
+                seam.waitSeconds(2.0)
             }
             MultiRacePopupAction.TAP_RACE -> {
-                val y = gameY(DailyRaceGeometry.POPUP_RACE_Y.toDouble(), ScreenBand.DIALOG, freshBitmap.width, freshBitmap.height)
-                CoordinateTap.tap(game.gestureUtils, DailyRaceGeometry.POPUP_RACE_X.toDouble(), y, "multi_race_popup_race_confirm")
+                seam.dispatchMultiRaceConfirm(freshFrame)
                 if (!raceSequenceCommitted) {
                     raceSequenceCommitted = true
                     MessageLog.i(TAG, "[DAILY_RACES] Multi-race committed: $ticketsHeld race(s), $ticketsHeld ticket(s).")
                 }
-                game.wait(3.0)
+                seam.waitSeconds(3.0)
             }
         }
     }

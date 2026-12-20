@@ -216,10 +216,118 @@ class DailyRaceSessionTest {
             ),
         )
         val task = repoFile("android/app/src/main/java/com/steve1316/uma_android_automation/bot/misc/DailyRaceTask.kt").readText().replace("\r\n", "\n")
+        val defaultSeam = task.substringAfter("private fun defaultCommitSeam():").substringBefore("/** The stepper defaults")
         val popup = task.substringAfter("private fun handleMultiRacePopup(").substringBefore("private fun handleRaceResults(")
-        assertTrue(popup.contains("DialogUtils.getTitle(game.imageUtils, freshBitmap, logOnMiss = false)"), "handleMultiRacePopup must probe stacked dialogs quietly on a fresh frame")
-        assertTrue(popup.contains("tryHandleAllDialogs("), "handleMultiRacePopup must route stacked dialogs through tryHandleAllDialogs so Unhandled propagates")
-        org.junit.jupiter.api.Assertions.assertFalse(popup.contains("handleDialogs(dialog ="), "handleMultiRacePopup must not discard DialogHandlerResult.Unhandled by calling handleDialogs directly")
+        assertTrue(defaultSeam.contains("DialogUtils.getTitle(game.imageUtils, frame, logOnMiss = false)"), "defaultCommitSeam must probe stacked dialogs quietly on a fresh frame")
+        assertTrue(defaultSeam.contains("tryHandleAllDialogs("), "defaultCommitSeam must route stacked dialogs through tryHandleAllDialogs so Unhandled propagates")
+        org.junit.jupiter.api.Assertions.assertFalse(defaultSeam.contains("handleDialogs(dialog =") || popup.contains("handleDialogs(dialog ="), "handleMultiRacePopup must not discard DialogHandlerResult.Unhandled by calling handleDialogs directly")
         assertTrue(popup.contains("multiRacePopupAction("), "handleMultiRacePopup must dispatch through multiRacePopupAction")
+    }
+
+    @Test
+    fun `handleMultiRacePopupWith routes stacked dialogs, blocks vanished or already-committed popups, and commits clean popups once`() {
+        fun allocateTask(
+            ticketsHeld: Int? = 3,
+            multiRaceVerified: Boolean = true,
+            committed: Boolean = false,
+            finishReason: String? = null,
+        ): DailyRaceTask {
+            val unsafeClass = Class.forName("sun.misc.Unsafe")
+            val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+            val task = unsafeClass.getMethod("allocateInstance", Class::class.java).invoke(theUnsafe, DailyRaceTask::class.java) as DailyRaceTask
+            MiscTask::class.java.getDeclaredField("TAG").apply { isAccessible = true }.set(task, "[TEST]DailyRaceTask")
+            DailyRaceTask::class.java.getDeclaredField("ticketsHeld").apply { isAccessible = true }.set(task, ticketsHeld)
+            DailyRaceTask::class.java.getDeclaredField("multiRaceVerified").apply { isAccessible = true }.setBoolean(task, multiRaceVerified)
+            DailyRaceTask::class.java.getDeclaredField("raceSequenceCommitted").apply { isAccessible = true }.setBoolean(task, committed)
+            DailyRaceTask::class.java.getDeclaredField("finishReason").apply { isAccessible = true }.set(task, finishReason)
+            return task
+        }
+
+        fun isCommitted(task: DailyRaceTask): Boolean =
+            DailyRaceTask::class.java.getDeclaredField("raceSequenceCommitted").apply { isAccessible = true }.getBoolean(task)
+
+        class FakeSeam(
+            val freshToken: String = "popup-frame",
+            val stackedTitle: String? = null,
+            val labelVisible: Boolean = true,
+            val confirmResult: Boolean = true,
+        ) : DailyRaceTask.DailyRaceCommitSeam<String> {
+            var stackedHandles = 0
+            var cancelCalls = 0
+            var raceConfirmCalls = 0
+            var confirmedFrame: String? = null
+            val waits = mutableListOf<Double>()
+
+            override fun captureFreshFrame(): String = freshToken
+
+            override fun hasRunnerSelectionHeader(frame: String): Boolean = false
+
+            override fun hasDialogBanner(frame: String): Boolean = false
+
+            override fun clickRunnerConfirm(frame: String): Boolean = false
+
+            override fun clickBack(): Boolean = false
+
+            override fun goHome() {}
+
+            override fun readStackedDialogTitle(frame: String): String? = stackedTitle
+
+            override fun hasMultiRaceLabel(frame: String): Boolean = labelVisible && frame == freshToken
+
+            override fun handleStackedDialogs(): Boolean {
+                stackedHandles++
+                return true
+            }
+
+            override fun clickPopupCancel(): Boolean {
+                cancelCalls++
+                return true
+            }
+
+            override fun dispatchMultiRaceConfirm(frame: String): Boolean {
+                raceConfirmCalls++
+                confirmedFrame = frame
+                return confirmResult
+            }
+
+            override fun waitSeconds(seconds: Double) {
+                waits += seconds
+            }
+        }
+
+        // 1. Stacked dialog over Multi-Race routes to handleStackedDialogs without tapping Race!.
+        val stackedTask = allocateTask()
+        val stackedSeam = FakeSeam(stackedTitle = "Purchase Carats", labelVisible = true)
+        stackedTask.handleMultiRacePopupWith(stackedSeam)
+        assertEquals(0, stackedSeam.raceConfirmCalls, "stacked dialog must block Multi-Race confirm tap")
+        assertEquals(1, stackedSeam.stackedHandles)
+        org.junit.jupiter.api.Assertions.assertFalse(isCommitted(stackedTask))
+
+        // 2. Vanished popup label waits without tapping Race!.
+        val vanishedTask = allocateTask()
+        val vanishedSeam = FakeSeam(labelVisible = false)
+        vanishedTask.handleMultiRacePopupWith(vanishedSeam)
+        assertEquals(0, vanishedSeam.raceConfirmCalls)
+        assertEquals(listOf(1.5), vanishedSeam.waits)
+        org.junit.jupiter.api.Assertions.assertFalse(isCommitted(vanishedTask))
+
+        // 3. Unverified Multi-Race cancels and refuses Race!.
+        val unverifiedTask = allocateTask(multiRaceVerified = false)
+        val unverifiedSeam = FakeSeam()
+        unverifiedTask.handleMultiRacePopupWith(unverifiedSeam)
+        assertEquals(0, unverifiedSeam.raceConfirmCalls)
+        assertEquals(1, unverifiedSeam.cancelCalls)
+
+        // 4. Clean popup dispatches Race! on the fresh frame, commits once, and a second tick waits without re-tapping.
+        val cleanTask = allocateTask()
+        val cleanSeam = FakeSeam(freshToken = "clean-popup")
+        cleanTask.handleMultiRacePopupWith(cleanSeam)
+        assertEquals(1, cleanSeam.raceConfirmCalls)
+        assertEquals("clean-popup", cleanSeam.confirmedFrame)
+        assertTrue(isCommitted(cleanTask))
+
+        cleanTask.handleMultiRacePopupWith(cleanSeam)
+        assertEquals(1, cleanSeam.raceConfirmCalls, "post-commit tick must wait instead of repeating Race!")
+        assertEquals(listOf(3.0, 1.5), cleanSeam.waits)
     }
 }
