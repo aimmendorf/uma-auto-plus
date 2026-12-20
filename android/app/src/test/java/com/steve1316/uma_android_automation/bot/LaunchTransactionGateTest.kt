@@ -502,7 +502,7 @@ class LaunchTransactionGateTest {
         }
 
         @Test
-        fun `unaccepted Start Career tap does not invoke onNewCareerLaunched or persist PHASE_CAREER`() {
+        fun `unaccepted Start Career tap persists PHASE_CAREER without marking careerLaunchedInRun`() {
             var launchedMarked = false
             var persistedCalls = 0
             Game.applyLaunchCloseHandoff(
@@ -511,7 +511,7 @@ class LaunchTransactionGateTest {
                 onNewCareerLaunched = { persistedCalls++ },
             )
             assertFalse(launchedMarked, "unaccepted tap must not mark careerLaunchedInRun")
-            assertEquals(0, persistedCalls, "unaccepted tap must not invoke onNewCareerLaunched to persist PHASE_CAREER")
+            assertEquals(1, persistedCalls, "exported Start Career tap must still persist PHASE_CAREER via onNewCareerLaunched")
 
             Game.applyLaunchCloseHandoff(
                 hasAcceptedLaunch = true,
@@ -519,7 +519,7 @@ class LaunchTransactionGateTest {
                 onNewCareerLaunched = { persistedCalls++ },
             )
             assertTrue(launchedMarked, "accepted launch must mark careerLaunchedInRun")
-            assertEquals(1, persistedCalls, "accepted launch must invoke onNewCareerLaunched")
+            assertEquals(2, persistedCalls, "accepted launch must invoke onNewCareerLaunched")
 
             val gameSrc = sourceFile("bot/Game.kt").readText().replace("\r\n", "\n")
             val closeBlock = gameSrc.substringAfter("close = {").substringBefore("navigator.close()")
@@ -559,7 +559,7 @@ class LaunchTransactionGateTest {
                 )
             assertTrue(nowLoading.careerLaunchAccepted, "Now Loading after Start Career must latch careerLaunchAccepted")
 
-            // 2. Returning to PRE_RUN_CONFIRMATION clears prior tap and acceptance latches.
+            // 2. Returning to PRE_RUN_CONFIRMATION clears acceptance while preserving careerStartTapped.
             val returnedPreRun =
                 com.steve1316.uma_android_automation.applyLaunchStateLatch(
                     detectedState = com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.PRE_RUN_CONFIRMATION,
@@ -568,7 +568,7 @@ class LaunchTransactionGateTest {
                     launchFlowEntered = true,
                     current = tappedUnaccepted.copy(careerLaunchAccepted = true),
                 )
-            assertFalse(returnedPreRun.careerStartTapped, "returning PRE_RUN_CONFIRMATION must clear careerStartTapped")
+            assertTrue(returnedPreRun.careerStartTapped, "returning PRE_RUN_CONFIRMATION must preserve careerStartTapped")
             assertFalse(returnedPreRun.careerLaunchAccepted, "returning PRE_RUN_CONFIRMATION must clear careerLaunchAccepted")
 
             // 3. Restarting launch preserves the pending transaction if prior pass already accepted a launch,
@@ -637,6 +637,7 @@ class LaunchTransactionGateTest {
                     as com.steve1316.uma_android_automation.CareerLaunchNavigator
 
             val navClass = com.steve1316.uma_android_automation.CareerLaunchNavigator::class.java
+            navClass.getDeclaredField("scenarioSelectPickedName").apply { isAccessible = true }.set(nav, "")
             navClass.getDeclaredField("careerLaunchInitiated").apply { isAccessible = true }.setBoolean(nav, true)
             navClass.getDeclaredField("newCareerLaunched").apply { isAccessible = true }.setBoolean(nav, true)
             navClass.getDeclaredField("careerLaunchScreenSeen").apply { isAccessible = true }.setBoolean(nav, true)
@@ -662,6 +663,151 @@ class LaunchTransactionGateTest {
             val navSrc = sourceFile("CareerLaunchNavigator.kt").readText().replace("\r\n", "\n")
             val loadingFn = navSrc.substringAfter("private fun gameLoading(bitmap: Bitmap): Boolean {").substringBefore("private fun handleGameLoading()")
             assertTrue(loadingFn.contains("recordLoadingPoll(nowLoading)"), "gameLoading must forward Now Loading polls to recordLoadingPoll")
+        }
+
+        @Test
+        fun `unaccepted Start Career exits on PHASE_LAUNCHING resume persist PHASE_CAREER without revoking prior credit and guard success export`() {
+            val creditedPriorKey =
+                CareerEndKey(
+                    trainee = "Oguri Cap",
+                    scenario = "URA Finale",
+                    fans = 120_000,
+                    atMs = 1_000L,
+                    credited = true,
+                    creditedRun = 1,
+                )
+            val unsafeClass = Class.forName("sun.misc.Unsafe")
+            val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+
+            // 1. All three non-accepted exits after tap 1 on a PHASE_LAUNCHING resume (Stop during 3s/Connecting wait,
+            // retryable exception, Connecting-only loading timeout): close handoff persists PHASE_CAREER without setting careerLaunchedInRun.
+            for (exitKind in listOf("stop_during_wait", "retry_exception", "connecting_timeout")) {
+                var careerLaunchedInRun = false
+                var phaseCareerPersisted = false
+                var savedPhase = com.steve1316.uma_android_automation.StartModule.PHASE_LAUNCHING
+                var savedRun = 1
+
+                Game.applyLaunchCloseHandoff(
+                    hasAcceptedLaunch = false,
+                    onAcceptedLaunch = { careerLaunchedInRun = true },
+                    onNewCareerLaunched = {
+                        phaseCareerPersisted = true
+                        savedPhase = com.steve1316.uma_android_automation.StartModule.PHASE_CAREER
+                        savedRun = 2
+                    },
+                )
+                assertFalse(careerLaunchedInRun, "$exitKind: unaccepted tap must not mark careerLaunchedInRun")
+                assertTrue(phaseCareerPersisted, "$exitKind: exported Start Career tap must persist PHASE_CAREER via onNewCareerLaunched")
+                assertEquals(com.steve1316.uma_android_automation.StartModule.PHASE_CAREER, savedPhase, exitKind)
+
+                // Retry path: because phaseCareerPersisted is now true, rearmRetryLaunchHandoff must NOT re-arm unfinished-prior-career refusal.
+                val startModule =
+                    unsafeClass.getMethod("allocateInstance", Class::class.java)
+                        .invoke(theUnsafe, com.steve1316.uma_android_automation.StartModule::class.java)
+                        as com.steve1316.uma_android_automation.StartModule
+                val refuseField =
+                    com.steve1316.uma_android_automation.StartModule::class.java
+                        .getDeclaredField("nextRunRefuseUnfinishedPriorCareer")
+                        .apply { isAccessible = true }
+                refuseField.setBoolean(startModule, false)
+                startModule.rearmRetryLaunchHandoff(
+                    launchingPriorRunCreditedNow = true,
+                    replacementCareerLaunched = phaseCareerPersisted || careerLaunchedInRun,
+                    phaseCareerPersisted = phaseCareerPersisted,
+                    persistPhaseCareerOnLaunch = null,
+                    retryCareerLaunched = false,
+                )
+                assertFalse(
+                    refuseField.getBoolean(startModule),
+                    "$exitKind: retry after persisted PHASE_CAREER must not re-arm prior-career refusal or revoke run 1 credit",
+                )
+
+                // Next Start cold-start resume: saved PHASE_CAREER(run 2) resumes run 2 without halting CAREER_NOT_FINISHED on run 1.
+                val plan =
+                    com.steve1316.uma_android_automation.StartModule.resumePlanFor(
+                        phase = savedPhase,
+                        currentRun = savedRun,
+                        savedCompletedRuns = 1,
+                    )
+                val resumedFromLaunchingRun = if (savedPhase == com.steve1316.uma_android_automation.StartModule.PHASE_LAUNCHING) savedRun else null
+                assertEquals(2, plan.startFromRun, "$exitKind: next Start must resume run 2, not replay run 1")
+                assertEquals(1, plan.priorCompletedRuns, "$exitKind: run 1's prior completion stays credited")
+                assertEquals(null, resumedFromLaunchingRun, "$exitKind: PHASE_CAREER resume has no launching prior run to revoke")
+                assertFalse(
+                    com.steve1316.uma_android_automation.StartModule.shouldHaltUnfinishedPriorCareerOnLaunchingResume(
+                        resumedFromLaunchingRun = resumedFromLaunchingRun,
+                        savedCareerEndKey = creditedPriorKey,
+                        probeState = com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.ACTIVE_TRAINING_MENU,
+                        probeQuickModeDialog = false,
+                        lastCreditedRun = 1,
+                    ),
+                    "$exitKind: finding the newly started career on resume must not revoke run 1 credit",
+                )
+            }
+
+            // 2. Redetected PRE_RUN_CONFIRMATION clears careerLaunchAccepted but preserves careerStartTapped (TP restore still clears both).
+            val tappedAccepted =
+                com.steve1316.uma_android_automation.LaunchLatchUpdate(
+                    careerLaunchInitiated = true,
+                    newCareerLaunched = true,
+                    careerLaunchScreenSeen = true,
+                    careerStartTapped = true,
+                    careerLaunchAccepted = true,
+                )
+            val atConfirm =
+                com.steve1316.uma_android_automation.applyLaunchStateLatch(
+                    detectedState = com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.PRE_RUN_CONFIRMATION,
+                    rosterSelectionPending = false,
+                    finalizeToHomeMode = false,
+                    launchFlowEntered = true,
+                    current = tappedAccepted,
+                )
+            assertTrue(atConfirm.careerStartTapped, "redetected PRE_RUN_CONFIRMATION must preserve careerStartTapped")
+            assertFalse(atConfirm.careerLaunchAccepted, "redetected PRE_RUN_CONFIRMATION must clear careerLaunchAccepted")
+            val atTpShort =
+                com.steve1316.uma_android_automation.applyLaunchStateLatch(
+                    detectedState = com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.TP_RESTORE_DIALOG,
+                    rosterSelectionPending = false,
+                    finalizeToHomeMode = false,
+                    launchFlowEntered = true,
+                    current = tappedAccepted,
+                )
+            assertFalse(atTpShort.careerStartTapped, "TP_RESTORE_DIALOG must still clear careerStartTapped")
+            assertFalse(atTpShort.careerLaunchAccepted, "TP_RESTORE_DIALOG must still clear careerLaunchAccepted")
+
+            // 3. Success export and post-Start dialog fallback require accepted launch; real ACTIVE_TRAINING_MENU latches acceptance after tap.
+            val atTrainingMenu =
+                com.steve1316.uma_android_automation.applyLaunchStateLatch(
+                    detectedState = com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.ACTIVE_TRAINING_MENU,
+                    rosterSelectionPending = false,
+                    finalizeToHomeMode = false,
+                    launchFlowEntered = true,
+                    current = tappedAccepted.copy(careerLaunchAccepted = false),
+                )
+            assertTrue(atTrainingMenu.careerLaunchAccepted, "real ACTIVE_TRAINING_MENU after Start Career tap must latch careerLaunchAccepted")
+
+            val nav =
+                unsafeClass.getMethod("allocateInstance", Class::class.java)
+                    .invoke(theUnsafe, com.steve1316.uma_android_automation.CareerLaunchNavigator::class.java)
+                    as com.steve1316.uma_android_automation.CareerLaunchNavigator
+            val navClass = com.steve1316.uma_android_automation.CareerLaunchNavigator::class.java
+            navClass.getDeclaredField("scenarioSelectPickedName").apply { isAccessible = true }.set(nav, "")
+            navClass.getDeclaredField("careerLaunchInitiated").apply { isAccessible = true }.setBoolean(nav, true)
+            navClass.getDeclaredField("careerLaunchScreenSeen").apply { isAccessible = true }.setBoolean(nav, true)
+            navClass.getDeclaredField("careerLaunchAccepted").apply { isAccessible = true }.setBoolean(nav, false)
+            assertFalse(
+                nav.buildTransitionSuccessResult("ACTIVE_TRAINING_MENU").careerLaunched,
+                "buildTransitionSuccessResult must not export careerLaunched=true without careerLaunchAccepted",
+            )
+            navClass.getDeclaredField("careerLaunchAccepted").apply { isAccessible = true }.setBoolean(nav, true)
+            assertTrue(nav.buildTransitionSuccessResult("ACTIVE_TRAINING_MENU").careerLaunched)
+
+            val navSrc = sourceFile("CareerLaunchNavigator.kt").readText().replace("\r\n", "\n")
+            val postStartDialog = navSrc.substringAfter("DialogUtils gradient-banner match is OCR-free").substringBefore("if (gameLoading(bitmap))")
+            assertTrue(
+                postStartDialog.contains("if (hasAcceptedCareerLaunch() && DialogUtils.check(iu, sourceBitmap = bitmap))"),
+                "post-Start unknown dialog fallback must require hasAcceptedCareerLaunch() instead of bare careerLaunchInitiated",
+            )
         }
     }
 

@@ -205,8 +205,8 @@ class Game(
         ) {
             if (hasAcceptedLaunch) {
                 onAcceptedLaunch()
-                onNewCareerLaunched()
             }
+            onNewCareerLaunched()
         }
 
         /** Stops the run when the scenario setting names no mode this version plays, with the bot's own stop reason. */

@@ -348,8 +348,8 @@ internal fun applyLaunchStateLatch(
         // is clicked again after TP is restored.
         return current.copy(careerStartTapped = false, careerLaunchAccepted = false)
     }
-    if (detectedState == CareerLaunchNavigator.LaunchScreenState.GAME_LOADING &&
-        loadingConfirmsTransition &&
+    if (((detectedState == CareerLaunchNavigator.LaunchScreenState.GAME_LOADING && loadingConfirmsTransition) ||
+            detectedState == CareerLaunchNavigator.LaunchScreenState.ACTIVE_TRAINING_MENU) &&
         current.careerStartTapped &&
         exportsCareerLaunched(current.careerLaunchInitiated, current.careerLaunchScreenSeen) &&
         !previousCareerScreensAhead &&
@@ -370,7 +370,7 @@ internal fun applyLaunchStateLatch(
         careerLaunchInitiated = true,
         newCareerLaunched = current.newCareerLaunched || launchesNewCareer(finalizeToHomeMode, homeSeen = launchFlowEntered),
         careerLaunchScreenSeen = current.careerLaunchScreenSeen || isRealCareerLaunchScreen(detectedState, finalizeToHomeMode, launchFlowEntered),
-        careerStartTapped = if (atConfirm) false else current.careerStartTapped || postStart,
+        careerStartTapped = current.careerStartTapped || postStart,
         careerLaunchAccepted = if (atConfirm) false else current.careerLaunchAccepted || postStart,
     )
 }
@@ -3817,7 +3817,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         // the success/exit state and hand off: the campaign's process loop reads the card via its
         // umamusume_details handler (real in-career name + verifyRotationTrainee) and closes it. The
         // DialogUtils gradient-banner match is OCR-free, so it cannot repeat the header-OCR false read.
-        if (careerLaunchInitiated && DialogUtils.check(iu, sourceBitmap = bitmap)) {
+        if (hasAcceptedCareerLaunch() && DialogUtils.check(iu, sourceBitmap = bitmap)) {
             MessageLog.i(TAG, "[NAV] Post-Start-Career dialog detected (the career has started); handing off to the campaign to read and close it.")
             return LaunchScreenState.ACTIVE_TRAINING_MENU
         }
@@ -3905,7 +3905,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             success = true,
             lastDetectedState = lastDetectedState,
             careerResumed = careerResumed,
-            careerLaunched = exportsCareerLaunched(careerLaunchInitiated, careerLaunchScreenSeen),
+            careerLaunched = hasAcceptedCareerLaunch(),
             scenarioPicked = launchPickedScenario(careerLaunchInitiated, scenarioSelectAdvanced),
             pickedScenario = launchPickedScenarioName(careerLaunchInitiated, scenarioSelectAdvanced, scenarioSelectPickedName),
             careerStartTapped = careerStartTapped,

@@ -375,7 +375,7 @@ class ResumedCareerScenarioTest {
             assertTrue(
                 navigator.contains("is TransitionResult.Success -> {\n                    return buildTransitionSuccessResult(currentState.name)") &&
                     navigator.contains(
-                        "careerLaunched = exportsCareerLaunched(careerLaunchInitiated, careerLaunchScreenSeen),\n" +
+                        "careerLaunched = hasAcceptedCareerLaunch(),\n" +
                             "            scenarioPicked = launchPickedScenario(careerLaunchInitiated, scenarioSelectAdvanced),\n" +
                             "            pickedScenario = launchPickedScenarioName(careerLaunchInitiated, scenarioSelectAdvanced, scenarioSelectPickedName),\n",
                     ),
@@ -639,7 +639,7 @@ class ResumedCareerScenarioTest {
                     navigator.contains(
                         "lastDetectedState = lastDetectedState,\n" +
                             "            careerResumed = careerResumed,\n" +
-                            "            careerLaunched = exportsCareerLaunched(careerLaunchInitiated, careerLaunchScreenSeen),\n",
+                            "            careerLaunched = hasAcceptedCareerLaunch(),\n",
                     ),
             )
             assertTrue(
