@@ -625,6 +625,44 @@ class LaunchTransactionGateTest {
                 "runSingleGame must combine initial careerLaunched with entryPoint?.careerLaunchedInRun",
             )
         }
+
+        @Test
+        fun `loading poll inside handleGameLoading latches careerLaunchAccepted when Connecting transitions to Now Loading`() {
+            val unsafeClass = Class.forName("sun.misc.Unsafe")
+            val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+            val nav =
+                unsafeClass
+                    .getMethod("allocateInstance", Class::class.java)
+                    .invoke(theUnsafe, com.steve1316.uma_android_automation.CareerLaunchNavigator::class.java)
+                    as com.steve1316.uma_android_automation.CareerLaunchNavigator
+
+            val navClass = com.steve1316.uma_android_automation.CareerLaunchNavigator::class.java
+            navClass.getDeclaredField("careerLaunchInitiated").apply { isAccessible = true }.setBoolean(nav, true)
+            navClass.getDeclaredField("newCareerLaunched").apply { isAccessible = true }.setBoolean(nav, true)
+            navClass.getDeclaredField("careerLaunchScreenSeen").apply { isAccessible = true }.setBoolean(nav, true)
+            navClass.getDeclaredField("careerStartTapped").apply { isAccessible = true }.setBoolean(nav, true)
+            navClass.getDeclaredField("careerLaunchAccepted").apply { isAccessible = true }.setBoolean(nav, false)
+            navClass.getDeclaredField("launchFlowEntered").apply { isAccessible = true }.setBoolean(nav, true)
+
+            // Bare Connecting poll keeps careerLaunchAccepted false.
+            nav.recordLoadingPoll(nowLoading = false)
+            assertFalse(nav.careerLaunchAccepted, "bare Connecting poll must not latch careerLaunchAccepted")
+
+            // Transition to Now Loading during handleGameLoading latches careerLaunchAccepted immediately.
+            nav.recordLoadingPoll(nowLoading = true)
+            assertTrue(nav.careerLaunchAccepted, "Now Loading observed during handleGameLoading must latch careerLaunchAccepted")
+            assertTrue(nav.hasAcceptedCareerLaunch())
+
+            // Before Start Career is tapped, Now Loading alone never latches careerLaunchAccepted.
+            navClass.getDeclaredField("careerStartTapped").apply { isAccessible = true }.setBoolean(nav, false)
+            navClass.getDeclaredField("careerLaunchAccepted").apply { isAccessible = true }.setBoolean(nav, false)
+            nav.recordLoadingPoll(nowLoading = true)
+            assertFalse(nav.careerLaunchAccepted, "Now Loading before Start Career tap must never latch careerLaunchAccepted")
+
+            val navSrc = sourceFile("CareerLaunchNavigator.kt").readText().replace("\r\n", "\n")
+            val loadingFn = navSrc.substringAfter("private fun gameLoading(bitmap: Bitmap): Boolean {").substringBefore("private fun handleGameLoading()")
+            assertTrue(loadingFn.contains("recordLoadingPoll(nowLoading)"), "gameLoading must forward Now Loading polls to recordLoadingPoll")
+        }
     }
 
     @Nested

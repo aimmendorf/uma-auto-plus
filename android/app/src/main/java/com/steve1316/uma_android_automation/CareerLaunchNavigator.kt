@@ -4536,10 +4536,34 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         }
     }
 
+    /** Records whether a GAME_LOADING poll saw Now Loading rather than bare Connecting, latching acceptance mid-wait. */
+    internal fun recordLoadingPoll(nowLoading: Boolean) {
+        lastLoadingConfirmedTransition = nowLoading
+        if (!nowLoading) return
+        val updatedLatch =
+            applyLaunchStateLatch(
+                detectedState = LaunchScreenState.GAME_LOADING,
+                rosterSelectionPending = rosterSelectionPending,
+                finalizeToHomeMode = finalizeToHomeMode,
+                launchFlowEntered = launchFlowEntered,
+                current =
+                    LaunchLatchUpdate(
+                        careerLaunchInitiated = careerLaunchInitiated,
+                        newCareerLaunched = newCareerLaunched,
+                        careerLaunchScreenSeen = careerLaunchScreenSeen,
+                        careerStartTapped = careerStartTapped,
+                        careerLaunchAccepted = careerLaunchAccepted,
+                    ),
+                previousCareerScreensAhead = (previousCareerCompleteMode || finalizeToHomeMode) && !launchFlowEntered,
+                loadingConfirmsTransition = true,
+            )
+        careerLaunchAccepted = updatedLatch.careerLaunchAccepted
+    }
+
     /** The in-career loading templates, as `Game.checkLoading` reads them. */
     private fun gameLoading(bitmap: Bitmap): Boolean {
         val nowLoading = LabelNowLoading.check(iu, sourceBitmap = bitmap)
-        lastLoadingConfirmedTransition = nowLoading
+        recordLoadingPoll(nowLoading)
         return nowLoading || LabelConnecting.check(iu, sourceBitmap = bitmap)
     }
 
