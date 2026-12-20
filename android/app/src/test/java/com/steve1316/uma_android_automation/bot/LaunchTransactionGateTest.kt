@@ -851,6 +851,92 @@ class LaunchTransactionGateTest {
                 "post-Start unknown dialog fallback must require hasAcceptedCareerLaunch() instead of bare careerLaunchInitiated",
             )
         }
+
+        @Test
+        fun `failed PHASE_CAREER save after an exported Start Career tap must not re-arm prior-career refusal on retry`() {
+            val unsafeClass = Class.forName("sun.misc.Unsafe")
+            val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+            val startModule =
+                unsafeClass.getMethod("allocateInstance", Class::class.java)
+                    .invoke(theUnsafe, com.steve1316.uma_android_automation.StartModule::class.java)
+                    as com.steve1316.uma_android_automation.StartModule
+            val refuseField =
+                com.steve1316.uma_android_automation.StartModule::class.java
+                    .getDeclaredField("nextRunRefuseUnfinishedPriorCareer")
+                    .apply { isAccessible = true }
+
+            var saveCalls = 0
+            var persistSucceeded = false
+            var ledgerRefreshes = 0
+            val handoff =
+                com.steve1316.uma_android_automation.StartModule.Companion.LaunchingPhaseCareerHandoff(
+                    launchingPriorRunCreditedNow = true,
+                    saveQueueState = {
+                        saveCalls++
+                        persistSucceeded
+                    },
+                    onPersisted = { ledgerRefreshes++ },
+                )
+            val onNewCareerLaunched: () -> Unit = { handoff.onNewCareerLaunched() }
+
+            // 1. Exported Start Career tap sent without acceptance; PHASE_CAREER save fails on disk.
+            var careerLaunchedInRun = false
+            Game.applyLaunchCloseHandoff(
+                hasAcceptedLaunch = false,
+                onAcceptedLaunch = { careerLaunchedInRun = true },
+                onNewCareerLaunched = onNewCareerLaunched,
+            )
+            assertFalse(careerLaunchedInRun)
+            assertFalse(handoff.phaseCareerPersisted)
+            assertTrue(handoff.exportedLaunchTapAttempted)
+            assertEquals(1, saveCalls)
+
+            // 2. Retry path: replacementCareerLaunched stays true despite the failed save, so prior-career refusal is NOT re-armed
+            // and the pending PHASE_CAREER write is retried immediately before attempt 2.
+            persistSucceeded = true
+            refuseField.setBoolean(startModule, false)
+            startModule.rearmRetryLaunchHandoff(
+                launchingPriorRunCreditedNow = true,
+                replacementCareerLaunched = handoff.replacementCareerLaunched(careerLaunchedInRun),
+                phaseCareerPersisted = handoff.phaseCareerPersisted,
+                persistPhaseCareerOnLaunch = onNewCareerLaunched,
+                retryCareerLaunched = false,
+            )
+            assertFalse(
+                refuseField.getBoolean(startModule),
+                "a failed PHASE_CAREER save after an exported Start Career tap must not re-arm prior-career refusal",
+            )
+            assertEquals(2, saveCalls, "retry handoff should re-attempt the failed PHASE_CAREER save")
+            assertTrue(handoff.phaseCareerPersisted)
+            assertEquals(1, ledgerRefreshes)
+
+            // 3. Negative control: when no exported Start Career tap occurred before a retry, prior-career refusal IS re-armed.
+            val untappedHandoff =
+                com.steve1316.uma_android_automation.StartModule.Companion.LaunchingPhaseCareerHandoff(
+                    launchingPriorRunCreditedNow = true,
+                    saveQueueState = { true },
+                    onPersisted = {},
+                )
+            refuseField.setBoolean(startModule, false)
+            startModule.rearmRetryLaunchHandoff(
+                launchingPriorRunCreditedNow = true,
+                replacementCareerLaunched = untappedHandoff.replacementCareerLaunched(false),
+                phaseCareerPersisted = untappedHandoff.phaseCareerPersisted,
+                persistPhaseCareerOnLaunch = { untappedHandoff.onNewCareerLaunched() },
+                retryCareerLaunched = false,
+            )
+            assertTrue(
+                refuseField.getBoolean(startModule),
+                "retry before any exported Start Career tap must still re-arm prior-career refusal",
+            )
+
+            val startSrc = sourceFile("StartModule.kt").readText().replace("\r\n", "\n")
+            assertTrue(startSrc.contains("val launchPhaseHandoff ="), "StartModule must allocate LaunchingPhaseCareerHandoff per run")
+            assertTrue(
+                startSrc.contains("replacementCareerLaunched = launchPhaseHandoff.replacementCareerLaunched(lastRunCareerLaunched)"),
+                "StartModule retry must use launchPhaseHandoff.replacementCareerLaunched(lastRunCareerLaunched)",
+            )
+        }
     }
 
     @Nested

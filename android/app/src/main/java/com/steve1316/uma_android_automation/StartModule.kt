@@ -377,6 +377,30 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             return true
         }
 
+        internal class LaunchingPhaseCareerHandoff(
+            launchingPriorRunCreditedNow: Boolean,
+            private val saveQueueState: () -> Boolean,
+            private val onPersisted: () -> Unit,
+        ) {
+            var phaseCareerPersisted: Boolean = !launchingPriorRunCreditedNow
+                private set
+            var exportedLaunchTapAttempted: Boolean = false
+                private set
+
+            fun onNewCareerLaunched() {
+                exportedLaunchTapAttempted = true
+                phaseCareerPersisted =
+                    tryPersistPhaseCareerOnce(
+                        alreadyPersisted = phaseCareerPersisted,
+                        saveQueueState = saveQueueState,
+                        onPersisted = onPersisted,
+                    )
+            }
+
+            fun replacementCareerLaunched(lastRunCareerLaunched: Boolean): Boolean =
+                phaseCareerPersisted || lastRunCareerLaunched || exportedLaunchTapAttempted
+        }
+
         internal inline fun applyCreditRevocation(
             revokedCompletedRuns: Int,
             targetRun: Int,
@@ -4492,22 +4516,20 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     val rotationCursorBeforeRun = rotationCursorOffset
                     val rotationPrevIndexBeforeRun = rotationPrevIndex
                     val rotationResyncPrevIndexBeforeRun = rotationResyncPrevIndex
-                    var phaseCareerPersisted = !launchingPriorRunCreditedNow
+                    val launchPhaseHandoff =
+                        LaunchingPhaseCareerHandoff(
+                            launchingPriorRunCreditedNow = launchingPriorRunCreditedNow,
+                            saveQueueState = {
+                                saveQueueState(context, active = true, currentRun = i, totalRuns = totalRuns, phase = PHASE_CAREER, completedRuns = completedRuns)
+                            },
+                            onPersisted = {
+                                ledger.phase = StartModule.PHASE_CAREER
+                                QueueLedger.refreshOpenSession(context, ledger.sessionId, ledger.openJson())
+                            },
+                        )
                     val persistPhaseCareerOnLaunch: (() -> Unit)? =
                         if (launchingPriorRunCreditedNow) {
-                            {
-                                phaseCareerPersisted =
-                                    tryPersistPhaseCareerOnce(
-                                        alreadyPersisted = phaseCareerPersisted,
-                                        saveQueueState = {
-                                            saveQueueState(context, active = true, currentRun = i, totalRuns = totalRuns, phase = PHASE_CAREER, completedRuns = completedRuns)
-                                        },
-                                        onPersisted = {
-                                            ledger.phase = StartModule.PHASE_CAREER
-                                            QueueLedger.refreshOpenSession(context, ledger.sessionId, ledger.openJson())
-                                        },
-                                    )
-                            }
+                            { launchPhaseHandoff.onNewCareerLaunched() }
                         } else {
                             null
                         }
@@ -4595,8 +4617,8 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         currentRunCareerEndKey = null
                         rearmRetryLaunchHandoff(
                             launchingPriorRunCreditedNow = launchingPriorRunCreditedNow,
-                            replacementCareerLaunched = phaseCareerPersisted || lastRunCareerLaunched,
-                            phaseCareerPersisted = phaseCareerPersisted,
+                            replacementCareerLaunched = launchPhaseHandoff.replacementCareerLaunched(lastRunCareerLaunched),
+                            phaseCareerPersisted = launchPhaseHandoff.phaseCareerPersisted,
                             persistPhaseCareerOnLaunch = persistPhaseCareerOnLaunch,
                             retryCareerLaunched = lastRunLeftUnadoptedLaunch,
                         )
