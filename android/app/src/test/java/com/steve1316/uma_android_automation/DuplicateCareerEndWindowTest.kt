@@ -1930,13 +1930,20 @@ class DuplicateCareerEndWindowTest {
 
         val startSrc = startModuleSrc()
         val launchNext = startSrc.substringAfter("if (postCareerAction == PostCareerAction.LAUNCH_NEXT) {").substringBefore("if (runFinished && stopAfterCareerRequested) {")
+        val saveIdx = launchNext.indexOf("val launchingSaved = creditReady && saveQueueState(context, active = true, currentRun = i, totalRuns = totalRuns, phase = PHASE_LAUNCHING, completedRuns = completedRuns)")
+        val gateIdx = launchNext.indexOf("if (canAdvanceAfterLaunchingCheckpoint(requiresCheckpoint = true, creditReady = creditReady, saveSucceeded = launchingSaved))")
+        val writeFailedIdx = launchNext.indexOf("ledger.reasonKey = \"QUEUE_STATE_WRITE_FAILED\"")
         assertTrue(
-            launchNext.contains("ledger.reasonKey = \"QUEUE_STATE_WRITE_FAILED\"") && launchNext.contains("break\n"),
-            "LAUNCH_NEXT must halt with QUEUE_STATE_WRITE_FAILED and break before Stop After Career, finalize, rotation, or next launch when credit or launching-phase persistence fails",
+            saveIdx in 0 until gateIdx && gateIdx < writeFailedIdx,
+            "LAUNCH_NEXT must check saveQueueState(PHASE_LAUNCHING), gate via canAdvanceAfterLaunchingCheckpoint, and then halt with QUEUE_STATE_WRITE_FAILED",
         )
+        val writeFailedBlock =
+            launchNext
+                .substringAfter("ledger.reasonKey = \"QUEUE_STATE_WRITE_FAILED\"")
+                .substringBefore("previousRunLeftCareer = careerInSlot")
         assertTrue(
-            launchNext.contains("val launchingSaved = creditReady && saveQueueState(context, active = true, currentRun = i, totalRuns = totalRuns, phase = PHASE_LAUNCHING, completedRuns = completedRuns)"),
-            "LAUNCH_NEXT must check the Boolean return value of saveQueueState for PHASE_LAUNCHING",
+            Regex("""(?m)^\s*break\s*$""").containsMatchIn(writeFailedBlock),
+            "QUEUE_STATE_WRITE_FAILED halt block itself must break before Stop After Career, finalize, rotation, or next launch",
         )
         val report =
             org.json.JSONObject()
