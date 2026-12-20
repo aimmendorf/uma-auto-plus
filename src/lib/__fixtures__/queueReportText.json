@@ -2937,6 +2937,29 @@
                 "reason": "The queue stopped during run 1 of 3: it got stuck on the mid-career Learn skills screen and could not move past it.",
                 "nextAction": "Open the game and clear the screen it stopped on, then press Start in UMA Auto+ within 24 hours, with Run Queue on and the same number of runs, to continue the queue."
             }
+        },
+        {
+            "name": "run halted: queue state write failure stops before advancing to the next run",
+            "report": {
+                "kind": "RUN_HALTED",
+                "queueEnabled": true,
+                "totalRuns": 3,
+                "completedRuns": 1,
+                "runReached": 1,
+                "resumable": true,
+                "reasonKey": "QUEUE_STATE_WRITE_FAILED",
+                "runs": [
+                    {
+                        "run": 1,
+                        "resultCode": "TASK_RESULT_COMPLETE"
+                    }
+                ]
+            },
+            "text": {
+                "title": "Queue paused",
+                "reason": "The queue stopped during run 1 of 3: the bot could not save its queue state to storage, so it stopped before starting the next run.",
+                "nextAction": "Check free storage on the device and restart the app, then press Start in UMA Auto+ within 24 hours, with Run Queue on and the same number of runs, to continue the queue."
+            }
         }
     ]
 }

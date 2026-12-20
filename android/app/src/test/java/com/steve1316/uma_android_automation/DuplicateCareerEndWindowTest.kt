@@ -1920,4 +1920,33 @@ class DuplicateCareerEndWindowTest {
             )
         assertTrue(okWithoutExpectedKey)
     }
+
+    @Test
+    fun `failed credit persistence or PHASE_LAUNCHING save halts the queue before Stop After Career, rotation, or next launch`() {
+        assertFalse(StartModule.canAdvanceAfterLaunchingCheckpoint(requiresCheckpoint = true, creditReady = false, saveSucceeded = true))
+        assertFalse(StartModule.canAdvanceAfterLaunchingCheckpoint(requiresCheckpoint = true, creditReady = true, saveSucceeded = false))
+        assertTrue(StartModule.canAdvanceAfterLaunchingCheckpoint(requiresCheckpoint = true, creditReady = true, saveSucceeded = true))
+        assertTrue(StartModule.canAdvanceAfterLaunchingCheckpoint(requiresCheckpoint = false, creditReady = false, saveSucceeded = false))
+
+        val startSrc = startModuleSrc()
+        val launchNext = startSrc.substringAfter("if (postCareerAction == PostCareerAction.LAUNCH_NEXT) {").substringBefore("if (runFinished && stopAfterCareerRequested) {")
+        assertTrue(
+            launchNext.contains("ledger.reasonKey = \"QUEUE_STATE_WRITE_FAILED\"") && launchNext.contains("break\n"),
+            "LAUNCH_NEXT must halt with QUEUE_STATE_WRITE_FAILED and break before Stop After Career, finalize, rotation, or next launch when credit or launching-phase persistence fails",
+        )
+        assertTrue(
+            launchNext.contains("val launchingSaved = creditReady && saveQueueState(context, active = true, currentRun = i, totalRuns = totalRuns, phase = PHASE_LAUNCHING, completedRuns = completedRuns)"),
+            "LAUNCH_NEXT must check the Boolean return value of saveQueueState for PHASE_LAUNCHING",
+        )
+        val report =
+            org.json.JSONObject()
+                .put("kind", "RUN_HALTED")
+                .put("queueEnabled", true)
+                .put("totalRuns", 3)
+                .put("runReached", 1)
+                .put("resumable", true)
+                .put("reasonKey", "QUEUE_STATE_WRITE_FAILED")
+        val text = queueReportText(report)
+        assertTrue(text.reason.contains("save its queue state"), "QueueReportText must render player words for QUEUE_STATE_WRITE_FAILED, got: ${text.reason}")
+    }
 }

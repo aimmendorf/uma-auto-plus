@@ -541,6 +541,11 @@ internal val REPORT_REASON_KEYS =
                 "it could not dismiss a confirmation dialog that was already open on resume, so it stopped without confirming it. The career is kept.",
                 "Close that dialog in the game",
             ),
+        "QUEUE_STATE_WRITE_FAILED" to
+            KeyText(
+                "the bot could not save its queue state to storage, so it stopped before starting the next run.",
+                "Check free storage on the device and restart the app",
+            ),
     )
 
 private val DECK_TEXT get() = KeyText("the support deck for the next career could not be set up.", "Set up the deck in the game (or change Required Support Deck)")

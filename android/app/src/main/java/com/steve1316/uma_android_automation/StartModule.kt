@@ -1469,6 +1469,12 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             retryMarkCredit: () -> Boolean,
         ): Boolean = !runFinished || !careerFinished || creditMarkedOnDisk || retryMarkCredit()
 
+        internal fun canAdvanceAfterLaunchingCheckpoint(
+            requiresCheckpoint: Boolean,
+            creditReady: Boolean,
+            saveSucceeded: Boolean,
+        ): Boolean = !requiresCheckpoint || (creditReady && saveSucceeded)
+
         /** Marks the recorded `careerEndKey` row credited to [creditedRun] when `completedRuns` increments, only if it matches [expectedKey]. Also persists [LAST_CREDITED_RUN_SETTING] so unreadable fan counts still stay guarded. */
         internal fun markPersistedCareerEndCredited(
             context: Context,
@@ -5065,16 +5071,31 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         var careerFinished = completedCareerForScenario(effectiveResult.code, runScenario)
                         var careerInSlot = runLeftCareerInFlight(effectiveResult, enteredWithCareerInFlight)
                         if (runFinished || advancesQueuePhaseOnSkip(effectiveResult.code, careerInSlot)) {
-                            if (shouldPersistLaunchingPhase(runFinished, careerFinished, creditMarkedOnDisk) {
+                            val creditReady =
+                                shouldPersistLaunchingPhase(runFinished, careerFinished, creditMarkedOnDisk) {
                                     markPersistedCareerEndCredited(context, i, currentRunCareerEndKey)
                                 }
-                            ) {
-                                saveQueueState(context, active = true, currentRun = i, totalRuns = totalRuns, phase = PHASE_LAUNCHING, completedRuns = completedRuns)
+                            val launchingSaved = creditReady && saveQueueState(context, active = true, currentRun = i, totalRuns = totalRuns, phase = PHASE_LAUNCHING, completedRuns = completedRuns)
+                            if (canAdvanceAfterLaunchingCheckpoint(requiresCheckpoint = true, creditReady = creditReady, saveSucceeded = launchingSaved)) {
                                 ledger.phase = StartModule.PHASE_LAUNCHING
+                                ledger.completedRuns = completedRuns
+                                QueueLedger.refreshOpenSession(context, ledger.sessionId, ledger.openJson())
+                            } else {
+                                MessageLog.e(TAG, "[QUEUE] Run $i could not save its queue state to disk. Pausing the queue before starting run ${i + 1}.")
+                                queueHaltReason = "run $i could not save its queue state to disk"
+                                ledger.haltEnd = SessionEnd.RUN_HALTED
+                                ledger.reasonKey = "QUEUE_STATE_WRITE_FAILED"
+                                queueHaltResultCode = TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION.name
+                                queueHaltRun = i
+                                queueHaltCareerInFlight = careerFinished || careerInSlot
+                                ledger.completedRuns = completedRuns
+                                QueueLedger.refreshOpenSession(context, ledger.sessionId, ledger.openJson())
+                                break
                             }
+                        } else {
+                            ledger.completedRuns = completedRuns
+                            QueueLedger.refreshOpenSession(context, ledger.sessionId, ledger.openJson())
                         }
-                        ledger.completedRuns = completedRuns
-                        QueueLedger.refreshOpenSession(context, ledger.sessionId, ledger.openJson())
                         previousRunLeftCareer = careerInSlot
 
                         // The player's stop after this career: run i finished and the resume record
