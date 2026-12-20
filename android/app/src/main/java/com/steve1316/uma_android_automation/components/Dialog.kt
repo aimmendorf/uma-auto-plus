@@ -362,6 +362,67 @@ object DialogUtils {
         return matchTitle(fallback)
     }
 
+    /**
+     * Reads raw OCR candidates from the topmost visible dialog title banner without restricting
+     * matches to [DialogObjects.items]. Returns an empty list when no banner is found or OCR
+     * produces no text, or [DialogTrophyWon.title] when the trophy header anchor matches.
+     */
+    internal fun readDialogBannerTexts(imageUtils: CustomImageUtils, bitmap: Bitmap): List<String> {
+        var templateBitmap: Bitmap? = null
+        var titleLocation: Point? = null
+        for (template in titleGradientTemplates) {
+            titleLocation = imageUtils.findImageWithBitmap(template, sourceBitmap = bitmap, suppressError = true)
+            if (titleLocation != null) {
+                if (template == "components/label/trophy_won") {
+                    return listOf(DialogTrophyWon.title)
+                }
+                templateBitmap = imageUtils.getTemplateBitmap(template.substringAfterLast('/'), "images/" + template.substringBeforeLast('/'))
+                break
+            }
+        }
+        if (titleLocation == null || templateBitmap == null) return emptyList()
+        val x = titleLocation.x - (templateBitmap.width / 2.0)
+        val y = titleLocation.y - (templateBitmap.height / 2.0)
+        val leftEdgeX = minOf(x, CanonicalScreen.width - x)
+        val bbox =
+            BoundingBox(
+                imageUtils.relX(leftEdgeX, 0),
+                imageUtils.relY(y, 0),
+                imageUtils.relWidth((CanonicalScreen.width - (leftEdgeX * 2)).toInt()),
+                imageUtils.relHeight(templateBitmap.height),
+            )
+        val results = mutableListOf<String>()
+        val thresholded =
+            imageUtils.performOCROnRegion(
+                bitmap,
+                bbox.x,
+                bbox.y,
+                bbox.w,
+                bbox.h,
+                useThreshold = true,
+                useGrayscale = true,
+                scale = 1.0,
+                ocrEngine = "mlkit",
+                debugName = "dialogTitle",
+            ).trim()
+        if (thresholded.isNotEmpty()) results += thresholded
+        val raw =
+            imageUtils.performOCROnRegion(
+                bitmap,
+                bbox.x,
+                bbox.y,
+                bbox.w,
+                bbox.h,
+                useThreshold = false,
+                useGrayscale = true,
+                scale = 1.0,
+                ocrEngine = "mlkit",
+                debugName = "dialogTitleNoThreshold",
+            ).trim()
+        if (raw.isNotEmpty() && raw !in results) results += raw
+        return results
+    }
+
     /** The known dialog title [text] reads as, or null. */
     internal fun matchDialogTitle(text: String): String? {
         val match = TextUtils.matchStringInList(text, DialogObjects.items.map { it.title }) ?: return null

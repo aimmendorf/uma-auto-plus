@@ -330,4 +330,61 @@ class DailyRaceSessionTest {
         assertEquals(1, cleanSeam.raceConfirmCalls, "post-commit tick must wait instead of repeating Race!")
         assertEquals(listOf(3.0, 1.5), cleanSeam.waits)
     }
+
+    @Test
+    fun `handleMultiRacePopupWith refuses Race! when the topmost dialog banner is unreadable or unlisted`() {
+        fun allocateTask(): DailyRaceTask {
+            val unsafeClass = Class.forName("sun.misc.Unsafe")
+            val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+            val task = unsafeClass.getMethod("allocateInstance", Class::class.java).invoke(theUnsafe, DailyRaceTask::class.java) as DailyRaceTask
+            MiscTask::class.java.getDeclaredField("TAG").apply { isAccessible = true }.set(task, "[TEST]DailyRaceTask")
+            DailyRaceTask::class.java.getDeclaredField("ticketsHeld").apply { isAccessible = true }.set(task, 3)
+            DailyRaceTask::class.java.getDeclaredField("multiRaceVerified").apply { isAccessible = true }.setBoolean(task, true)
+            DailyRaceTask::class.java.getDeclaredField("raceSequenceCommitted").apply { isAccessible = true }.setBoolean(task, false)
+            return task
+        }
+
+        class BannerSeam(val bannerTexts: List<String>) : DailyRaceTask.DailyRaceCommitSeam<String> {
+            var raceConfirmCalls = 0
+            val waits = mutableListOf<Double>()
+
+            override fun captureFreshFrame(): String = "frame"
+            override fun hasRunnerSelectionHeader(frame: String): Boolean = false
+            override fun hasDialogBanner(frame: String): Boolean = false
+            override fun clickRunnerConfirm(frame: String): Boolean = false
+            override fun clickBack(): Boolean = false
+            override fun goHome() {}
+            override fun readStackedDialogTitle(frame: String): String? = null
+            override fun readBannerTexts(frame: String): List<String> = bannerTexts
+            override fun hasMultiRaceLabel(frame: String): Boolean = true
+            override fun handleStackedDialogs(): Boolean = false
+            override fun clickPopupCancel(): Boolean = false
+            override fun dispatchMultiRaceConfirm(frame: String): Boolean {
+                raceConfirmCalls++
+                return true
+            }
+            override fun waitSeconds(seconds: Double) {
+                waits += seconds
+            }
+        }
+
+        for (badBanner in listOf(emptyList(), listOf("A R"), listOf("Confirm Reroll"), listOf("Multi-Race Error"))) {
+            val task = allocateTask()
+            val seam = BannerSeam(badBanner)
+            task.handleMultiRacePopupWith(seam)
+            assertEquals(0, seam.raceConfirmCalls, "banner $badBanner must block Race! tap")
+            assertEquals(listOf(1.5), seam.waits, "banner $badBanner must wait instead of committing")
+        }
+
+        for (goodBanner in listOf(listOf("Multi-Race"), listOf("A R", "Multi Race"), listOf("Multi-Races"))) {
+            val task = allocateTask()
+            val seam = BannerSeam(goodBanner)
+            task.handleMultiRacePopupWith(seam)
+            assertEquals(1, seam.raceConfirmCalls, "valid banner $goodBanner must allow Race! tap")
+        }
+
+        val taskSrc = repoFile("android/app/src/main/java/com/steve1316/uma_android_automation/bot/misc/DailyRaceTask.kt").readText().replace("\r\n", "\n")
+        val defaultSeam = taskSrc.substringAfter("private fun defaultCommitSeam():").substringBefore("/** The stepper defaults")
+        assertTrue(defaultSeam.contains("DialogUtils.readDialogBannerTexts("), "defaultCommitSeam must read raw banner OCR text on the fresh frame")
+    }
 }

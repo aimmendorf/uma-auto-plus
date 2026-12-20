@@ -3,6 +3,7 @@ package com.steve1316.uma_android_automation.bot.misc
 import android.graphics.Bitmap
 import com.steve1316.automation_library.utils.MessageLog
 import com.steve1316.automation_library.utils.SettingsHelper
+import com.steve1316.automation_library.utils.TextUtils
 import com.steve1316.uma_android_automation.bot.CoordinateTap
 import com.steve1316.uma_android_automation.bot.Game
 import com.steve1316.uma_android_automation.bot.TaskResult
@@ -114,6 +115,8 @@ class DailyRaceTask(game: Game) : MiscTask(game) {
 
         fun readStackedDialogTitle(frame: F): String?
 
+        fun readBannerTexts(frame: F): List<String> = listOf("Multi-Race")
+
         fun hasMultiRaceLabel(frame: F): Boolean
 
         fun handleStackedDialogs(): Boolean
@@ -126,6 +129,12 @@ class DailyRaceTask(game: Game) : MiscTask(game) {
     }
 
     companion object {
+        internal fun isMultiRaceDialogTitle(bannerTexts: List<String>): Boolean =
+            bannerTexts.any { raw ->
+                val trimmed = raw.trim()
+                trimmed.length in 7..13 && TextUtils.matchStringInList(trimmed, listOf("Multi-Race"), threshold = 0.85) != null
+            }
+
         internal fun multiRacePopupAction(
             finishReason: String?,
             ticketsHeld: Int?,
@@ -699,6 +708,8 @@ class DailyRaceTask(game: Game) : MiscTask(game) {
 
             override fun readStackedDialogTitle(frame: Bitmap): String? = DialogUtils.getTitle(game.imageUtils, frame, logOnMiss = false)
 
+            override fun readBannerTexts(frame: Bitmap): List<String> = DialogUtils.readDialogBannerTexts(game.imageUtils, frame)
+
             override fun hasMultiRaceLabel(frame: Bitmap): Boolean = LabelMultiRacePopup.check(game.imageUtils, sourceBitmap = frame)
 
             override fun handleStackedDialogs(): Boolean = tryHandleAllDialogs(timeoutMs = 5000)
@@ -724,7 +735,10 @@ class DailyRaceTask(game: Game) : MiscTask(game) {
     internal fun <F> handleMultiRacePopupWith(seam: DailyRaceCommitSeam<F>) {
         val freshFrame = seam.captureFreshFrame()
         val stackedTitle = seam.readStackedDialogTitle(freshFrame)
-        val popupStillVisible = stackedTitle == null && seam.hasMultiRaceLabel(freshFrame)
+        val popupStillVisible =
+            stackedTitle == null &&
+                isMultiRaceDialogTitle(seam.readBannerTexts(freshFrame)) &&
+                seam.hasMultiRaceLabel(freshFrame)
         when (
             multiRacePopupAction(
                 finishReason = finishReason,
