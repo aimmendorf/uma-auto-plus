@@ -425,6 +425,16 @@ internal inline fun closingOnStop(close: () -> Unit, action: () -> Unit) {
     }
 }
 
+/**
+ * Stop predicate for closing the Umamusume Details dialog after a bot-initiated trainee-mismatch
+ * stop: bypasses the bot's own stop flag (which carries [StartModule.queueStopReason] != null)
+ * while still aborting on a player Stop, service shutdown, or thread interrupt.
+ */
+internal fun isDetailsCloseAbortedByUserStop(): Boolean =
+    !BotService.isRunning ||
+        Thread.currentThread().isInterrupted ||
+        (StartModule.queueStopRequested && StartModule.queueStopReason == null)
+
 /** A trainee name without its leading "[Outfit]" title. */
 internal fun deOutfitTraineeName(name: String): String {
     val stripped = name.replace(Regex("^\\s*\\[[^\\]]*\\]\\s*"), "").trim()
@@ -2764,7 +2774,7 @@ abstract class Campaign(game: Game) : Task(game) {
                 // Rotation backstop: the only trainee check on the resume path (no Trainee Select). Runs once per career regardless of deck validation.
                 if (!bRotationTraineeVerified) {
                     // A stop here must not leave the dialog up: the next Start cannot see the career-end screen behind it.
-                    closingOnStop({ result.dialog.close(game.imageUtils) }) { verifyRotationTrainee() }
+                    closingOnStop({ result.dialog.close(game.imageUtils, isStopped = ::isDetailsCloseAbortedByUserStop) }) { verifyRotationTrainee() }
                     bRotationTraineeVerified = true
                 }
 
@@ -2778,7 +2788,7 @@ abstract class Campaign(game: Game) : Task(game) {
                     bDeckValidationChecked = true
                 }
 
-                result.dialog.close(game.imageUtils)
+                result.dialog.close(game.imageUtils, isStopped = ::isDetailsCloseAbortedByUserStop)
             }
 
             "choose_recreation_partner" -> {

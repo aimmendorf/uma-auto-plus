@@ -3,6 +3,7 @@ package com.steve1316.uma_android_automation
 import com.steve1316.uma_android_automation.bot.closingOnStop
 import com.steve1316.uma_android_automation.bot.confidentOtherTrainee
 import com.steve1316.uma_android_automation.bot.deOutfitTraineeName
+import com.steve1316.uma_android_automation.bot.isDetailsCloseAbortedByUserStop
 import com.steve1316.uma_android_automation.utils.VeteranIdentityNames
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -128,8 +129,126 @@ class ConfidentOtherTraineeTest {
         fun `the details dialog handler wraps the trainee check`() {
             val campaign = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt")
             val handler = campaign.substring(campaign.indexOf("\"umamusume_details\" -> {"), campaign.indexOf("\"choose_recreation_partner\" -> {"))
-            assertTrue(handler.contains("closingOnStop({ result.dialog.close(game.imageUtils) }) { verifyRotationTrainee() }"))
+            assertTrue(handler.contains("closingOnStop({ result.dialog.close(game.imageUtils, isStopped = ::isDetailsCloseAbortedByUserStop) }) { verifyRotationTrainee() }"))
+            assertTrue(handler.contains("result.dialog.close(game.imageUtils, isStopped = ::isDetailsCloseAbortedByUserStop)"))
             assertEquals(1, Regex("verifyRotationTrainee\\(\\)").findAll(handler).count(), "no unwrapped call")
+        }
+
+        @Test
+        fun `trainee-mismatch stop still dispatches exactly one Details close tap while user Stop and interrupt still block it`() {
+            val unsafeClass = Class.forName("sun.misc.Unsafe")
+            val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+            val imageUtils =
+                unsafeClass.getMethod("allocateInstance", Class::class.java)
+                    .invoke(theUnsafe, com.steve1316.uma_android_automation.utils.CustomImageUtils::class.java)
+                    as com.steve1316.uma_android_automation.utils.CustomImageUtils
+            val dummyBitmap =
+                unsafeClass.getMethod("allocateInstance", Class::class.java)
+                    .invoke(theUnsafe, android.graphics.Bitmap::class.java) as android.graphics.Bitmap
+
+            var tapCount = 0
+            val closeBtn =
+                object : com.steve1316.uma_android_automation.components.ComponentInterface {
+                    override val template = com.steve1316.uma_android_automation.components.Template("components/button/close")
+
+                    override fun find(
+                        imageUtils: com.steve1316.uma_android_automation.utils.CustomImageUtils,
+                        region: IntArray?,
+                        tries: Int,
+                        confidence: Double?,
+                    ): Pair<org.opencv.core.Point?, android.graphics.Bitmap> = Pair(org.opencv.core.Point(540.0, 1700.0), dummyBitmap)
+
+                    override fun tap(x: Double, y: Double, imageName: String?, taps: Int): Boolean {
+                        tapCount++
+                        return true
+                    }
+                }
+            val detailsDialog =
+                object : com.steve1316.uma_android_automation.components.DialogInterface {
+                    override val name = "umamusume_details"
+                    override val title = "Umamusume Details"
+                    override val buttons = listOf(closeBtn)
+                    override val closeButton = closeBtn
+                    override val okButton = null
+                }
+
+            val prevRunning = com.steve1316.automation_library.utils.BotService.isRunning
+            val prevStop = StartModule.queueStopRequested
+            val prevReason = StartModule.queueStopReason
+            val prevOwnUi = com.steve1316.uma_android_automation.bot.OwnUiForeground.resumed
+            try {
+                com.steve1316.automation_library.utils.BotService.isRunning = true
+                com.steve1316.uma_android_automation.bot.OwnUiForeground.resumed = false
+                StartModule.queueStopRequested = true
+                StartModule.queueStopReason = "Stopped on trainee mismatch - career was 'Rice Shower' but the queue loaded the preset for 'Gold City'."
+
+                // 1. Throw path (confidentOtherTrainee): closingOnStop dispatches exactly 1 close tap.
+                val stop = InterruptedException(StartModule.queueStopReason)
+                val thrown =
+                    assertThrows(InterruptedException::class.java) {
+                        closingOnStop({
+                            detailsDialog.close(
+                                imageUtils,
+                                isStopped = ::isDetailsCloseAbortedByUserStop,
+                            )
+                        }) { throw stop }
+                    }
+                assertSame(stop, thrown)
+                assertEquals(1, tapCount, "trainee-mismatch stop must still dispatch exactly 1 Details close tap")
+
+                // 2. Return path (failed resync): trailing Details close also dispatches 1 close tap.
+                assertTrue(
+                    detailsDialog.close(
+                        imageUtils,
+                        isStopped = ::isDetailsCloseAbortedByUserStop,
+                    ),
+                )
+                assertEquals(2, tapCount)
+
+                // 3. Player Stop (queueStopReason == null) still blocks the close tap.
+                StartModule.queueStopReason = null
+                assertFalse(
+                    detailsDialog.close(
+                        imageUtils,
+                        isStopped = ::isDetailsCloseAbortedByUserStop,
+                    ),
+                    "player Stop must still block Details close",
+                )
+                assertEquals(2, tapCount)
+
+                // 4. BotService stopped still blocks the close tap even with a bot stop reason.
+                StartModule.queueStopReason = "Stopped on trainee mismatch"
+                com.steve1316.automation_library.utils.BotService.isRunning = false
+                assertFalse(
+                    detailsDialog.close(
+                        imageUtils,
+                        isStopped = ::isDetailsCloseAbortedByUserStop,
+                    ),
+                    "stopped BotService must block Details close",
+                )
+                assertEquals(2, tapCount)
+
+                // 5. Thread interrupt still blocks the close tap.
+                com.steve1316.automation_library.utils.BotService.isRunning = true
+                Thread.currentThread().interrupt()
+                try {
+                    assertFalse(
+                        detailsDialog.close(
+                            imageUtils,
+                            isStopped = ::isDetailsCloseAbortedByUserStop,
+                        ),
+                        "interrupted thread must block Details close",
+                    )
+                } finally {
+                    Thread.interrupted()
+                }
+                assertEquals(2, tapCount)
+            } finally {
+                com.steve1316.automation_library.utils.BotService.isRunning = prevRunning
+                StartModule.queueStopRequested = prevStop
+                StartModule.queueStopReason = prevReason
+                com.steve1316.uma_android_automation.bot.OwnUiForeground.resumed = prevOwnUi
+            }
         }
     }
 

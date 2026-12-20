@@ -638,11 +638,18 @@ interface DialogInterface {
      * @param tries The number of attempts when searching for the button.
      * @return True if the close button was found and clicked.
      */
-    fun close(imageUtils: CustomImageUtils, tries: Int = 1): Boolean {
+    fun close(imageUtils: CustomImageUtils, tries: Int = 1): Boolean =
+        close(imageUtils = imageUtils, tries = tries, isStopped = ::isStopOrInterruptRequested)
+
+    fun close(
+        imageUtils: CustomImageUtils,
+        tries: Int = 1,
+        isStopped: () -> Boolean,
+    ): Boolean {
         if (closeButton == null) {
-            return buttons.getOrNull(0)?.click(imageUtils = imageUtils, tries = tries) ?: false
+            return buttons.getOrNull(0)?.click(imageUtils = imageUtils, tries = tries, isStopped = isStopped) ?: false
         }
-        return closeButton?.click(imageUtils = imageUtils, tries = tries) ?: false
+        return closeButton?.click(imageUtils = imageUtils, tries = tries, isStopped = isStopped) ?: false
     }
 
     /**
@@ -979,12 +986,12 @@ object DialogCareerComplete : DialogInterface {
     // This dialog is unique in that there are two versions of it.
     // The dialog's close button can be one of two different buttons:
     // "To Home" and "Close"
-    override fun close(imageUtils: CustomImageUtils, tries: Int): Boolean {
-        if (ButtonToHome.click(imageUtils = imageUtils, tries = tries)) {
+    override fun close(imageUtils: CustomImageUtils, tries: Int, isStopped: () -> Boolean): Boolean {
+        if (ButtonToHome.click(imageUtils = imageUtils, tries = tries, isStopped = isStopped)) {
             return true
         }
 
-        return ButtonClose.click(imageUtils = imageUtils, tries = tries)
+        return ButtonClose.click(imageUtils = imageUtils, tries = tries, isStopped = isStopped)
     }
 }
 
@@ -1523,12 +1530,12 @@ object DialogNotices : DialogInterface {
         )
 
     // The dialog uses the wide list-dialog Close that the standard template does not match.
-    override fun close(imageUtils: CustomImageUtils, tries: Int): Boolean {
-        if (ButtonCloseWide.click(imageUtils = imageUtils, tries = tries)) {
+    override fun close(imageUtils: CustomImageUtils, tries: Int, isStopped: () -> Boolean): Boolean {
+        if (ButtonCloseWide.click(imageUtils = imageUtils, tries = tries, isStopped = isStopped)) {
             return true
         }
 
-        return ButtonClose.click(imageUtils = imageUtils, tries = tries)
+        return ButtonClose.click(imageUtils = imageUtils, tries = tries, isStopped = isStopped)
     }
 }
 
