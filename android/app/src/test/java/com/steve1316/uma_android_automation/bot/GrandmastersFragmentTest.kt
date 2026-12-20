@@ -952,6 +952,108 @@ class GrandmastersFragmentTest {
             assertEquals(0, gm.selectScenarioEventOptionOverride(eventTitle, shippedRewards, typicalStatWeights))
         }
 
+        @Test
+        fun `absorb hold clears after a turn-advancing action even when date OCR fails or repeats, and stays armed on same-turn re-entry without observed day`() {
+            val unsafeClass = Class.forName("sun.misc.Unsafe")
+            val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+            val gmClass = com.steve1316.uma_android_automation.bot.campaigns.Grandmasters::class.java
+            val gm = unsafeClass.getMethod("allocateInstance", Class::class.java).invoke(theUnsafe, gmClass) as com.steve1316.uma_android_automation.bot.campaigns.Grandmasters
+            val dateField = Campaign::class.java.getDeclaredField("date").apply { isAccessible = true }
+            val badgesField = gmClass.getDeclaredField("turnTrainingFragments").apply { isAccessible = true }
+
+            val fullStates =
+                listOf(
+                    com.steve1316.uma_android_automation.utils.FragmentSlotState.BLUE,
+                    com.steve1316.uma_android_automation.utils.FragmentSlotState.YELLOW,
+                    com.steve1316.uma_android_automation.utils.FragmentSlotState.RED,
+                    com.steve1316.uma_android_automation.utils.FragmentSlotState.BLUE,
+                    com.steve1316.uma_android_automation.utils.FragmentSlotState.YELLOW,
+                    com.steve1316.uma_android_automation.utils.FragmentSlotState.RED,
+                    com.steve1316.uma_android_automation.utils.FragmentSlotState.BLUE,
+                    com.steve1316.uma_android_automation.utils.FragmentSlotState.RED,
+                )
+            val fourStates =
+                listOf(
+                    com.steve1316.uma_android_automation.utils.FragmentSlotState.BLUE,
+                    com.steve1316.uma_android_automation.utils.FragmentSlotState.YELLOW,
+                    com.steve1316.uma_android_automation.utils.FragmentSlotState.RED,
+                    com.steve1316.uma_android_automation.utils.FragmentSlotState.BLUE,
+                    com.steve1316.uma_android_automation.utils.FragmentSlotState.EMPTY,
+                    com.steve1316.uma_android_automation.utils.FragmentSlotState.EMPTY,
+                    com.steve1316.uma_android_automation.utils.FragmentSlotState.EMPTY,
+                    com.steve1316.uma_android_automation.utils.FragmentSlotState.EMPTY,
+                )
+            val oneBadge = mapOf(StatName.SPEED to com.steve1316.uma_android_automation.utils.FragmentRead(GoddessColor.BLUE, FragmentStat.SPEED, isDouble = false))
+
+            // Case 1: Absorb on turn 45, re-enter main on the same turn before acting (veto stays active),
+            // then train (turn advances) and enter turn 46 while updateDate() fails (date.day stays 45).
+            dateField.set(
+                gm,
+                com.steve1316.uma_android_automation.types.GameDate(45).apply {
+                    dayObserved = true
+                    lastUpdateSucceeded = true
+                    lastUpdateDayExact = true
+                },
+            )
+            gm.applyMainScreenFragmentObservation(fullStates, wisdomReadyPillPresent = true)
+            gm.onWisdomAbsorbed()
+            gm.applyMainScreenFragmentObservation(fourStates, wisdomReadyPillPresent = false)
+            assertTrue(gm.wisdomReadyHeldThisTurn, "same-turn re-entry after absorb must keep wisdomReadyHeldThisTurn armed")
+            badgesField.set(gm, oneBadge)
+            assertEquals(0, gm.grandmastersFragmentContext()?.freeSlots)
+
+            // Training executes on turn 45 (still vetoed on turn 45, then clears same-turn absorb carry for turn 46).
+            gm.onTrainingExecuted(StatName.SPEED)
+            assertNull(gm.selectScenarioEventOptionOverride(eventTitle, shippedRewards, typicalStatWeights), "post-action event on absorb turn still sees full tree")
+
+            // Next turn: updateDate() failed so date.day is still 45 (lastUpdateSucceeded = false).
+            dateField.set(
+                gm,
+                com.steve1316.uma_android_automation.types.GameDate(45).apply {
+                    dayObserved = true
+                    lastUpdateSucceeded = false
+                    lastUpdateDayExact = false
+                },
+            )
+            gm.applyMainScreenFragmentObservation(fourStates, wisdomReadyPillPresent = false)
+            assertFalse(gm.wisdomReadyHeldThisTurn, "next turn after training must clear absorb veto even when updateDate() fails and repeats day 45")
+            badgesField.set(gm, oneBadge)
+            assertEquals(4, gm.grandmastersFragmentContext()?.freeSlots)
+            assertEquals(0, gm.selectScenarioEventOptionOverride(eventTitle, shippedRewards, typicalStatWeights))
+
+            // Case 2: Repeated inexact GM Finale day 73 across two turns does not carry veto after turn advance.
+            dateField.set(
+                gm,
+                com.steve1316.uma_android_automation.types.GameDate(73).apply {
+                    dayObserved = true
+                    lastUpdateSucceeded = true
+                    lastUpdateDayExact = false
+                },
+            )
+            gm.applyMainScreenFragmentObservation(fullStates, wisdomReadyPillPresent = true)
+            gm.onWisdomAbsorbed()
+            gm.onTrainingExecuted(StatName.SPEED)
+            gm.applyMainScreenFragmentObservation(fourStates, wisdomReadyPillPresent = false)
+            assertFalse(gm.wisdomReadyHeldThisTurn, "next turn on repeated inexact Finale day 73 must not carry prior absorb veto")
+
+            // Case 3: Absorb on a turn with dayObserved == false must still preserve same-turn veto on re-entry.
+            dateField.set(
+                gm,
+                com.steve1316.uma_android_automation.types.GameDate(1).apply {
+                    dayObserved = false
+                    lastUpdateSucceeded = false
+                    lastUpdateDayExact = false
+                },
+            )
+            gm.applyMainScreenFragmentObservation(fullStates, wisdomReadyPillPresent = true)
+            gm.onWisdomAbsorbed()
+            gm.applyMainScreenFragmentObservation(fourStates, wisdomReadyPillPresent = false)
+            assertTrue(gm.wisdomReadyHeldThisTurn, "same-turn re-entry after absorb must stay armed even when date.dayObserved is false")
+            gm.onTrainingExecuted(StatName.SPEED)
+            gm.applyMainScreenFragmentObservation(fourStates, wisdomReadyPillPresent = false)
+            assertFalse(gm.wisdomReadyHeldThisTurn, "turn advance clears absorb veto even when date.dayObserved remained false")
+        }
+
         private fun fourSlotsRedLeadOr(fallback: List<GoddessColor?>): List<GoddessColor?> = fallback
     }
 

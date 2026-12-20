@@ -13,6 +13,7 @@ import com.steve1316.uma_android_automation.bot.GrandmastersAbsorbDecision
 import com.steve1316.uma_android_automation.bot.GrandmastersAbsorbInput
 import com.steve1316.uma_android_automation.bot.GrandmastersAbsorbPolicy
 import com.steve1316.uma_android_automation.bot.GrandmastersFragmentContext
+import com.steve1316.uma_android_automation.bot.MainScreenAction
 import com.steve1316.uma_android_automation.bot.RaceScreenAbortGuard
 import com.steve1316.uma_android_automation.bot.Racing
 import com.steve1316.uma_android_automation.components.ButtonClose
@@ -81,8 +82,11 @@ class Grandmasters(game: Game) : Campaign(game) {
     /** True when the main screen showed the Wisdom Ready pill this turn (tree is full until turn end). */
     internal var wisdomReadyHeldThisTurn: Boolean = false
 
-    /** Turn on which Wisdom Ready was observed full, preserved across same-turn Main re-entry after absorb. */
-    internal var wisdomFullOnDay: Int = -1
+    /** True after Divine Wisdom is absorbed on the current turn so same-turn main-screen re-entry preserves the full-tree veto until a turn-advancing action runs. */
+    internal var wisdomAbsorbedThisTurn: Boolean = false
+
+    /** Exact fresh turn number when [onWisdomAbsorbed] fired, used as a secondary clear when an exact date change proves the turn moved. */
+    private var wisdomAbsorbedExactDay: Int = -1
 
     /** Passive per-turn training badge read used to advance [carriedFragmentSlots] before post-training events fire. */
     private var turnTrainingFragments: Map<StatName, FragmentRead?>? = null
@@ -160,7 +164,7 @@ class Grandmasters(game: Game) : Campaign(game) {
         carriedFragmentSlotStates = List(8) { FragmentSlotState.UNREADABLE }
         carriedFragmentSlotsObserved = false
         wisdomReadyHeldThisTurn = false
-        wisdomFullOnDay = -1
+        clearAbsorbedWisdomHold()
         turnTrainingFragments = null
         lastAcquiredWisdomColor = null
     }
@@ -313,21 +317,15 @@ class Grandmasters(game: Game) : Campaign(game) {
         val bitmap = game.imageUtils.getSourceBitmap()
         val sampler = SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }
         val slotStates = readGrandmastersFragmentSlotStates(sampler, bitmap.width, bitmap.height)
-        val slots = slotStates.map { it.toGoddessColorOrNull() }
-        carriedFragmentSlotStates = slotStates
-        carriedFragmentSlots = slots
-        carriedFragmentSlotsObserved = slotStates.none { it == FragmentSlotState.UNREADABLE }
-        val day = if (date.dayObserved) date.day else -1
-        wisdomReadyHeldThisTurn = day > 0 && day == wisdomFullOnDay
-        turnTrainingFragments = null
         val treeLayout = grandmastersWisdomReadyLayoutOnMain(sampler, bitmap.width, bitmap.height)
+        applyMainScreenFragmentObservation(slotStates, wisdomReadyPillPresent = treeLayout != null)
         if (treeLayout == null) {
-            lastAcquiredWisdomColor = null
             return
         }
         wisdomReadyHeldThisTurn = true
-        if (day > 0) wisdomFullOnDay = day
+        val day = if (date.dayObserved) date.day else -1
         if (day > 0 && day == lastWisdomHeldDay) return
+        val slots = carriedFragmentSlots
 
         val (treeTapX, treeTapY) = mainTreeTapPoint(treeLayout)
         var readyColor = resolveReadyWisdomColor(slots, lastAcquiredWisdomColor)
@@ -385,7 +383,9 @@ class Grandmasters(game: Game) : Campaign(game) {
         setPendingSpecialRace(false)
         specialRaceRunAbortGuard.reset()
         maybeAbsorbWisdomOnRaceDay()
-        return super.handleRaceEvents(isScheduledRace)
+        val didRace = super.handleRaceEvents(isScheduledRace)
+        if (didRace) clearAbsorbedWisdomHold()
+        return didRace
     }
 
     override fun handleStandaloneRace(): Boolean {
@@ -397,9 +397,12 @@ class Grandmasters(game: Game) : Campaign(game) {
             racing.resetForSpecialRace(preserveRetries = true)
         }
         val succeeded = super.handleStandaloneRace()
-        if (inSpecialRace && succeeded) {
-            inSpecialRace = false
-            setPendingSpecialRace(false, retriesUsed = 0)
+        if (succeeded) {
+            clearAbsorbedWisdomHold()
+            if (inSpecialRace) {
+                inSpecialRace = false
+                setPendingSpecialRace(false, retriesUsed = 0)
+            }
         }
         return succeeded
     }
@@ -415,7 +418,6 @@ class Grandmasters(game: Game) : Campaign(game) {
 
         val day = if (date.dayObserved) date.day else -1
         wisdomReadyHeldThisTurn = true
-        if (day > 0) wisdomFullOnDay = day
         val slots = readGrandmastersFragmentSlots(sampler, bitmap.width, bitmap.height)
         val predicted = resolveReadyWisdomColor(slots, lastAcquiredWisdomColor)
 
@@ -545,6 +547,62 @@ class Grandmasters(game: Game) : Campaign(game) {
     internal fun onWisdomAbsorbed() {
         lastWisdomHeldDay = -1
         lastAcquiredWisdomColor = null
+        wisdomAbsorbedThisTurn = true
+        wisdomAbsorbedExactDay = exactFreshObservedDay()
+    }
+
+    internal fun clearAbsorbedWisdomHold() {
+        wisdomAbsorbedThisTurn = false
+        wisdomAbsorbedExactDay = -1
+    }
+
+    private fun exactFreshObservedDay(): Int {
+        val currentDate: com.steve1316.uma_android_automation.types.GameDate? = date
+        return if (currentDate != null && currentDate.dayObserved && currentDate.lastUpdateSucceeded && currentDate.lastUpdateDayExact && currentDate.day > 0) {
+            currentDate.day
+        } else {
+            -1
+        }
+    }
+
+    internal fun applyMainScreenFragmentObservation(
+        slotStates: List<FragmentSlotState>,
+        wisdomReadyPillPresent: Boolean,
+    ) {
+        val slots = slotStates.map { it.toGoddessColorOrNull() }
+        carriedFragmentSlotStates = slotStates
+        carriedFragmentSlots = slots
+        carriedFragmentSlotsObserved = slotStates.none { it == FragmentSlotState.UNREADABLE }
+        val exactDay = exactFreshObservedDay()
+        if (wisdomAbsorbedThisTurn && wisdomAbsorbedExactDay > 0 && exactDay > 0 && exactDay != wisdomAbsorbedExactDay) {
+            clearAbsorbedWisdomHold()
+        }
+        wisdomReadyHeldThisTurn = wisdomAbsorbedThisTurn || wisdomReadyPillPresent
+        turnTrainingFragments = null
+        if (!wisdomReadyPillPresent) {
+            lastAcquiredWisdomColor = null
+        }
+    }
+
+    override fun executeAction(action: MainScreenAction, bIsScheduledRaceDay: Boolean): Boolean {
+        val executed = super.executeAction(action, bIsScheduledRaceDay)
+        if (bLastActionTurnAdvanced) clearAbsorbedWisdomHold()
+        return executed
+    }
+
+    override fun onInfirmaryVisitCompletedTurn() {
+        super.onInfirmaryVisitCompletedTurn()
+        clearAbsorbedWisdomHold()
+    }
+
+    override fun onRecoveryDialogCompletedTurn(dialogName: String) {
+        super.onRecoveryDialogCompletedTurn(dialogName)
+        clearAbsorbedWisdomHold()
+    }
+
+    override fun onCareerReenteredFromLobby() {
+        super.onCareerReenteredFromLobby()
+        clearAbsorbedWisdomHold()
     }
 
     private fun closeInsightTree(width: Int, height: Int) {
@@ -598,6 +656,7 @@ class Grandmasters(game: Game) : Campaign(game) {
             carriedFragmentSlots = projectSlotsAfterTraining(carriedFragmentSlots, turnTrainingFragments?.get(statName))
             carriedFragmentSlotStates = carriedFragmentSlots.map { FragmentSlotState.fromGoddessColorOrEmpty(it) }
         }
+        clearAbsorbedWisdomHold()
         turnTrainingFragments = null
     }
 
@@ -686,6 +745,7 @@ class Grandmasters(game: Game) : Campaign(game) {
                 )
                 return false
             }
+            clearAbsorbedWisdomHold()
             resetRaceScreenAbortGuards()
             // Advance Special Race Progress (Next) or the Grandmasters tutorial overlay (Close) if shown right after.
             game.wait(1.5, skipWaitingForLoading = true)
