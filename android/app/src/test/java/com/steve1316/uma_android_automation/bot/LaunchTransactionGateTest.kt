@@ -527,6 +527,64 @@ class LaunchTransactionGateTest {
         }
 
         @Test
+        fun `ambiguous Connecting loading, returning confirmation, and abandoned launch restart do not latch or leak acceptance`() {
+            val tappedUnaccepted =
+                com.steve1316.uma_android_automation.LaunchLatchUpdate(
+                    careerLaunchInitiated = true,
+                    newCareerLaunched = true,
+                    careerLaunchScreenSeen = true,
+                    careerStartTapped = true,
+                    careerLaunchAccepted = false,
+                )
+
+            // 1. Bare Connecting (loadingConfirmsTransition = false) must not latch acceptance; Now Loading (true) must latch it.
+            val connecting =
+                com.steve1316.uma_android_automation.applyLaunchStateLatch(
+                    detectedState = com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.GAME_LOADING,
+                    rosterSelectionPending = false,
+                    finalizeToHomeMode = false,
+                    launchFlowEntered = true,
+                    current = tappedUnaccepted,
+                    loadingConfirmsTransition = false,
+                )
+            assertFalse(connecting.careerLaunchAccepted, "bare Connecting indicator must not latch careerLaunchAccepted")
+            val nowLoading =
+                com.steve1316.uma_android_automation.applyLaunchStateLatch(
+                    detectedState = com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.GAME_LOADING,
+                    rosterSelectionPending = false,
+                    finalizeToHomeMode = false,
+                    launchFlowEntered = true,
+                    current = tappedUnaccepted,
+                    loadingConfirmsTransition = true,
+                )
+            assertTrue(nowLoading.careerLaunchAccepted, "Now Loading after Start Career must latch careerLaunchAccepted")
+
+            // 2. Returning to PRE_RUN_CONFIRMATION clears prior tap and acceptance latches.
+            val returnedPreRun =
+                com.steve1316.uma_android_automation.applyLaunchStateLatch(
+                    detectedState = com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.PRE_RUN_CONFIRMATION,
+                    rosterSelectionPending = false,
+                    finalizeToHomeMode = false,
+                    launchFlowEntered = true,
+                    current = tappedUnaccepted.copy(careerLaunchAccepted = true),
+                )
+            assertFalse(returnedPreRun.careerStartTapped, "returning PRE_RUN_CONFIRMATION must clear careerStartTapped")
+            assertFalse(returnedPreRun.careerLaunchAccepted, "returning PRE_RUN_CONFIRMATION must clear careerLaunchAccepted")
+
+            // 3. Restarting launch preserves the pending transaction if prior pass already accepted a launch,
+            // and navigate() resets careerStartTapped/careerLaunchAccepted even across restartingLaunch.
+            assertTrue(com.steve1316.uma_android_automation.preservePendingOnLaunchRestart(preservePendingLaunchTransaction = false, priorLaunchAccepted = true))
+            assertFalse(com.steve1316.uma_android_automation.preservePendingOnLaunchRestart(preservePendingLaunchTransaction = false, priorLaunchAccepted = false))
+            assertTrue(com.steve1316.uma_android_automation.preservePendingOnLaunchRestart(preservePendingLaunchTransaction = true, priorLaunchAccepted = false))
+
+            val navSrc = sourceFile("CareerLaunchNavigator.kt").readText().replace("\r\n", "\n")
+            val navigateBody = navSrc.substringAfter("fun navigate(").substringBefore("private fun handlePreRunConfirmation")
+            assertFalse(navigateBody.contains("if (!restartingLaunch) careerLaunchAccepted = false"), "careerLaunchAccepted must reset unconditionally on navigate()")
+            assertFalse(navigateBody.contains("if (!restartingLaunch) careerStartTapped = false"), "careerStartTapped must reset unconditionally on navigate()")
+            assertTrue(navigateBody.contains("loadingConfirmsTransition = lastLoadingConfirmedTransition"), "navigate() must pass lastLoadingConfirmedTransition to applyLaunchStateLatch")
+        }
+
+        @Test
         fun `constructor failure during runSingleGame preserves an already-carried launch for retry`() {
             // Game constructor threw before assigning entryPoint (entryPoint == null), while careerLaunched was carried in:
             // resolveAttemptCareerLaunched stays true so shouldCarryLaunchToRetry keeps the pending transaction for the next retry.

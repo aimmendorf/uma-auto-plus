@@ -326,6 +326,11 @@ private fun isRealCareerLaunchScreen(
  * unchanged keeps pre-roster Skip pills, finished-career epilogue pills before Home, and non-launch
  * screens from poisoning the detector or faking a career start.
  */
+internal fun preservePendingOnLaunchRestart(
+    preservePendingLaunchTransaction: Boolean,
+    priorLaunchAccepted: Boolean,
+): Boolean = preservePendingLaunchTransaction || priorLaunchAccepted
+
 internal fun applyLaunchStateLatch(
     detectedState: CareerLaunchNavigator.LaunchScreenState,
     rosterSelectionPending: Boolean,
@@ -333,6 +338,7 @@ internal fun applyLaunchStateLatch(
     launchFlowEntered: Boolean,
     current: LaunchLatchUpdate,
     previousCareerScreensAhead: Boolean = false,
+    loadingConfirmsTransition: Boolean = true,
 ): LaunchLatchUpdate {
     if (detectedState == CareerLaunchNavigator.LaunchScreenState.TP_RESTORE_DIALOG ||
         (detectedState == CareerLaunchNavigator.LaunchScreenState.RECOVER_TP_QUANTITY && launchFlowEntered)
@@ -343,6 +349,7 @@ internal fun applyLaunchStateLatch(
         return current.copy(careerStartTapped = false, careerLaunchAccepted = false)
     }
     if (detectedState == CareerLaunchNavigator.LaunchScreenState.GAME_LOADING &&
+        loadingConfirmsTransition &&
         current.careerStartTapped &&
         exportsCareerLaunched(current.careerLaunchInitiated, current.careerLaunchScreenSeen) &&
         !previousCareerScreensAhead &&
@@ -360,12 +367,13 @@ internal fun applyLaunchStateLatch(
     }
     val enteredLaunchFlow = launchFlowEntered || current.careerLaunchScreenSeen
     val postStart = enteredLaunchFlow && isPostStartCareerScreen(detectedState)
+    val returnedConfirmation = detectedState == CareerLaunchNavigator.LaunchScreenState.PRE_RUN_CONFIRMATION
     return LaunchLatchUpdate(
         careerLaunchInitiated = true,
         newCareerLaunched = current.newCareerLaunched || launchesNewCareer(finalizeToHomeMode, homeSeen = launchFlowEntered),
         careerLaunchScreenSeen = current.careerLaunchScreenSeen || isRealCareerLaunchScreen(detectedState, finalizeToHomeMode, launchFlowEntered),
-        careerStartTapped = current.careerStartTapped || postStart,
-        careerLaunchAccepted = current.careerLaunchAccepted || postStart,
+        careerStartTapped = if (returnedConfirmation) false else current.careerStartTapped || postStart,
+        careerLaunchAccepted = if (returnedConfirmation) false else current.careerLaunchAccepted || postStart,
     )
 }
 
@@ -2163,6 +2171,9 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
     var careerLaunchAccepted: Boolean = false
         private set
 
+    /** True when the most recent [gameLoading] match saw "Now Loading" (a scene transition) rather than bare "Connecting". */
+    private var lastLoadingConfirmedTransition: Boolean = false
+
     // Set by a Resume tap in this pass; a launch started over from the title screen drives again.
     private var resumeHandoverPending = false
 
@@ -2478,8 +2489,6 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         // Reset session-scoped flags for this navigation run. A launch that starts over from the title
         // screen resets everything else below, as a fresh call would, so no latch from the abandoned
         // pass (Start Career, Auto-Select, the deck checks) can skip a check on the new one.
-        if (!restartingLaunch) careerStartTapped = false
-        if (!restartingLaunch) careerLaunchAccepted = false
         if (!restartingLaunch) careerResumed = false
         resumeHandoverPending = false
         if (restartingLaunch) {
@@ -2512,6 +2521,9 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         scenarioSelectAdvanced = false
         scenarioSelectPickedName = ""
         careerLaunchScreenSeen = false
+        careerStartTapped = false
+        careerLaunchAccepted = false
+        lastLoadingConfirmedTransition = false
         borrowDuplicateReplacements = 0
         borrowExcludedCharacters.clear()
         lastBorrowPickEntry = null
@@ -2982,6 +2994,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                                 careerLaunchAccepted = careerLaunchAccepted,
                             ),
                         previousCareerScreensAhead = previousCareerScreensAhead,
+                        loadingConfirmsTransition = lastLoadingConfirmedTransition,
                     )
                 careerLaunchInitiated = updatedLatch.careerLaunchInitiated
                 newCareerLaunched = updatedLatch.newCareerLaunched
@@ -3199,7 +3212,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             previousCareerComplete = previousCareerComplete,
             resumeInProgressCareer = resumeInProgressCareer,
             coldStartOnHome = coldStartOnHome,
-            preservePendingLaunchTransaction = preservePendingLaunchTransaction,
+            preservePendingLaunchTransaction = preservePendingOnLaunchRestart(preservePendingLaunchTransaction, careerLaunchAccepted),
             careerInFlight = careerInFlight,
         )
     }
@@ -3257,6 +3270,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         deepHomeProbe: Boolean = false,
         allowSharedRaceControls: Boolean = false,
     ): LaunchScreenState {
+        lastLoadingConfirmedTransition = false
         val bitmap = iu.getSourceBitmap()
 
         // Detection order is performance-sensitive: each check on a non-matching screen still
@@ -4523,7 +4537,11 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
     }
 
     /** The in-career loading templates, as `Game.checkLoading` reads them. */
-    private fun gameLoading(bitmap: Bitmap): Boolean = LabelConnecting.check(iu, sourceBitmap = bitmap) || LabelNowLoading.check(iu, sourceBitmap = bitmap)
+    private fun gameLoading(bitmap: Bitmap): Boolean {
+        val nowLoading = LabelNowLoading.check(iu, sourceBitmap = bitmap)
+        lastLoadingConfirmedTransition = nowLoading
+        return nowLoading || LabelConnecting.check(iu, sourceBitmap = bitmap)
+    }
 
     /**
      * GAME_LOADING: waits out the game's loading screen in this one step, tapping nothing, until it
