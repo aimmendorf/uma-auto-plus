@@ -251,6 +251,8 @@ internal fun miscFrozenRecoveryFailureResult(home: NavigationResult): TaskResult
     val key = home.reasonKey.ifEmpty { "GAME_UNRECOVERABLE" }
     if (StartModule.isAccessibilityHaltReasonKey(key)) {
         requestAccessibilityHalt(key)
+    } else if (key == "GAME_UNRECOVERABLE") {
+        StartModule.gameRecoveryFailed = true
     }
     return TaskResult.Error(
         code = TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION,

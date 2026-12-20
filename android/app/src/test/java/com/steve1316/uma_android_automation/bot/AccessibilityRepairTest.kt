@@ -703,6 +703,53 @@ class AccessibilityRepairTest {
         }
 
         @Test
+        fun `misc frozen recovery failure sets gameRecoveryFailed so unrecoverable queue halts even when stopOnError is off`() {
+            val prevKey = com.steve1316.uma_android_automation.StartModule.accessibilityHaltKey
+            val prevFailed = com.steve1316.uma_android_automation.StartModule.gameRecoveryFailed
+            try {
+                com.steve1316.uma_android_automation.StartModule.accessibilityHaltKey = null
+                com.steve1316.uma_android_automation.StartModule.gameRecoveryFailed = false
+                val defaultUnrecoverable =
+                    com.steve1316.uma_android_automation.NavigationResult(
+                        success = false,
+                        lastDetectedState = "UNKNOWN",
+                        failureReason = "Could not reach Home",
+                        reasonKey = "",
+                    )
+                val err = com.steve1316.uma_android_automation.bot.misc.miscFrozenRecoveryFailureResult(defaultUnrecoverable)
+                assertEquals("GAME_UNRECOVERABLE", err.reasonKey)
+                assertTrue(com.steve1316.uma_android_automation.StartModule.gameRecoveryFailed, "misc GAME_UNRECOVERABLE must raise StartModule.gameRecoveryFailed")
+                assertEquals(null, com.steve1316.uma_android_automation.StartModule.accessibilityHaltKey)
+
+                val plan =
+                    com.steve1316.uma_android_automation.StartModule.classifyRunErrorHalt(
+                        result = err,
+                        gameRecoveryFailed = com.steve1316.uma_android_automation.StartModule.gameRecoveryFailed,
+                        accessibilityHaltKey = com.steve1316.uma_android_automation.StartModule.accessibilityHaltKey,
+                        gameLoadingStalled = false,
+                        stopOnError = false,
+                        enableRunQueue = true,
+                        enteredWithCareerInFlight = false,
+                        runScenario = "Daily Races",
+                        runNumber = 1,
+                        startFromRun = 1,
+                        coldStartConfirmedCareer = false,
+                    )
+                assertEquals(com.steve1316.uma_android_automation.StartModule.Companion.RunErrorHaltKind.GAME_UNRECOVERABLE, plan.kind)
+
+                // Non-GAME_UNRECOVERABLE specific keys (e.g. STUCK_ON_SCREEN) do not force gameRecoveryFailed.
+                com.steve1316.uma_android_automation.StartModule.gameRecoveryFailed = false
+                com.steve1316.uma_android_automation.bot.misc.miscFrozenRecoveryFailureResult(
+                    defaultUnrecoverable.copy(reasonKey = "STUCK_ON_SCREEN"),
+                )
+                assertFalse(com.steve1316.uma_android_automation.StartModule.gameRecoveryFailed)
+            } finally {
+                com.steve1316.uma_android_automation.StartModule.accessibilityHaltKey = prevKey
+                com.steve1316.uma_android_automation.StartModule.gameRecoveryFailed = prevFailed
+            }
+        }
+
+        @Test
         fun `unrecoverable game keeps careerInFlight for careers started on run 1 and resolveEffectiveRunResult preserves accessibilityHaltKey on unkeyed errors`() {
             // Part 1: Run 1 launched a career inside Game.start() (coldStartConfirmedCareer=false, careerStarted=true), then hit gameRecoveryFailed.
             val startedError =
