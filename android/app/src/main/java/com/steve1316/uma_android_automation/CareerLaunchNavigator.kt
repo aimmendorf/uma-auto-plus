@@ -909,6 +909,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
 
         /** [navigate]'s failure text when the bot stopped under it. */
         const val STOPPED_DURING_NAVIGATION = "Queue was stopped during navigation."
+        const val SKIPPED_DURING_NAVIGATION = "Queue run was skipped during navigation."
 
         /** Maximum consecutive UNKNOWN detections before failing. */
         private const val MAX_CONSECUTIVE_UNKNOWNS = 5
@@ -2657,6 +2658,15 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 recommendedAction = "Restart the queue when ready.",
             )
         }
+        if (!finalizeToHomeMode && StartModule.queueSkipRequested) {
+            return NavigationResult(
+                success = false,
+                lastDetectedState = LaunchScreenState.POST_RUN_RESULTS.name,
+                failureReason = SKIPPED_DURING_NAVIGATION,
+                isRecoverable = false,
+                recommendedAction = "Restart the queue when ready.",
+            )
+        }
 
         if (!ensureInitialised()) {
             return NavigationResult(
@@ -2722,6 +2732,15 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                     success = false,
                     lastDetectedState = currentState.name,
                     failureReason = STOPPED_DURING_NAVIGATION,
+                    isRecoverable = false,
+                    recommendedAction = "Restart the queue when ready.",
+                )
+            }
+            if (!finalizeToHomeMode && StartModule.queueSkipRequested) {
+                return NavigationResult(
+                    success = false,
+                    lastDetectedState = currentState.name,
+                    failureReason = SKIPPED_DURING_NAVIGATION,
                     isRecoverable = false,
                     recommendedAction = "Restart the queue when ready.",
                 )
@@ -12391,9 +12410,13 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         val launchDeck = buildLaunchDeckObservation(deckTypeCountsAtStart)
 
         MessageLog.i(TAG, "[NAV] Clicking 'Start Career!'...")
-        if (isHardStopped()) return TransitionResult.Continue
+        if (isGestureAborted()) return TransitionResult.Continue
 
-        if (ButtonStartCareer.click(iu) || ButtonStartCareerOffset.click(iu) || ButtonStartCareerRight.click(iu)) {
+        if (
+            ButtonStartCareer.click(iu, isStopped = ::isGestureAborted) ||
+            ButtonStartCareerOffset.click(iu, isStopped = ::isGestureAborted) ||
+            ButtonStartCareerRight.click(iu, isStopped = ::isGestureAborted)
+        ) {
             careerStartTapped = true
             onStartCareerTapped(
                 clearPriorCareerState = { StartModule.clearPriorCareerInFlightState(context) },
@@ -12402,11 +12425,11 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             waitSafe(3.0)
             return handleSecondStartCareerConfirmation(
                 checkSecondConfirmation = { ButtonStartCareer.check(iu) || ButtonStartCareerOffset.check(iu) || ButtonStartCareerRight.check(iu) },
-                clickPrimary = { ButtonStartCareer.click(iu, isStopped = ::isHardStopped) },
-                clickOffset = { ButtonStartCareerOffset.click(iu, isStopped = ::isHardStopped) },
-                clickRight = { ButtonStartCareerRight.click(iu, isStopped = ::isHardStopped) },
+                clickPrimary = { ButtonStartCareer.click(iu, isStopped = ::isGestureAborted) },
+                clickOffset = { ButtonStartCareerOffset.click(iu, isStopped = ::isGestureAborted) },
+                clickRight = { ButtonStartCareerRight.click(iu, isStopped = ::isGestureAborted) },
                 waitAfterSecondClick = { waitSafe(3.0) },
-                isStopped = ::isHardStopped,
+                isStopped = ::isGestureAborted,
             )
         }
 
@@ -12987,7 +13010,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         val checkInterval = 100L
         var remaining = totalMs
         while (remaining > 0) {
-            if (!BotService.isRunning || StartModule.queueStopRequested) return
+            if (!BotService.isRunning || StartModule.queueStopRequested || (!finalizeToHomeMode && StartModule.queueSkipRequested)) return
             Game.heartbeat()
             val sleep = minOf(checkInterval, remaining)
             Thread.sleep(sleep)

@@ -536,8 +536,8 @@ class LaunchTransactionGateTest {
 
                 val navSrc = sourceFile("CareerLaunchNavigator.kt").readText().replace("\r\n", "\n")
                 val preRun = navSrc.substringAfter("private fun handlePreRunConfirmation(): TransitionResult {").substringBefore("\n    /**")
-                assertTrue(preRun.contains("if (isHardStopped()) return TransitionResult.Continue"), "handlePreRunConfirmation must check isHardStopped before tap 1")
-                assertTrue(preRun.contains("isStopped = ::isHardStopped"), "handlePreRunConfirmation must pass isHardStopped to second confirmation clicks")
+                assertTrue(preRun.contains("if (isGestureAborted()) return TransitionResult.Continue"), "handlePreRunConfirmation must check isGestureAborted before tap 1")
+                assertTrue(preRun.contains("isStopped = ::isGestureAborted"), "handlePreRunConfirmation must pass isGestureAborted to Start Career clicks")
             } finally {
                 com.steve1316.uma_android_automation.StartModule.queueStopRequested = prevStop
             }
@@ -936,6 +936,112 @@ class LaunchTransactionGateTest {
                 startSrc.contains("replacementCareerLaunched = launchPhaseHandoff.replacementCareerLaunched(lastRunCareerLaunched)"),
                 "StartModule retry must use launchPhaseHandoff.replacementCareerLaunched(lastRunCareerLaunched)",
             )
+        }
+
+        @Test
+        fun `queue Skip and service stop abort Start Career tap 1, waitSafe, and second confirmation`() {
+            val prevRunning = com.steve1316.automation_library.utils.BotService.isRunning
+            val prevStop = com.steve1316.uma_android_automation.StartModule.queueStopRequested
+            val prevSkip = com.steve1316.uma_android_automation.StartModule.queueSkipRequested
+            val prevClock = Game.watchdogClock
+            try {
+                Game.watchdogClock = { System.currentTimeMillis() }
+                com.steve1316.automation_library.utils.BotService.isRunning = true
+                com.steve1316.uma_android_automation.StartModule.queueStopRequested = false
+                com.steve1316.uma_android_automation.StartModule.queueSkipRequested = true
+
+                val unsafeClass = Class.forName("sun.misc.Unsafe")
+                val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+                val navClass = com.steve1316.uma_android_automation.CareerLaunchNavigator::class.java
+                val nav = unsafeClass.getMethod("allocateInstance", Class::class.java).invoke(theUnsafe, navClass) as com.steve1316.uma_android_automation.CareerLaunchNavigator
+                val finalizeField = navClass.getDeclaredField("finalizeToHomeMode").apply { isAccessible = true }
+                val waitSafe = navClass.getDeclaredMethod("waitSafe", Double::class.javaPrimitiveType).apply { isAccessible = true }
+
+                // 1. Launch-mode waitSafe must return immediately when queueSkipRequested is raised (not sleep 0.6s).
+                finalizeField.setBoolean(nav, false)
+                val t0 = System.nanoTime()
+                waitSafe.invoke(nav, 0.6)
+                val elapsedMs = (System.nanoTime() - t0) / 1_000_000L
+                assertTrue(elapsedMs < 250L, "launch-mode waitSafe must exit immediately on queueSkipRequested, took ${elapsedMs}ms")
+
+                // 2. Finalize-mode waitSafe keeps running on queueSkipRequested so post-career finalize is not cut short.
+                finalizeField.setBoolean(nav, true)
+                val t1 = System.nanoTime()
+                waitSafe.invoke(nav, 0.25)
+                val finalizeMs = (System.nanoTime() - t1) / 1_000_000L
+                assertTrue(finalizeMs >= 150L, "finalize-mode waitSafe must not abort on queueSkipRequested, took ${finalizeMs}ms")
+
+                // 3. handleSecondStartCareerConfirmation with isGestureAborted blocks on both queueSkipRequested and !BotService.isRunning.
+                var probes = 0
+                var clicks = 0
+                nav.handleSecondStartCareerConfirmation(
+                    checkSecondConfirmation = {
+                        probes++
+                        true
+                    },
+                    clickPrimary = {
+                        clicks++
+                        true
+                    },
+                    clickOffset = {
+                        clicks++
+                        true
+                    },
+                    clickRight = {
+                        clicks++
+                        true
+                    },
+                    waitAfterSecondClick = {},
+                    isStopped = { com.steve1316.uma_android_automation.components.isGestureAborted() },
+                    logInfo = {},
+                    logWarn = {},
+                )
+                assertEquals(0, probes, "Skip must block second Start Career confirmation before probing")
+                assertEquals(0, clicks, "Skip must block second Start Career confirmation before clicking")
+
+                com.steve1316.uma_android_automation.StartModule.queueSkipRequested = false
+                com.steve1316.automation_library.utils.BotService.isRunning = false
+                nav.handleSecondStartCareerConfirmation(
+                    checkSecondConfirmation = {
+                        probes++
+                        true
+                    },
+                    clickPrimary = {
+                        clicks++
+                        true
+                    },
+                    clickOffset = {
+                        clicks++
+                        true
+                    },
+                    clickRight = {
+                        clicks++
+                        true
+                    },
+                    waitAfterSecondClick = {},
+                    isStopped = { com.steve1316.uma_android_automation.components.isGestureAborted() },
+                    logInfo = {},
+                    logWarn = {},
+                )
+                assertEquals(0, probes, "service stop (!BotService.isRunning) must block second Start Career confirmation")
+                assertEquals(0, clicks)
+
+                // 4. Production wiring: tap 1, second confirmation, and launch loop all honor Skip and service stop.
+                val navSrc = sourceFile("CareerLaunchNavigator.kt").readText().replace("\r\n", "\n")
+                val preRun = navSrc.substringAfter("private fun handlePreRunConfirmation(): TransitionResult {").substringBefore("\n    /**")
+                assertTrue(preRun.contains("if (isGestureAborted()) return TransitionResult.Continue"))
+                assertTrue(preRun.contains("ButtonStartCareer.click(iu, isStopped = ::isGestureAborted)"))
+                assertTrue(preRun.contains("ButtonStartCareerOffset.click(iu, isStopped = ::isGestureAborted)"))
+                assertTrue(preRun.contains("ButtonStartCareerRight.click(iu, isStopped = ::isGestureAborted)"))
+                val secondCall = preRun.substringAfter("return handleSecondStartCareerConfirmation(").substringBefore("return TransitionResult.Failed(")
+                assertTrue(Regex("""(?m)^\s*isStopped = ::isGestureAborted,\s*$""").containsMatchIn(secondCall))
+                assertTrue(navSrc.contains("if (!finalizeToHomeMode && StartModule.queueSkipRequested)"))
+            } finally {
+                Game.watchdogClock = prevClock
+                com.steve1316.automation_library.utils.BotService.isRunning = prevRunning
+                com.steve1316.uma_android_automation.StartModule.queueStopRequested = prevStop
+                com.steve1316.uma_android_automation.StartModule.queueSkipRequested = prevSkip
+            }
         }
     }
 

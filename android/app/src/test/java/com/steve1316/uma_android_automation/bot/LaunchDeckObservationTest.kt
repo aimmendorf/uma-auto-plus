@@ -359,7 +359,7 @@ class LaunchDeckObservationTest {
             val navigator = source("$base/CareerLaunchNavigator.kt")
             val build = navigator.indexOf("val launchDeck = buildLaunchDeckObservation(deckTypeCountsAtStart)")
             assertTrue(build > 0)
-            val click = navigator.indexOf("if (ButtonStartCareer.click(iu) || ButtonStartCareerOffset.click(iu) || ButtonStartCareerRight.click(iu)) {", build)
+            val click = navigator.indexOf("ButtonStartCareer.click(iu, isStopped = ::isGestureAborted)", build)
             val publish = navigator.indexOf("publishLaunchDeckObservation(launchDeck)", build)
             assertTrue(build < click && click < publish && publish < navigator.indexOf("return TransitionResult.Continue", click), "publish only inside the successful click branch")
             assertEquals(1, Regex("publishLaunchDeckObservation\\(launchDeck\\)").findAll(navigator).count())
