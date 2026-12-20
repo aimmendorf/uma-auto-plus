@@ -475,12 +475,12 @@ internal fun legendScreenOf(
             shows(LabelItemsSelected) -> LegendScreen.ITEMS_SELECTED
             shows(LabelRaceDetails) -> LegendScreen.RACE_DETAILS
             shows(LabelRaceResultsHeader) -> LegendScreen.NEXT
+            shows(ButtonRaceExclamationShiftedUp) -> LegendScreen.ITEMS_SELECTED
             dialogBannerVisible -> LegendScreen.UNKNOWN
             shows(LabelDailyPrograms) -> LegendScreen.DAILY_PROGRAMS
             shows(LabelDailyLegendRacesHeader) && !shows(LabelMainRewards) -> LegendScreen.LEGEND_GRID
             shows(LabelLegendRunnerSelection) -> LegendScreen.RUNNER_SELECTION
             shows(LabelMainRewards) -> LegendScreen.RACE_LIST
-            shows(ButtonRaceExclamationShiftedUp) -> LegendScreen.ITEMS_SELECTED
             shows(ButtonViewResults) -> LegendScreen.RACE_PREP
             shows(ButtonSkip) -> LegendScreen.RACE_PLAYING
             shows(ButtonNext) || shows(ButtonNextWithImage) -> LegendScreen.NEXT

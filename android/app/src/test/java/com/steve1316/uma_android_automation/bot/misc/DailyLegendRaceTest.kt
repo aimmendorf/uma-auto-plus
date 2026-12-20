@@ -562,8 +562,9 @@ class DailyLegendRaceTest {
             )
         }
 
-        // Own banner-bearing modals (Items Selected, Race Details, Race Results) still resolve when no unmapped/stacked dialog covers them.
+        // Own banner-bearing modals (Items Selected including button fallback, Race Details, Race Results) still resolve when no unmapped/stacked dialog covers them.
         assertEquals(ITEMS_SELECTED, legendScreenOf(dialogScreen = { null }, dialogBannerVisible = true, unmappedDialogVisible = false) { it == com.steve1316.uma_android_automation.components.LabelItemsSelected })
+        assertEquals(ITEMS_SELECTED, legendScreenOf(dialogScreen = { null }, dialogBannerVisible = true, unmappedDialogVisible = false) { it == com.steve1316.uma_android_automation.components.ButtonRaceExclamationShiftedUp })
         assertEquals(RACE_DETAILS, legendScreenOf(dialogScreen = { null }, dialogBannerVisible = true, unmappedDialogVisible = false) { it == com.steve1316.uma_android_automation.components.LabelRaceDetails })
         assertEquals(NEXT, legendScreenOf(dialogScreen = { null }, dialogBannerVisible = true, unmappedDialogVisible = false) { it == com.steve1316.uma_android_automation.components.LabelRaceResultsHeader })
 
