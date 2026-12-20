@@ -2569,6 +2569,65 @@ class ResumeSettleTest {
             }
         }
 
+        @Test
+        fun `failed Career Alarm Clock decline returns Unhandled without marking retry policy skipped`() {
+            val fakeAlarmDialog =
+                object : com.steve1316.uma_android_automation.components.DialogInterface {
+                    override val name: String = "purchase_alarm_clock"
+                    override val title: String = "Purchase Alarm Clock"
+                    override val buttons: List<com.steve1316.uma_android_automation.components.BaseComponentInterface> = emptyList()
+                    override val closeButton: com.steve1316.uma_android_automation.components.BaseComponentInterface? = null
+                    override val okButton: com.steve1316.uma_android_automation.components.BaseComponentInterface? = null
+                }
+            var markedSkipped = 0
+            var closeCalls = 0
+            var loopThrows = false
+            try {
+                runHandleAllDialogsLoop(
+                    timeoutMs = 5000,
+                    handleOne = {
+                        DialogHandler.declineCampaignAlarmClock(
+                            dialog = fakeAlarmDialog,
+                            closeDialog = {
+                                closeCalls++
+                                false
+                            },
+                            markSkipped = { markedSkipped++ },
+                        )
+                    },
+                    consumeConfirmedRecoveryDialogName = { null },
+                    consumeCancelledRecoveryDialogName = { null },
+                    isDialogBannerVisible = { true },
+                    pendingState = PendingRecoveryDialog(),
+                    onHandled = null,
+                    onBannerStillVisible = {},
+                    onRecoveryDialogCompletedTurn = {},
+                )
+            } catch (_: IllegalStateException) {
+                loopThrows = true
+            }
+            assertTrue(loopThrows, "failed Career Alarm Clock close must bail out of dialog loop via IllegalStateException")
+            assertEquals(1, closeCalls, "must stop after the first failed close")
+            assertEquals(0, markedSkipped, "failed Career Alarm Clock close must not mark alarmClockPolicySkipped")
+
+            val okResult =
+                DialogHandler.declineCampaignAlarmClock(
+                    dialog = fakeAlarmDialog,
+                    closeDialog = {
+                        closeCalls++
+                        true
+                    },
+                    markSkipped = { markedSkipped++ },
+                )
+            assertTrue(okResult is DialogHandlerResult.Handled)
+            assertEquals(2, closeCalls)
+            assertEquals(1, markedSkipped, "successful Career Alarm Clock close must mark alarmClockPolicySkipped")
+
+            val dhSrc = source("bot/DialogHandler.kt")
+            val alarmBranch = dhSrc.substringAfter("\"purchase_alarm_clock\" -> {").substringBefore("\"purchase_daily_race_ticket\" -> {")
+            assertTrue(alarmBranch.contains("declineCampaignAlarmClock("), "Career Alarm Clock decline must route through declineCampaignAlarmClock")
+        }
+
         private fun source(relative: String): String = File(kotlinRoot(), relative).readText().replace("\r\n", "\n")
 
         private fun kotlinRoot(): File {

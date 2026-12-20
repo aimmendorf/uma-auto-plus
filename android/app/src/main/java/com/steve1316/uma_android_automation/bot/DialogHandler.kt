@@ -172,6 +172,16 @@ open class DialogHandler(val game: Game) {
                 "skill_list_confirmation",
                 "skill_list_confirm_exit",
             )
+
+        internal fun declineCampaignAlarmClock(
+            dialog: DialogInterface,
+            closeDialog: () -> Boolean,
+            markSkipped: () -> Unit,
+        ): DialogHandlerResult {
+            if (!closeDialog()) return DialogHandlerResult.Unhandled(dialog)
+            markSkipped()
+            return DialogHandlerResult.Handled(dialog)
+        }
     }
 
     /**
@@ -450,10 +460,15 @@ open class DialogHandler(val game: Game) {
                         TAG,
                         "[DIALOG] Out of free Alarm Clocks. Skipping carats spend (disableRaceRetries=$disableRaceRetries, policy='$policy', grade=$grade, lostGoalRace=$lostGoalRace). Continuing without retry.",
                     )
-                    // Flag this race's retry as exhausted, or the loop cancel popup -> retry screen -> tap retry -> popup
-                    // reopens never exits. Routed through a public Campaign method since racing is `protected`.
-                    (game.task as? Campaign)?.markAlarmClockPolicySkipped()
-                    dialog.close(game.imageUtils)
+                    // Flag this race's retry as exhausted only once Cancel actually closed the popup, or the loop
+                    // cancel popup -> retry screen -> tap retry -> popup reopens never exits. Routed through a public Campaign method since racing is `protected`.
+                    val declineResult =
+                        declineCampaignAlarmClock(
+                            dialog = dialog,
+                            closeDialog = { dialog.close(game.imageUtils) },
+                            markSkipped = { (game.task as? Campaign)?.markAlarmClockPolicySkipped() },
+                        )
+                    if (declineResult !is DialogHandlerResult.Handled) return declineResult
                 }
             }
 
