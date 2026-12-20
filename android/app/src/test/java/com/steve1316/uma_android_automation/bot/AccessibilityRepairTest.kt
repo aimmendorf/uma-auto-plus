@@ -914,6 +914,78 @@ class AccessibilityRepairTest {
                 "StartModule accessibility halt branch must write errorHaltPlan.reasonKey to the ledger",
             )
         }
+
+        @Test
+        fun `queue skip does not override gameRecoveryFailed in Task interruptResult or StartModule effective result`() {
+            val unsafeClass = Class.forName("sun.misc.Unsafe")
+            val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+            val gameObj = unsafeClass.getMethod("allocateInstance", Class::class.java).invoke(theUnsafe, Game::class.java) as Game
+            Game::class.java.getDeclaredField("connectionLostReason").apply {
+                isAccessible = true
+                set(gameObj, null)
+            }
+            Game::class.java.getDeclaredField("careerStartedInRun").apply {
+                isAccessible = true
+                setBoolean(gameObj, true)
+            }
+            val task =
+                unsafeClass.getMethod("allocateInstance", Class::class.java)
+                    .invoke(theUnsafe, com.steve1316.uma_android_automation.bot.campaigns.Grandmasters::class.java) as Task
+            DialogHandler::class.java.getDeclaredField("game").apply {
+                isAccessible = true
+                set(task, gameObj)
+            }
+            val interruptMethod = Task::class.java.getDeclaredMethod("interruptResult", InterruptedException::class.java).apply { isAccessible = true }
+
+            val prevRunning = com.steve1316.automation_library.utils.BotService.isRunning
+            val prevStop = com.steve1316.uma_android_automation.StartModule.queueStopRequested
+            val prevSkip = com.steve1316.uma_android_automation.StartModule.queueSkipRequested
+            val prevRecoveryFailed = com.steve1316.uma_android_automation.StartModule.gameRecoveryFailed
+            val prevA11yKey = com.steve1316.uma_android_automation.StartModule.accessibilityHaltKey
+            try {
+                com.steve1316.automation_library.utils.BotService.isRunning = true
+                com.steve1316.uma_android_automation.StartModule.queueStopRequested = false
+                com.steve1316.uma_android_automation.StartModule.queueSkipRequested = true
+                com.steve1316.uma_android_automation.StartModule.gameRecoveryFailed = true
+                com.steve1316.uma_android_automation.StartModule.accessibilityHaltKey = null
+
+                val result = interruptMethod.invoke(task, InterruptedException("game recovery failed")) as TaskResult
+                assertTrue(
+                    result is TaskResult.Error && result.code == TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION,
+                    "Task.interruptResult must not coerce gameRecoveryFailed into TASK_RESULT_SKIPPED_BY_QUEUE, got $result",
+                )
+                assertEquals("GAME_UNRECOVERABLE", (result as TaskResult.Error).reasonKey)
+                assertTrue(result.careerStarted)
+
+                val effective =
+                    com.steve1316.uma_android_automation.StartModule.resolveEffectiveRunResult(
+                        result = TaskResult.Success(TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE, "skipped"),
+                        queueStopRequested = false,
+                        queueStopReason = null,
+                        queueSkipRequested = true,
+                        accessibilityHaltKey = null,
+                        unplayable = null,
+                        runNumber = 1,
+                        gameRecoveryFailed = true,
+                    )
+                assertTrue(effective is TaskResult.Error && effective.code == TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION)
+                assertEquals("GAME_UNRECOVERABLE", (effective as TaskResult.Error).reasonKey)
+
+                val start = source("$main/StartModule.kt")
+                val effectiveBlock = start.substringAfter("val effectiveResult =").substringBefore("if (finishesLastCareer(")
+                assertTrue(
+                    effectiveBlock.contains("gameRecoveryFailed || effectiveAccessibilityHaltKey(accessibilityHaltKey, result) != null") &&
+                        effectiveBlock.contains("gameRecoveryFailed = gameRecoveryFailed"),
+                    "StartModule effectiveResult must route gameRecoveryFailed ahead of queueSkipRequested",
+                )
+            } finally {
+                com.steve1316.automation_library.utils.BotService.isRunning = prevRunning
+                com.steve1316.uma_android_automation.StartModule.queueStopRequested = prevStop
+                com.steve1316.uma_android_automation.StartModule.queueSkipRequested = prevSkip
+                com.steve1316.uma_android_automation.StartModule.gameRecoveryFailed = prevRecoveryFailed
+                com.steve1316.uma_android_automation.StartModule.accessibilityHaltKey = prevA11yKey
+            }
+        }
     }
 
     @Nested

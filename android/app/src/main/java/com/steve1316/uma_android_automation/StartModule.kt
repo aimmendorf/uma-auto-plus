@@ -1029,10 +1029,22 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             accessibilityHaltKey: String?,
             unplayable: UnplayableRunStep?,
             runNumber: Int,
+            gameRecoveryFailed: Boolean = false,
         ): TaskResult {
             val activeA11yKey = effectiveAccessibilityHaltKey(accessibilityHaltKey, result)
             return when {
                 queueStopRequested -> resultForStoppedRun(result, queueStopReason)
+                gameRecoveryFailed ->
+                    if (result is TaskResult.Error) {
+                        if (result.reasonKey.isNotBlank()) result else result.copy(reasonKey = "GAME_UNRECOVERABLE")
+                    } else {
+                        TaskResult.Error(
+                            TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION,
+                            "Run stopped because the game could not be recovered.",
+                            reasonKey = "GAME_UNRECOVERABLE",
+                            careerStarted = false,
+                        )
+                    }
                 activeA11yKey != null ->
                     if (result is TaskResult.Error) {
                         if (result.reasonKey.isNotBlank()) result else result.copy(reasonKey = activeA11yKey)
@@ -4648,7 +4660,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                                 MessageLog.i(TAG, "[QUEUE] Run $i stopped: ${queueStopReason?.trimEnd('.') ?: "user stop"}.")
                                 resultForStoppedRun(result, queueStopReason)
                             }
-                            effectiveAccessibilityHaltKey(accessibilityHaltKey, result) != null ->
+                            gameRecoveryFailed || effectiveAccessibilityHaltKey(accessibilityHaltKey, result) != null ->
                                 resolveEffectiveRunResult(
                                     result = result,
                                     queueStopRequested = false,
@@ -4657,6 +4669,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                                     accessibilityHaltKey = accessibilityHaltKey,
                                     unplayable = unplayable,
                                     runNumber = i,
+                                    gameRecoveryFailed = gameRecoveryFailed,
                                 )
                             queueSkipRequested -> {
                                 MessageLog.i(TAG, "[QUEUE] Run $i was skipped by queue.")

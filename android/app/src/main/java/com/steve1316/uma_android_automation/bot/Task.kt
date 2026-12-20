@@ -133,9 +133,11 @@ abstract class Task(game: Game) : DialogHandler(game) {
             serviceRunning: Boolean,
             connectionLost: Boolean,
             accessibilityHaltKey: String? = null,
+            gameRecoveryFailed: Boolean = false,
         ): TaskResultCode =
             when {
                 stopRequested || !serviceRunning -> TaskResultCode.TASK_RESULT_MANUALLY_STOPPED
+                gameRecoveryFailed -> TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION
                 !accessibilityHaltKey.isNullOrEmpty() -> TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION
                 skipRequested -> TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE
                 connectionLost -> TaskResultCode.TASK_RESULT_CONNECTION_ERROR
@@ -386,7 +388,8 @@ abstract class Task(game: Game) : DialogHandler(game) {
         }
         val connectionLost = e is ConnectionLostException || game.connectionLostReason != null
         val a11yHaltKey = StartModule.accessibilityHaltKey
-        return when (interruptResultCode(StartModule.queueSkipRequested, StartModule.queueStopRequested, BotService.isRunning, connectionLost, a11yHaltKey)) {
+        val recoveryFailed = StartModule.gameRecoveryFailed
+        return when (interruptResultCode(StartModule.queueSkipRequested, StartModule.queueStopRequested, BotService.isRunning, connectionLost, a11yHaltKey, recoveryFailed)) {
             TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE ->
                 TaskResult.Success(
                     TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE,
@@ -406,7 +409,7 @@ abstract class Task(game: Game) : DialogHandler(game) {
                     careerStarted = game.careerStartedInRun,
                 )
             else -> {
-                val haltKey = a11yHaltKey.orEmpty()
+                val haltKey = if (recoveryFailed) "GAME_UNRECOVERABLE" else a11yHaltKey.orEmpty()
                 TaskResult.Error(
                     TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION,
                     watchdogReason ?: e.message ?: "Bot was interrupted by an internal watchdog or safety-net, not by the user.",
