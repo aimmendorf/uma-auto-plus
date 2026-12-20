@@ -1874,4 +1874,50 @@ class DuplicateCareerEndWindowTest {
             "resolveDuplicateCareerEndCredit must hand off relaunch state via armDuplicateRelaunchHandoff",
         )
     }
+
+    @Test
+    fun `credit mark fallback returns false when readSavedKey returns null for a non-null expected key`() {
+        val uncredited =
+            com.steve1316.uma_android_automation.bot.CareerEndKey(
+                trainee = "Oguri Cap",
+                scenario = "URA Finale",
+                fans = 88_000,
+                atMs = 1_000L,
+                credited = false,
+                creditedRun = null,
+            )
+        var writes = 0
+        val ok =
+            StartModule.executeMarkCareerEndCredited(
+                runAtomic = { false },
+                writeLastCreditedFallback = {
+                    StartModule.executeMarkCareerEndCreditFallback(
+                        expectedKey = uncredited,
+                        creditedRun = 1,
+                        writeLastCredited = { true },
+                        readSavedKey = { null },
+                        writeCreditedKey = {
+                            writes++
+                            true
+                        },
+                    )
+                },
+            )
+        assertFalse(ok, "transient null read of careerEndKey when expectedKey != null must not report credit marked on disk")
+        assertEquals(0, writes)
+
+        // When expectedKey is null (unreadable fan count), lastCreditedRun alone is sufficient.
+        val okWithoutExpectedKey =
+            StartModule.executeMarkCareerEndCreditFallback(
+                expectedKey = null,
+                creditedRun = 1,
+                writeLastCredited = { true },
+                readSavedKey = { null },
+                writeCreditedKey = {
+                    writes++
+                    true
+                },
+            )
+        assertTrue(okWithoutExpectedKey)
+    }
 }

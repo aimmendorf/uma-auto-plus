@@ -1452,8 +1452,12 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     true
                 } else {
                     val saved = readSavedKey()
-                    val updated = if (saved != null) markCareerEndKeyCreditedIfMatches(saved, expectedKey, creditedRun) else null
-                    if (updated != null) writeCreditedKey(updated) else true
+                    if (saved == null) {
+                        false
+                    } else {
+                        val updated = markCareerEndKeyCreditedIfMatches(saved, expectedKey, creditedRun)
+                        if (updated != null) writeCreditedKey(updated) else true
+                    }
                 }
             return lastCreditedOk && keyOk
         }
