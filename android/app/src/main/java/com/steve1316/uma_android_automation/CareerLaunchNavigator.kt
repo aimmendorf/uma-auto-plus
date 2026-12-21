@@ -1287,6 +1287,18 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         ): Boolean = careerButtonMatched && !dialogBannerUp && !titleScreenShown && !umaOutingBannerShown
 
         /**
+         * Whether the current frame is the launch Final Confirmation screen. The Start Career
+         * templates stay active everywhere; the colour-only two-tab probe is gated off while the
+         * previous career's post-run screens are still ahead of Home, because transient sliding
+         * banners such as CAREER RANK can mimic the left-green/right-white tab signature.
+         */
+        internal fun preRunConfirmationDetected(
+            templateMatched: Boolean,
+            colourProbe: () -> Boolean,
+            previousCareerScreensAhead: Boolean,
+        ): Boolean = templateMatched || (!previousCareerScreensAhead && colourProbe())
+
+        /**
          * Returns true when a stuck between-run dialog state never landed a button tap on this
          * screen, so the halt reports a dialog that could not be closed rather than a generic stall.
          */
@@ -3702,10 +3714,19 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         // (a template-matching gap the mode-gate work exposed). The tab-independent colour probe (exactly
         // one of the two mode tabs is green-selected) recognizes BOTH tabs so handlePreRunConfirmation can refuse or correct the
         // wrong mode. It is additive: the templates still match Normal Career first and are unchanged.
-        if (ButtonStartCareer.check(iu, sourceBitmap = bitmap) ||
-            ButtonStartCareerOffset.check(iu, sourceBitmap = bitmap) ||
-            ButtonStartCareerRight.check(iu, sourceBitmap = bitmap) ||
-            finalConfirmationScreenPresent(SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }.onScreen(ScreenBand.DIALOG, bitmap.width, bitmap.height))
+        // Gate the colour-only probe off while the previous career's screens are still ahead of Home,
+        // because transient sliding banners such as CAREER RANK can mimic the left-green/right-white tab bar.
+        val previousCareerScreensAhead = (previousCareerCompleteMode || finalizeToHomeMode) && !launchFlowEntered
+        if (preRunConfirmationDetected(
+                templateMatched =
+                    ButtonStartCareer.check(iu, sourceBitmap = bitmap) ||
+                        ButtonStartCareerOffset.check(iu, sourceBitmap = bitmap) ||
+                        ButtonStartCareerRight.check(iu, sourceBitmap = bitmap),
+                colourProbe = {
+                    finalConfirmationScreenPresent(SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }.onScreen(ScreenBand.DIALOG, bitmap.width, bitmap.height))
+                },
+                previousCareerScreensAhead = previousCareerScreensAhead,
+            )
         ) {
             return LaunchScreenState.PRE_RUN_CONFIRMATION
         }

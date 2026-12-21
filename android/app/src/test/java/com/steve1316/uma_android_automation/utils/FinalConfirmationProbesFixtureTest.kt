@@ -165,4 +165,84 @@ class FinalConfirmationProbesFixtureTest {
             classifyFinalConfirmationMode(grandConcertSampler("final_confirmation")),
         )
     }
+
+    @Test
+    fun `preRunConfirmationDetected blocks colour-only CAREER RANK false match while previous career screens are ahead`() {
+        val careerRank = image("/fixtures/finalconfirmation/career_rank_transient.png")
+        assertEquals(1080, careerRank.width)
+        assertEquals(360, careerRank.height)
+
+        // Shifting the CAREER RANK top strip down 224 px reproduces the live sliding-band frame
+        // where the raw colour probe reads left-green, right-white as a Final Confirmation tab bar.
+        val shiftedCareerRank =
+            SparkPixelSampler { x, y ->
+                if (y >= 224) careerRank.getRGB(x, y - 224) else whiteArgb
+            }
+        assertTrue(
+            finalConfirmationScreenPresent(shiftedCareerRank),
+            "shifted CAREER RANK fixture must satisfy the raw colour probe to reproduce the live false match",
+        )
+
+        var probeCalls = 0
+        assertFalse(
+            com.steve1316.uma_android_automation.CareerLaunchNavigator.preRunConfirmationDetected(
+                templateMatched = false,
+                colourProbe = {
+                    probeCalls++
+                    finalConfirmationScreenPresent(shiftedCareerRank)
+                },
+                previousCareerScreensAhead = true,
+            ),
+            "colour-only probe must not trigger PRE_RUN_CONFIRMATION while previous career screens are ahead",
+        )
+        assertEquals(0, probeCalls, "colour probe lambda must stay unevaluated when previous career screens are ahead")
+
+        // Real Final Confirmation frames still pass when no previous career screens are ahead.
+        assertTrue(
+            com.steve1316.uma_android_automation.CareerLaunchNavigator.preRunConfirmationDetected(
+                templateMatched = false,
+                colourProbe = { finalConfirmationScreenPresent(modeSampler("normal_career")) },
+                previousCareerScreensAhead = false,
+            ),
+        )
+        assertTrue(
+            com.steve1316.uma_android_automation.CareerLaunchNavigator.preRunConfirmationDetected(
+                templateMatched = false,
+                colourProbe = { finalConfirmationScreenPresent(modeSampler("independent_training")) },
+                previousCareerScreensAhead = false,
+            ),
+        )
+
+        // A real Start Career template match still passes even if previousCareerScreensAhead is true,
+        // without evaluating the colour probe lambda.
+        var probeCallsOnTemplate = 0
+        assertTrue(
+            com.steve1316.uma_android_automation.CareerLaunchNavigator.preRunConfirmationDetected(
+                templateMatched = true,
+                colourProbe = {
+                    probeCallsOnTemplate++
+                    false
+                },
+                previousCareerScreensAhead = true,
+            ),
+        )
+        assertEquals(0, probeCallsOnTemplate, "colour probe lambda must stay unevaluated when a Start Career template matched")
+
+        // Production wiring: detectScreenState routes PRE_RUN_CONFIRMATION through preRunConfirmationDetected
+        // using the same previousCareerScreensAhead condition as the Quick Mode check.
+        var dir: java.io.File? = java.io.File(System.getProperty("user.dir") ?: ".").absoluteFile
+        var navFile: java.io.File? = null
+        repeat(8) {
+            val f = java.io.File(dir, "android/app/src/main/java/com/steve1316/uma_android_automation/CareerLaunchNavigator.kt")
+            if (f.isFile) navFile = f
+            dir = dir?.parentFile
+        }
+        val detect = navFile!!.readText().replace("\r\n", "\n").substringAfter("private fun detectScreenState(").substringBefore("private fun hasDialogBannerForHomeGuard(")
+        val preRunBlock = detect.substringAfter("preRunConfirmationDetected(").substringBefore("return LaunchScreenState.PRE_RUN_CONFIRMATION")
+        assertTrue(preRunBlock.contains("ButtonStartCareer.check("))
+        assertTrue(preRunBlock.contains("ButtonStartCareerOffset.check("))
+        assertTrue(preRunBlock.contains("ButtonStartCareerRight.check("))
+        assertTrue(preRunBlock.contains("finalConfirmationScreenPresent("))
+        assertTrue(preRunBlock.contains("previousCareerScreensAhead"))
+    }
 }
