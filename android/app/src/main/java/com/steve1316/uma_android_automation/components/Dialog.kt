@@ -513,9 +513,11 @@ object DialogUtils {
         if (match == DialogEventHome.title) return TextUtils.matchStringInList(text, listOf(match), threshold = 0.95)
         // The Daily Races "Race Results" screen scores 0.88 against Race Details and was closed as that dialog.
         if (match == DialogRaceDetails.title) return TextUtils.matchStringInList(text, listOf(match), threshold = 0.95)
-        // Truncated OCR of "Final Confirmation" or "Age Confirmation" scores above 0.90 against "Confirmation".
+        // Truncated multi-word OCR of "Final Confirmation" or "Age Confirmation" (or a merged prefix) must not match
+        // "Confirmation", while single-token OCR variants within 1 character of the title still resolve.
         if (match == DialogSkillListConfirmation.title) {
-            return if (text.trim().equals(match, ignoreCase = true)) match else null
+            val trimmed = text.trim()
+            return if (!trimmed.any { it.isWhitespace() } && kotlin.math.abs(trimmed.length - match.length) <= 1) match else null
         }
         return match
     }

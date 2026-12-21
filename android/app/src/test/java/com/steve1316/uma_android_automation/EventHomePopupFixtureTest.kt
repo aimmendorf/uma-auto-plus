@@ -127,32 +127,22 @@ class EventHomePopupFixtureTest {
     }
 
     @Test
-    fun `truncated Final Confirmation and Age Confirmation titles never match Confirmation or isConfirmedLearnDialog`() {
+    fun `truncated Final Confirmation and Age Confirmation titles never match Confirmation while single-token OCR variants still do`() {
         val titles = DialogObjects.items.map { it.title }
-        val fuzzyToConfirmation =
+        val rejected =
             listOf(
                 "l Confirmation",
-                "Confirmatio",
-                "onfirmation",
-                "Confirmation!",
-                "Confirmation?",
+                "al Confirmation",
+                "nal Confirmation",
+                "inal Confirmation",
+                "e Confirmation",
+                "ge Confirmation",
+                "geConfirmation",
             )
-        for (read in fuzzyToConfirmation) {
-            assertEquals("Confirmation", TextUtils.matchStringInList(read, titles), "precondition: plain fuzzy matches '$read' as Confirmation")
-            assertNull(DialogUtils.matchDialogTitle(read), "truncated OCR '$read' must not match Confirmation")
-        }
-        val allTruncations =
-            fuzzyToConfirmation +
-                listOf(
-                    "al Confirmation",
-                    "nal Confirmation",
-                    "inal Confirmation",
-                    "e Confirmation",
-                    "ge Confirmation",
-                )
-        for (read in allTruncations) {
+        assertEquals("Confirmation", TextUtils.matchStringInList("l Confirmation", titles), "precondition: plain fuzzy matches 'l Confirmation' as Confirmation")
+        for (read in rejected) {
             val matched = DialogUtils.matchDialogTitle(read)
-            assertTrue(matched != "Confirmation", "truncated OCR '$read' must not resolve to Confirmation (was $matched)")
+            assertTrue(matched != "Confirmation", "truncated/merged OCR '$read' must not resolve to Confirmation (was $matched)")
             val learnRead =
                 com.steve1316.uma_android_automation.bot.SkillListLearnDialogRead(
                     bannerVisible = true,
@@ -161,13 +151,13 @@ class EventHomePopupFixtureTest {
                     hasLearn = true,
                     hasCancel = true,
                 )
-            assertTrue(!learnRead.isConfirmedLearnDialog, "truncated OCR '$read' must not satisfy isConfirmedLearnDialog")
+            assertTrue(!learnRead.isConfirmedLearnDialog, "truncated/merged OCR '$read' must not satisfy isConfirmedLearnDialog")
         }
         assertEquals("Final Confirmation", DialogUtils.matchDialogTitle("Final Confirmation"))
         assertEquals("Age Confirmation", DialogUtils.matchDialogTitle("Age Confirmation"))
-        for (exact in listOf("Confirmation", " Confirmation ", "confirmation")) {
-            val matched = DialogUtils.matchDialogTitle(exact)
-            assertEquals("Confirmation", matched, exact)
+        for (variant in listOf("Confirmation", " Confirmation ", "confirmation", "Confirmatlon", "Confirmation.", "Confirrnation")) {
+            val matched = DialogUtils.matchDialogTitle(variant)
+            assertEquals("Confirmation", matched, "OCR variant '$variant' must resolve to Confirmation")
             val learnRead =
                 com.steve1316.uma_android_automation.bot.SkillListLearnDialogRead(
                     bannerVisible = true,
@@ -176,7 +166,7 @@ class EventHomePopupFixtureTest {
                     hasLearn = true,
                     hasCancel = true,
                 )
-            assertTrue(learnRead.isConfirmedLearnDialog, exact)
+            assertTrue(learnRead.isConfirmedLearnDialog, variant)
         }
     }
 
