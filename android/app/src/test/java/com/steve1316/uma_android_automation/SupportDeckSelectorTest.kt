@@ -791,6 +791,48 @@ class SupportDeckSelectorTest {
             assertTrue(contradictionLines[1].contains("ocrDeck=2 dotDeck=1 resolved=null"), contradictionLines[1])
             assertTrue(contradictionLines[2].contains("contradiction fails closed in production"), contradictionLines[2])
             assertFalse(contradictionLines[2].contains("deckNumberBox*"), contradictionLines[2])
+
+            // Off Support Formation: guidance names the Support Formation geometry check instead of malformed OCR.
+            val nonFormationSampler = SparkPixelSampler { _, _ -> 0xFF000000.toInt() }
+            val nonFormationLines =
+                CareerLaunchNavigator.formatDeckNumberDiagnosticLines(
+                    ocrLabel = { "Deck 1" },
+                    sampler = nonFormationSampler,
+                    width = img.width,
+                    height = img.height,
+                    boxX = 85,
+                    boxY = 339,
+                    boxW = 220,
+                    boxH = 65,
+                )
+            assertTrue(
+                nonFormationLines[2].contains("Blocked: current screen failed Support Formation geometry check."),
+                nonFormationLines[2],
+            )
+            assertFalse(nonFormationLines[2].contains("rejected as malformed"), nonFormationLines[2])
+
+            // Contradictory page dots (two active green dots on a valid Support Formation): guidance names contradictory dots.
+            val contradictorySampler =
+                SparkPixelSampler { x, y ->
+                    // Paint page dot slot 2 (x=456, y=1442) with slot 1's active green pixel so slots 1 and 2 are both active.
+                    if (x in 450..462 && y in 1436..1448) img.getRGB(432, 1442) else img.getRGB(x, y)
+                }
+            val contradictoryDotLines =
+                CareerLaunchNavigator.formatDeckNumberDiagnosticLines(
+                    ocrLabel = { "Deck 1" },
+                    sampler = contradictorySampler,
+                    width = img.width,
+                    height = img.height,
+                    boxX = 85,
+                    boxY = 339,
+                    boxW = 220,
+                    boxH = 65,
+                )
+            assertTrue(
+                contradictoryDotLines[2].contains("Blocked: Support Formation page dots were contradictory ("),
+                contradictoryDotLines[2],
+            )
+            assertFalse(contradictoryDotLines[2].contains("rejected as malformed"), contradictoryDotLines[2])
         }
 
         @Test

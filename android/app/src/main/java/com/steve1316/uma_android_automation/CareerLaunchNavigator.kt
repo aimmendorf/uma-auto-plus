@@ -1502,6 +1502,23 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             sharedRaceControl: () -> Boolean,
         ): Boolean = careerOnlyControl() || (allowSharedRaceControls && sharedRaceControl())
 
+        /**
+         * Classifies the Grand Concert Complete Career screen. Only the cold-start Home probe
+         * (`isHomeProbe = true`) or a no-campaign pass (`!campaignWillDriveThisScreen`) treats it
+         * as `CAREER_SUMMARY`; a normal `navigate()` pass hands off to `ACTIVE_TRAINING_MENU` so
+         * the campaign's Lessons drain owns it even when cold-start shared race controls are off.
+         */
+        internal fun grandConcertCompleteCareerState(
+            campaignWillDriveThisScreen: Boolean,
+            isHomeProbe: Boolean,
+            allowSharedRaceControls: Boolean = true,
+        ): LaunchScreenState =
+            if (campaignWillDriveThisScreen && !isHomeProbe) {
+                LaunchScreenState.ACTIVE_TRAINING_MENU
+            } else {
+                LaunchScreenState.CAREER_SUMMARY
+            }
+
         internal fun shouldAbortSkillListExitAfterReset(
             botRunning: Boolean,
             queueStopRequested: Boolean,
@@ -1714,6 +1731,10 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                         "Resolved Deck $resolved (production identity matches)."
                     ocrDeck != null && dotDeck != null && ocrDeck != dotDeck ->
                         "Blocked: OCR parsed Deck $ocrDeck while Support Formation page dots read Deck $dotDeck (contradiction fails closed in production)."
+                    dotProbe is SupportDeckTypeProbe.DeckDotProbeResult.NotSupportFormation ->
+                        "Blocked: current screen failed Support Formation geometry check."
+                    dotProbe is SupportDeckTypeProbe.DeckDotProbeResult.Contradictory ->
+                        "Blocked: Support Formation page dots were contradictory (active=${dotProbe.activeSlots}, inactive=${dotProbe.inactiveSlots})."
                     dotDeck == null && ocrDeck == null ->
                         "Unresolved: neither OCR nor Support Formation page dots identified a deck. Park on Support Formation or check deckNumberColFraction / deckNumberRowYFraction / deckNumberBox*."
                     else ->
@@ -2424,6 +2445,8 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
     @Volatile
     internal var lastHomeProbeQuickModeDialog: Boolean = false
 
+    private var inHomeProbe: Boolean = false
+
     /** Measures the device's text-scale gate on the current frame (used before cold-start Home launches). */
     internal fun measureTextScale(): String = iu.measureTextScale()
 
@@ -2431,6 +2454,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         lastHomeProbeState = null
         lastHomeProbeQuickModeDialog = false
         if (!ensureInitialised()) return false
+        inHomeProbe = true
         return try {
             val state = detectScreenState(deepHomeProbe = true, allowSharedRaceControls = false)
             if (state == LaunchScreenState.QUICK_MODE_PROMPT) {
@@ -2456,6 +2480,8 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             throw e
         } catch (_: Exception) {
             false
+        } finally {
+            inHomeProbe = false
         }
     }
 
@@ -3809,7 +3835,9 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             GrandConcert.supportsScreen(bitmap.width, bitmap.height) &&
             grandConcertCareerCompleteScreenPresent(SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }, bitmap.width, bitmap.height)
         ) {
-            if (!allowSharedRaceControls) return LaunchScreenState.CAREER_SUMMARY
+            if (grandConcertCompleteCareerState(campaignWillDriveThisScreen = true, isHomeProbe = inHomeProbe) == LaunchScreenState.CAREER_SUMMARY) {
+                return LaunchScreenState.CAREER_SUMMARY
+            }
             MessageLog.i(TAG, "[NAV] Grand Concert Complete Career screen -> ACTIVE_TRAINING_MENU (the campaign's Lessons drain owns it).")
             return LaunchScreenState.ACTIVE_TRAINING_MENU
         }

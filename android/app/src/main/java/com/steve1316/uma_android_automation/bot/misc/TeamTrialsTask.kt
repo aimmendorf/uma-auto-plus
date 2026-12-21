@@ -605,6 +605,7 @@ class TeamTrialsTask(game: Game) : MiscTask(game) {
                 if (raceDispatched) {
                     device.waitSeconds(3.0)
                 } else {
+                    recordNoTapWait()
                     MessageLog.w(TAG, "[WARN] handleItemsSelected:: Race! tap did not dispatch; waiting before retry.")
                     device.waitSeconds(1.5)
                 }

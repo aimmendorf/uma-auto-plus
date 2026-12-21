@@ -141,7 +141,9 @@ abstract class MiscTask(game: Game) : Task(game) {
         }
     }
 
-    protected fun checkSafetyRails(): TaskResult? {
+    protected fun checkSafetyRails(): TaskResult? = checkSafetyRails(allowFrozenRecovery = true)
+
+    protected fun checkSafetyRails(allowFrozenRecovery: Boolean): TaskResult? {
         iterationsCompleted += 1
 
         if (iterationsCompleted > MAX_ITERATIONS_SAFETY) {
@@ -151,10 +153,12 @@ abstract class MiscTask(game: Game) : Task(game) {
         }
 
         if (consecutiveUnknowns > MAX_CONSECUTIVE_UNKNOWNS) {
-            when (val recovery = recoverFrozenGame()) {
-                is FrozenGameRecovery.Recovered -> return null
-                is FrozenGameRecovery.Failed -> return recovery.error
-                FrozenGameRecovery.NotTriggered -> Unit
+            if (allowFrozenRecovery) {
+                when (val recovery = recoverFrozenGame()) {
+                    is FrozenGameRecovery.Recovered -> return null
+                    is FrozenGameRecovery.Failed -> return recovery.error
+                    FrozenGameRecovery.NotTriggered -> Unit
+                }
             }
             val msg =
                 "Safety bailout: $MAX_CONSECUTIVE_UNKNOWNS consecutive UNKNOWN screen detections. " +
@@ -164,10 +168,12 @@ abstract class MiscTask(game: Game) : Task(game) {
         }
 
         if (iterationsWithoutProgress > MAX_STUCK_ITERATIONS) {
-            when (val recovery = recoverFrozenGame()) {
-                is FrozenGameRecovery.Recovered -> return null
-                is FrozenGameRecovery.Failed -> return recovery.error
-                FrozenGameRecovery.NotTriggered -> Unit
+            if (allowFrozenRecovery) {
+                when (val recovery = recoverFrozenGame()) {
+                    is FrozenGameRecovery.Recovered -> return null
+                    is FrozenGameRecovery.Failed -> return recovery.error
+                    FrozenGameRecovery.NotTriggered -> Unit
+                }
             }
             val msg =
                 "Safety bailout: stuck in state $lastKnownStateName for $MAX_STUCK_ITERATIONS " +

@@ -1228,9 +1228,76 @@ class DuplicateCareerEndWindowTest {
             dir = dir?.parentFile
         }
         val gcBlock = navSrc!!.substringAfter("grandConcertCareerCompleteScreenPresent(").substringBefore("if (ButtonCompleteCareer.check(")
-        val guardIdx = gcBlock.indexOf("if (!allowSharedRaceControls) return LaunchScreenState.CAREER_SUMMARY")
+        val guardIdx = gcBlock.indexOf("grandConcertCompleteCareerState(")
         val activeIdx = gcBlock.indexOf("return LaunchScreenState.ACTIVE_TRAINING_MENU")
-        assertTrue(guardIdx in 0 until activeIdx, "isOnHomeScreen probe must return CAREER_SUMMARY on Grand Concert Complete Career")
+        assertTrue(guardIdx in 0 until activeIdx, "Grand Concert Complete Career must route through grandConcertCompleteCareerState")
+
+        // Cold-start flag trace for a fresh non-resumed queue start when the Home probe did not confirm a career:
+        // StartModule passes careerInFlight=false -> Game.start() passes careerInFlight=false -> shouldAllowSharedRaceControls is false.
+        val runInFlight = StartModule.runEnteredWithCareerInFlight(false, runIndex = 1, startFromRun = 1, coldStartConfirmedCareer = false)
+        assertFalse(runInFlight)
+        val navInFlight =
+            com.steve1316.uma_android_automation.bot.Game.navigatorCareerInFlight(
+                careerInFlight = runInFlight,
+                careerLaunched = false,
+                onTrainingSelection = false,
+                observedInCareerScreen = false,
+            )
+        assertFalse(navInFlight)
+        val allowShared =
+            CareerLaunchNavigator.shouldAllowSharedRaceControls(
+                careerInFlight = navInFlight,
+                resumingInProgressCareer = false,
+                liveGameAttached = false,
+                careerResumed = false,
+                careerLaunchInitiated = false,
+                followsFinishedCareer = false,
+                newCareerLaunched = false,
+            )
+        assertFalse(allowShared, "cold-start without career evidence must keep shared Daily Race / Team Trials controls gated")
+        // Career-only anchors (ButtonRace, ButtonChangeRunningStyle) still hand off even when allowShared is false.
+        assertTrue(
+            CareerLaunchNavigator.isActiveCareerScreenControl(
+                allowSharedRaceControls = allowShared,
+                careerOnlyControl = { true },
+                sharedRaceControl = { false },
+            ),
+        )
+        assertFalse(
+            CareerLaunchNavigator.isActiveCareerScreenControl(
+                allowSharedRaceControls = allowShared,
+                careerOnlyControl = { false },
+                sharedRaceControl = { true },
+            ),
+        )
+
+        // Grand Concert Complete Career is career-only: Home probe returns CAREER_SUMMARY (never revoking credit),
+        // while a normal navigate() loop hands off to ACTIVE_TRAINING_MENU for the Lessons drain even when allowShared is false.
+        assertEquals(
+            CareerLaunchNavigator.LaunchScreenState.CAREER_SUMMARY,
+            CareerLaunchNavigator.grandConcertCompleteCareerState(
+                campaignWillDriveThisScreen = true,
+                isHomeProbe = true,
+                allowSharedRaceControls = allowShared,
+            ),
+        )
+        assertEquals(
+            CareerLaunchNavigator.LaunchScreenState.ACTIVE_TRAINING_MENU,
+            CareerLaunchNavigator.grandConcertCompleteCareerState(
+                campaignWillDriveThisScreen = true,
+                isHomeProbe = false,
+                allowSharedRaceControls = allowShared,
+            ),
+            "fresh cold-start navigate() on Grand Concert Complete Career must hand off to ACTIVE_TRAINING_MENU for the Lessons drain",
+        )
+        assertEquals(
+            CareerLaunchNavigator.LaunchScreenState.CAREER_SUMMARY,
+            CareerLaunchNavigator.grandConcertCompleteCareerState(
+                campaignWillDriveThisScreen = false,
+                isHomeProbe = false,
+                allowSharedRaceControls = true,
+            ),
+        )
     }
 
     @Test
