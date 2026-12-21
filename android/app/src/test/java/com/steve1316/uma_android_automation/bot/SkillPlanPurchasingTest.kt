@@ -2817,7 +2817,148 @@ class SkillPlanPurchasingTest {
             val campaignSrc = campaignFile!!.readText().replace("\r\n", "\n")
             assertTrue(campaignSrc.contains("} else if (onSkillListScreen && (skillPlan.skillPlans[\"careerComplete\"]?.bIsEnabled == true) && careerEndScreenChecker.checkCareerCompleteSkillListScreen(sourceBitmap))"))
             assertTrue(campaignSrc.contains("planCareerEndSkillScreenAction(bCareerEndSkillsHandled, bCareerEndSkillsCommitUnverified)"))
-            assertTrue(campaignSrc.contains("if (confirmed || careerEndScreenChecker.lastConfirmCommittedOnServer)"))
+            assertTrue(campaignSrc.contains("resolveCareerEndRetryConfirm("))
+            assertTrue(campaignSrc.contains("committedOnServer = careerEndScreenChecker.lastConfirmCommittedOnServer"))
+        }
+
+        @Test
+        fun `late skills_learned after Back counts as server commit and empty-dialog career-end retry falls back to Reset and Back`() {
+            // 1. Late skills_learned drained after Back must record server commit and skip Confirm on retry.
+            var lateDrainStep = 0
+            var lateConfirmClicks = 0
+            var lateBackClicks = 0
+            var lateServerCommitted = false
+            var lateExited = false
+            val lateResult =
+                com.steve1316.uma_android_automation.types.confirmAndExitSkillList(
+                    maxAttempts = 3,
+                    clickConfirm = {
+                        lateConfirmClicks++
+                        lateConfirmClicks == 1
+                    },
+                    waitAfterConfirm = {},
+                    drainDialogs = {
+                        lateDrainStep++
+                        when (lateDrainStep) {
+                            1 -> listOf("skill_list_confirmation")
+                            2 -> listOf("skills_learned")
+                            else -> emptyList()
+                        }
+                    },
+                    clickBack = {
+                        lateBackClicks++
+                        if (lateBackClicks >= 2) lateExited = true
+                        true
+                    },
+                    waitAfterBack = {},
+                    waitSettle = {},
+                    isStillOnSkillList = { !lateExited },
+                    onServerCommitted = { lateServerCommitted = true },
+                )
+            assertTrue(lateResult, "late skills_learned drained after Back must allow retry to exit via Back")
+            assertTrue(lateServerCommitted, "skills_learned in post-Back drain must invoke onServerCommitted")
+            assertEquals(1, lateConfirmClicks, "Confirm must not be pressed again once post-Back drain saw skills_learned")
+
+            // 2. Drain sequence [skill_list_confirmation], Back false, then [] on retries leaves commit unverified;
+            // on the next RETRY_CONFIRM tick, Confirm opens no dialog (selection already empty), so Campaign
+            // clears unverified and falls back to Reset + Back instead of looping until InterruptedException.
+            var initialDrain = 0
+            var initialCommitted = false
+            val initialResult =
+                com.steve1316.uma_android_automation.types.confirmAndExitSkillList(
+                    maxAttempts = 3,
+                    clickConfirm = { true },
+                    waitAfterConfirm = {},
+                    drainDialogs = {
+                        initialDrain++
+                        if (initialDrain == 1) listOf("skill_list_confirmation") else emptyList()
+                    },
+                    clickBack = { false },
+                    waitAfterBack = {},
+                    waitSettle = {},
+                    isStillOnSkillList = { true },
+                    onServerCommitted = { initialCommitted = true },
+                )
+            assertFalse(initialResult)
+            assertFalse(initialCommitted)
+
+            var commitUnverified = true
+            assertEquals(
+                CareerEndSkillScreenAction.RETRY_CONFIRM,
+                planCareerEndSkillScreenAction(alreadyHandled = true, lastCommitUnverified = commitUnverified),
+            )
+
+            var retryCommitted = false
+            var retrySawDialog = false
+            val retryResult =
+                com.steve1316.uma_android_automation.types.confirmAndExitSkillList(
+                    maxAttempts = 3,
+                    clickConfirm = { true },
+                    waitAfterConfirm = {},
+                    drainDialogs = { emptyList() },
+                    clickBack = { true },
+                    waitAfterBack = {},
+                    waitSettle = {},
+                    isStillOnSkillList = { true },
+                    onServerCommitted = { retryCommitted = true },
+                    onDialogSeen = { retrySawDialog = true },
+                )
+            assertFalse(retryResult)
+            assertFalse(retryCommitted)
+            assertFalse(retrySawDialog)
+
+            var stagedCommitted = false
+            var fallbackCancelCalls = 0
+            val outcome =
+                resolveCareerEndRetryConfirm(
+                    confirmed = retryResult,
+                    committedOnServer = retryCommitted,
+                    sawPurchaseDialog = retrySawDialog,
+                    isStopped = false,
+                    onCommitStaged = { stagedCommitted = true },
+                    onClearUnverified = { commitUnverified = false },
+                    onFallbackCancelAndExit = { fallbackCancelCalls++ },
+                )
+            assertEquals(CareerEndRetryConfirmOutcome.FELL_BACK_TO_CANCEL, outcome)
+            assertFalse(stagedCommitted, "fallback Reset + Back must not fabricate a staged purchase commit")
+            assertFalse(commitUnverified, "fallback must clear unverified flag so next ticks do not loop RETRY_CONFIRM")
+            assertEquals(1, fallbackCancelCalls, "empty-dialog retry must fall back to cancelAndExit (Reset + Back)")
+            assertEquals(
+                CareerEndSkillScreenAction.CANCEL_AND_EXIT,
+                planCareerEndSkillScreenAction(alreadyHandled = true, lastCommitUnverified = commitUnverified),
+            )
+
+            // 3. Control: when Confirm DID open a purchase dialog (picks still staged) or bot stopped, do not fall back to cancel.
+            var controlCancelCalls = 0
+            var controlUnverified = true
+            assertEquals(
+                CareerEndRetryConfirmOutcome.RETRY_NEXT_TICK,
+                resolveCareerEndRetryConfirm(
+                    confirmed = false,
+                    committedOnServer = false,
+                    sawPurchaseDialog = true,
+                    isStopped = false,
+                    onCommitStaged = {},
+                    onClearUnverified = { controlUnverified = false },
+                    onFallbackCancelAndExit = { controlCancelCalls++ },
+                ),
+            )
+            assertTrue(controlUnverified)
+            assertEquals(0, controlCancelCalls)
+
+            assertEquals(
+                CareerEndRetryConfirmOutcome.RETRY_NEXT_TICK,
+                resolveCareerEndRetryConfirm(
+                    confirmed = false,
+                    committedOnServer = false,
+                    sawPurchaseDialog = false,
+                    isStopped = true,
+                    onCommitStaged = {},
+                    onClearUnverified = { controlUnverified = false },
+                    onFallbackCancelAndExit = { controlCancelCalls++ },
+                ),
+            )
+            assertEquals(0, controlCancelCalls)
         }
     }
 

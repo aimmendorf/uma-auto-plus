@@ -67,6 +67,7 @@ import com.steve1316.uma_android_automation.components.ButtonTryAgain
 import com.steve1316.uma_android_automation.components.ButtonUnityCupRace
 import com.steve1316.uma_android_automation.components.ButtonUnityCupRaceFinal
 import com.steve1316.uma_android_automation.components.ButtonViewResults
+import com.steve1316.uma_android_automation.components.isGestureAborted
 import com.steve1316.uma_android_automation.components.DialogInterface
 import com.steve1316.uma_android_automation.components.DialogUtils
 import com.steve1316.uma_android_automation.components.IconDialogScrollListBottomRight
@@ -1287,6 +1288,35 @@ internal fun planCareerEndSkillScreenAction(
         !alreadyHandled -> CareerEndSkillScreenAction.RUN_PLAN
         lastCommitUnverified -> CareerEndSkillScreenAction.RETRY_CONFIRM
         else -> CareerEndSkillScreenAction.CANCEL_AND_EXIT
+    }
+
+internal enum class CareerEndRetryConfirmOutcome {
+    COMMITTED,
+    FELL_BACK_TO_CANCEL,
+    RETRY_NEXT_TICK,
+}
+
+internal fun resolveCareerEndRetryConfirm(
+    confirmed: Boolean,
+    committedOnServer: Boolean,
+    sawPurchaseDialog: Boolean,
+    isStopped: Boolean,
+    onCommitStaged: () -> Unit,
+    onClearUnverified: () -> Unit,
+    onFallbackCancelAndExit: () -> Unit,
+): CareerEndRetryConfirmOutcome =
+    when {
+        confirmed || committedOnServer -> {
+            onCommitStaged()
+            onClearUnverified()
+            CareerEndRetryConfirmOutcome.COMMITTED
+        }
+        !isStopped && !sawPurchaseDialog -> {
+            onClearUnverified()
+            onFallbackCancelAndExit()
+            CareerEndRetryConfirmOutcome.FELL_BACK_TO_CANCEL
+        }
+        else -> CareerEndRetryConfirmOutcome.RETRY_NEXT_TICK
     }
 
 /** Notification and log wording for Stop at Date: reports the actual stop turn, noting when it fired after passing the target turn or on an unreadable finale/pre-debut turn. */
@@ -6376,10 +6406,21 @@ abstract class Campaign(game: Game) : Task(game) {
                             "[WARN] process:: Career-end skill purchases were not confirmed yet (attempt $careerEndExitAttempts/$maxCareerEndExitAttempts). Retrying Confirm instead of discarding selections...",
                         )
                         val confirmed = careerEndScreenChecker.confirmAndExit()
-                        if (confirmed || careerEndScreenChecker.lastConfirmCommittedOnServer) {
-                            skillPlan.commitStagedPurchasesOnRetry(true)
-                            bCareerEndSkillsCommitUnverified = false
-                        }
+                        resolveCareerEndRetryConfirm(
+                            confirmed = confirmed,
+                            committedOnServer = careerEndScreenChecker.lastConfirmCommittedOnServer,
+                            sawPurchaseDialog = careerEndScreenChecker.lastConfirmSawDialog,
+                            isStopped = isGestureAborted(),
+                            onCommitStaged = { skillPlan.commitStagedPurchasesOnRetry(true) },
+                            onClearUnverified = { bCareerEndSkillsCommitUnverified = false },
+                            onFallbackCancelAndExit = {
+                                MessageLog.w(
+                                    TAG,
+                                    "[WARN] process:: Confirm retry showed no purchase dialog (selection already empty or committed). Falling back to Reset and Back...",
+                                )
+                                careerEndScreenChecker.cancelAndExit()
+                            },
+                        )
                     }
                     CareerEndSkillScreenAction.CANCEL_AND_EXIT -> {
                         // The plan already ran without uncommitted selections, but the bot is STILL on the Learn screen.

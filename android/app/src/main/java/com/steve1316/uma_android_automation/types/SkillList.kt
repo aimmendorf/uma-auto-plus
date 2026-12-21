@@ -1201,8 +1201,13 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
     internal var lastConfirmCommittedOnServer: Boolean = false
         private set
 
+    /** True when the most recent [confirmAndExit] opened at least one purchase or exit dialog. */
+    internal var lastConfirmSawDialog: Boolean = false
+        private set
+
     fun confirmAndExit(): Boolean {
         lastConfirmCommittedOnServer = false
+        lastConfirmSawDialog = false
         val maxAttempts = 3
         val committed =
             confirmAndExitSkillList(
@@ -1231,6 +1236,7 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
                 },
                 isStopped = { !BotService.isRunning || StartModule.queueStopRequested || StartModule.queueSkipRequested || Thread.currentThread().isInterrupted },
                 onServerCommitted = { lastConfirmCommittedOnServer = true },
+                onDialogSeen = { lastConfirmSawDialog = true },
                 onConfirmMissing = { attempt ->
                     MessageLog.w(TAG, "[WARN] confirmAndExit:: Confirm button not found or rejected on attempt $attempt; retrying without pressing Back.")
                 },
@@ -2441,6 +2447,7 @@ internal fun confirmAndExitSkillList(
     onSucceeded: (Int) -> Unit = {},
     isStopped: () -> Boolean = { false },
     onServerCommitted: () -> Unit = {},
+    onDialogSeen: () -> Unit = {},
 ): Boolean {
     var purchasesCommittedOnEarlierAttempt = false
     for (attempt in 1..maxAttempts) {
@@ -2455,6 +2462,9 @@ internal fun confirmAndExitSkillList(
             waitAfterConfirm()
             if (isStopped()) return false
             val purchaseDialogs = drainDialogs()
+            if (purchaseDialogs.isNotEmpty()) {
+                onDialogSeen()
+            }
             if (purchaseDialogs.contains("skills_learned")) {
                 purchasesCommittedOnEarlierAttempt = true
                 onServerCommitted()
@@ -2479,8 +2489,14 @@ internal fun confirmAndExitSkillList(
         waitAfterBack()
         if (isStopped()) return false
         val postBackDialogs = drainDialogs()
+        if (postBackDialogs.contains("skills_learned")) {
+            onDialogSeen()
+            purchasesCommittedOnEarlierAttempt = true
+            onServerCommitted()
+        }
         if (isStopped()) return false
         if (postBackDialogs.contains("skill_list_confirm_exit")) {
+            onDialogSeen()
             onUnsavedExitDialog(attempt)
             return false
         }
