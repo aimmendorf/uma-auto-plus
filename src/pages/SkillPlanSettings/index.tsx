@@ -66,10 +66,10 @@ const SkillPlanSettings: FC<SkillPlanSettingsProps> = ({ planKey, name, title, d
 
     const { settings, setSettings } = bsc
 
-    // Merge current skills settings with defaults to handle missing properties.
-    const combinedConfig = { ...defaultSettings.skills.plans, ...settings.skills.plans }
+    // Merge current plan settings with defaults so newly added fields keep their defaults after a preset apply or upgrade.
+    const planConfig = { ...defaultSettings.skills.plans[planKey], ...settings.skills.plans?.[planKey] }
 
-    const { enabled, strategy, enableBuyInheritedUniqueSkills, enableBuyNegativeSkills, plan } = combinedConfig[planKey]
+    const { enabled, strategy, enableBuyInheritedUniqueSkills, enableBuyNegativeSkills, buyReadyToEvolve, plan } = planConfig
 
     const [searchQuery, setSearchQuery] = useState("")
     const [showSelected, setShowSelected] = useState(false)
@@ -107,6 +107,7 @@ const SkillPlanSettings: FC<SkillPlanSettingsProps> = ({ planKey, name, title, d
                     plans: {
                         ...bsc.settings.skills.plans,
                         [planKey]: {
+                            ...defaultSettings.skills.plans[planKey],
                             ...bsc.settings.skills.plans[planKey],
                             [key]: value,
                         },
@@ -245,6 +246,14 @@ const SkillPlanSettings: FC<SkillPlanSettingsProps> = ({ planKey, name, title, d
                         onCheckedChange={(checked) => updateSkillsSetting("enableBuyNegativeSkills", checked)}
                         label="Purchase All Negative Skills"
                         description={"When enabled, the bot will attempt to purchase all negative skills (i.e. Firm Conditions ×)."}
+                        style={{ marginTop: 16 }}
+                    />
+                    <CustomCheckbox
+                        searchId={`buy-ready-to-evolve-${name}`}
+                        checked={buyReadyToEvolve}
+                        onCheckedChange={(checked) => updateSkillsSetting("buyReadyToEvolve", checked)}
+                        label="Buy Skills That Are Ready to Evolve"
+                        description={'Buy gold skills marked "Ready to evolve!" before other skills, so they can evolve when the career ends.'}
                         style={{ marginTop: 16 }}
                     />
                 </View>

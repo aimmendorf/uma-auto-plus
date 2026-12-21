@@ -1,6 +1,5 @@
 package com.steve1316.uma_android_automation
 
-import com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -242,33 +241,103 @@ class ResumedCareerHandoffTest {
         }
 
         @Test
-        fun `mid-career lobby recovery refuses fresh career-launch screens and halts with CAREER_SLOT_EMPTY_MID_RUN`() {
-            val refused =
-                listOf(
-                    LaunchScreenState.SCENARIO_SELECT,
-                    LaunchScreenState.TRAINEE_SELECT_SCREEN,
-                    LaunchScreenState.LEGACY_SELECT_SCREEN,
-                    LaunchScreenState.SUPPORT_DECK_SCREEN,
-                    LaunchScreenState.PRE_RUN_CONFIRMATION,
-                    LaunchScreenState.QUICK_MODE_PROMPT,
-                    LaunchScreenState.TP_RESTORE_DIALOG,
-                    LaunchScreenState.RECOVER_TP_QUANTITY,
-                    LaunchScreenState.VETERAN_UMAMUSUME_MAX,
+        fun `mid-career lobby recovery refuses fresh-career launch screens and never accepts a new launch`() {
+            val refusedStates =
+                setOf(
+                    CareerLaunchNavigator.LaunchScreenState.SCENARIO_SELECT,
+                    CareerLaunchNavigator.LaunchScreenState.TRAINEE_SELECT_SCREEN,
+                    CareerLaunchNavigator.LaunchScreenState.LEGACY_SELECT_SCREEN,
+                    CareerLaunchNavigator.LaunchScreenState.SUPPORT_DECK_SCREEN,
+                    CareerLaunchNavigator.LaunchScreenState.PRE_RUN_CONFIRMATION,
+                    CareerLaunchNavigator.LaunchScreenState.QUICK_MODE_PROMPT,
+                    CareerLaunchNavigator.LaunchScreenState.TP_RESTORE_DIALOG,
+                    CareerLaunchNavigator.LaunchScreenState.RECOVER_TP_QUANTITY,
+                    CareerLaunchNavigator.LaunchScreenState.VETERAN_UMAMUSUME_MAX,
                 )
-            for (state in refused) {
-                assertEquals("CAREER_SLOT_EMPTY_MID_RUN", CareerLaunchNavigator.resumeInProgressRefusalReason(state), state.name)
-                assertFalse(CareerLaunchNavigator.shouldHandOverResumedCareer(true, state, resumeInProgressCareerMode = true), state.name)
+            for (state in CareerLaunchNavigator.LaunchScreenState.entries) {
+                val reason = CareerLaunchNavigator.resumeInProgressRefusalReason(state)
+                if (state in refusedStates) {
+                    assertEquals("CAREER_SLOT_EMPTY_MID_RUN", reason, "$state must be refused in resume-in-progress mode with its own reason key")
+                } else {
+                    assertEquals(null, reason, "$state must stay allowed in resume-in-progress mode")
+                }
             }
-            assertFalse(CareerLaunchNavigator.shouldHandOverResumedCareer(true, LaunchScreenState.HOME_SCREEN, resumeInProgressCareerMode = true))
-            assertTrue(CareerLaunchNavigator.shouldHandOverResumedCareer(true, LaunchScreenState.ACTIVE_TRAINING_MENU, resumeInProgressCareerMode = true))
-            assertTrue(navigator.contains("if (resumeInProgressCareerMode) {"))
-            assertTrue(campaign.contains("if (result.success && !result.careerLaunched)"))
-            assertTrue(campaign.contains("if (result.reasonKey == \"CAREER_SLOT_EMPTY_MID_RUN\")"))
-            assertFalse(com.steve1316.uma_android_automation.bot.shouldRecordCareerEnd(com.steve1316.uma_android_automation.bot.TaskResultCode.TASK_RESULT_MANUALLY_STOPPED, "CAREER_SLOT_EMPTY_MID_RUN"))
+            val handleState =
+                navigator.substring(
+                    navigator.indexOf("private fun handleState("),
+                    navigator.indexOf("return when (state)", navigator.indexOf("private fun handleState(")),
+                )
+            assertTrue(
+                handleState.contains("if (resumeInProgressCareerMode)") && handleState.contains("resumeInProgressRefusalReason(state)"),
+                "handleState must refuse fresh-career setup screens before dispatching when resumeInProgressCareerMode is true",
+            )
+            val handoverBlock =
+                navigator.substring(
+                    navigator.indexOf("After a Resume the career belongs to the campaign:"),
+                    navigator.indexOf("if (detectedState != LaunchScreenState.UNKNOWN)"),
+                )
+            assertTrue(
+                handoverBlock.contains("shouldHandOverResumedCareer("),
+                "resumeHandoverPending must delegate to shouldHandOverResumedCareer so setup screens after Resume are refused instead of handed over",
+            )
+            // Pure behavior checks for shouldHandOverResumedCareer: live lobby recovery refuses setup screens and Home,
+            // while handing over real in-career screens.
+            for (state in refusedStates + CareerLaunchNavigator.LaunchScreenState.HOME_SCREEN) {
+                assertFalse(
+                    CareerLaunchNavigator.shouldHandOverResumedCareer(
+                        resumeHandoverPending = true,
+                        detectedState = state,
+                        resumeInProgressCareerMode = true,
+                    ),
+                    "live lobby recovery must not hand over $state as a resumed career",
+                )
+            }
+            assertTrue(
+                CareerLaunchNavigator.shouldHandOverResumedCareer(
+                    resumeHandoverPending = true,
+                    detectedState = CareerLaunchNavigator.LaunchScreenState.ACTIVE_TRAINING_MENU,
+                    resumeInProgressCareerMode = true,
+                ),
+            )
+            assertFalse(
+                CareerLaunchNavigator.shouldHandOverResumedCareer(
+                    resumeHandoverPending = true,
+                    detectedState = CareerLaunchNavigator.LaunchScreenState.CONTINUE_CAREER_DIALOG,
+                    resumeInProgressCareerMode = true,
+                ),
+            )
             assertTrue(
                 navigator.contains("if (shouldBeginLaunchTransaction(resumeInProgressCareer, finalizeToHome, preservePendingLaunchTransaction)) {\n            LaunchTransactionGate.beginLaunch("),
                 "mid-career lobby recovery, finalize-only passes, and secondary post-launch navigation must gate LaunchTransactionGate.beginLaunch",
             )
+            val lobby = campaign.substring(campaign.indexOf("val result = navigator.navigate(reuseLastLaunchSetup = true, resumeInProgressCareer = true)"))
+            assertTrue(
+                lobby.contains("if (result.success && !result.careerLaunched) {"),
+                "mid-career lobby recovery must refuse a result that launched a new career",
+            )
+            assertTrue(
+                lobby.contains("if (result.reasonKey == \"CAREER_SLOT_EMPTY_MID_RUN\")") &&
+                    lobby.contains("StartModule.queueStopKey = \"CAREER_SLOT_EMPTY_MID_RUN\""),
+                "mid-career lobby recovery must stop with CAREER_SLOT_EMPTY_MID_RUN when the game opened fresh career setup",
+            )
+            assertFalse(
+                com.steve1316.uma_android_automation.bot.shouldRecordCareerEnd(
+                    com.steve1316.uma_android_automation.bot.TaskResultCode.TASK_RESULT_MANUALLY_STOPPED,
+                    "CAREER_SLOT_EMPTY_MID_RUN",
+                ),
+            )
+            val report =
+                queueReportText(
+                    org.json.JSONObject()
+                        .put("kind", SessionEnd.STOPPED_BY_BOT.name)
+                        .put("queueEnabled", true)
+                        .put("totalRuns", 3)
+                        .put("completedRuns", 1)
+                        .put("resumable", true)
+                        .put("reasonKey", "CAREER_SLOT_EMPTY_MID_RUN"),
+                )
+            assertTrue(report.reason.contains("opened new-career setup instead of resuming the career") && report.reason.contains("without starting a new career or spending TP"))
+            assertEquals("Check the game's Home screen, then press Start in UMA Auto+.", report.nextAction)
         }
     }
 }

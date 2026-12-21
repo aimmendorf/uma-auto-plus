@@ -117,11 +117,19 @@ class GrandmastersScenarioTest {
         fun `Grandmasters Tree button suppresses Grand Concert false positive on the shared 4-button Races layout`() {
             assertEquals(
                 setOf(GrandmastersScenario.KEY),
-                resolveDetectedCareerScenarios(setOf(GrandmastersScenario.KEY, GrandConcertScenario.KEY)),
+                resolveDetectedCareerScenarios(
+                    buttonMatches = setOf(GrandmastersScenario.KEY, GrandConcertScenario.KEY),
+                    grandConcertMarkersMatched = false,
+                    grandmastersHeaderMatched = false,
+                ),
             )
             assertEquals(
                 setOf(GrandConcertScenario.KEY),
-                resolveDetectedCareerScenarios(setOf(GrandConcertScenario.KEY)),
+                resolveDetectedCareerScenarios(
+                    buttonMatches = setOf(GrandConcertScenario.KEY),
+                    grandConcertMarkersMatched = false,
+                    grandmastersHeaderMatched = false,
+                ),
             )
         }
 

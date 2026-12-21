@@ -31,6 +31,7 @@ import com.steve1316.uma_android_automation.components.DialogDataUpdate
 import com.steve1316.uma_android_automation.components.DialogItemsSelected
 import com.steve1316.uma_android_automation.components.DialogObjects
 import com.steve1316.uma_android_automation.components.DialogPurchaseCarats
+import com.steve1316.uma_android_automation.components.DialogRaceDetails
 import com.steve1316.uma_android_automation.components.DialogUtils
 import com.steve1316.uma_android_automation.components.LabelDailyLegendLogos
 import com.steve1316.uma_android_automation.components.LabelDailyLegendRacesHeader
@@ -43,6 +44,7 @@ import com.steve1316.uma_android_automation.components.LabelRaceDetails
 import com.steve1316.uma_android_automation.components.LabelRaceResultsHeader
 import com.steve1316.uma_android_automation.components.LabelStarUnlockText
 import com.steve1316.uma_android_automation.components.Region
+import com.steve1316.uma_android_automation.components.isGestureAborted
 import com.steve1316.uma_android_automation.utils.ScreenBand
 import com.steve1316.uma_android_automation.utils.TeamTrialsGeometry
 import com.steve1316.uma_android_automation.utils.gameY
@@ -134,6 +136,12 @@ internal interface LegendDevice {
 
     /** Offers a frame the step does not know to the shared dialog handler; true when it closed something. */
     fun handlePopup(): Boolean
+
+    /** True when the last [handlePopup] call caught an unhandled dialog exception. */
+    fun popupWasUnhandled(): Boolean = false
+
+    /** True when a modal dialog banner is visible on screen (blocks blind splash taps). */
+    fun dialogBannerVisible(): Boolean = false
 
     fun pause(seconds: Double)
 }
@@ -327,7 +335,12 @@ internal class DailyLegendRace(private val device: LegendDevice, private val pre
                 LegendScreen.RACE_DETAILS, LegendScreen.RUNNER_SELECTION -> return "Race! was tapped for $legend, but the game went back to its race screens"
 
                 // A result splash has no buttons, only a "TAP" prompt; a dialog over the results goes to the shared handler first.
-                LegendScreen.UNKNOWN -> if (!device.handlePopup() && ++unknowns >= 2) device.press(LegendTarget.TAP_PROMPT)
+                LegendScreen.UNKNOWN -> {
+                    if (!device.handlePopup()) {
+                        if (device.popupWasUnhandled()) return "an unhandled dialog appeared during $legend's results"
+                        if (!device.dialogBannerVisible() && ++unknowns >= 2) device.press(LegendTarget.TAP_PROMPT)
+                    }
+                }
             }
             device.pause(1.0)
         }
@@ -433,17 +446,47 @@ internal fun legendDialogScreen(title: String?): LegendScreen? =
  * header without race rows. The Items Selected Race! is read only after the Race Details header, whose own Race! sits at the
  * bottom of the screen.
  */
-internal fun legendScreenOf(dialogScreen: () -> LegendScreen?, shows: (ComponentInterface) -> Boolean): LegendScreen =
+/** True only when the fresh frame shows a single unstacked Items Selected dialog banner. */
+internal fun legendItemsRaceAllowed(
+    topDialogTitle: String?,
+    stackedBanners: Boolean,
+): Boolean = !stackedBanners && topDialogTitle == DialogItemsSelected.title
+
+internal fun legendRunnerConfirmAllowed(
+    runnerSelectionVisible: Boolean,
+    dialogBannerVisible: Boolean,
+): Boolean = runnerSelectionVisible && !dialogBannerVisible
+
+/** True when a recognized dialog other than Legend Race's own modals (or two stacked dialog banners) is covering the screen. */
+internal fun isUnmappedLegendDialog(
+    title: String?,
+    mappedDialog: LegendScreen?,
+    stackedBanners: Boolean = false,
+): Boolean =
+    stackedBanners ||
+        (title != null &&
+            mappedDialog == null &&
+            title != DialogItemsSelected.title &&
+            title != DialogRaceDetails.title)
+
+internal fun legendScreenOf(
+    dialogScreen: () -> LegendScreen?,
+    dialogBannerVisible: Boolean = false,
+    unmappedDialogVisible: Boolean = false,
+    shows: (ComponentInterface) -> Boolean,
+): LegendScreen =
     dialogScreen()
         ?: when {
+            unmappedDialogVisible -> LegendScreen.UNKNOWN
             shows(LabelItemsSelected) -> LegendScreen.ITEMS_SELECTED
+            shows(LabelRaceDetails) -> LegendScreen.RACE_DETAILS
+            shows(LabelRaceResultsHeader) -> LegendScreen.NEXT
+            shows(ButtonRaceExclamationShiftedUp) -> LegendScreen.ITEMS_SELECTED
+            dialogBannerVisible -> LegendScreen.UNKNOWN
             shows(LabelDailyPrograms) -> LegendScreen.DAILY_PROGRAMS
             shows(LabelDailyLegendRacesHeader) && !shows(LabelMainRewards) -> LegendScreen.LEGEND_GRID
-            shows(LabelRaceResultsHeader) -> LegendScreen.NEXT
-            shows(LabelRaceDetails) -> LegendScreen.RACE_DETAILS
             shows(LabelLegendRunnerSelection) -> LegendScreen.RUNNER_SELECTION
             shows(LabelMainRewards) -> LegendScreen.RACE_LIST
-            shows(ButtonRaceExclamationShiftedUp) -> LegendScreen.ITEMS_SELECTED
             shows(ButtonViewResults) -> LegendScreen.RACE_PREP
             shows(ButtonSkip) -> LegendScreen.RACE_PLAYING
             shows(ButtonNext) || shows(ButtonNextWithImage) -> LegendScreen.NEXT
@@ -458,13 +501,23 @@ internal class GameLegendDevice(private val game: Game, private val handlePopup:
 
     override fun screen(): LegendScreen {
         val bitmap = imageUtils.getSourceBitmap()
-        return legendScreenOf({ dialogScreen(bitmap) }) { bitmap.shows(it) }
+        val bannerVisible = DialogUtils.check(imageUtils, sourceBitmap = bitmap)
+        val title = if (bannerVisible) DialogUtils.getTitle(imageUtils, bitmap, logOnMiss = false) else null
+        val mapped = legendDialogScreen(title)
+        val unmapped =
+            isUnmappedLegendDialog(
+                title = title,
+                mappedDialog = mapped,
+                stackedBanners = if (bannerVisible) DialogUtils.hasStackedDialogBanners(imageUtils, bitmap) else false,
+            )
+        return legendScreenOf(
+            dialogScreen = { mapped },
+            dialogBannerVisible = bannerVisible,
+            unmappedDialogVisible = unmapped,
+        ) { bitmap.shows(it) }
     }
 
     private fun Bitmap.shows(component: ComponentInterface): Boolean = component.check(imageUtils, sourceBitmap = this)
-
-    /** Reads the dialog title quietly: most unknown frames are transitions, not dialogs. */
-    private fun dialogScreen(bitmap: Bitmap): LegendScreen? = legendDialogScreen(DialogUtils.getTitle(imageUtils, bitmap, logOnMiss = false))
 
     override fun press(target: LegendTarget): Boolean {
         val clicked =
@@ -474,7 +527,7 @@ internal class GameLegendDevice(private val game: Game, private val handlePopup:
                 LegendTarget.LEGEND_CARD -> ButtonDailyLegendRacesCard.click(imageUtils)
                 LegendTarget.TOP_RACE_ROW -> tapTopRaceRow()
                 LegendTarget.RACE -> ButtonRaceConfirm.click(imageUtils, region = Region.bottomHalf)
-                LegendTarget.CONFIRM -> ButtonConfirm.click(imageUtils, region = Region.bottomHalf)
+                LegendTarget.CONFIRM -> tapRunnerConfirm()
                 LegendTarget.NEXT -> tapNext()
                 LegendTarget.ITEMS_RACE -> tapItemsRace()
                 LegendTarget.VIEW_RESULTS -> ButtonViewResults.click(imageUtils)
@@ -490,6 +543,19 @@ internal class GameLegendDevice(private val game: Game, private val handlePopup:
         return clicked
     }
 
+    /** Confirms Runner Selection only when the same fresh frame shows Runner Selection with no covering modal dialog banner. */
+    private fun tapRunnerConfirm(): Boolean {
+        val captureGen = OwnUiForeground.generation()
+        val bitmap = imageUtils.getSourceBitmap()
+        val allowed =
+            legendRunnerConfirmAllowed(
+                runnerSelectionVisible = bitmap.shows(LabelLegendRunnerSelection),
+                dialogBannerVisible = DialogUtils.check(imageUtils, sourceBitmap = bitmap),
+            )
+        if (!allowed) return false
+        return ButtonConfirm.click(imageUtils, sourceBitmap = bitmap, region = Region.bottomHalf, expectedGeneration = captureGen, isStopped = ::isGestureAborted)
+    }
+
     /** The results pages end on Next; a Race Results page that offers only Close, as the Daily Races total does, closes instead. */
     private fun tapNext(): Boolean {
         if (ButtonNextWithImage.click(imageUtils) || ButtonNext.click(imageUtils)) return true
@@ -498,9 +564,19 @@ internal class GameLegendDevice(private val game: Game, private val handlePopup:
 
     /** The top row of the race list, which upstream races as the hardest difficulty. */
     private fun tapTopRaceRow(): Boolean {
-        val top = LabelMainRewards.findAll(imageUtils).minByOrNull { it.y } ?: return false
-        game.tap(imageUtils.relX(top.x, ROW_BANNER_DX).toDouble(), imageUtils.relY(top.y, ROW_BANNER_DY).toDouble())
-        return true
+        game.checkCurrentRun()
+        val captureGen = OwnUiForeground.generation()
+        val bitmap = imageUtils.getSourceBitmap()
+        if (DialogUtils.check(imageUtils, sourceBitmap = bitmap)) return false
+        val top = LabelMainRewards.findAllWithBitmap(imageUtils, bitmap).minByOrNull { it.y } ?: return false
+        return CoordinateTap.tapIfForegroundUnchanged(
+            game.gestureUtils,
+            imageUtils.relX(top.x, ROW_BANNER_DX).toDouble(),
+            imageUtils.relY(top.y, ROW_BANNER_DY).toDouble(),
+            "legend_top_race_row",
+            captureGeneration = captureGen,
+            isStopped = ::isGestureAborted,
+        ) != null
     }
 
     /**
@@ -508,20 +584,48 @@ internal class GameLegendDevice(private val game: Game, private val handlePopup:
      * and often its Race! visible beneath. Race! by its template, else at its place, as Team Trials does on the same popup.
      */
     private fun tapItemsRace(): Boolean {
+        val captureGen = OwnUiForeground.generation()
         val bitmap = imageUtils.getSourceBitmap()
-        if (DialogUtils.getTitle(imageUtils, bitmap, logOnMiss = false) != DialogItemsSelected.title) return false
-        if (ButtonRaceExclamationShiftedUp.click(imageUtils, sourceBitmap = bitmap)) return true
-        val y = gameY(TeamTrialsGeometry.ITEMS_RACE_Y.toDouble(), ScreenBand.DIALOG, bitmap.width, bitmap.height)
-        CoordinateTap.tap(game.gestureUtils, TeamTrialsGeometry.ITEMS_RACE_X.toDouble(), y, "legend_items_selected_race")
-        return true
+        val stackedBanners = DialogUtils.hasStackedDialogBanners(imageUtils, bitmap)
+        val topTitle = if (stackedBanners) null else DialogUtils.getTitle(imageUtils, bitmap, logOnMiss = false)
+        if (!legendItemsRaceAllowed(topTitle, stackedBanners)) return false
+        return CoordinateTap.tapTemplateOrCoordinateFallback(
+            captureGeneration = captureGen,
+            findTemplatePoint = { ButtonRaceExclamationShiftedUp.findImageWithBitmap(imageUtils, sourceBitmap = bitmap) },
+            tapTemplatePoint = { ButtonRaceExclamationShiftedUp.click(imageUtils, sourceBitmap = bitmap, expectedGeneration = captureGen, isStopped = ::isGestureAborted) },
+            fallbackCoordinateTap = {
+                val y = gameY(TeamTrialsGeometry.ITEMS_RACE_Y.toDouble(), ScreenBand.DIALOG, bitmap.width, bitmap.height)
+                CoordinateTap.tapIfForegroundUnchanged(
+                    game.gestureUtils,
+                    TeamTrialsGeometry.ITEMS_RACE_X.toDouble(),
+                    y,
+                    "legend_items_selected_race",
+                    captureGeneration = captureGen,
+                    isStopped = ::isGestureAborted,
+                ) != null
+            },
+            isStopped = ::isGestureAborted,
+        )
     }
 
     private fun tapPrompt(): Boolean {
+        val captureGen = OwnUiForeground.generation()
         val bitmap = imageUtils.getSourceBitmap()
+        if (DialogUtils.check(imageUtils, sourceBitmap = bitmap)) return false
         val y = gameY(TeamTrialsGeometry.SPLASH_TAP_Y.toDouble(), ScreenBand.BOTTOM, bitmap.width, bitmap.height)
-        CoordinateTap.tap(game.gestureUtils, TeamTrialsGeometry.SPLASH_TAP_X.toDouble(), y, "legend_result_splash_tap")
-        return true
+        return CoordinateTap.tapIfForegroundUnchanged(
+            game.gestureUtils,
+            TeamTrialsGeometry.SPLASH_TAP_X.toDouble(),
+            y,
+            "legend_result_splash_tap",
+            captureGeneration = captureGen,
+            isStopped = ::isGestureAborted,
+        ) != null
     }
+
+    override fun popupWasUnhandled(): Boolean = (game.task as? MiscTask)?.lastLegendPopupUnhandled == true
+
+    override fun dialogBannerVisible(): Boolean = DialogUtils.check(imageUtils)
 
     /** The counter is read on a few frames: an event can raise the daily tickets, so the count is read, never assumed. */
     override fun legendCard(): LegendCardStatus {
@@ -605,7 +709,18 @@ internal class GameLegendDevice(private val game: Game, private val handlePopup:
     }
 
     override fun tapGrid(point: Pair<Int, Int>) {
-        game.tap(point.first.toDouble(), point.second.toDouble())
+        game.checkCurrentRun()
+        val captureGen = OwnUiForeground.generation()
+        val bitmap = imageUtils.getSourceBitmap()
+        if (DialogUtils.check(imageUtils, sourceBitmap = bitmap)) return
+        CoordinateTap.tapIfForegroundUnchanged(
+            game.gestureUtils,
+            point.first.toDouble(),
+            point.second.toDouble(),
+            "legend_grid_card",
+            captureGeneration = captureGen,
+            isStopped = ::isGestureAborted,
+        )
         game.wait(1.0)
     }
 

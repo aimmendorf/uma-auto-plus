@@ -37,7 +37,11 @@ class DecisionTracer(
     private val events: MutableList<DecisionEvent> = mutableListOf()
 
     /** True once `emit()` has flushed this turn's block, so subsequent calls become no-ops. */
-    private var hasEmitted: Boolean = false
+    internal var hasEmitted: Boolean = false
+        private set
+
+    /** True when the planned training failed or aborted before executing, so `emit()` skips this pass and leaves same-day retry emittable. */
+    private var emitSuppressedForRetry: Boolean = false
 
     /** Observability sink called once per turn after the action has executed. Never consulted by a decision path. */
     var traceSink: ((TurnEvidence) -> Unit)? = null
@@ -264,6 +268,7 @@ class DecisionTracer(
         settingsSnapshot = settings
         events.clear()
         hasEmitted = false
+        emitSuppressedForRetry = false
     }
 
     /**
@@ -272,6 +277,10 @@ class DecisionTracer(
      */
     fun emit() {
         if (hasEmitted || stateSnapshot == null) return
+        if (emitSuppressedForRetry) {
+            emitSuppressedForRetry = false
+            return
+        }
         // The report is debug-only; the sink still runs when it is suppressed.
         if (humanReportEnabled) MessageLog.i(TAG, formatReport())
         // Set BEFORE the sink runs so a throwing sink cannot leave the turn re-emittable.
@@ -343,6 +352,7 @@ class DecisionTracer(
      * @param reason Short explanation of why recovery happened.
      */
     fun recordRecoveryExecuted(action: String, reason: String) {
+        emitSuppressedForRetry = false
         events.add(DecisionEvent.RecoveryExecuted(action, reason))
     }
 
@@ -398,14 +408,17 @@ class DecisionTracer(
         pickedStatGains: Map<StatName, Int>? = null,
         pickedEvidence: TrainingCandidateEvidence? = null,
     ) {
+        emitSuppressedForRetry = false
         events.add(DecisionEvent.TrainingSelection(selected, source, reason, runnerUps, pickedFailureChance, pickedStatGains, pickedEvidence))
     }
 
     /**
-     * Clears the last recorded training pick when its facility click fails so neither the Decision Report nor
-     * machine-readable trace reports a training that did not execute.
+     * Clears the last recorded training pick when its facility click fails or aborts before execution
+     * so neither the Decision Report nor machine-readable trace emits an unexecuted pick, and leaves
+     * `hasEmitted` false so a same-day retry can still emit its executed action.
      */
     fun markTrainingExecutionFailed(attempted: StatName) {
+        emitSuppressedForRetry = true
         val idx = events.indexOfLast { it is DecisionEvent.TrainingSelection && it.selected == attempted }
         if (idx < 0) return
         val prev = events[idx] as DecisionEvent.TrainingSelection
@@ -413,6 +426,23 @@ class DecisionTracer(
             prev.copy(
                 selected = null,
                 reason = "${prev.reason} (execution failed: could not click $attempted)",
+                pickedFailureChance = null,
+                pickedStatGains = null,
+                pickedEvidence = null,
+            )
+    }
+
+    /** Suppresses the next [emit] when a training attempt exits early without executing (e.g. Trackblazer item dialog stayed open). */
+    fun markTrainingAbortedForRetry(attempted: StatName?, reason: String) {
+        emitSuppressedForRetry = true
+        if (attempted == null) return
+        val idx = events.indexOfLast { it is DecisionEvent.TrainingSelection && it.selected == attempted }
+        if (idx < 0) return
+        val prev = events[idx] as DecisionEvent.TrainingSelection
+        events[idx] =
+            prev.copy(
+                selected = null,
+                reason = "${prev.reason} ($reason)",
                 pickedFailureChance = null,
                 pickedStatGains = null,
                 pickedEvidence = null,

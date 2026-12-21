@@ -55,6 +55,134 @@ class UnknownScreenRecoveryTest {
             // Budget spent: the 4th climb to the threshold no longer relaunches (falls through to stop).
             assertFalse(shouldRelaunchGame(threshold, threshold, attemptsUsed = 3, maxAttempts, true))
         }
+
+        @Test
+        fun `early blank-transition reopen fires before threshold while respecting career observation and restart budget`() {
+            assertTrue(shouldRelaunchGame(count = 6, threshold = threshold, attemptsUsed = 0, maxAttempts = maxAttempts, careerObserved = true, earlyBlankTransition = true))
+            assertFalse(shouldRelaunchGame(count = 6, threshold = threshold, attemptsUsed = 0, maxAttempts = maxAttempts, careerObserved = false, earlyBlankTransition = true))
+            assertFalse(shouldRelaunchGame(count = 6, threshold = threshold, attemptsUsed = maxAttempts, maxAttempts = maxAttempts, careerObserved = true, earlyBlankTransition = true))
+        }
+    }
+
+    @Nested
+    @DisplayName("Blank or striped transition screen early reopen")
+    inner class BlankTransitionDetection {
+        @Test
+        fun `detects bright blank and uniform striped transition frames while rejecting near-black screens and every real full-height game fixture`() {
+            val solidWhite = IntArray(HOME_GRID_W * HOME_GRID_H) { 250 }
+            val solidBlack = IntArray(HOME_GRID_W * HOME_GRID_H) { 4 }
+            val paleStripedWipe =
+                IntArray(HOME_GRID_W * HOME_GRID_H) { idx ->
+                    val gx = idx % HOME_GRID_W
+                    val gy = idx / HOME_GRID_W
+                    if (((gx + gy) / 2) % 2 == 0) 244 else 222
+                }
+            val darkStripedWipe =
+                IntArray(HOME_GRID_W * HOME_GRID_H) { idx ->
+                    val gy = idx / HOME_GRID_W
+                    if (gy % 2 == 0) 15 else 240
+                }
+            // Non-uniform third-band two-tone grids (high edge density, 0 mid-tones, 100% near-bands)
+            // must fail the third-band luminance uniformity check.
+            val splitGradientTwoTone =
+                IntArray(HOME_GRID_W * HOME_GRID_H) { idx ->
+                    val gx = idx % HOME_GRID_W
+                    val gy = idx / HOME_GRID_W
+                    when {
+                        gy < HOME_GRID_H / 3 -> 15
+                        gy < (HOME_GRID_H * 2) / 3 -> if ((gx + gy) % 2 == 0) 15 else 240
+                        else -> 240
+                    }
+                }
+            val centeredTwoToneCard =
+                IntArray(HOME_GRID_W * HOME_GRID_H) { idx ->
+                    val gx = idx % HOME_GRID_W
+                    val gy = idx / HOME_GRID_W
+                    if (gy in (HOME_GRID_H / 3) until ((HOME_GRID_H * 2) / 3)) {
+                        if ((gx + gy) % 2 == 0) 15 else 240
+                    } else {
+                        15
+                    }
+                }
+            assertTrue(isBlankOrStripedTransitionFrame(solidWhite))
+            assertFalse(isBlankOrStripedTransitionFrame(solidBlack), "near-black screens must not trigger early reopen")
+            assertTrue(isBlankOrStripedTransitionFrame(paleStripedWipe))
+            assertTrue(isBlankOrStripedTransitionFrame(darkStripedWipe))
+            assertFalse(isBlankOrStripedTransitionFrame(splitGradientTwoTone), "non-uniform top/mid/bottom thirds must fail")
+            assertFalse(isBlankOrStripedTransitionFrame(centeredTwoToneCard), "centered two-tone card with matching top/bottom thirds must fail")
+
+            // Real bright loading capture matches positively; near-black in-game menus, tallying screens,
+            // and every other full-height PNG fixture under resources/fixtures stay negative.
+            val positiveTransitionFixtures = setOf("titlescreen/now_loading.png")
+            val mustNotReopenFixtures =
+                listOf(
+                    "grandconcert/concert_playback_menu.png",
+                    "tallying/team_race_tallying.png",
+                    "dailyraces/mumu_counter_0of6.png",
+                    "racestall/gm_turn78_dark_cutscene_now.png",
+                )
+            val fixturesRoot = requireNotNull(repoFile("android/app/src/test/resources/fixtures/frozengame/live_training_1.png").parentFile?.parentFile)
+            for (rel in positiveTransitionFixtures) {
+                val img = File(fixturesRoot, rel).inputStream().use { FixturePng.read(it) }
+                val grid = frozenFrameGrid(img.width, img.height, button = null, topInset = 0) { x, y -> img.getRGB(x, y) }
+                assertTrue(isBlankOrStripedTransitionFrame(grid), "expected real bright loading capture to match: $rel")
+            }
+            for (rel in mustNotReopenFixtures) {
+                val img = File(fixturesRoot, rel).inputStream().use { FixturePng.read(it) }
+                val grid = frozenFrameGrid(img.width, img.height, button = null, topInset = 0) { x, y -> img.getRGB(x, y) }
+                assertFalse(isBlankOrStripedTransitionFrame(grid), "near-black in-game screen must not trigger early reopen: $rel")
+            }
+            var checkedFixtures = 0
+            fixturesRoot.walkTopDown().filter { it.isFile && it.extension == "png" }.forEach { pngFile ->
+                val rel = pngFile.relativeTo(fixturesRoot).path.replace('\\', '/')
+                if (rel in positiveTransitionFixtures || rel.startsWith("racestall/")) return@forEach
+                val img = pngFile.inputStream().use { FixturePng.read(it) }
+                if (img.height < 1000) return@forEach
+                val grid = frozenFrameGrid(img.width, img.height, button = null, topInset = 0) { x, y -> img.getRGB(x, y) }
+                checkedFixtures++
+                assertFalse(
+                    isBlankOrStripedTransitionFrame(grid),
+                    "real screen fixture must not match blank/striped transition detector: $rel",
+                )
+            }
+            assertTrue(checkedFixtures >= 45, "expected >= 45 full-height fixtures checked, got $checkedFixtures")
+        }
+
+        @Test
+        fun `BlankTransitionWatch triggers only after sustained unchanged blank frames and resets on change or real UI`() {
+            val blank = IntArray(HOME_GRID_W * HOME_GRID_H) { 246 }
+            val differentBlank = IntArray(HOME_GRID_W * HOME_GRID_H) { 205 }
+            val realUi = IntArray(HOME_GRID_W * HOME_GRID_H) { idx -> ((idx * 37) % 220) + 15 }
+            val watch = BlankTransitionWatch()
+
+            // 5 captures or < 15 s stay false; 6th capture at >= 15 s triggers.
+            for (tick in 0 until BLANK_TRANSITION_MIN_CAPTURES - 1) {
+                assertFalse(watch.record(blank, tick * 3_000L), "tick $tick must not trigger early")
+            }
+            assertFalse(watch.record(blank, BLANK_TRANSITION_MIN_STILL_MS - 1L), "under 15 s must stay false")
+            assertTrue(watch.record(blank, BLANK_TRANSITION_MIN_STILL_MS), "6+ unchanged blank frames over 15 s must trigger")
+
+            // A single live UI frame resets the streak completely.
+            assertFalse(watch.record(realUi, BLANK_TRANSITION_MIN_STILL_MS + 1_000L))
+            assertFalse(watch.record(blank, BLANK_TRANSITION_MIN_STILL_MS + 20_000L))
+
+            // Changing from one blank shade to another restarts the window.
+            val watch2 = BlankTransitionWatch()
+            for (tick in 0 until 4) assertFalse(watch2.record(blank, tick * 4_000L))
+            assertFalse(watch2.record(differentBlank, 16_000L))
+            assertFalse(watch2.record(differentBlank, 20_000L))
+
+            // Campaign.recoverFromUnknownScreen wires BlankTransitionWatch ahead of gestureRebindThresholds without touching GameRestart.
+            val recover =
+                sourceFile("bot/Campaign.kt")
+                    .readText()
+                    .replace("\r\n", "\n")
+                    .substringAfter("private fun recoverFromUnknownScreen(count: Int) {")
+            val detectIdx = recover.indexOf("val blankTransitionStuck =")
+            val rebindIdx = recover.indexOf("if (count in gestureRebindThresholds) {\n            if (!blankTransitionStuck) {")
+            val relaunchIdx = recover.indexOf("earlyBlankTransition = blankTransitionStuck")
+            assertTrue(detectIdx in 0 until rebindIdx && rebindIdx < relaunchIdx)
+        }
     }
 
     @Nested

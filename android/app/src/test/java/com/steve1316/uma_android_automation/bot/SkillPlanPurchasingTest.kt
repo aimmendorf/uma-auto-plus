@@ -2754,5 +2754,110 @@ class SkillPlanPurchasingTest {
             assertTrue(miscFn.contains("shouldCheckMiscNextOnScreen(onSkillListScreen) && ButtonNextRaceEnd.click("))
             assertTrue(miscFn.contains("shouldCheckMiscNextOnScreen(onSkillListScreen) && ButtonSkip.click("))
         }
+
+        @Test
+        fun `uncommitted skill purchases leave ownedSkillNames and onSkillBought untouched, report COMMIT_UNVERIFIED, and career-end skill screen retries Confirm instead of cancelling`() {
+            val owned = mutableSetOf("Existing Skill")
+            val boughtCallbacks = mutableListOf<String>()
+            var committedSp = 600
+            val staged = listOf(StagedSkillBuy("Swinging Maestro", 300, true))
+
+            // 1. Uncommitted purchase: reports COMMIT_UNVERIFIED, spBefore, empty confirmed, and leaves owned/callbacks/SP untouched.
+            val unverified =
+                finalizeSkillPlanCommit(
+                    committed = false,
+                    spBefore = 600,
+                    spAfterConfirm = 300,
+                    stagedBuys = staged,
+                    confirmedNamesWhenCommitted = { listOf("Swinging Maestro") },
+                    onCommitOwnedSkill = { owned.add(it) },
+                    onCommitSkillBought = { boughtCallbacks.add(it.name) },
+                    onCommitSkillPoints = { committedSp = it },
+                )
+            assertEquals(SkillSpendOutcome.COMMIT_UNVERIFIED, unverified.outcome)
+            assertEquals(600, unverified.spAfter)
+            assertEquals(emptyList<String>(), unverified.confirmedNames)
+            assertEquals(setOf("Existing Skill"), owned, "uncommitted purchase must not add to ownedSkillNames")
+            assertTrue(boughtCallbacks.isEmpty(), "uncommitted purchase must not invoke onSkillBought")
+            assertEquals(600, committedSp)
+
+            // 2. Committed purchase: reports COMMITTED, spAfter, confirmed names, and applies owned + onSkillBought + SP.
+            val verified =
+                finalizeSkillPlanCommit(
+                    committed = true,
+                    spBefore = 600,
+                    spAfterConfirm = 300,
+                    stagedBuys = staged,
+                    confirmedNamesWhenCommitted = { listOf("Swinging Maestro") },
+                    onCommitOwnedSkill = { owned.add(it) },
+                    onCommitSkillBought = { boughtCallbacks.add(it.name) },
+                    onCommitSkillPoints = { committedSp = it },
+                )
+            assertEquals(SkillSpendOutcome.COMMITTED, verified.outcome)
+            assertEquals(300, verified.spAfter)
+            assertEquals(listOf("Swinging Maestro"), verified.confirmedNames)
+            assertEquals(setOf("Existing Skill", "Swinging Maestro"), owned)
+            assertEquals(listOf("Swinging Maestro"), boughtCallbacks)
+            assertEquals(300, committedSp)
+
+            // 3. Career-end skill screen after unverified Confirm retries Confirm instead of Reset+Back cancelAndExit.
+            assertEquals(CareerEndSkillScreenAction.RUN_PLAN, planCareerEndSkillScreenAction(alreadyHandled = false, lastCommitUnverified = false))
+            assertEquals(CareerEndSkillScreenAction.RETRY_CONFIRM, planCareerEndSkillScreenAction(alreadyHandled = true, lastCommitUnverified = true))
+            assertEquals(CareerEndSkillScreenAction.CANCEL_AND_EXIT, planCareerEndSkillScreenAction(alreadyHandled = true, lastCommitUnverified = false))
+
+            // Verify Campaign guards raw misc ButtonBack only on the career-end Skill List (no ButtonLog)
+            // so mid-career Skill List keeps its Back exit, and delegates to planCareerEndSkillScreenAction.
+            var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
+            var campaignFile: File? = null
+            repeat(8) {
+                val f = File(dir, "android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt")
+                if (f.isFile) campaignFile = f
+                dir = dir?.parentFile
+            }
+            val campaignSrc = campaignFile!!.readText().replace("\r\n", "\n")
+            assertTrue(campaignSrc.contains("} else if (onSkillListScreen && (skillPlan.skillPlans[\"careerComplete\"]?.bIsEnabled == true) && careerEndScreenChecker.checkCareerCompleteSkillListScreen(sourceBitmap))"))
+            assertTrue(campaignSrc.contains("planCareerEndSkillScreenAction(bCareerEndSkillsHandled, bCareerEndSkillsCommitUnverified)"))
+            assertTrue(campaignSrc.contains("if (confirmed || careerEndScreenChecker.lastConfirmCommittedOnServer)"))
+        }
+    }
+
+    @Nested
+    @DisplayName("Ready to evolve")
+    inner class ReadyToEvolve {
+        private val settings =
+            SkillPlanSettings(
+                bIsEnabled = true,
+                strategy = SpendingStrategy.DEFAULT,
+                bEnableBuyInheritedUniqueSkills = true,
+                bEnableBuyNegativeSkills = true,
+                skillNames = listOf("Planned"),
+                bBuyReadyToEvolve = true,
+            )
+
+        private fun candidates(readyPrice: Int): List<SkillCandidate> =
+            listOf(
+                SkillCandidate("Negative", price = 50, evaluationPoints = 20, isNegative = true),
+                SkillCandidate("Unique", price = 90, evaluationPoints = 60, isInheritedUnique = true),
+                SkillCandidate("Planned", price = 100, evaluationPoints = 80, isUserPlanned = true),
+                SkillCandidate("Ready", price = readyPrice, evaluationPoints = 90, isReadyToEvolve = true),
+            )
+
+        @Test
+        fun `buys ready-to-evolve skills before negatives, inherited uniques, and planned skills`() {
+            val result = calculateCommonPurchases(candidates(220), 300, settings)
+            assertEquals(listOf("Ready", "Negative"), result.map { it.first })
+        }
+
+        @Test
+        fun `skips ready-to-evolve ranking when the setting is off`() {
+            val result = calculateCommonPurchases(candidates(220), 300, settings.copy(bBuyReadyToEvolve = false))
+            assertEquals(listOf("Negative", "Unique", "Planned"), result.map { it.first })
+        }
+
+        @Test
+        fun `ready-to-evolve skills respect the budget`() {
+            val result = calculateCommonPurchases(candidates(340), 300, settings)
+            assertFalse(result.any { it.first == "Ready" })
+        }
     }
 }

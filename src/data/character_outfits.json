@@ -129,6 +129,16 @@
             }
         ]
     },
+    "Daiichi Ruby": {
+        "name": "Daiichi Ruby",
+        "outfits": [
+            {
+                "title": "Opulent Gem",
+                "cardId": 108501,
+                "releasedEn": "2026-12-14"
+            }
+        ]
+    },
     "Daitaku Helios": {
         "name": "Daitaku Helios",
         "outfits": [
@@ -826,6 +836,16 @@
                 "title": "Platanus Witch",
                 "cardId": 104401,
                 "releasedEn": "2026-06-04"
+            }
+        ]
+    },
+    "Symboli Kris S": {
+        "name": "Symboli Kris S",
+        "outfits": [
+            {
+                "title": "Onyx Soldier",
+                "cardId": 108301,
+                "releasedEn": "2026-12-20"
             }
         ]
     },

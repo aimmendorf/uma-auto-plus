@@ -14,13 +14,13 @@ import com.steve1316.uma_android_automation.bot.campaigns.GrandConcert
 import com.steve1316.uma_android_automation.components.ButtonCancel
 import com.steve1316.uma_android_automation.components.ButtonLearn
 import com.steve1316.uma_android_automation.components.ButtonOk
-import com.steve1316.uma_android_automation.components.isGestureAborted
 import com.steve1316.uma_android_automation.components.ButtonRaceRecommendationsCenterStage
 import com.steve1316.uma_android_automation.components.ButtonRetry
 import com.steve1316.uma_android_automation.components.Checkbox
 import com.steve1316.uma_android_automation.components.DialogFollowTrainer
 import com.steve1316.uma_android_automation.components.DialogInterface
 import com.steve1316.uma_android_automation.components.DialogUtils
+import com.steve1316.uma_android_automation.components.isGestureAborted
 import com.steve1316.uma_android_automation.components.IconHorseshoe
 import com.steve1316.uma_android_automation.components.LabelRecreationUmamusume
 import com.steve1316.uma_android_automation.components.RadioCareerQuickShortenAllEvents
@@ -119,6 +119,17 @@ open class DialogHandler(val game: Game) {
     /** Name of a turn-advancing recovery dialog whose confirm tap succeeded during the current [handleDialogs] call. */
     private var lastConfirmedRecoveryDialogName: String? = null
 
+    /** Pending recovery dialog waiting for visual banner closure; shared with [Task.tryHandleAllDialogs] and direct [handleDialogs] callers. */
+    internal val pendingRecoveryDialog = PendingRecoveryDialog()
+
+    /** True while [Task.tryHandleAllDialogs] owns reconciliation so nested [handleDialogs] calls do not double-reconcile. */
+    protected var insideTryHandleAllDialogsLoop: Boolean = false
+
+    /** Called when a direct [handleDialogs] caller observes a previously confirmed recovery dialog has closed cleanly. */
+    protected open fun onDirectRecoveryDialogReconciled(dialogName: String) {
+        return
+    }
+
     /** Name of a turn-advancing recovery dialog explicitly cancelled/closed during the current [handleDialogs] call. */
     private var lastCancelledRecoveryDialogName: String? = null
 
@@ -136,10 +147,41 @@ open class DialogHandler(val game: Game) {
 
     protected fun markRecoveryDialogCancelled(dialogName: String) {
         lastCancelledRecoveryDialogName = dialogName
+        if (pendingRecoveryDialog.name == dialogName) {
+            pendingRecoveryDialog.name = null
+        }
     }
 
     companion object {
         private val TAG: String = "[${MainActivity.loggerTag}]${this::class.simpleName}"
+
+        /** Accepting dialog handlers that belong only to Career runs and must never press OK/Confirm from misc tasks. */
+        internal val CAMPAIGN_ONLY_ACCEPTING_DIALOGS: Set<String> =
+            setOf(
+                "concert_skip_confirmation",
+                "infirmary",
+                "no_retries",
+                "overwrite",
+                "quick_mode_settings",
+                "race_details",
+                "race_playback",
+                "race_recommendations",
+                "recreation",
+                "rest",
+                "rest_and_recreation",
+                "skill_list_confirmation",
+                "skill_list_confirm_exit",
+            )
+
+        internal fun declineCampaignAlarmClock(
+            dialog: DialogInterface,
+            closeDialog: () -> Boolean,
+            markSkipped: () -> Unit,
+        ): DialogHandlerResult {
+            if (!closeDialog()) return DialogHandlerResult.Unhandled(dialog)
+            markSkipped()
+            return DialogHandlerResult.Handled(dialog)
+        }
     }
 
     /**
@@ -175,6 +217,12 @@ open class DialogHandler(val game: Game) {
         val dialog: DialogInterface? = dialog ?: DialogUtils.getDialog(game.imageUtils)
         if (dialog == null) {
             Log.d(TAG, "[DEBUG] handleDialogs:: No dialog found.")
+            reconcileDirectHandleDialogs(
+                insideLoop = insideTryHandleAllDialogsLoop,
+                pendingState = pendingRecoveryDialog,
+                isDialogBannerVisible = { DialogUtils.check(game.imageUtils) },
+                onReconciled = ::onDirectRecoveryDialogReconciled,
+            )
             dataDownloadOkMisses = 0
             return DialogHandlerResult.NoDialogDetected
         }
@@ -192,6 +240,10 @@ open class DialogHandler(val game: Game) {
         if (bShouldDefer) {
             Log.d(TAG, "[DEBUG] handleDialogs:: Dialog handling deferred to calling function.")
             return DialogHandlerResult.Deferred(dialog)
+        }
+
+        if (game.task !is Campaign && dialog.name in CAMPAIGN_ONLY_ACCEPTING_DIALOGS) {
+            return DialogHandlerResult.Unhandled(dialog)
         }
 
         when (dialog.name) {
@@ -232,6 +284,10 @@ open class DialogHandler(val game: Game) {
             }
 
             "obtain_outfit" -> {
+                dialog.close(game.imageUtils)
+            }
+
+            "rewards_collected", "all_rewards_earned" -> {
                 dialog.close(game.imageUtils)
             }
 
@@ -334,8 +390,15 @@ open class DialogHandler(val game: Game) {
             }
 
             "infirmary" -> {
-                Checkbox.click(game.imageUtils)
-                dialog.ok(game.imageUtils)
+                lastConfirmedRecoveryDialogName =
+                    handleRecoveryDialogAction(
+                        dialogName = dialog.name,
+                        hasTraineeRow = { false },
+                        clickTraineeRow = { false },
+                        clickOk = { dialog.ok(game.imageUtils) },
+                        clickClose = { dialog.close(game.imageUtils) },
+                        waitForLoading = { game.waitForLoading() },
+                    )
             }
 
             "log" -> {
@@ -383,7 +446,9 @@ open class DialogHandler(val game: Game) {
                 // (e.g., misc tasks where this dialog shouldn't fire anyway).
                 if (game.task !is Campaign) {
                     MessageLog.i(TAG, "[DIALOG] Purchase Alarm Clock reached a non-career task; closing without spending Carats.")
-                    dialog.close(game.imageUtils)
+                    if (!dialog.close(game.imageUtils)) {
+                        return DialogHandlerResult.Unhandled(dialog)
+                    }
                     return DialogHandlerResult.Handled(dialog)
                 }
                 val disableRaceRetries = SettingsHelper.getBooleanSetting("racing", "disableRaceRetries", false)
@@ -399,11 +464,24 @@ open class DialogHandler(val game: Game) {
                         TAG,
                         "[DIALOG] Out of free Alarm Clocks. Skipping carats spend (disableRaceRetries=$disableRaceRetries, policy='$policy', grade=$grade, lostGoalRace=$lostGoalRace). Continuing without retry.",
                     )
-                    // Flag this race's retry as exhausted, or the loop cancel popup -> retry screen -> tap retry -> popup
-                    // reopens never exits. Routed through a public Campaign method since racing is `protected`.
-                    (game.task as? Campaign)?.markAlarmClockPolicySkipped()
-                    dialog.close(game.imageUtils)
+                    // Flag this race's retry as exhausted only once Cancel actually closed the popup, or the loop
+                    // cancel popup -> retry screen -> tap retry -> popup reopens never exits. Routed through a public Campaign method since racing is `protected`.
+                    val declineResult =
+                        declineCampaignAlarmClock(
+                            dialog = dialog,
+                            closeDialog = { dialog.close(game.imageUtils) },
+                            markSkipped = { (game.task as? Campaign)?.markAlarmClockPolicySkipped() },
+                        )
+                    if (declineResult !is DialogHandlerResult.Handled) return declineResult
                 }
+            }
+
+            "purchase_daily_race_ticket" -> {
+                MessageLog.i(TAG, "[DIALOG] Purchase Daily Race Ticket reached dialog handler; closing without spending Carats.")
+                if (!dialog.close(game.imageUtils)) {
+                    return DialogHandlerResult.Unhandled(dialog)
+                }
+                return DialogHandlerResult.Handled(dialog)
             }
 
             "quick_mode_settings" -> {
@@ -435,6 +513,9 @@ open class DialogHandler(val game: Game) {
             }
 
             "race_details" -> {
+                if (game.task !is Campaign) {
+                    return DialogHandlerResult.Unhandled(dialog)
+                }
                 dialog.ok(game.imageUtils)
             }
 
@@ -453,7 +534,6 @@ open class DialogHandler(val game: Game) {
                         dialogName = dialog.name,
                         hasTraineeRow = { LabelRecreationUmamusume.check(game.imageUtils) },
                         clickTraineeRow = { LabelRecreationUmamusume.click(game.imageUtils) },
-                        clickCheckbox = { Checkbox.click(game.imageUtils) },
                         clickOk = { dialog.ok(game.imageUtils) },
                         clickClose = { dialog.close(game.imageUtils) },
                         waitForLoading = { game.waitForLoading() },
@@ -557,43 +637,50 @@ open class DialogHandler(val game: Game) {
             }
 
             "skill_list_confirm_exit" -> {
+                if (game.task !is Campaign) {
+                    return DialogHandlerResult.Unhandled(dialog)
+                }
                 var exitCaptureGen = 0L
-                confirmValidatedSkillListExit(
-                    isStopped = ::isGestureAborted,
-                    capture = {
-                        exitCaptureGen = OwnUiForeground.generation()
-                        game.imageUtils.getSourceBitmap()
-                    },
-                    inspect = { freshBitmap ->
-                        val bannerUp = DialogUtils.check(game.imageUtils, sourceBitmap = freshBitmap)
-                        val title =
-                            if (bannerUp) {
-                                try {
-                                    DialogUtils.getTitle(game.imageUtils, freshBitmap, logOnMiss = false)
-                                } catch (e: InterruptedException) {
-                                    throw e
-                                } catch (_: Exception) {
+                val confirmed =
+                    confirmValidatedSkillListExit(
+                        isStopped = ::isGestureAborted,
+                        capture = {
+                            exitCaptureGen = OwnUiForeground.generation()
+                            game.imageUtils.getSourceBitmap()
+                        },
+                        inspect = { freshBitmap ->
+                            val bannerUp = DialogUtils.check(game.imageUtils, sourceBitmap = freshBitmap)
+                            val title =
+                                if (bannerUp) {
+                                    try {
+                                        DialogUtils.getTitle(game.imageUtils, freshBitmap, logOnMiss = false)
+                                    } catch (e: InterruptedException) {
+                                        throw e
+                                    } catch (_: Exception) {
+                                        null
+                                    }
+                                } else {
                                     null
                                 }
-                            } else {
-                                null
-                            }
-                        SkillListExitDialogRead(
-                            bannerVisible = bannerUp,
-                            dialogTitle = title,
-                            hasOk = bannerUp && ButtonOk.check(game.imageUtils, sourceBitmap = freshBitmap),
-                            hasCancel = bannerUp && ButtonCancel.check(game.imageUtils, sourceBitmap = freshBitmap),
-                        )
-                    },
-                    clickOk = { validatedBitmap ->
-                        ButtonOk.clickValidated(
-                            imageUtils = game.imageUtils,
-                            sourceBitmap = validatedBitmap,
-                            isStopped = ::isGestureAborted,
-                            expectedGeneration = exitCaptureGen,
-                        )
-                    },
-                )
+                            SkillListExitDialogRead(
+                                bannerVisible = bannerUp,
+                                dialogTitle = title,
+                                hasOk = bannerUp && ButtonOk.check(game.imageUtils, sourceBitmap = freshBitmap),
+                                hasCancel = bannerUp && ButtonCancel.check(game.imageUtils, sourceBitmap = freshBitmap),
+                            )
+                        },
+                        clickOk = { validatedBitmap ->
+                            ButtonOk.clickValidated(
+                                imageUtils = game.imageUtils,
+                                sourceBitmap = validatedBitmap,
+                                isStopped = ::isGestureAborted,
+                                expectedGeneration = exitCaptureGen,
+                            )
+                        },
+                    )
+                if (!confirmed) {
+                    return DialogHandlerResult.Unhandled(dialog)
+                }
             }
 
             "skills_learned" -> {
@@ -606,6 +693,10 @@ open class DialogHandler(val game: Game) {
                 Log.d(TAG, "[DEBUG] handleDialogs:: Dialog \"${dialog.name}\" is not a shared dialog; cascading to the campaign handler.")
                 return DialogHandlerResult.Unhandled(dialog)
             }
+        }
+
+        if (lastConfirmedRecoveryDialogName != null) {
+            pendingRecoveryDialog.name = lastConfirmedRecoveryDialogName
         }
 
         game.wait(0.5)
@@ -695,7 +786,7 @@ internal fun handleRecoveryDialogAction(
     dialogName: String,
     hasTraineeRow: () -> Boolean,
     clickTraineeRow: () -> Boolean,
-    clickCheckbox: () -> Boolean,
+    clickCheckbox: () -> Boolean = { false },
     clickOk: () -> Boolean,
     clickClose: () -> Boolean,
     waitForLoading: () -> Unit,
@@ -709,20 +800,32 @@ internal fun handleRecoveryDialogAction(
                 waitForLoading()
                 if (confirmed) dialogName else null
             } else {
-                clickCheckbox()
+                // Leave the game's "Do not show again" box unticked so the player's Options > Career confirmation setting stays intact.
                 if (clickOk()) dialogName else null
             }
         }
 
-        "rest" -> {
-            clickCheckbox()
-            if (clickOk()) dialogName else null
-        }
-
-        "rest_and_recreation" -> {
-            // Does not have a checkbox unlike the other rest patterns.
+        "rest", "infirmary", "rest_and_recreation" -> {
             if (clickOk()) dialogName else null
         }
 
         else -> null
     }
+
+/**
+ * Reconciles a pending confirmed recovery dialog for direct [DialogHandler.handleDialogs] callers
+ * once no dialog is detected and no dialog banner remains visible. Skipped while
+ * [Task.tryHandleAllDialogs] is driving the loop so reconciliation never fires twice.
+ */
+internal fun reconcileDirectHandleDialogs(
+    insideLoop: Boolean,
+    pendingState: PendingRecoveryDialog,
+    isDialogBannerVisible: () -> Boolean,
+    onReconciled: (String) -> Unit,
+) {
+    if (insideLoop) return
+    val pending = pendingState.name ?: return
+    if (isDialogBannerVisible()) return
+    pendingState.name = null
+    onReconciled(pending)
+}

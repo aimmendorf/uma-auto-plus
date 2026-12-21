@@ -702,11 +702,108 @@ class SupportDeckSelectorTest {
         }
 
         @Test
-        fun `Start Career retries on Support Formation re-verify deck identity and fail closed if the deck drifted or became unreadable`() {
-            assertFalse(CareerLaunchNavigator.shouldReverifyLegacyPostBorrowDeck(postBorrowVerified = true, startCareerClickAttempts = 0))
-            assertTrue(CareerLaunchNavigator.shouldReverifyLegacyPostBorrowDeck(postBorrowVerified = true, startCareerClickAttempts = 1))
-            assertTrue(CareerLaunchNavigator.shouldReverifyLegacyPostBorrowDeck(postBorrowVerified = false, startCareerClickAttempts = 0))
+        fun `build-aware owned-deck contradiction blocks with REQUIRED_DECK and surfaces failed Friends-slot rollback`() {
+            val deckContradictionPre =
+                LaunchPreconditions(
+                    intentPresent = true,
+                    intentBuildAware = true,
+                    freshLocateUnique = true,
+                    borrowSelected = true,
+                    borrowIdentityVerified = true,
+                    ownedDeckIntact = false,
+                    upstreamLaunchGatesHeld = true,
+                    onSupportFormation = true,
+                    startCareerPresent = true,
+                    noDebugConflict = true,
+                )
+            val deckContradictionLaunch =
+                BuildAwareLaunchResult(
+                    state = BuildAwareLaunchGate.evaluate(deckContradictionPre),
+                    preconditions = deckContradictionPre,
+                    furthestStage = BuildAwareLaunchGate.furthestStageReached(deckContradictionPre),
+                    slotCommitted = true,
+                    deckNumberAtStart = 1,
+                    deckNumberAtEnd = null,
+                    reason = "precondition unmet",
+                )
 
+            val rolledBackFailure = CareerLaunchNavigator.buildBlockedBuildAwareFailure(deckContradictionLaunch, requiredDeck = 1, rollbackSucceeded = true)
+            assertEquals("REQUIRED_DECK", rolledBackFailure.reasonKey, "post-borrow deck contradiction must carry REQUIRED_DECK reasonKey")
+            assertTrue(rolledBackFailure.reason.contains("unreadable or disagreed with page dots"), rolledBackFailure.reason)
+            assertTrue(rolledBackFailure.recommendedAction.contains("Confirm Deck 1 is selected"), rolledBackFailure.recommendedAction)
+            assertFalse(rolledBackFailure.recommendedAction.contains("smart_borrow_intent.json"), rolledBackFailure.recommendedAction)
+
+            val failedRollback = CareerLaunchNavigator.buildBlockedBuildAwareFailure(deckContradictionLaunch, requiredDeck = 1, rollbackSucceeded = false)
+            assertEquals("REQUIRED_DECK", failedRollback.reasonKey)
+            assertTrue(failedRollback.reason.contains("rollback did not clear the Friends slot"), failedRollback.reason)
+            assertTrue(failedRollback.recommendedAction.contains("check or clear the Friends slot"), failedRollback.recommendedAction)
+
+            // Non-deck build-aware blocks keep empty reasonKey and intent-refresh guidance while still surfacing failed rollback.
+            val unverifiedBorrowPre = deckContradictionPre.copy(borrowIdentityVerified = false, ownedDeckIntact = true)
+            val unverifiedBorrowLaunch =
+                BuildAwareLaunchResult(
+                    state = BuildAwareLaunchGate.evaluate(unverifiedBorrowPre),
+                    preconditions = unverifiedBorrowPre,
+                    furthestStage = BuildAwareLaunchGate.furthestStageReached(unverifiedBorrowPre),
+                    slotCommitted = true,
+                    deckNumberAtStart = 1,
+                    deckNumberAtEnd = 1,
+                    reason = "borrow unverified",
+                )
+            val nonDeckCleanRollback = CareerLaunchNavigator.buildBlockedBuildAwareFailure(unverifiedBorrowLaunch, requiredDeck = 1, rollbackSucceeded = true)
+            assertEquals("", nonDeckCleanRollback.reasonKey)
+            assertTrue(nonDeckCleanRollback.recommendedAction.contains("smart_borrow_intent.json"))
+            val nonDeckFailedRollback = CareerLaunchNavigator.buildBlockedBuildAwareFailure(unverifiedBorrowLaunch, requiredDeck = 1, rollbackSucceeded = false)
+            assertTrue(nonDeckFailedRollback.recommendedAction.contains("check or clear the Friends slot"))
+        }
+
+        @Test
+        fun `debugDeckNumberRead reports reconciled production identity on renamed decks and flags OCR vs page-dot contradictions`() {
+            val img = loadFixture("traineeindeck/deck1_renamed_masked.png")
+            val formationSampler = SparkPixelSampler { x, y -> img.getRGB(x, y) }
+
+            val renamedLines =
+                CareerLaunchNavigator.formatDeckNumberDiagnosticLines(
+                    ocrLabel = { "fan farmin" },
+                    sampler = formationSampler,
+                    width = img.width,
+                    height = img.height,
+                    boxX = 85,
+                    boxY = 339,
+                    boxW = 220,
+                    boxH = 65,
+                )
+            assertTrue(renamedLines[1].contains("ocrDeck=null dotDeck=1 resolved=1"), renamedLines[1])
+            assertTrue(renamedLines[2].contains("no OCR box tuning needed"), renamedLines[2])
+            assertFalse(renamedLines[2].contains("deckNumberBox*"), renamedLines[2])
+
+            val contradictionLines =
+                CareerLaunchNavigator.formatDeckNumberDiagnosticLines(
+                    ocrLabel = { "Deck 2" },
+                    sampler = formationSampler,
+                    width = img.width,
+                    height = img.height,
+                    boxX = 85,
+                    boxY = 339,
+                    boxW = 220,
+                    boxH = 65,
+                )
+            assertTrue(contradictionLines[1].contains("ocrDeck=2 dotDeck=1 resolved=null"), contradictionLines[1])
+            assertTrue(contradictionLines[2].contains("contradiction fails closed in production"), contradictionLines[2])
+            assertFalse(contradictionLines[2].contains("deckNumberBox*"), contradictionLines[2])
+        }
+
+        @Test
+        fun `Start Career retries on Support Formation re-verify deck identity and fail closed if the deck drifted or became unreadable`() {
+            // Legacy path: first tap requires verification when unverified; any retry after an ineffective tap (attempts >= 1) forces a fresh read.
+            assertTrue(CareerLaunchNavigator.shouldReverifyLegacyPostBorrowDeck(postBorrowVerified = false, startCareerClickAttempts = 0))
+            assertFalse(CareerLaunchNavigator.shouldReverifyLegacyPostBorrowDeck(postBorrowVerified = true, startCareerClickAttempts = 0))
+            assertTrue(
+                CareerLaunchNavigator.shouldReverifyLegacyPostBorrowDeck(postBorrowVerified = true, startCareerClickAttempts = 1),
+                "ineffective Start Career tap must invalidate cached post-borrow deck verification before retrying",
+            )
+
+            // Build-aware path: cached READY_TO_START_CAREER stays intact only when the live deck still matches deckNumberAtEnd and requiredDeck.
             val readyPre =
                 LaunchPreconditions(
                     intentPresent = true,
@@ -726,46 +823,42 @@ class SupportDeckSelectorTest {
                     preconditions = readyPre,
                     furthestStage = BuildAwareLaunchGate.furthestStageReached(readyPre),
                     slotCommitted = true,
-                    deckNumberAtEnd = 5,
+                    deckNumberAtStart = 2,
+                    deckNumberAtEnd = 2,
                 )
-            assertNull(CareerLaunchNavigator.revokeCachedBuildAwareReadyIfDeckDrifted(readyLaunch, currentDeck = 5, requiredDeck = 5))
-            val drifted = CareerLaunchNavigator.revokeCachedBuildAwareReadyIfDeckDrifted(readyLaunch, currentDeck = 4, requiredDeck = 5)
+            assertTrue(BuildAwareLaunchGate.canStartCareer(readyLaunch.state))
+            assertNull(CareerLaunchNavigator.revokeCachedBuildAwareReadyIfDeckDrifted(readyLaunch, currentDeck = 2, requiredDeck = 2))
+            assertNull(CareerLaunchNavigator.revokeCachedBuildAwareReadyIfDeckDrifted(readyLaunch, currentDeck = 2, requiredDeck = null))
+
+            val drifted = CareerLaunchNavigator.revokeCachedBuildAwareReadyIfDeckDrifted(readyLaunch, currentDeck = 3, requiredDeck = 2)
             assertTrue(drifted != null && !BuildAwareLaunchGate.canStartCareer(drifted.state))
+            assertEquals("REQUIRED_DECK", CareerLaunchNavigator.buildBlockedBuildAwareFailure(drifted!!, requiredDeck = 2, rollbackSucceeded = true).reasonKey)
+
             val unreadable = CareerLaunchNavigator.revokeCachedBuildAwareReadyIfDeckDrifted(readyLaunch, currentDeck = null, requiredDeck = null)
             assertTrue(unreadable != null && !BuildAwareLaunchGate.canStartCareer(unreadable.state))
-        }
+            assertEquals("REQUIRED_DECK", CareerLaunchNavigator.buildBlockedBuildAwareFailure(unreadable!!, requiredDeck = null, rollbackSucceeded = true).reasonKey)
 
-        @Test
-        fun `debugDeckNumberRead reconciles OCR with page dots and reports custom-name dot resolution`() {
-            val renamedImg = loadFixture("traineeindeck/deck1_renamed_masked.png")
-            val sampler = SparkPixelSampler { x, y -> renamedImg.getRGB(x, y) }
-            val renamedLines =
-                CareerLaunchNavigator.formatDeckNumberDiagnosticLines(
-                    ocrLabel = { "fan farmin" },
-                    sampler = sampler,
-                    width = renamedImg.width,
-                    height = renamedImg.height,
-                    boxX = 360,
-                    boxY = 480,
-                    boxW = 360,
-                    boxH = 80,
-                )
-            assertTrue(renamedLines[1].contains("ocrDeck=null dotDeck=1 resolved=1"), renamedLines[1])
-            assertTrue(renamedLines[2].contains("Resolved Deck 1 from Support Formation page dots"), renamedLines[2])
+            // READY-but-wrong-deck failure must surface a failed borrow rollback in both reason and recommendedAction.
+            val cleanWrongDeck = CareerLaunchNavigator.buildReadyWrongDeckFailure(deckNumberAtEnd = 3, requiredDeck = 1, slotCommitted = true, rollbackSucceeded = true)
+            assertEquals("REQUIRED_DECK", cleanWrongDeck.reasonKey)
+            assertFalse(cleanWrongDeck.reason.contains("rollback did not clear the Friends slot"))
+            assertFalse(cleanWrongDeck.recommendedAction.contains("check or clear the Friends slot"))
 
-            val contradictedLines =
-                CareerLaunchNavigator.formatDeckNumberDiagnosticLines(
-                    ocrLabel = { "Deck 4" },
-                    sampler = sampler,
-                    width = renamedImg.width,
-                    height = renamedImg.height,
-                    boxX = 360,
-                    boxY = 480,
-                    boxW = 360,
-                    boxH = 80,
-                )
-            assertTrue(contradictedLines[1].contains("ocrDeck=4 dotDeck=1 resolved=null"), contradictedLines[1])
-            assertTrue(contradictedLines[2].contains("contradiction fails closed in production"), contradictedLines[2])
+            val failedWrongDeck = CareerLaunchNavigator.buildReadyWrongDeckFailure(deckNumberAtEnd = 3, requiredDeck = 1, slotCommitted = true, rollbackSucceeded = false)
+            assertEquals("REQUIRED_DECK", failedWrongDeck.reasonKey)
+            assertTrue(failedWrongDeck.reason.contains("rollback did not clear the Friends slot"), failedWrongDeck.reason)
+            assertTrue(failedWrongDeck.recommendedAction.contains("check or clear the Friends slot"), failedWrongDeck.recommendedAction)
+
+            // Call-site pins: both legacy and build-aware Start Career retry paths call the deck re-verify helpers, and READY-wrong-deck checks rolledBack.
+            val navSrc = sourceFile("CareerLaunchNavigator.kt").readText().replace("\r\n", "\n")
+            val legacyHandler = navSrc.substringAfter("private fun handleSupportDeckScreen(").substringBefore("private fun handleBuildAwareLaunch(")
+            assertTrue(legacyHandler.contains("shouldReverifyLegacyPostBorrowDeck(supportDeckPostBorrowVerified, startCareerClickAttempts)"))
+            val buildHandler = navSrc.substringAfter("private fun handleBuildAwareLaunch(").substringBefore("private fun runBorrowStep(")
+            assertTrue(buildHandler.contains("revokeCachedBuildAwareReadyIfDeckDrifted(existing, currentDeck, requiredDeck)"))
+            assertTrue(buildHandler.contains("buildReadyWrongDeckFailure(launch.deckNumberAtEnd, requiredDeck, launch.slotCommitted, rolledBack)"))
+            assertEquals("committed borrow rolled back (empty=true)", CareerLaunchNavigator.formatBorrowRollbackLogStatus(true))
+            assertEquals("committed borrow rollback failed (empty=false)", CareerLaunchNavigator.formatBorrowRollbackLogStatus(false))
+            assertFalse(buildHandler.contains("committed borrow rolled back (empty=\$rolled)"), "failed rollback must not log 'rolled back'")
         }
     }
 

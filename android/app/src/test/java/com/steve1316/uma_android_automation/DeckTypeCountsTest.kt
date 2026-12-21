@@ -59,14 +59,118 @@ class DeckTypeCountsTest {
         assertTrue(preRun.contains("buildLaunchDeckObservation(deckTypeCountsAtStart)"))
         assertEquals(2, Regex("readDeckTypeCountsOnce \\{").findAll(src).count())
         val once = src.substringAfter("private fun readDeckTypeCountsOnce(").substringBefore("private fun checkDeckConcentration(")
-        assertTrue(once.contains("if (deckTypeCountsAttempted || !SettingsHelper.getBooleanSetting(\"training\", \"enableDeckConcentrationCheck\", false)) return"), "one read per launch, none when the check is off")
-        val check = src.substringAfter("private fun checkDeckConcentration(bitmap: Bitmap): IntArray? {").substringBefore("val breakdown")
-        assertTrue(check.contains("if (counts == null) {") && check.contains("return null"), "an unread badge row skips the warning")
-        assertTrue(src.contains("deckTypeCountsAttempted -> \"read failed: no count badge read on the Support Formation screen\""))
+        assertFalse(
+            once.contains("if (deckTypeCountsAttempted || !SettingsHelper.getBooleanSetting(\"training\", \"enableDeckConcentrationCheck\", false)) return"),
+            "deck type counts must always be read for the launch deck record even when concentration warnings are off",
+        )
+        assertTrue(once.contains("if (deckTypeCountsAttempted) return"), "still runs at most once per launch")
+        assertTrue(once.contains("readDeckTypeCountsWithReason(capture())"), "captures exact counts and failure reason")
+        assertTrue(
+            once.contains("if (SettingsHelper.getBooleanSetting(\"training\", \"enableDeckConcentrationCheck\", false))"),
+            "concentration check warning remains gated behind enableDeckConcentrationCheck",
+        )
+        assertTrue(src.contains("resolveDeckTypeCountsReason("), "deckTypeCountsReason must surface the specific failure reason")
         assertEquals(2, Regex("deckTypeCountsAttempted = false").findAll(src).count(), "reset per navigate() and per borrow replacement, nowhere else")
         val reset = src.indexOf("deckTypeCountsAttempted = false")
         // The per-launch latches are reset in navigate(), beside the deck verification latches.
         assertTrue(reset > src.indexOf("fun navigate(") && reset < src.indexOf("lastBuildAwareLaunchResult = null"), "reset per navigate()")
+    }
+
+    @Test
+    @DisplayName("Grand Concert Friend deck resolves exact types without OCR and failure paths carry specific reasons")
+    fun friendDeckReadsExactAndFailuresExplainWhy() {
+        // Grand Concert style deck: 3 Speed, 2 Wit, 1 Friend (no Power) -> exact counts [3, 0, 0, 0, 2], zero OCR needed.
+        val friendDeck =
+            syntheticSixSlotSampler(
+                slotRgb =
+                    listOf(
+                        rgb(34, 170, 255), // Speed
+                        rgb(34, 170, 255), // Speed
+                        rgb(34, 170, 255), // Speed
+                        rgb(4, 194, 131), // Wit
+                        rgb(4, 194, 131), // Wit
+                        rgb(245, 175, 30), // Friend
+                    ),
+                legendActive = booleanArrayOf(true, false, false, false, true, true, false),
+                includeFriendsFooter = true,
+            )
+        val ok = SupportDeckTypeProbe.readDeckWithReason(friendDeck, 1080, 1920)
+        assertNull(ok.failureReason)
+        assertNotNull(ok.read)
+        assertArrayEquals(intArrayOf(3, 0, 0, 0, 2), ok.read!!.exactCounts)
+        assertNull(resolveDeckTypeCountsReason(ok.read!!.exactCounts, attempted = true, failureReason = null))
+
+        // Non-formation chrome failure explains why.
+        val nonFormation =
+            syntheticSixSlotSampler(
+                slotRgb = List(6) { rgb(34, 170, 255) },
+                legendActive = booleanArrayOf(true, false, false, false, false, false, false),
+                includeFriendsFooter = false,
+            )
+        val chromeFail = SupportDeckTypeProbe.readDeckWithReason(nonFormation, 1080, 1920)
+        assertNull(chromeFail.read)
+        assertTrue(chromeFail.failureReason.orEmpty().contains("chrome gate failed"), "got: ${chromeFail.failureReason}")
+        assertEquals(
+            "read failed: ${chromeFail.failureReason}",
+            resolveDeckTypeCountsReason(null, attempted = true, failureReason = chromeFail.failureReason),
+        )
+
+        // Slot-vs-legend disagreement explains which counts disagreed with the legend.
+        val mismatch =
+            syntheticSixSlotSampler(
+                slotRgb =
+                    listOf(
+                        rgb(34, 170, 255),
+                        rgb(34, 170, 255),
+                        rgb(34, 170, 255),
+                        rgb(4, 194, 131),
+                        rgb(4, 194, 131),
+                        rgb(245, 245, 245), // unreadable slot 5
+                    ),
+                legendActive = booleanArrayOf(true, false, false, false, true, false, true),
+                includeFriendsFooter = true,
+            )
+        val mismatchFail = SupportDeckTypeProbe.readDeckWithReason(mismatch, 1080, 1920)
+        assertNull(mismatchFail.read)
+        assertTrue(mismatchFail.failureReason.orEmpty().contains("slot badges disagreed with legend"), "got: ${mismatchFail.failureReason}")
+
+        // Unattempted launch keeps the unreached Start Career tap reason.
+        assertEquals(
+            "not read: this launch did not pass the Support Formation Start Career tap",
+            resolveDeckTypeCountsReason(null, attempted = false, failureReason = null),
+        )
+
+        // End-to-end record assembly: failureReason flows directly into LaunchDeckObservation.typeCountsReason and JSON typesReason.
+        val failedObs =
+            CareerLaunchNavigator.assembleLaunchDeckObservation(
+                launchTxId = "tx-gc-1",
+                requiredDeck = 2,
+                supportDeckPreBorrowVerified = true,
+                postBorrowVerified = true,
+                typeCounts = null,
+                typeCountsAttempted = true,
+                typeCountsFailureReason = chromeFail.failureReason,
+                launchBorrowTap = null,
+                borrowPickerOpenedThisLaunch = false,
+                curatedBorrows = emptyList(),
+            )
+        assertNull(failedObs.typeCounts)
+        assertEquals("read failed: ${chromeFail.failureReason}", failedObs.typeCountsReason)
+        val okObs =
+            CareerLaunchNavigator.assembleLaunchDeckObservation(
+                launchTxId = "tx-gc-2",
+                requiredDeck = 2,
+                supportDeckPreBorrowVerified = true,
+                postBorrowVerified = true,
+                typeCounts = ok.read!!.exactCounts,
+                typeCountsAttempted = true,
+                typeCountsFailureReason = null,
+                launchBorrowTap = null,
+                borrowPickerOpenedThisLaunch = false,
+                curatedBorrows = emptyList(),
+            )
+        assertEquals(listOf(3, 0, 0, 0, 2), okObs.typeCounts)
+        assertNull(okObs.typeCountsReason)
     }
 
     @Test

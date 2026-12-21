@@ -82,7 +82,11 @@ private fun endingText(end: SessionEnd, r: JSONObject): ReportText {
             // GAME_LOADING_STALLED is the one connection-error stop thrown by Game.waitForLoading on a stuck loading screen.
             val canUseStopReason =
                 !r.optBoolean("errorPosted") &&
-                    (lastCode in SINGLE_RUN_STOP_CODES || (lastCode == "TASK_RESULT_CONNECTION_ERROR" && key == "GAME_LOADING_STALLED"))
+                    (
+                        lastCode in SINGLE_RUN_STOP_CODES ||
+                            (lastCode == "TASK_RESULT_CONNECTION_ERROR" && key == "GAME_LOADING_STALLED") ||
+                            (lastCode in RUN_ERROR_CODES && StartModule.isAccessibilityHaltReasonKey(key))
+                    )
             when {
                 key == ONLY_OTHER_OUTFIT && canUseStopReason -> singleRunOutfitText(r)
                 key.isNotEmpty() && canUseStopReason ->
@@ -184,7 +188,30 @@ private fun endingText(end: SessionEnd, r: JSONObject): ReportText {
                 "Press Start in UMA Auto+ to try again. If it keeps happening, please report it as a bug.",
             )
         SessionEnd.PROCESS_ENDED -> {
-            val at = if (reached > 0) (if (r.optBoolean("queueEnabled")) " during run $reached of $total" else " during the run") else ""
+            val lastRunComplete =
+                r.optJSONArray("runs")?.let { arr ->
+                    (0 until arr.length()).any { idx ->
+                        val run = arr.optJSONObject(idx)
+                        run != null && run.optInt("run") == reached && run.optString("resultCode") == "TASK_RESULT_COMPLETE" && !run.optBoolean("finishLost")
+                    }
+                } ?: false
+            val finishedAll =
+                if (r.optBoolean("queueEnabled")) {
+                    total > 0 && !r.optBoolean("careerInFlight") && (done >= total || (reached >= total && lastRunComplete))
+                } else {
+                    done >= 1 && !r.optBoolean("careerInFlight")
+                }
+            val at =
+                if (reached > 0) {
+                    when {
+                        finishedAll && r.optBoolean("queueEnabled") -> " after finishing run $reached of $total"
+                        finishedAll -> " after finishing the run"
+                        r.optBoolean("queueEnabled") -> " during run $reached of $total"
+                        else -> " during the run"
+                    }
+                } else {
+                    ""
+                }
             val exit = r.optJSONObject("exitInfo")
             val watchdog = exit?.optJSONObject("watchdog")
             val cause =
@@ -214,7 +241,7 @@ private fun singleRunText(code: String?): ReportText =
 internal fun runWords(code: String?): String? = if (code == "TASK_RESULT_COMPLETE") null else singleRunText(code).reason
 
 internal fun runWords(run: RunRecord): String? {
-    if (run.finishLost) return keyText(CAREER_NOT_FINISHED, JSONObject()).reason.replaceFirstChar { it.uppercase() }
+    if (run.finishLost) return singleRunKeyText(CAREER_NOT_FINISHED, JSONObject()).reason.replaceFirstChar { it.uppercase() }
     val key = run.reasonKey ?: return runWords(run.resultCode)
     val skipped = run.resultCode == "TASK_RESULT_SKIPPED_BY_QUEUE"
     val why = keyText(key, runRecordJson(run).put("reasonRotation", skipped).put("careerInFlight", false))
@@ -312,7 +339,12 @@ private fun withFinalizeStop(text: ReportText, r: JSONObject): ReportText {
             JSONObject().apply {
                 r.optString("finalizeStopScreen").trim().takeIf { it.isNotEmpty() && !r.isNull("finalizeStopScreen") }?.let { put("reasonScreen", it) }
             }
-        val why = keyText(r.optString("finalizeStopKey"), screenObj)
+        val why =
+            if (r.optBoolean("queueEnabled")) {
+                keyText(r.optString("finalizeStopKey"), screenObj)
+            } else {
+                singleRunKeyText(r.optString("finalizeStopKey"), screenObj)
+            }
         if (r.optString("finalizeStopKey") == CAREER_NOT_FINISHED) return ReportText("Career not finished", "The career was played to its end, but ${why.reason}", "Press Start in UMA Auto+.")
         return ReportText(text.title, "${text.reason} The bot then stopped before the game was back on its home screen: ${why.reason}", why.fix?.let { "$it." } ?: text.nextAction)
     }
@@ -429,7 +461,7 @@ internal val REPORT_REASON_KEYS =
             ),
         "CAREER_SCENARIO_UNPROVEN" to
             KeyText(
-                "the career's screen did not show the button its scenario always shows, so it may be a career from another scenario, or from " +
+                "the career's screen did not show the markers its scenario expects, so it may be a career from another scenario, or from " +
                     "a scenario the bot does not support yet. The career is kept.",
                 "Check the career's scenario in the game: select a preset for it on Home, discarding any saved queue there, or finish the career in the game",
             ),
@@ -440,7 +472,11 @@ internal val REPORT_REASON_KEYS =
             ),
         "SCENARIO_UNSUPPORTED" to KeyText("the selected scenario is not one this version of UMA Auto+ plays.", "Select another preset on Home, or check for an UMA Auto+ update"),
         CAREER_NOT_FINISHED to
-            KeyText("the game's daily reset or another interruption stopped the career's Finish. The career is kept, and Start finishes it.", null),
+            KeyText(
+                "the game's daily reset or another interruption stopped the career's Finish. The career is kept, and Start finishes it. " +
+                    "Finishing it by hand instead can make the queue play an extra career.",
+                null,
+            ),
         "CAREER_RUN_ERROR" to
             KeyText("the run ended with an error while its career was still in progress. The career is kept, and Start continues it.", null),
         "CONNECTION_LOST" to KeyText("the game lost its connection to its server and did not reconnect in time.", "Check the device's internet connection and clear the error in the game"),
@@ -502,8 +538,13 @@ internal val REPORT_REASON_KEYS =
             ),
         "RESUME_DIALOG_UNSETTLED" to
             KeyText(
-                "an open turn-committing dialog in the resumed career could not be dismissed, so the bot stopped before confirming it. The career is kept.",
+                "it could not dismiss a confirmation dialog that was already open on resume, so it stopped without confirming it. The career is kept.",
                 "Close that dialog in the game",
+            ),
+        "QUEUE_STATE_WRITE_FAILED" to
+            KeyText(
+                "the bot could not save its queue state to storage, so it stopped before starting the next run.",
+                "Check free storage on the device and restart the app",
             ),
     )
 
@@ -531,10 +572,12 @@ private val SINGLE_RUN_REASON_OVERRIDES: Map<String, KeyText> =
             ),
         "CAREER_SCENARIO_UNPROVEN" to
             KeyText(
-                "the career's screen did not show the button its scenario always shows, so it may be a career from another scenario, or from " +
+                "the career's screen did not show the markers its scenario expects, so it may be a career from another scenario, or from " +
                     "a scenario the bot does not support yet. The career is kept.",
                 "Check the career's scenario in the game: select a preset for it on Home, or finish the career in the game",
             ),
+        CAREER_NOT_FINISHED to
+            KeyText("the game's daily reset or another interruption stopped the career's Finish. The career is kept, and Start finishes it.", null),
     )
 
 private fun singleRunKeyText(key: String, r: JSONObject): KeyText = SINGLE_RUN_REASON_OVERRIDES[key] ?: keyText(key, r)
@@ -571,6 +614,7 @@ internal val STUCK_SCREEN_LABELS: Map<String, String> =
         "UNMATCHED_CONFIRM_DIALOG" to "an unrecognised confirmation dialog",
         "SPARKS_SCREEN" to "the Sparks screen",
         "CONFIRM_REROLL_DIALOG" to "the Confirm Reroll dialog",
+        "SPARKS_REROLL_TP_PROMPT" to "the Sparks reroll Restore TP dialog",
         "SPARKS_REROLLED_RESULT" to "the Sparks Rerolled screen",
         "SPARK_SELECTION_INTRO" to "the Spark Selection intro dialog",
         "SPARK_SELECTION_PAGER" to "the Spark Selection screen",
@@ -599,15 +643,23 @@ internal val STUCK_SCREEN_LABELS: Map<String, String> =
     )
 
 private val STUCK_SCREEN_KEYS = setOf("", "STUCK_ON_SCREEN", "GAME_NOT_RESPONDING")
+private val BETWEEN_RUN_STUCK_KINDS = setOf("NAVIGATION_FAILED_BETWEEN_RUNS", "LAUNCH_FAILED_BEFORE_RUN", "COMPLETED")
 
 /**
  * When the between-run navigator halts stuck on a known screen, name that screen instead of
  * claiming the game stopped responding to taps (a disabled button or unhandled dialog passes the
- * own-input probe even while the game is alive).
+ * own-input probe even while the game is alive). Never overrides `GAME_NOT_RESPONDING` on `UNKNOWN`
+ * or in-career `RUN_HALTED`.
  */
 private fun stuckScreenText(key: String, r: JSONObject): KeyText? {
     if (key !in STUCK_SCREEN_KEYS) return null
     val screen = r.optString("reasonScreen").trim()
+    if (key == "GAME_NOT_RESPONDING") {
+        val kind = r.optString("kind").trim()
+        if (kind.isNotEmpty() && kind !in BETWEEN_RUN_STUCK_KINDS) return null
+        val label = STUCK_SCREEN_LABELS[screen] ?: return null
+        return KeyText("it got stuck on $label and could not move past it.", "Open the game and clear the screen it stopped on")
+    }
     if (screen == CareerLaunchNavigator.LaunchScreenState.UNKNOWN.name) {
         return KeyText("it stopped on a screen it did not recognise.", "Open the game and clear the screen it stopped on")
     }

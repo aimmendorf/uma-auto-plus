@@ -17,6 +17,10 @@ internal const val FROZEN_MIN_CAPTURES = 3
 internal const val FROZEN_MIN_STILL_MS = 8_000L
 internal const val FROZEN_MIN_TAPS = 3
 
+/** Unchanged blank or striped transition screen: consecutive ticks and duration before reopening the game early. */
+internal const val BLANK_TRANSITION_MIN_CAPTURES = 6
+internal const val BLANK_TRANSITION_MIN_STILL_MS = 15_000L
+
 /** A misc mode restarts a frozen game once per run; a second freeze ends the run as before. */
 internal const val MAX_MISC_FROZEN_GAME_REOPENS = 1
 
@@ -77,6 +81,114 @@ internal fun framesMostlyStatic(
         }
     }
     return true
+}
+
+/**
+ * True when [grid] (a 24x24 [frozenFrameGrid]) looks like a blank white/black screen or a uniform
+ * two-tone striped loading/transition wipe with no game UI detail.
+ */
+internal fun isBlankOrStripedTransitionFrame(grid: IntArray): Boolean {
+    if (grid.size != HOME_GRID_W * HOME_GRID_H) return false
+    val unmasked = ArrayList<Int>(grid.size)
+    for (v in grid) {
+        if (v != FROZEN_GRID_MASKED) unmasked.add(v)
+    }
+    if (unmasked.size < 100) return false
+    unmasked.sort()
+    val n = unmasked.size
+    val p5 = unmasked[n / 20]
+    val p10 = unmasked[n / 10]
+    val p90 = unmasked[(n * 9) / 10]
+    val p95 = unmasked[(n * 19) / 20]
+
+    var edges = 0
+    var pairs = 0
+    for (gy in 0 until HOME_GRID_H) {
+        val row = gy * HOME_GRID_W
+        for (gx in 0 until HOME_GRID_W) {
+            val v = grid[row + gx]
+            if (v == FROZEN_GRID_MASKED) continue
+            if (gx + 1 < HOME_GRID_W && grid[row + gx + 1] != FROZEN_GRID_MASKED) {
+                pairs++
+                if (abs(v - grid[row + gx + 1]) > 24) edges++
+            }
+            if (gy + 1 < HOME_GRID_H && grid[row + HOME_GRID_W + gx] != FROZEN_GRID_MASKED) {
+                pairs++
+                if (abs(v - grid[row + HOME_GRID_W + gx]) > 24) edges++
+            }
+        }
+    }
+    // Bright blank or pale-striped transition wipe (white/cream loading screens); near-black screens
+    // are excluded so dark in-game menus and tallying screens still follow the normal rebind ladder.
+    if (p5 >= 180 && p95 - p5 <= 36 && pairs > 0 && edges * 25 <= pairs) return true
+
+    // High-contrast two-tone striped transition wipe: almost every cell sits in two narrow luminance bands
+    // with negligible mid-tone detail, uniform mean luminance across top/middle/bottom thirds (rejecting
+    // centered dialogs over dimmed backdrops), and repeating high-contrast stripe edges.
+    if (pairs == 0 || edges * 100 < pairs * 25) return false
+    var nearBands = 0
+    var midTones = 0
+    val midLo = p10 + 14
+    val midHi = p90 - 14
+    for (v in unmasked) {
+        if (abs(v - p10) <= 12 || abs(v - p90) <= 12) nearBands++
+        if (midLo <= midHi && v in midLo..midHi) midTones++
+    }
+    if (nearBands * 100 < n * 92 || midTones * 100 >= n * 5) return false
+
+    val thirdSums = IntArray(3)
+    val thirdCounts = IntArray(3)
+    for (gy in 0 until HOME_GRID_H) {
+        val band = (gy * 3) / HOME_GRID_H
+        val row = gy * HOME_GRID_W
+        for (gx in 0 until HOME_GRID_W) {
+            val v = grid[row + gx]
+            if (v != FROZEN_GRID_MASKED) {
+                thirdSums[band] += v
+                thirdCounts[band]++
+            }
+        }
+    }
+    if (thirdCounts.any { it == 0 }) return false
+    val m0 = thirdSums[0] / thirdCounts[0]
+    val m1 = thirdSums[1] / thirdCounts[1]
+    val m2 = thirdSums[2] / thirdCounts[2]
+    return abs(m0 - m1) <= 18 && abs(m1 - m2) <= 18 && abs(m0 - m2) <= 18
+}
+
+/**
+ * Tracks consecutive unchanged blank or striped transition frames on the unknown-screen ladder so
+ * a stalled loading wipe reopens the game early without wasting two Accessibility Service rebinds.
+ */
+internal class BlankTransitionWatch {
+    private var reference: IntArray? = null
+    private var stillSinceMs = 0L
+    private var captures = 0
+
+    fun record(
+        grid: IntArray,
+        nowMs: Long,
+    ): Boolean {
+        if (!isBlankOrStripedTransitionFrame(grid)) {
+            reset()
+            return false
+        }
+        val still = reference?.let { framesStill(it, grid) } ?: false
+        if (!still) {
+            reference = grid
+            stillSinceMs = nowMs
+            captures = 1
+            return false
+        }
+        captures++
+        return captures >= BLANK_TRANSITION_MIN_CAPTURES && nowMs - stillSinceMs >= BLANK_TRANSITION_MIN_STILL_MS
+    }
+
+    fun reset() {
+        reference = null
+        stillSinceMs = 0L
+        captures = 0
+    }
 }
 
 /**

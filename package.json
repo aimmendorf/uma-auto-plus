@@ -132,6 +132,8 @@
         "nanoid": "3.3.18",
         "node-forge": "1.4.4",
         "postcss-selector-parser": "6.1.5",
+        "react-native-reanimated/semver": "7.8.6",
+        "react-native-worklets/semver": "7.8.6",
         "shell-quote": "1.11.0",
         "source-map-js": "1.2.2",
         "tar": "8.0.2",

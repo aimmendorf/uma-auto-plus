@@ -11,6 +11,7 @@ import com.steve1316.uma_android_automation.bot.campaigns.closeInsightTreeAfterA
 import com.steve1316.uma_android_automation.bot.campaigns.encodePendingSpecialRace
 import com.steve1316.uma_android_automation.bot.campaigns.executeGrandmastersTryAgain
 import com.steve1316.uma_android_automation.bot.campaigns.parsePendingSpecialRaceState
+import com.steve1316.uma_android_automation.bot.campaigns.resolveGrandmastersDialogResult
 import com.steve1316.uma_android_automation.bot.campaigns.resolveSpecialRaceFlagAfterExit
 import com.steve1316.uma_android_automation.bot.campaigns.restoreSpecialRaceFlagOnInit
 import com.steve1316.uma_android_automation.bot.campaigns.specialRaceMarkerCoversRetries
@@ -642,10 +643,50 @@ class GrandmastersTurnLoopTest {
             assertEquals(Grandmasters::class.java, Grandmasters::class.java.getDeclaredMethod("checkMandatoryRacePrepScreen").declaringClass)
             // Normal-turn Wisdom absorb must run in onMainScreenEntry (after date/energy updates), not onBeforeMainScreenUpdate.
             assertEquals(Grandmasters::class.java, Grandmasters::class.java.getDeclaredMethod("onMainScreenEntry").declaringClass)
-            // Wisdom Acquired! dialog must be handled by Grandmasters.handleDialogs before generic fallbacks.
+            // Wisdom Acquired! dialog must be handled by Grandmasters.handleDialogs after super.handleDialogs.
             assertEquals(
                 Grandmasters::class.java,
                 Grandmasters::class.java.getDeclaredMethod("handleDialogs", DialogInterface::class.java, Map::class.java).declaringClass,
+            )
+        }
+
+        @Test
+        fun `Wisdom Acquired dialog returned as Unhandled by super handleDialogs is intercepted without recovery`() {
+            var closedDialog: DialogInterface? = null
+            val handled =
+                resolveGrandmastersDialogResult(DialogHandlerResult.Unhandled(DialogWisdomAcquired)) {
+                    closedDialog = it
+                }
+            assertEquals(DialogHandlerResult.Handled(DialogWisdomAcquired), handled)
+            assertEquals(DialogWisdomAcquired, closedDialog)
+
+            // Deferred, NoDialogDetected, and unrelated Unhandled dialogs pass through untouched.
+            var called = false
+            assertEquals(
+                DialogHandlerResult.Deferred(DialogWisdomAcquired),
+                resolveGrandmastersDialogResult(DialogHandlerResult.Deferred(DialogWisdomAcquired)) { called = true },
+            )
+            assertEquals(
+                DialogHandlerResult.NoDialogDetected,
+                resolveGrandmastersDialogResult(DialogHandlerResult.NoDialogDetected) { called = true },
+            )
+            assertEquals(
+                DialogHandlerResult.Unhandled(DialogTryAgain),
+                resolveGrandmastersDialogResult(DialogHandlerResult.Unhandled(DialogTryAgain)) { called = true },
+            )
+            assertFalse(called)
+
+            // Grandmasters.handleDialogs must delegate to super.handleDialogs first (single getDialog read)
+            // instead of calling DialogUtils.getDialog before super and leaking Unhandled(DialogWisdomAcquired).
+            val gmSrc = findSourceFile("android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/Grandmasters.kt").readText().replace("\r\n", "\n")
+            val handleBlock = gmSrc.substringAfter("override fun handleDialogs(").substringBefore("override fun checkCampaignSpecificConditions(")
+            assertTrue(
+                handleBlock.contains("resolveGrandmastersDialogResult(super.handleDialogs(dialog, args))"),
+                "Grandmasters.handleDialogs must delegate to super.handleDialogs once and intercept Unhandled(wisdom_acquired)",
+            )
+            assertFalse(
+                handleBlock.contains("DialogUtils.getDialog("),
+                "Grandmasters.handleDialogs must not run a pre-super DialogUtils.getDialog that causes a double read",
             )
         }
 
@@ -1759,6 +1800,16 @@ class GrandmastersTurnLoopTest {
             val failBlock = runSpecial.substringAfter("if (!completed) {").substringBefore("return false")
             assertTrue(failBlock.contains("specialRaceRunAbortGuard.recordAbort()"), "failed post-entry special race must advance specialRaceRunAbortGuard")
             assertTrue(runSpecial.contains("resetRaceScreenAbortGuards()"), "completed special race must reset abort guards")
+        }
+
+        @Test
+        fun `Campaign handleDialogs suppresses Unknown dialog warning when Grandmasters claims Wisdom Acquired`() {
+            val campaignSrc = findSourceFile("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt").readText().replace("\r\n", "\n")
+            val elseBlock = campaignSrc.substringAfter("else -> {\n                if (!isScenarioHandledDialog(result.dialog.name)) {").substringBefore("return DialogHandlerResult.Unhandled(result.dialog)")
+            assertTrue(elseBlock.contains("Unknown dialog"), "unknown-dialog warning must be gated behind !isScenarioHandledDialog(result.dialog.name)")
+            assertTrue(campaignSrc.contains("protected open fun isScenarioHandledDialog(name: String): Boolean = false"))
+            val gmSrc = findSourceFile("android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/Grandmasters.kt").readText().replace("\r\n", "\n")
+            assertTrue(gmSrc.contains("override fun isScenarioHandledDialog(name: String): Boolean = name == DialogWisdomAcquired.name"))
         }
 
         private fun findSourceFile(relativePath: String): File {

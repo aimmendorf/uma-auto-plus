@@ -10,6 +10,34 @@ enum class GoddessColor(val displayName: String) {
     YELLOW("Byerley Turk"),
 }
 
+/** Observed state of one left-sidebar Fragments slot, distinguishing confirmed empty diamonds from occluded or unreadable slots. */
+enum class FragmentSlotState {
+    RED,
+    BLUE,
+    YELLOW,
+    EMPTY,
+    UNREADABLE,
+    ;
+
+    fun toGoddessColorOrNull(): GoddessColor? =
+        when (this) {
+            RED -> GoddessColor.RED
+            BLUE -> GoddessColor.BLUE
+            YELLOW -> GoddessColor.YELLOW
+            EMPTY, UNREADABLE -> null
+        }
+
+    companion object {
+        fun fromGoddessColorOrEmpty(color: GoddessColor?): FragmentSlotState =
+            when (color) {
+                GoddessColor.RED -> RED
+                GoddessColor.BLUE -> BLUE
+                GoddessColor.YELLOW -> YELLOW
+                null -> EMPTY
+            }
+    }
+}
+
 enum class FragmentStat {
     SPEED,
     STAMINA,
@@ -35,9 +63,11 @@ object GrandmastersGeometry {
     const val SPECIAL_RACE_BUTTON_X = 710
     const val SPECIAL_RACE_BUTTON_Y = 1620
 
-    /** Main screen Tree button center (normal turns vs race-day layout). */
+    /** Main screen Tree button center (normal 4-button row, summer camp 3-button row, vs race-day layout). */
     const val TREE_BUTTON_NORMAL_X = 663
     const val TREE_BUTTON_NORMAL_Y = 1720
+    const val TREE_BUTTON_CAMP_X = 540
+    const val TREE_BUTTON_CAMP_Y = 1715
     const val TREE_BUTTON_RACEDAY_X = 894
     const val TREE_BUTTON_RACEDAY_Y = 1660
 
@@ -514,10 +544,12 @@ private fun dominantGoddessColor(red: Int, blue: Int, yellow: Int, minCount: Int
 }
 
 /**
- * Predicts the Divine Wisdom color produced by an 8-fragment Insight Tree.
+ * Predicts the Divine Wisdom color produced by an 8-fragment Insight Tree when deterministic.
  * Row-1 crystals take the left parent of each pair (slots 0, 2, 4, 6); row-2 crystals take slots 0
  * and 4. If both row-2 crystals match, that goddess wins; otherwise whichever of those two colors
- * appears more often across all 8 fragments wins (third color ignored; ties break to slot 0).
+ * appears more often across all 8 fragments wins (third color ignored). On an equal count between
+ * distinct row-2 colors, the game flips a coin, so prediction returns null and callers read the
+ * actual goddess from the "Wisdom Acquired!" dialog or the Insight Tree.
  */
 fun predictWisdomColor(slots: List<GoddessColor?>): GoddessColor? {
     if (slots.size != 8 || slots.any { it == null }) return null
@@ -527,7 +559,126 @@ fun predictWisdomColor(slots: List<GoddessColor?>): GoddessColor? {
     if (leftRow2 == rightRow2) return leftRow2
     val leftCount = filled.count { it == leftRow2 }
     val rightCount = filled.count { it == rightRow2 }
+    if (leftCount == rightCount) return null
     return if (rightCount > leftCount) rightRow2 else leftRow2
+}
+
+/**
+ * Resolves the ready Divine Wisdom color from deterministic 8-slot prediction first, falling back
+ * to the actual goddess color read from the "Wisdom Acquired!" dialog or an Insight Tree peek when
+ * the 8-slot count is tied (or when the sidebar is hidden on Finale race day).
+ */
+fun resolveReadyWisdomColor(
+    slots: List<GoddessColor?>,
+    observedDialogOrTreeColor: GoddessColor?,
+): GoddessColor? = predictWisdomColor(slots) ?: observedDialogOrTreeColor
+
+internal const val PROGENITORS_FRAGMENT_EVENT_PREFIX = "A Change of Pace with the Goddesses"
+
+/**
+ * True inside the 7-turn fragment-building windows immediately preceding turns 48 (Classic Arima
+ * Kinen / WBC) and 72 (Senior Arima Kinen / SWBC): turns 41-47 and 65-71.
+ */
+fun isInProgenitorsRedWindow(day: Int): Boolean =
+    day > 0 && ((48 - day) in 1..7 || (72 - day) in 1..7)
+
+/**
+ * Projects the 8-slot Fragments tree after a committed training grants [fragment] (1 copy normally,
+ * 2 copies on an x2 badge), leaving an already-full 8/8 tree or null [fragment] unchanged.
+ */
+fun projectSlotsAfterTraining(
+    slots: List<GoddessColor?>,
+    fragment: FragmentRead?,
+): List<GoddessColor?> {
+    if (slots.size != 8 || fragment == null) return slots
+    val firstEmpty = slots.indexOfFirst { it == null }
+    if (firstEmpty < 0) return slots
+    val copies = if (fragment.isDouble) 2 else 1
+    val updated = slots.toMutableList()
+    for (offset in 0 until copies) {
+        val idx = firstEmpty + offset
+        if (idx >= 8) break
+        updated[idx] = fragment.color
+    }
+    return updated
+}
+
+/**
+ * Chooses the fragment colour for "A Change of Pace with the Goddesses" in Grandmasters when the
+ * next fragment lands in 1-based slot 1 (index 0) or slot 5 (index 4), or decides the count
+ * between the slot-1 and slot-5 colours (indices 5..7 while `slot1 != slot5` and neither has
+ * clinched a majority over the remaining empty slots). Returns null when normal stat weighting
+ * should stay in charge (slots 2-4, full or clinched tree, or malformed slot list).
+ */
+fun chooseProgenitorsFragmentColor(
+    slots: List<GoddessColor?>,
+    day: Int,
+    tieBreakColor: (GoddessColor, GoddessColor) -> GoddessColor = { c1, _ -> c1 },
+): GoddessColor? {
+    if (slots.size != 8) return null
+    val nextIndex = slots.indexOfFirst { it == null }
+    if (nextIndex < 0) return null
+    if (slots.subList(nextIndex, 8).any { it != null }) return null
+    val wantRed = isInProgenitorsRedWindow(day)
+    return when (nextIndex) {
+        0 -> if (wantRed) GoddessColor.RED else null
+        in 1..3 -> null
+        4 -> {
+            val c1 = slots[0] ?: return null
+            if (wantRed) GoddessColor.RED else c1
+        }
+        in 5..7 -> {
+            val c1 = slots[0] ?: return null
+            val c5 = slots[4] ?: return null
+            if (c1 == c5) return null
+            val count1 = slots.count { it == c1 }
+            val count5 = slots.count { it == c5 }
+            val remaining = 8 - nextIndex
+            if (kotlin.math.abs(count1 - count5) > remaining) return null
+            when {
+                wantRed && (c1 == GoddessColor.RED || c5 == GoddessColor.RED) -> GoddessColor.RED
+                count1 > count5 -> c1
+                count5 > count1 -> c5
+                else -> tieBreakColor(c1, c5)
+            }
+        }
+        else -> null
+    }
+}
+
+internal fun parseEventOptionFragmentColor(rewardText: String): GoddessColor? {
+    val lower = rewardText.lowercase()
+    return when {
+        lower.contains("gain a red fragment") -> GoddessColor.RED
+        lower.contains("gain a blue fragment") -> GoddessColor.BLUE
+        lower.contains("gain a yellow fragment") -> GoddessColor.YELLOW
+        else -> null
+    }
+}
+
+fun selectProgenitorsFragmentEventOption(
+    eventTitle: String,
+    eventRewards: List<String>,
+    selectionWeights: List<Int>,
+    slots: List<GoddessColor?>,
+    day: Int,
+): Int? {
+    if (!eventTitle.startsWith(PROGENITORS_FRAGMENT_EVENT_PREFIX, ignoreCase = true)) return null
+    if (eventRewards.isEmpty() || selectionWeights.size != eventRewards.size) return null
+    val indexByColor = LinkedHashMap<GoddessColor, Int>()
+    eventRewards.forEachIndexed { idx, reward ->
+        parseEventOptionFragmentColor(reward)?.let { color ->
+            indexByColor.putIfAbsent(color, idx)
+        }
+    }
+    if (indexByColor.size < 3) return null
+    val desired =
+        chooseProgenitorsFragmentColor(slots, day) { c1, c5 ->
+            val w1 = selectionWeights.getOrElse(indexByColor.getValue(c1)) { 0 }
+            val w5 = selectionWeights.getOrElse(indexByColor.getValue(c5)) { 0 }
+            if (w5 > w1) c5 else c1
+        } ?: return null
+    return indexByColor[desired]
 }
 
 private fun gmScaledCount(baseAt1080: Int, width: Int): Int {
@@ -535,9 +686,44 @@ private fun gmScaledCount(baseAt1080: Int, width: Int): Int {
     return (baseAt1080 * scale * scale).toInt().coerceAtLeast(1)
 }
 
-/** Reads the 8 slots of the left Fragments sidebar (null for empty or unreadable slots). */
-fun readGrandmastersFragmentSlots(sampler: SparkPixelSampler, width: Int, height: Int): List<GoddessColor?> {
-    if (width < 720 || height < 1280) return List(8) { null }
+/**
+ * True when a sidebar slot box matches the unoccluded empty Fragments diamond: a light neutral
+ * grey fill (~216 RGB, low saturation) framed by its thin white outer bezel, with no dark scrim.
+ */
+private fun isEmptyGrandmastersSidebarSlot(
+    sampler: SparkPixelSampler,
+    x0: Int,
+    y0: Int,
+    x1: Int,
+    y1: Int,
+    step: Int = 2,
+): Boolean {
+    var total = 0
+    var emptyGrey = 0
+    var whiteBorder = 0
+    var dark = 0
+    for (y in y0..y1 step step) {
+        for (x in x0..x1 step step) {
+            val argb = sampler.argb(x, y)
+            val r = (argb ushr 16) and 0xFF
+            val g = (argb ushr 8) and 0xFF
+            val b = argb and 0xFF
+            val mx = maxOf(r, g, b)
+            val mn = minOf(r, g, b)
+            val s = if (mx > 0) (mx - mn) * 255 / mx else 0
+            total++
+            if (mx in 175..234 && s <= 25) emptyGrey++
+            if (mn >= 235) whiteBorder++
+            if (mx < 80) dark++
+        }
+    }
+    if (total == 0 || dark > 0) return false
+    return emptyGrey * 100 >= total * 55 && whiteBorder * 100 in (total * 4)..(total * 35)
+}
+
+/** Reads the 8 slots of the left Fragments sidebar with explicit [FragmentSlotState.EMPTY] vs [FragmentSlotState.UNREADABLE] states. */
+fun readGrandmastersFragmentSlotStates(sampler: SparkPixelSampler, width: Int, height: Int): List<FragmentSlotState> {
+    if (width < 720 || height < 1280) return List(8) { FragmentSlotState.UNREADABLE }
     val minHits = gmScaledCount(120, width)
     return GrandmastersGeometry.SIDEBAR_SLOT_BOXES.map { box ->
         val x0 = gmScaleX(box[0], width)
@@ -545,9 +731,18 @@ fun readGrandmastersFragmentSlots(sampler: SparkPixelSampler, width: Int, height
         val x1 = gmScaleX(box[2], width)
         val y1 = gmScaleY(box[3], ScreenBand.MIDDLE, width, height)
         val (r, b, y) = countGoddessHsv(sampler, x0, y0, x1, y1, step = 2)
-        dominantGoddessColor(r, b, y, minCount = minHits)
+        when (dominantGoddessColor(r, b, y, minCount = minHits)) {
+            GoddessColor.RED -> FragmentSlotState.RED
+            GoddessColor.BLUE -> FragmentSlotState.BLUE
+            GoddessColor.YELLOW -> FragmentSlotState.YELLOW
+            null -> if (isEmptyGrandmastersSidebarSlot(sampler, x0, y0, x1, y1, step = 2)) FragmentSlotState.EMPTY else FragmentSlotState.UNREADABLE
+        }
     }
 }
+
+/** Reads the 8 slots of the left Fragments sidebar (null for empty or unreadable slots). */
+fun readGrandmastersFragmentSlots(sampler: SparkPixelSampler, width: Int, height: Int): List<GoddessColor?> =
+    readGrandmastersFragmentSlotStates(sampler, width, height).map { it.toGoddessColorOrNull() }
 
 private fun classifyBadgeStatIcon(sampler: SparkPixelSampler, x0: Int, y0: Int, x1: Int, y1: Int, width: Int): FragmentStat? {
     val w = x1 - x0
@@ -721,46 +916,151 @@ fun readGrandmastersTrainingFragments(
     return out
 }
 
-private fun countWisdomPinkPill(sampler: SparkPixelSampler, x0: Int, y0: Int, x1: Int, y1: Int): Int {
-    var count = 0
+private data class WisdomPinkPillMeasurement(
+    val hits: Int,
+    val solidRows: Int,
+    val textRows: Int,
+)
+
+private fun isWisdomPillPink(r: Int, g: Int, b: Int): Boolean = r >= 215 && g <= 85 && b >= 100
+
+private fun measureWisdomPinkPill(
+    sampler: SparkPixelSampler,
+    x0: Int,
+    y0: Int,
+    x1: Int,
+    y1: Int,
+    minRunPx: Int,
+    minWhiteInRow: Int,
+): WisdomPinkPillMeasurement {
+    var hits = 0
+    var solidRows = 0
+    var textRows = 0
     for (y in y0..y1 step 2) {
+        var currentRun = 0
+        var maxRowRun = 0
+        var firstPinkX = -1
+        var lastPinkX = -1
+        var whiteBetweenPink = 0
+        var pendingWhite = 0
+        var transitions = 0
+        var prevPink = false
         for (x in x0..x1 step 2) {
             val argb = sampler.argb(x, y)
             val r = (argb ushr 16) and 0xFF
             val g = (argb ushr 8) and 0xFF
             val b = argb and 0xFF
-            if (r >= 215 && g <= 85 && b >= 100) count++
+            val pink = isWisdomPillPink(r, g, b)
+            if (x > x0 && pink != prevPink) transitions++
+            prevPink = pink
+            if (pink) {
+                hits++
+                if (firstPinkX < 0) firstPinkX = x
+                lastPinkX = x
+                whiteBetweenPink += pendingWhite
+                pendingWhite = 0
+                currentRun += 2
+                if (currentRun > maxRowRun) maxRowRun = currentRun
+            } else {
+                currentRun = 0
+                if (firstPinkX >= 0 && r >= 210 && g >= 210 && b >= 210) {
+                    pendingWhite++
+                }
+            }
+        }
+        if (maxRowRun >= minRunPx) solidRows++
+        val pinkSpan = if (firstPinkX >= 0) lastPinkX - firstPinkX else 0
+        if (pinkSpan >= minRunPx && whiteBetweenPink >= minWhiteInRow && transitions >= 10) {
+            textRows++
         }
     }
-    return count
+    return WisdomPinkPillMeasurement(hits = hits, solidRows = solidRows, textRows = textRows)
 }
 
-/** True when the magenta "Wisdom Ready" pill is lit above the Tree button on the normal main screen. */
-fun grandmastersWisdomReadyOnMain(sampler: SparkPixelSampler, width: Int, height: Int): Boolean {
-    if (width < 720 || height < 1280) return false
-    val hits =
-        countWisdomPinkPill(
-            sampler,
-            gmScaleX(545, width),
-            gmScaleY(1590, ScreenBand.BOTTOM, width, height),
-            gmScaleX(785, width),
-            gmScaleY(1640, ScreenBand.BOTTOM, width, height),
-        )
-    return hits >= gmScaledCount(1000, width)
+/** Main-screen Tree button layout where the "Wisdom Ready" pill is currently lit. */
+enum class GrandmastersMainTreeLayout(
+    val buttonX: Int,
+    val buttonY: Int,
+) {
+    NORMAL(GrandmastersGeometry.TREE_BUTTON_NORMAL_X, GrandmastersGeometry.TREE_BUTTON_NORMAL_Y),
+    CAMP(GrandmastersGeometry.TREE_BUTTON_CAMP_X, GrandmastersGeometry.TREE_BUTTON_CAMP_Y),
 }
+
+/**
+ * Resolves the main-screen Tree layout from measured normal and camp pill boxes.
+ * Each candidate requires pixel mass, solid horizontal magenta cap rows, and white-text-on-magenta
+ * interior rows ("Wisdom Ready"), rejecting solid pink character outfits; CAMP overrides NORMAL
+ * only when NORMAL is invalid or CAMP leads by at least 1.5x.
+ */
+internal fun resolveWisdomReadyMainLayout(
+    normalHits: Int,
+    normalSolidRows: Int,
+    campHits: Int,
+    campSolidRows: Int,
+    minHits: Int,
+    minSolidRows: Int = 4,
+    normalTextRows: Int = 4,
+    campTextRows: Int = 4,
+    minTextRows: Int = 4,
+): GrandmastersMainTreeLayout? {
+    val normalValid = normalHits >= minHits && normalSolidRows >= minSolidRows && normalTextRows >= minTextRows
+    val campValid = campHits >= minHits && campSolidRows >= minSolidRows && campTextRows >= minTextRows
+    return when {
+        campValid && (!normalValid || campHits * 2 >= normalHits * 3) -> GrandmastersMainTreeLayout.CAMP
+        normalValid -> GrandmastersMainTreeLayout.NORMAL
+        else -> null
+    }
+}
+
+/**
+ * Returns which main-screen Tree layout ([GrandmastersMainTreeLayout.NORMAL] 4-button row or
+ * [GrandmastersMainTreeLayout.CAMP] 3-button summer camp row) currently displays the lit magenta
+ * "Wisdom Ready" pill, or null when neither pill box matches the pill caps, white text interior,
+ * and mass.
+ */
+fun grandmastersWisdomReadyLayoutOnMain(
+    sampler: SparkPixelSampler,
+    width: Int,
+    height: Int,
+): GrandmastersMainTreeLayout? {
+    if (width < 720 || height < 1280) return null
+    val y0 = gmScaleY(1590, ScreenBand.BOTTOM, width, height)
+    val y1 = gmScaleY(1640, ScreenBand.BOTTOM, width, height)
+    val minRunPx = (130 * width) / 1080
+    val minWhiteInRow = maxOf(4, (10 * width) / 1080)
+    val normal = measureWisdomPinkPill(sampler, gmScaleX(545, width), y0, gmScaleX(785, width), y1, minRunPx, minWhiteInRow)
+    val camp = measureWisdomPinkPill(sampler, gmScaleX(420, width), y0, gmScaleX(660, width), y1, minRunPx, minWhiteInRow)
+    return resolveWisdomReadyMainLayout(
+        normalHits = normal.hits,
+        normalSolidRows = normal.solidRows,
+        campHits = camp.hits,
+        campSolidRows = camp.solidRows,
+        minHits = gmScaledCount(1000, width),
+        normalTextRows = normal.textRows,
+        campTextRows = camp.textRows,
+    )
+}
+
+/** True when the magenta "Wisdom Ready" pill is lit above the Tree button on the normal or summer camp main screen. */
+fun grandmastersWisdomReadyOnMain(sampler: SparkPixelSampler, width: Int, height: Int): Boolean =
+    grandmastersWisdomReadyLayoutOnMain(sampler, width, height) != null
 
 /** True when the magenta "Wisdom Ready" pill is lit above the right-side Tree button on a race-day main screen. */
 fun grandmastersWisdomReadyOnRaceDay(sampler: SparkPixelSampler, width: Int, height: Int): Boolean {
     if (width < 720 || height < 1280) return false
-    val hits =
-        countWisdomPinkPill(
+    val minRunPx = (130 * width) / 1080
+    val minWhiteInRow = maxOf(4, (10 * width) / 1080)
+    val measured =
+        measureWisdomPinkPill(
             sampler,
             gmScaleX(780, width),
             gmScaleY(1522, ScreenBand.BOTTOM, width, height),
             gmScaleX(1005, width),
             gmScaleY(1570, ScreenBand.BOTTOM, width, height),
+            minRunPx,
+            minWhiteInRow,
         )
-    return hits >= gmScaledCount(1000, width)
+    return measured.hits >= gmScaledCount(1000, width) && measured.solidRows >= 4 && measured.textRows >= 4
 }
 
 private fun isGmDialogGreen(r: Int, g: Int, b: Int): Boolean = g >= 180 && g - r >= 40 && g - b >= 120

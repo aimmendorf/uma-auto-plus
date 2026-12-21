@@ -161,8 +161,55 @@ class StartAfterMidLaunchStopTest {
 
         @Test
         fun `a navigation that stopped on a setup screen leaves no career in the slot`() {
-            for (state in listOf("SCENARIO_SELECT", "TRAINEE_SELECT_SCREEN", "LEGACY_SELECT_SCREEN", "SUPPORT_DECK_SCREEN", "PRE_RUN_CONFIRMATION")) {
+            val navigatorSetupStates =
+                CareerLaunchNavigator.LaunchScreenState.entries
+                    .filter { CareerLaunchNavigator.isPreCareerSetupState(it) }
+                    .map { it.name }
+                    .toSet()
+            assertEquals(navigatorSetupStates, CAREER_SETUP_SCREENS, "QueueSkip.CAREER_SETUP_SCREENS must match CareerLaunchNavigator.isPreCareerSetupState")
+            for (state in CAREER_SETUP_SCREENS) {
                 assertFalse(navigationLeftCareer(careerExpected = true, nav = failedOn(state)), state)
+            }
+        }
+
+        @Test
+        fun `TP restore prompts clear careerStartTapped after a rejected Start Career tap and pre-career refusals claim no career`() {
+            val tappedBeforeTpPrompt =
+                LaunchLatchUpdate(
+                    careerLaunchInitiated = true,
+                    newCareerLaunched = true,
+                    careerLaunchScreenSeen = true,
+                    careerStartTapped = true,
+                )
+            val onTpDialog =
+                applyLaunchStateLatch(
+                    detectedState = CareerLaunchNavigator.LaunchScreenState.TP_RESTORE_DIALOG,
+                    rosterSelectionPending = false,
+                    finalizeToHomeMode = false,
+                    launchFlowEntered = true,
+                    current = tappedBeforeTpPrompt,
+                )
+            assertFalse(onTpDialog.careerStartTapped, "TP_RESTORE_DIALOG proves Start Career was bounced for low TP")
+            val onTpQuantity =
+                applyLaunchStateLatch(
+                    detectedState = CareerLaunchNavigator.LaunchScreenState.RECOVER_TP_QUANTITY,
+                    rosterSelectionPending = false,
+                    finalizeToHomeMode = false,
+                    launchFlowEntered = true,
+                    current = tappedBeforeTpPrompt,
+                )
+            assertFalse(onTpQuantity.careerStartTapped, "RECOVER_TP_QUANTITY during launch proves Start Career has not started a career yet")
+
+            for (key in PRE_CAREER_LAUNCH_REFUSAL_KEYS) {
+                for (tapped in listOf(false, true)) {
+                    assertFalse(
+                        navigationLeftCareer(
+                            careerExpected = true,
+                            nav = NavigationResult(success = false, lastDetectedState = "TP_RESTORE_DIALOG", reasonKey = key, careerStartTapped = tapped),
+                        ),
+                        "$key (careerStartTapped=$tapped) must never claim a career in flight",
+                    )
+                }
             }
         }
 
@@ -205,6 +252,283 @@ class StartAfterMidLaunchStopTest {
                     )
                 }
             }
+        }
+
+        @Test
+        fun `career-end sparks-reroll Restore TP prompt is excluded from launch TP_RESTORE_DIALOG so an unfinalized career stays in flight`() {
+            val rerollPrompt = "You need 30 more TP to reroll Sparks. Restore TP?"
+            assertFalse(
+                isLaunchTpRestorePrompt(
+                    ocrBody = rerollPrompt,
+                    launchFlowEntered = false,
+                    finalizeToHomeMode = false,
+                    previousCareerCompleteMode = false,
+                    resumeInProgressCareerMode = false,
+                ),
+                "cold restart on the sparks-reroll Restore TP prompt must never classify as launch TP_RESTORE_DIALOG",
+            )
+            assertFalse(
+                isLaunchTpRestorePrompt(
+                    ocrBody = rerollPrompt,
+                    launchFlowEntered = false,
+                    finalizeToHomeMode = false,
+                    previousCareerCompleteMode = false,
+                    resumeInProgressCareerMode = true,
+                ),
+            )
+            assertFalse(
+                isLaunchTpRestorePrompt(
+                    ocrBody = rerollPrompt,
+                    launchFlowEntered = true,
+                    finalizeToHomeMode = false,
+                    previousCareerCompleteMode = false,
+                    resumeInProgressCareerMode = false,
+                ),
+            )
+            // Garbled OCR without "reroll Sparks" before Home during finalize, between-run, or resumed-career
+            // navigation also stays excluded from launch TP_RESTORE_DIALOG.
+            assertFalse(
+                isLaunchTpRestorePrompt(
+                    ocrBody = "Restore TP?",
+                    launchFlowEntered = false,
+                    finalizeToHomeMode = true,
+                    previousCareerCompleteMode = false,
+                    resumeInProgressCareerMode = false,
+                ),
+            )
+            assertFalse(
+                isLaunchTpRestorePrompt(
+                    ocrBody = "Restore TP?",
+                    launchFlowEntered = false,
+                    finalizeToHomeMode = false,
+                    previousCareerCompleteMode = true,
+                    resumeInProgressCareerMode = false,
+                ),
+            )
+            assertFalse(
+                isLaunchTpRestorePrompt(
+                    ocrBody = "Restore TP?",
+                    launchFlowEntered = false,
+                    finalizeToHomeMode = false,
+                    previousCareerCompleteMode = false,
+                    resumeInProgressCareerMode = true,
+                ),
+            )
+
+            // Launch-flow Restore TP prompts remain classified as TP_RESTORE_DIALOG and keep their pre-career refusal.
+            val launchPrompt = "You need 30 more TP to start a Career. Restore TP?"
+            assertTrue(
+                isLaunchTpRestorePrompt(
+                    ocrBody = launchPrompt,
+                    launchFlowEntered = true,
+                    finalizeToHomeMode = false,
+                    previousCareerCompleteMode = false,
+                    resumeInProgressCareerMode = false,
+                ),
+            )
+            assertTrue(
+                isLaunchTpRestorePrompt(
+                    ocrBody = launchPrompt,
+                    launchFlowEntered = false,
+                    finalizeToHomeMode = false,
+                    previousCareerCompleteMode = false,
+                    resumeInProgressCareerMode = true,
+                ),
+            )
+            assertTrue(
+                isLaunchTpRestorePrompt(
+                    ocrBody = "Restore TP?",
+                    launchFlowEntered = true,
+                    finalizeToHomeMode = false,
+                    previousCareerCompleteMode = true,
+                    resumeInProgressCareerMode = false,
+                ),
+            )
+            assertFalse(
+                isLaunchTpRestorePrompt(
+                    ocrBody = "Delete this saved career?",
+                    launchFlowEntered = true,
+                    finalizeToHomeMode = false,
+                    previousCareerCompleteMode = false,
+                    resumeInProgressCareerMode = false,
+                ),
+            )
+
+            val tpDetect =
+                navigator
+                    .substringAfter("if (ButtonNo.check(iu, sourceBitmap = bitmap)) {")
+                    .substringBefore("if (ButtonResume.check(iu, sourceBitmap = bitmap)) {")
+            assertTrue(
+                tpDetect.contains("classifyTpRestorePrompt("),
+                "TP_RESTORE_DIALOG detection must delegate to classifyTpRestorePrompt instead of matching any body containing TP",
+            )
+            assertTrue(
+                navigationLeftCareer(
+                    careerExpected = true,
+                    nav = NavigationResult(success = false, lastDetectedState = "SPARKS_REROLL_TP_PROMPT", reasonKey = "STUCK_ON_SCREEN"),
+                ),
+                "routing the sparks-reroll prompt to SPARKS_REROLL_TP_PROMPT keeps an unfinalized career reported as in flight",
+            )
+        }
+
+        @Test
+        fun `sparks-reroll Restore TP prompt is declined with No both inline and on restart without TP_EMPTY`() {
+            val rerollPrompt = "You need 30 more TP to reroll Sparks. Restore TP?"
+            // Path B: restart on an open sparks-reroll prompt classifies as SPARKS_REROLL in every mode,
+            // never LAUNCH (TP_EMPTY), and keeps the career recognized as an open career-end screen.
+            for (launchFlow in listOf(false, true)) {
+                for (finalize in listOf(false, true)) {
+                    for (prevComplete in listOf(false, true)) {
+                        for (resume in listOf(false, true)) {
+                            assertEquals(
+                                TpRestorePromptKind.SPARKS_REROLL,
+                                classifyTpRestorePrompt(rerollPrompt, launchFlow, finalize, prevComplete, resume),
+                                "reroll prompt must classify as SPARKS_REROLL (launch=$launchFlow, finalize=$finalize, prev=$prevComplete, resume=$resume)",
+                            )
+                        }
+                    }
+                }
+            }
+            // Garbled pre-Home career-end or direct-resume "Restore TP?" also classifies as SPARKS_REROLL.
+            assertEquals(
+                TpRestorePromptKind.SPARKS_REROLL,
+                classifyTpRestorePrompt("Restore TP?", launchFlowEntered = false, finalizeToHomeMode = true, previousCareerCompleteMode = false, resumeInProgressCareerMode = false),
+            )
+            assertEquals(
+                TpRestorePromptKind.SPARKS_REROLL,
+                classifyTpRestorePrompt("Restore TP?", launchFlowEntered = false, finalizeToHomeMode = false, previousCareerCompleteMode = true, resumeInProgressCareerMode = false),
+            )
+            assertEquals(
+                TpRestorePromptKind.SPARKS_REROLL,
+                classifyTpRestorePrompt("Restore TP?", launchFlowEntered = false, finalizeToHomeMode = false, previousCareerCompleteMode = false, resumeInProgressCareerMode = false, careerInFlightMode = true),
+            )
+            assertFalse(
+                isLaunchTpRestorePrompt("Restore TP?", launchFlowEntered = false, finalizeToHomeMode = false, previousCareerCompleteMode = false, resumeInProgressCareerMode = false, careerInFlightMode = true),
+            )
+            // Launch-flow Restore TP prompts remain LAUNCH (unchanged TP_EMPTY refusal), and explicit
+            // launch wording never misclassifies as SPARKS_REROLL in any mode combination.
+            val realLaunchPrompt = "You need 6 more TP to start a Career playthrough. Restore TP?"
+            for (launchFlow in listOf(false, true)) {
+                for (finalize in listOf(false, true)) {
+                    for (prevComplete in listOf(false, true)) {
+                        for (resume in listOf(false, true)) {
+                            for (inFlight in listOf(false, true)) {
+                                assertEquals(
+                                    TpRestorePromptKind.LAUNCH,
+                                    classifyTpRestorePrompt(realLaunchPrompt, launchFlow, finalize, prevComplete, resume, inFlight),
+                                    "launch prompt must classify as LAUNCH, never SPARKS_REROLL (launch=$launchFlow, finalize=$finalize, prev=$prevComplete, resume=$resume, inFlight=$inFlight)",
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            // Receiving TP_RESTORE_DIALOG clears careerStartTapped so a following stuck bail does not claim a career in flight.
+            val afterTpDialog =
+                applyLaunchStateLatch(
+                    detectedState = CareerLaunchNavigator.LaunchScreenState.TP_RESTORE_DIALOG,
+                    rosterSelectionPending = false,
+                    finalizeToHomeMode = false,
+                    launchFlowEntered = false,
+                    current = LaunchLatchUpdate(careerLaunchInitiated = true, newCareerLaunched = true, careerLaunchScreenSeen = true, careerStartTapped = true),
+                )
+            assertFalse(afterTpDialog.careerStartTapped, "TP_RESTORE_DIALOG must clear careerStartTapped")
+            assertFalse(
+                navigationLeftCareer(
+                    careerExpected = false,
+                    nav = NavigationResult(success = false, lastDetectedState = "TP_RESTORE_DIALOG", reasonKey = "STUCK_ON_SCREEN", careerLaunched = afterTpDialog.careerStartTapped),
+                ),
+                "a stuck bail after TP_RESTORE_DIALOG with no expected career must not claim a career in flight",
+            )
+            assertEquals(
+                TpRestorePromptKind.LAUNCH,
+                classifyTpRestorePrompt("You need 30 more TP to start a Career. Restore TP?", launchFlowEntered = true, finalizeToHomeMode = false, previousCareerCompleteMode = false, resumeInProgressCareerMode = false),
+            )
+            assertEquals(
+                TpRestorePromptKind.LAUNCH,
+                classifyTpRestorePrompt("Restore TP?", launchFlowEntered = true, finalizeToHomeMode = false, previousCareerCompleteMode = true, resumeInProgressCareerMode = false),
+            )
+            assertEquals(
+                TpRestorePromptKind.NONE,
+                classifyTpRestorePrompt("Delete this saved career?", launchFlowEntered = true, finalizeToHomeMode = false, previousCareerCompleteMode = false, resumeInProgressCareerMode = false),
+            )
+
+            // Restart decline step clicks No once, sets sparksRerollAttempted only when No actually landed,
+            // and continues navigation without TP_EMPTY.
+            var restartNoClicks = 0
+            val decline = declineSparksRerollTpPrompt(clickNo = { restartNoClicks++; true })
+            assertEquals(1, restartNoClicks)
+            assertTrue(decline.clickedNo)
+            assertTrue(decline.markRerollAttempted)
+            assertTrue(decline.continuesNavigation)
+            val failedDecline = declineSparksRerollTpPrompt(clickNo = { false })
+            assertFalse(failedDecline.clickedNo)
+            assertFalse(failedDecline.markRerollAttempted, "a missed No click must not mark the reroll handled")
+            assertTrue(failedDecline.continuesNavigation)
+            assertTrue(CareerLaunchNavigator.isPositiveCareerSignalState(CareerLaunchNavigator.LaunchScreenState.SPARKS_REROLL_TP_PROMPT))
+            assertTrue(CareerLaunchNavigator.LaunchScreenState.SPARKS_REROLL_TP_PROMPT in BetweenRunRecovery.CAREER_END_STATES)
+
+            // Path A: inline reroll unavailable dismiss clicks No first (and skips Cancel when No hits),
+            // falling back to Cancel only when No is absent (spend-confirmation dialog).
+            var noClicks = 0
+            var cancelClicks = 0
+            assertTrue(
+                dismissUnavailableRerollPrompt(
+                    clickNo = { noClicks++; true },
+                    clickCancel = { cancelClicks++; true },
+                ),
+            )
+            assertEquals(1, noClicks)
+            assertEquals(0, cancelClicks)
+            assertTrue(
+                dismissUnavailableRerollPrompt(
+                    clickNo = { noClicks++; false },
+                    clickCancel = { cancelClicks++; true },
+                ),
+            )
+            assertEquals(2, noClicks)
+            assertEquals(1, cancelClicks)
+
+            // Wiring checks: detection routes to SPARKS_REROLL_TP_PROMPT, handleState dispatches it,
+            // handler never returns TP_EMPTY, and inline fallback uses dismissUnavailableRerollPrompt.
+            val tpDetect =
+                navigator
+                    .substringAfter("if (ButtonNo.check(iu, sourceBitmap = bitmap)) {")
+                    .substringBefore("if (ButtonResume.check(iu, sourceBitmap = bitmap)) {")
+            assertTrue(
+                tpDetect.contains("classifyTpRestorePrompt(body, launchFlowEntered, finalizeToHomeMode, previousCareerCompleteMode, resumeInProgressCareerMode, careerInFlightMode)") &&
+                    tpDetect.contains("return LaunchScreenState.SPARKS_REROLL_TP_PROMPT"),
+                "detectScreenState must pass careerInFlightMode into classifyTpRestorePrompt and route sparks-reroll Restore TP prompts to SPARKS_REROLL_TP_PROMPT",
+            )
+            val inlineFallback =
+                navigator
+                    .substringAfter("The spend was not available (dialog never opened, or TP is short with item restore off/exhausted).")
+                    .substringBefore("return TransitionResult.Continue")
+            assertTrue(
+                inlineFallback.contains("dismissUnavailableRerollPrompt(") && inlineFallback.contains("ButtonNo.click(iu)"),
+                "inline reroll fallback must decline a No/Restore prompt with ButtonNo instead of only clicking ButtonCancel",
+            )
+            assertTrue(
+                navigator.contains("LaunchScreenState.SPARKS_REROLL_TP_PROMPT -> handleSparksRerollTpPrompt()"),
+                "handleState must dispatch SPARKS_REROLL_TP_PROMPT to handleSparksRerollTpPrompt()",
+            )
+            val handler =
+                navigator
+                    .substringAfter("private fun handleSparksRerollTpPrompt(): TransitionResult {")
+                    .substringBefore("\n    }\n")
+            assertTrue(handler.contains("declineSparksRerollTpPrompt(clickNo = { ButtonNo.click(iu) })"))
+            assertTrue(handler.contains("SparkTxState.SPEND_APPROVED") && handler.contains(".declineSpend("))
+            assertTrue(handler.contains("if (step.markRerollAttempted) sparksRerollAttempted = true"))
+            assertTrue(handler.contains("return TransitionResult.Continue"))
+            assertFalse(handler.contains("TP_EMPTY"), "sparks-reroll TP prompt must never return TP_EMPTY")
+            val sparksScreen =
+                navigator
+                    .substringAfter("val approved = liveTransaction.approveSpend(verdict.reason)")
+                    .substringBefore("private fun handleSparksRerollTpPrompt()")
+            assertTrue(
+                sparksScreen.contains("finally {\n            if (liveTransaction.state == SparkTxState.SPEND_APPROVED) {\n                liveTransaction.declineSpend("),
+                "handleSparksScreen must decline an unconfirmed SPEND_APPROVED transaction if an exception aborts mid-spend",
+            )
         }
 
         @Test

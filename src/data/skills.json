@@ -475,6 +475,20 @@
         "upgrade": null,
         "downgrade": null
     },
+    "Always the Most Brilliant": {
+        "id": 108501211,
+        "name_en": "Always the Most Brilliant",
+        "desc_en": "Increase acceleration and slightly intimidate runners ahead when trying to pass from toward the back late-race. (Sprint/Mile)",
+        "icon_id": 20046,
+        "cost": 200,
+        "eval_pt": 0,
+        "condition": "distance_type==1&phase>=2&order_rate>=50&is_overtake==1@distance_type==2&phase>=2&order_rate>=50&is_overtake==1",
+        "precondition": "",
+        "inherited": false,
+        "community_tier": null,
+        "upgrade": null,
+        "downgrade": null
+    },
     "Ambition to Surpass the Sakura": {
         "id": 100691,
         "name_en": "Ambition to Surpass the Sakura",
@@ -2001,6 +2015,20 @@
         "upgrade": null,
         "downgrade": null
     },
+    "Creeping Pressure": {
+        "id": 202542,
+        "name_en": "Creeping Pressure",
+        "desc_en": "When positioned midpack or further back on the final corner, minimally decrease the velocity of 3 runners ahead and 3 behind. Slightly increase skill user's velocity. (Late Surger)",
+        "icon_id": 20011,
+        "cost": 190,
+        "eval_pt": 217,
+        "condition": "running_style==3&order_rate>=40&is_finalcorner_random==1",
+        "precondition": "",
+        "inherited": false,
+        "community_tier": 0,
+        "upgrade": 202541,
+        "downgrade": null
+    },
     "Crescent Gale": {
         "id": 201253,
         "name_en": "Crescent Gale",
@@ -2866,6 +2894,34 @@
         "precondition": "",
         "inherited": true,
         "community_tier": 2,
+        "upgrade": null,
+        "downgrade": null
+    },
+    "Ever Graceful": {
+        "id": 108501111,
+        "name_en": "Ever Graceful",
+        "desc_en": "When positioned midpack or further back on the final corner, slightly decrease the velocity of 3 runners ahead and 3 behind. Greatly increase own velocity. (Late Surger)",
+        "icon_id": 20016,
+        "cost": 200,
+        "eval_pt": 0,
+        "condition": "running_style==3&order_rate>=40&is_finalcorner_random==1",
+        "precondition": "",
+        "inherited": false,
+        "community_tier": null,
+        "upgrade": null,
+        "downgrade": null
+    },
+    "Ever Supreme": {
+        "id": 100851,
+        "name_en": "Ever Supreme",
+        "desc_en": "If the skill user ran calmly, very slightly surge ahead and very minimally intimidate the first 4 runners when positioned toward the back at the start of late-race.",
+        "icon_id": 20011,
+        "cost": 200,
+        "eval_pt": 180,
+        "condition": "distance_rate>=66&distance_rate<=68&order_rate>=60&order_rate<=90&temptation_count==0",
+        "precondition": "",
+        "inherited": true,
+        "community_tier": 1,
         "upgrade": null,
         "downgrade": null
     },
@@ -5123,6 +5179,20 @@
         "upgrade": null,
         "downgrade": null
     },
+    "Imposing Innovation": {
+        "id": 108301211,
+        "name_en": "Imposing Innovation",
+        "desc_en": "Increase velocity and slightly recover endurance when positioned toward the back upon approaching late-race. (Medium/Long)",
+        "icon_id": 20016,
+        "cost": 200,
+        "eval_pt": 0,
+        "condition": "distance_type==3&phase_laterhalf_random==1&order_rate>=50@distance_type==4&phase_laterhalf_random==1&order_rate>=50",
+        "precondition": "",
+        "inherited": false,
+        "community_tier": null,
+        "upgrade": null,
+        "downgrade": null
+    },
     "In Body and Mind": {
         "id": 200511,
         "name_en": "In Body and Mind",
@@ -6201,6 +6271,20 @@
         "upgrade": null,
         "downgrade": null
     },
+    "Locked On": {
+        "id": 202562,
+        "name_en": "Locked On",
+        "desc_en": "Slightly increase velocity when positioned toward the back upon approaching late-race. (Long)",
+        "icon_id": 20011,
+        "cost": 160,
+        "eval_pt": 217,
+        "condition": "distance_type==4&phase_laterhalf_random==1&order_rate>=50",
+        "precondition": "",
+        "inherited": false,
+        "community_tier": null,
+        "upgrade": 202561,
+        "downgrade": null
+    },
     "Lone Wolf": {
         "id": 201641,
         "name_en": "Lone Wolf",
@@ -6803,6 +6887,20 @@
         "upgrade": null,
         "downgrade": 201032
     },
+    "Miracle for My Future": {
+        "id": 202571,
+        "name_en": "Miracle for My Future",
+        "desc_en": "Increase acceleration late-race to pull off a miracle. (Sprint)",
+        "icon_id": 20042,
+        "cost": 200,
+        "eval_pt": 0,
+        "condition": "distance_type==1&phase_random==2",
+        "precondition": "",
+        "inherited": false,
+        "community_tier": null,
+        "upgrade": null,
+        "downgrade": null
+    },
     "Miraculous Step": {
         "id": 201141,
         "name_en": "Miraculous Step",
@@ -6827,6 +6925,20 @@
         "condition": "ground_type==2&ground_condition==3@ground_type==2&ground_condition==4",
         "precondition": "",
         "inherited": false,
+        "community_tier": null,
+        "upgrade": null,
+        "downgrade": null
+    },
+    "Mission: Triumph": {
+        "id": 100831,
+        "name_en": "Mission: Triumph",
+        "desc_en": "Slightly increase velocity when positioned midpack on a straight around halfway through the race or later. If it's downhill, slightly increase velocity continuously.",
+        "icon_id": 20011,
+        "cost": 200,
+        "eval_pt": 180,
+        "condition": "distance_rate>=40&corner==0&slope==2&order_rate>=40&order_rate<=80@distance_rate>=40&corner==0&order_rate>=40&order_rate<=80",
+        "precondition": "",
+        "inherited": true,
         "community_tier": null,
         "upgrade": null,
         "downgrade": null
@@ -9687,6 +9799,20 @@
         "upgrade": null,
         "downgrade": null
     },
+    "Simple and Sturdy": {
+        "id": 108301111,
+        "name_en": "Simple and Sturdy",
+        "desc_en": "Moderately expend endurance to increase acceleration when in midpack or further back in the last spurt. If at Nakayama Racecourse, slightly recover endurance instead of expending it. (Late, Long)",
+        "icon_id": 20046,
+        "cost": 200,
+        "eval_pt": 0,
+        "condition": "distance_type==4&running_style==3&is_lastspurt==1&order_rate>=40&track_id==10005@distance_type==4&running_style==3&is_lastspurt==1&order_rate>=40",
+        "precondition": "",
+        "inherited": false,
+        "community_tier": null,
+        "upgrade": null,
+        "downgrade": null
+    },
     "Sixth Sense": {
         "id": 201261,
         "name_en": "Sixth Sense",
@@ -10793,6 +10919,20 @@
         "upgrade": null,
         "downgrade": 201591
     },
+    "Sure Shot": {
+        "id": 202561,
+        "name_en": "Sure Shot",
+        "desc_en": "Increase velocity when positioned toward the back upon approaching late-race. (Long)",
+        "icon_id": 20012,
+        "cost": 160,
+        "eval_pt": 508,
+        "condition": "distance_type==4&phase_laterhalf_random==1&order_rate>=50",
+        "precondition": "",
+        "inherited": false,
+        "community_tier": null,
+        "upgrade": null,
+        "downgrade": 202562
+    },
     "Sweet Trance": {
         "id": 104501111,
         "name_en": "Sweet Trance",
@@ -11870,6 +12010,20 @@
         "community_tier": 1,
         "upgrade": null,
         "downgrade": null
+    },
+    "Vying for the Throne": {
+        "id": 202541,
+        "name_en": "Vying for the Throne",
+        "desc_en": "When positioned midpack or further back on the final corner, slightly decrease the velocity of 3 runners ahead and 3 behind. Increase skill user's velocity. (Late Surger)",
+        "icon_id": 20012,
+        "cost": 190,
+        "eval_pt": 508,
+        "condition": "running_style==3&order_rate>=40&is_finalcorner_random==1",
+        "precondition": "",
+        "inherited": false,
+        "community_tier": 0,
+        "upgrade": null,
+        "downgrade": 202542
     },
     "WILD, Amirite?": {
         "id": 106401111,

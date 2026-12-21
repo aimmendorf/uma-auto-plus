@@ -6,17 +6,32 @@ internal val TRAINEE_SKIP_REASON_KEYS: Set<String> = setOf("TRAINEE_IN_DECK", "T
 /** Launch stops refused on the Final Confirmation screen before Start Career: no career is in the slot. */
 internal val FINAL_CONFIRMATION_REFUSAL_KEYS: Set<String> = setOf("FINAL_CONFIRMATION_MODE_UNVERIFIED", "GRAND_CONCERT_SCREEN_UNSUPPORTED")
 
+/** Launch refusals before any career enters the game's slot (Final Confirmation refusals, pre-launch TP refusals, and full Veteran roster). */
+internal val PRE_CAREER_LAUNCH_REFUSAL_KEYS: Set<String> =
+    FINAL_CONFIRMATION_REFUSAL_KEYS +
+        setOf("TP_EMPTY", "TP_RESTORE_CAP", "TP_NO_RESTORE_ITEM", "TP_CARATS_NOT_ALLOWED", "VETERAN_ROSTER_FULL")
+
 /** Career setup screens: the game opens them only while its career slot is empty (a career in the slot shows Continue Career instead). */
-internal val CAREER_SETUP_SCREENS: Set<String> = setOf("SCENARIO_SELECT", "TRAINEE_SELECT_SCREEN", "LEGACY_SELECT_SCREEN", "SUPPORT_DECK_SCREEN", "PRE_RUN_CONFIRMATION")
+internal val CAREER_SETUP_SCREENS: Set<String> =
+    setOf(
+        "SCENARIO_SELECT",
+        "TRAINEE_SELECT_SCREEN",
+        "LEGACY_SELECT_SCREEN",
+        "SUPPORT_DECK_SCREEN",
+        "PRE_RUN_CONFIRMATION",
+        "TP_RESTORE_DIALOG",
+        "RECOVER_TP_QUANTITY",
+        "VETERAN_UMAMUSUME_MAX",
+    )
 
 /**
- * A failed launch navigation that stopped on a career setup screen before Start Career was tapped
- * leaves no career in the slot, whatever the queue expected. Once Start Career was tapped (unless a
- * Final Confirmation refusal blocked it), a failure while still on PRE_RUN_CONFIRMATION may already
- * have started the career and keeps it reported as in flight.
+ * A failed launch navigation that stopped on a career setup screen before Start Career started a
+ * career leaves no career in the slot, whatever the queue expected. Once Start Career was tapped
+ * (unless a pre-career launch refusal or insufficient-TP prompt blocked it), a failure while still
+ * on PRE_RUN_CONFIRMATION may already have started the career and keeps it reported as in flight.
  */
 internal fun navigationLeftCareer(careerExpected: Boolean, nav: NavigationResult): Boolean =
-    nav.reasonKey !in FINAL_CONFIRMATION_REFUSAL_KEYS &&
+    nav.reasonKey !in PRE_CAREER_LAUNCH_REFUSAL_KEYS &&
         (nav.careerStartTapped || (careerExpected && nav.lastDetectedState !in CAREER_SETUP_SCREENS))
 
 internal enum class UnplayableRunStep {

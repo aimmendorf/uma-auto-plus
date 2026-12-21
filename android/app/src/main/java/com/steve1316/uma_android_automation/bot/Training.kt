@@ -13,6 +13,7 @@ import com.steve1316.uma_android_automation.components.ButtonOk
 import com.steve1316.uma_android_automation.components.ButtonTraining
 import com.steve1316.uma_android_automation.components.ButtonTrainingWit
 import com.steve1316.uma_android_automation.components.ComponentInterface
+import com.steve1316.uma_android_automation.components.DialogUtils
 import com.steve1316.uma_android_automation.components.IconStatSkillHint
 import com.steve1316.uma_android_automation.components.IconTrainingHeaderGuts
 import com.steve1316.uma_android_automation.components.IconTrainingHeaderPower
@@ -32,6 +33,8 @@ import com.steve1316.uma_android_automation.types.TrackDistance
 import com.steve1316.uma_android_automation.types.TrackSurface
 import com.steve1316.uma_android_automation.utils.CanonicalScreen
 import com.steve1316.uma_android_automation.utils.CustomImageUtils
+import com.steve1316.uma_android_automation.utils.FragmentRead
+import com.steve1316.uma_android_automation.utils.FragmentStat
 import com.steve1316.uma_android_automation.utils.StatusBoard
 import org.opencv.core.Point
 import java.text.SimpleDateFormat
@@ -43,6 +46,15 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.pow
 import kotlin.math.roundToInt
+
+/**
+ * Per-turn Grandmasters fragment context consumed by Year 2+ training scoring: the badge read over
+ * each training button and how many empty slots remain in the 8-slot fragment tree.
+ */
+data class GrandmastersFragmentContext(
+    val badges: Map<StatName, FragmentRead?>,
+    val freeSlots: Int,
+)
 
 /**
  * Identifies which branch of `recommendTraining` produced the most recent selection so that
@@ -370,6 +382,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
         val statsTrainedOverBuffer: Set<StatName> = emptySet(),
         val grandConcertPoints: GrandConcertPointContext? = null,
         val longGoalStaminaFloor: LongGoalStaminaFloor? = null,
+        val grandmastersFragments: GrandmastersFragmentContext? = null,
     ) {
         override fun equals(other: Any?): Boolean {
             if (this === other) return true
@@ -393,6 +406,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
             if (statsTrainedOverBuffer != other.statsTrainedOverBuffer) return false
             if (grandConcertPoints != other.grandConcertPoints) return false
             if (longGoalStaminaFloor != other.longGoalStaminaFloor) return false
+            if (grandmastersFragments != other.grandmastersFragments) return false
 
             return true
         }
@@ -414,6 +428,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
             result = 31 * result + statsTrainedOverBuffer.hashCode()
             result = 31 * result + (grandConcertPoints?.hashCode() ?: 0)
             result = 31 * result + (longGoalStaminaFloor?.hashCode() ?: 0)
+            result = 31 * result + (grandmastersFragments?.hashCode() ?: 0)
             return result
         }
     }
@@ -627,6 +642,9 @@ class Training(private val game: Game, private val campaign: Campaign) {
         /** Boost amplifiers for the near and urgent windows, applied before the ceiling clamp so they never uncap it. */
         const val GC_PROXIMITY_MULTIPLIER_NEAR = 1.25
         const val GC_PROXIMITY_MULTIPLIER_URGENT = 1.5
+
+        /** Grandmasters extra-fragment tie-breaker weight per extra fragment (x2 badge with 2+ free slots -> 1.10x). */
+        const val GM_EXTRA_FRAGMENT_WEIGHT = 0.10
 
         /** Race calculations value stat points past 1200 at half weight. */
         private const val SOFT_CAP_STAT_VALUE = 1200
@@ -843,9 +861,63 @@ class Training(private val game: Game, private val campaign: Campaign) {
         }
 
         /**
+         * Interrupts and joins any spawned training-analysis worker threads during teardown/abort,
+         * preserving the calling thread's interrupted status so workers never outlive a stopped scan.
+         */
+        internal fun joinAnalysisWorkers(
+            workers: List<Thread>,
+            interruptWorkers: Boolean = false,
+            timeoutPerWorkerMs: Long = 2_000L,
+        ) {
+            if (workers.isEmpty()) return
+            if (interruptWorkers) {
+                workers.forEach { if (it.isAlive) it.interrupt() }
+            }
+            var interrupted = Thread.interrupted()
+            try {
+                for (worker in workers) {
+                    if (!worker.isAlive) continue
+                    val deadline = System.currentTimeMillis() + timeoutPerWorkerMs
+                    while (worker.isAlive) {
+                        val remaining = deadline - System.currentTimeMillis()
+                        if (remaining <= 0L) break
+                        try {
+                            worker.join(remaining)
+                        } catch (_: InterruptedException) {
+                            interrupted = true
+                        }
+                    }
+                }
+            } finally {
+                if (interrupted) Thread.currentThread().interrupt()
+            }
+        }
+
+        /**
+         * Returns false for purchase/age-check dialogs or an unreadable visible dialog banner so the
+         * training warning OK path can never confirm an unrelated Carat/purchase prompt.
+         */
+        internal fun isSafeTrainingWarningDialogTitle(title: String?, bannerVisible: Boolean = true): Boolean {
+            if (bannerVisible && title == null) return false
+            return title == null || (!title.contains("Purchase", ignoreCase = true) && !title.contains("Age", ignoreCase = true))
+        }
+
+        /**
+         * Looks up the analyzed training for rainbow over-buffer allowance tracking, checking the
+         * live [trainingMap], [skippedTrainingMap], and [lastSnapshot] preserved across a post-item
+         * [clearAnalysisCache].
+         */
+        internal fun lookupTrainingForAllowance(
+            selected: StatName,
+            trainingMap: Map<StatName, TrainingOption>,
+            skippedTrainingMap: Map<StatName, TrainingOption>,
+            lastSnapshot: Map<StatName, TrainingOption>,
+        ): TrainingOption? = trainingMap[selected] ?: skippedTrainingMap[selected] ?: lastSnapshot[selected]
+
+        /**
          * Executes a training click and dismisses any scheduled-race warning OK popup before
          * committing turn-consumption side effects. If a warning OK is visible and its click is
-         * rejected, invokes [onFailed] and returns false without committing.
+         * rejected or the warning remains open, invokes [onFailed] and returns false without committing.
          */
         internal fun executeTrainingWithWarningDismissal(
             clickButton: () -> Boolean,
@@ -856,6 +928,9 @@ class Training(private val game: Game, private val campaign: Campaign) {
             waitForLoading: () -> Unit,
             onCommitted: () -> Unit,
             onFailed: (warningOkFailed: Boolean) -> Unit = {},
+            waitAfterWarningOk: () -> Unit = {},
+            isWarningStillOpen: () -> Boolean = { false },
+            isSafeWarningDialog: () -> Boolean = { true },
         ): Boolean {
             if (!clickButton()) {
                 onFailed(false)
@@ -863,9 +938,17 @@ class Training(private val game: Game, private val campaign: Campaign) {
             }
             waitForWarningDialog()
             checkStopBeforeWarning()
-            if (warningOkVisible() && !clickWarningOk()) {
-                onFailed(true)
-                return false
+            if (warningOkVisible()) {
+                if (!isSafeWarningDialog() || !clickWarningOk()) {
+                    onFailed(true)
+                    return false
+                }
+                waitAfterWarningOk()
+                checkStopBeforeWarning()
+                if (isWarningStillOpen()) {
+                    onFailed(true)
+                    return false
+                }
             }
             waitForLoading()
             onCommitted()
@@ -1619,6 +1702,9 @@ class Training(private val game: Game, private val campaign: Campaign) {
             // extra, bounded so it never resurrects a zero-score facility or outranks a rainbow.
             totalScore *= calculateGrandConcertPointMultiplier(config, training)
 
+            // 7. Grandmasters Year 2+ extra-fragment tie-breaker: an x2 badge with 2+ free tree slots nudges near-ties.
+            totalScore *= calculateGrandmastersFragmentMultiplier(config, training)
+
             return totalScore.coerceAtLeast(0.0)
         }
 
@@ -1662,6 +1748,48 @@ class Training(private val game: Game, private val campaign: Campaign) {
                     else -> GC_POINT_BOOST_MAX
                 }
             return 1.0 + minOf(ceiling, boost)
+        }
+
+        /**
+         * Grandmasters Year 2+ extra-fragment multiplier for [training]: `1 + GM_EXTRA_FRAGMENT_WEIGHT * extra`
+         * where `extra = min(copies, freeSlots) - 1`. Returns 1.0 in Junior Year, outside Grandmasters, when the
+         * badge is unread, or when fewer than 2 tree slots remain free.
+         */
+        fun calculateGrandmastersFragmentMultiplier(config: TrainingConfig, training: TrainingOption): Double {
+            if (config.currentDate.year <= DateYear.JUNIOR) return 1.0
+            val ctx = config.grandmastersFragments ?: return 1.0
+            val badge = ctx.badges[training.name] ?: return 1.0
+            val copies = if (badge.isDouble) 2 else 1
+            val extra = (minOf(copies, ctx.freeSlots.coerceAtLeast(0)) - 1).coerceAtLeast(0)
+            if (extra <= 0) return 1.0
+            return 1.0 + GM_EXTRA_FRAGMENT_WEIGHT * extra
+        }
+
+        internal fun formatGrandmastersFragmentsLog(ctx: GrandmastersFragmentContext): String {
+            val entries =
+                StatName.entries.joinToString(" ") { stat ->
+                    val badge = ctx.badges[stat]
+                    val token =
+                        if (badge == null) {
+                            "-"
+                        } else {
+                            val colour = badge.color.name.lowercase(Locale.ROOT)
+                            val statType =
+                                when (badge.stat) {
+                                    FragmentStat.SPEED -> "SPD"
+                                    FragmentStat.STAMINA -> "STA"
+                                    FragmentStat.POWER -> "POW"
+                                    FragmentStat.GUTS -> "GUT"
+                                    FragmentStat.WIT -> "WIT"
+                                    FragmentStat.SKILL_POINTS -> "SP"
+                                    null -> "?"
+                                }
+                            val count = if (badge.isDouble) "x2" else "x1"
+                            "$colour/$statType/$count"
+                        }
+                    "$stat=$token"
+                }
+            return "[GRANDMASTERS] [FRAGMENTS] $entries freeSlots=${ctx.freeSlots}"
         }
     }
 
@@ -2056,9 +2184,12 @@ class Training(private val game: Game, private val campaign: Campaign) {
         // Hints are detected per stat below, processAnalysisResults() drops trainings over the failure threshold, and
         // selectBestTrainingWithHintPriority() then prefers a surviving hinted one.
 
-        // Now analyze each stat.
+        // Now analyze each stat. Track all spawned analysis/wait workers so aborted or interrupted scans join them cleanly.
         var scanAborted = false
-        runTrainingFacilityScan(StatName.entries, ::trainingStopRequested) { statName ->
+        val spawnedWorkers = mutableListOf<Thread>()
+        var scanCompletedNormally = false
+        try {
+            runTrainingFacilityScan(StatName.entries, ::trainingStopRequested) { statName ->
             if (!test && statName in blacklist) {
                 MessageLog.i(TAG, "[TRAINING] Skipping $statName training due to being blacklisted.")
                 return@runTrainingFacilityScan true
@@ -2138,6 +2269,9 @@ class Training(private val game: Game, private val campaign: Campaign) {
                     }
                 }
             }
+            if (GrandmastersScenario.matches(game.scenario)) {
+                campaign.onTrainingFacilityAnalyzed(statName, StatName.entries.indexOf(statName), sourceBitmap)
+            }
 
             // For Unity Cup in parallel mode, run Spirit Explosion Gauge analysis synchronously before moving to next training.
             // This ensures if retry is needed, it can take a new screenshot while still on the correct training.
@@ -2184,7 +2318,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
                     val elapsedTime = System.currentTimeMillis() - startTimeStatGains
                     Log.d(TAG, "[DEBUG] analyzeTrainings:: Total time to determine stat gains for $statName: ${elapsedTime}ms")
                 }
-            }.start()
+            }.also { spawnedWorkers.add(it); it.start() }
 
             // Thread 2: Find failure chance.
             Thread {
@@ -2204,7 +2338,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
                     val elapsedTime = System.currentTimeMillis() - startTimeFailureChance
                     Log.d(TAG, "[DEBUG] analyzeTrainings:: Total time to determine failure chance for $statName: ${elapsedTime}ms (frame settled in ${settleMs}ms over $captures capture(s))")
                 }
-            }.start()
+            }.also { spawnedWorkers.add(it); it.start() }
 
             // Thread 3: Analyze relationship bars.
             Thread {
@@ -2222,7 +2356,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
                     val elapsedTime = System.currentTimeMillis() - startTimeRelationshipBars
                     Log.d(TAG, "[DEBUG] analyzeTrainings:: Total time to analyze relationship bars for $statName: ${elapsedTime}ms")
                 }
-            }.start()
+            }.also { spawnedWorkers.add(it); it.start() }
 
             // Thread 4: Detect skill hints.
             Thread {
@@ -2243,7 +2377,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
                     val elapsedTime = System.currentTimeMillis() - startTimeSkillHints
                     Log.d(TAG, "[DEBUG] analyzeTrainings:: Total time to detect skill hints for $statName: ${elapsedTime}ms")
                 }
-            }.start()
+            }.also { spawnedWorkers.add(it); it.start() }
 
             // Thread 5: Analyze Spirit Explosion Gauges (Unity Cup only, singleTraining mode only).
             if (game.scenario == "Unity Cup" && singleTraining) {
@@ -2263,7 +2397,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
                         latch.countDown()
                         Log.d(TAG, "[DEBUG] analyzeTrainings:: Total time to analyze Spirit Explosion Gauge for $statName: ${System.currentTimeMillis() - startTimeSpiritGauge}ms")
                     }
-                }.start()
+                }.also { spawnedWorkers.add(it); it.start() }
             }
 
             // OCR the displayed training level (1-5) for this stat while its panel is on screen.
@@ -2394,7 +2528,10 @@ class Training(private val game: Game, private val campaign: Campaign) {
                 }
 
             // Start all wait threads concurrently.
-            waitThreads.forEach { it.start() }
+            waitThreads.forEach {
+                spawnedWorkers.add(it)
+                it.start()
+            }
             // Join all wait threads to ensure completion.
             throwIfStopped()
             waitThreads.forEach { it.join() }
@@ -2419,6 +2556,10 @@ class Training(private val game: Game, private val campaign: Campaign) {
                 cachedSpeedOverLimit = speedOverLimit
                 cachedAnalysisTurn = campaign.date.day
             }
+        }
+        scanCompletedNormally = true
+        } finally {
+            joinAnalysisWorkers(spawnedWorkers, interruptWorkers = !scanCompletedNormally)
         }
 
         markRestIfNoTrainingSurvived(speedOverLimit)
@@ -2616,8 +2757,12 @@ class Training(private val game: Game, private val campaign: Campaign) {
     /**
      * Clears the current training analysis results from the cache.
      */
+    /** Last non-empty analyzed trainings preserved across a post-item [clearAnalysisCache] so allowance commit still finds them. */
+    private var lastAnalyzedTrainingSnapshot: Map<StatName, TrainingOption> = emptyMap()
+
     fun clearAnalysisCache() {
         Log.d(TAG, "[DEBUG] clearAnalysisCache:: Clearing the training analysis cache.")
+        if (trainingMap.isNotEmpty() || skippedTrainingMap.isNotEmpty()) lastAnalyzedTrainingSnapshot = skippedTrainingMap.toMap() + trainingMap.toMap()
         cachedAnalysisResults = null
         cachedIgnoreFailureChance = false
         cachedSpeedOverLimit = false
@@ -2726,6 +2871,12 @@ class Training(private val game: Game, private val campaign: Campaign) {
             )
         }
 
+        // Grandmasters: fetch this turn's fragment badges and free tree slots for Year 2+ scoring.
+        val grandmastersFragments = campaign.grandmastersFragmentContext()
+        if (grandmastersFragments != null) {
+            MessageLog.i(TAG, formatGrandmastersFragmentsLog(grandmastersFragments))
+        }
+
         // Build a TrainingConfig using the current game state for use with companion object scoring functions.
         val trainingConfig =
             TrainingConfig(
@@ -2745,6 +2896,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
                 statsTrainedOverBuffer = statsTrainedOverBuffer,
                 grandConcertPoints = grandConcertPoints,
                 longGoalStaminaFloor = resolveLongGoalStaminaFloor(),
+                grandmastersFragments = grandmastersFragments,
             )
 
         // Compute scores and determine the best training option.
@@ -3299,18 +3451,34 @@ class Training(private val game: Game, private val campaign: Campaign) {
                     } else {
                         MessageLog.v(TAG, "[TRAINING] There is not enough energy for training to be done but the setting to train Wit during the Finale is enabled. Forcing Wit training...")
                     }
-                    // Directly attempt to tap Wit training.
+                    // Directly attempt to tap Wit training, handling any scheduled-race warning dialog.
                     checkTrainingNotStopped { isTrainingStopRequested(BotService.isRunning, StartModule.queueStopRequested, StartModule.queueSkipRequested, Thread.currentThread().isInterrupted) }
+                    var forcedWitWarningFailed = false
                     val forcedWitClicked =
-                        executeTrainingClick(
+                        executeTrainingWithWarningDismissal(
                             clickButton = { forcedFinaleWitButton(game.scenario).click(game.imageUtils, taps = 3) },
-                            onClicked = {
-                                game.waitForLoading()
+                            waitForWarningDialog = { game.wait(game.dialogWaitDelay) },
+                            checkStopBeforeWarning = {
+                                checkTrainingNotStopped { isTrainingStopRequested(BotService.isRunning, StartModule.queueStopRequested, StartModule.queueSkipRequested, Thread.currentThread().isInterrupted) }
+                            },
+                            warningOkVisible = { ButtonOk.check(game.imageUtils, region = game.imageUtils.regionMiddle) },
+                            isSafeWarningDialog = {
+                                val b = game.imageUtils.getSourceBitmap()
+                                val bannerVisible = DialogUtils.check(game.imageUtils, sourceBitmap = b)
+                                val title = if (bannerVisible) DialogUtils.getTitle(game.imageUtils, b, logOnMiss = false) else null
+                                isSafeTrainingWarningDialogTitle(title, bannerVisible = bannerVisible)
+                            },
+                            clickWarningOk = { ButtonOk.click(game.imageUtils, region = game.imageUtils.regionMiddle) },
+                            waitAfterWarningOk = { game.wait(game.dialogWaitDelay) },
+                            isWarningStillOpen = { ButtonOk.check(game.imageUtils, region = game.imageUtils.regionMiddle) },
+                            waitForLoading = { game.waitForLoading() },
+                            onCommitted = {
                                 MessageLog.v(TAG, "[TRAINING] Successfully forced Wit training during the Finale instead of recovering energy.")
                                 firstTrainingCheck = false
                                 executedTraining = StatName.WIT
                                 advanced = true
                                 campaign.clearUnmovedEnergyRecoveries()
+                                campaign.onTrainingExecuted(StatName.WIT)
                                 campaign.decisionTracer?.let { tracer ->
                                     // recommendTraining() already recorded selected=null for this empty-map turn; record the authoritative WIT selection now that
                                     // the forced tap succeeded, so lastOrNull() makes it the pick. Never runs on the failed-tap recovery branch, so a rest is never
@@ -3326,8 +3494,11 @@ class Training(private val game: Game, private val campaign: Campaign) {
                                     )
                                 }
                             },
+                            onFailed = { warnFailed -> forcedWitWarningFailed = warnFailed },
                         )
-                    if (!forcedWitClicked) {
+                    if (!forcedWitClicked && forcedWitWarningFailed) {
+                        MessageLog.w(TAG, "[WARN] handleTraining:: Could not dismiss scheduled-race warning OK for forced Finale Wit; leaving dialog open without resting.")
+                    } else if (!forcedWitClicked) {
                         MessageLog.w(TAG, "[WARN] handleTraining:: Could not find Wit training button. Falling back to recovering energy...")
                         checkTrainingNotStopped { isTrainingStopRequested(BotService.isRunning, StartModule.queueStopRequested, StartModule.queueSkipRequested, Thread.currentThread().isInterrupted) }
                         ButtonBack.click(game.imageUtils)
@@ -3459,7 +3630,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
             MessageLog.v(TAG, "[TRAINING] Executing the $trainingSelected Training.\n")
 
             // Snapshot the analyzed training before clicking; consume any one-time over-buffer rainbow allowance only if the tap succeeds.
-            val training = trainingMap[trainingSelected]
+            val training = lookupTrainingForAllowance(trainingSelected, trainingMap, skippedTrainingMap, lastAnalyzedTrainingSnapshot)
             val trainingButtons: Map<StatName, ComponentInterface> = trainingButtonsForScenario()
 
             // These values are hardcoded and exhaustive. A KeyError would be a programmer error.
@@ -3473,7 +3644,15 @@ class Training(private val game: Game, private val campaign: Campaign) {
                         checkTrainingNotStopped { isTrainingStopRequested(BotService.isRunning, StartModule.queueStopRequested, StartModule.queueSkipRequested, Thread.currentThread().isInterrupted) }
                     },
                     warningOkVisible = { ButtonOk.check(game.imageUtils, region = game.imageUtils.regionMiddle) },
+                    isSafeWarningDialog = {
+                        val b = game.imageUtils.getSourceBitmap()
+                        val bannerVisible = DialogUtils.check(game.imageUtils, sourceBitmap = b)
+                        val title = if (bannerVisible) DialogUtils.getTitle(game.imageUtils, b, logOnMiss = false) else null
+                        isSafeTrainingWarningDialogTitle(title, bannerVisible = bannerVisible)
+                    },
                     clickWarningOk = { ButtonOk.click(game.imageUtils, region = game.imageUtils.regionMiddle) },
+                    waitAfterWarningOk = { game.wait(game.dialogWaitDelay) },
+                    isWarningStillOpen = { ButtonOk.check(game.imageUtils, region = game.imageUtils.regionMiddle) },
                     waitForLoading = { game.waitForLoading() },
                     onCommitted = {
                         if (training != null) {
@@ -3489,6 +3668,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
 
                         MessageLog.v(TAG, "[TRAINING] Process to execute training completed.")
                         campaign.clearUnmovedEnergyRecoveries()
+                        campaign.onTrainingExecuted(trainingSelected)
                     },
                     onFailed = { warningOkFailed ->
                         campaign.decisionTracer?.markTrainingExecutionFailed(trainingSelected)
@@ -3505,6 +3685,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
 
         // Now reset the Training maps and analysis cache.
         clearAnalysisCache()
+        lastAnalyzedTrainingSnapshot = emptyMap()
         return executed
     }
 }

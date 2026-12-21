@@ -1,5 +1,6 @@
 package com.steve1316.uma_android_automation.bot
 
+import java.io.File
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
@@ -63,5 +64,68 @@ class TrainingEventGateTest {
         assertFalse(
             TrainingEvent.shouldActOnEventMatch(listOf(""), specialEventHandled = false, confidence = 0.99, minimumConfidence = 0.90),
         )
+    }
+
+    @Test
+    @DisplayName("Retry loop uses the same unrounded confidence floor as the acceptance gate")
+    fun retryDecisionMatchesUnroundedGateFloor() {
+        assertFalse(
+            TrainingEvent.shouldActOnEventMatch(rewards, specialEventHandled = false, confidence = 0.896, minimumConfidence = 0.90),
+        )
+        assertTrue(
+            TrainingEventRecognizer.shouldRetryEventRecognition(
+                confidence = 0.896,
+                minimumConfidence = 0.90,
+                enableAutomaticRetry = true,
+            ),
+        )
+        assertFalse(
+            TrainingEventRecognizer.shouldRetryEventRecognition(
+                confidence = 0.90,
+                minimumConfidence = 0.90,
+                enableAutomaticRetry = true,
+            ),
+        )
+        assertFalse(
+            TrainingEventRecognizer.shouldRetryEventRecognition(
+                confidence = 0.9001,
+                minimumConfidence = 0.90,
+                enableAutomaticRetry = true,
+            ),
+        )
+        assertFalse(
+            TrainingEventRecognizer.shouldRetryEventRecognition(
+                confidence = 0.896,
+                minimumConfidence = 0.90,
+                enableAutomaticRetry = false,
+            ),
+        )
+        assertFalse(
+            TrainingEventRecognizer.shouldRetryEventRecognition(
+                confidence = 0.50,
+                minimumConfidence = 0.90,
+                enableAutomaticRetry = false,
+            ),
+        )
+
+        val source = loadRepoFile("android/app/src/main/java/com/steve1316/uma_android_automation/bot/TrainingEventRecognizer.kt")
+        assertTrue(
+            source.contains("shouldRetryEventRecognition(matchingResult.confidence, minimumConfidence, enableAutomaticRetry)"),
+            "TrainingEventRecognizer.start must delegate its retry decision to shouldRetryEventRecognition",
+        )
+        assertFalse(
+            source.contains("roundedConfidence"),
+            "TrainingEventRecognizer.start must not round confidence before comparing against minimumConfidence",
+        )
+    }
+
+    private fun loadRepoFile(relativePath: String): String {
+        var dir: File? = File(System.getProperty("user.dir") ?: ".")
+        repeat(6) {
+            val candidate = File(dir, relativePath)
+            if (candidate.isFile) return candidate.readText().replace("\r\n", "\n")
+            dir = dir?.parentFile
+        }
+        throw AssertionError("$relativePath not found")
     }
 }

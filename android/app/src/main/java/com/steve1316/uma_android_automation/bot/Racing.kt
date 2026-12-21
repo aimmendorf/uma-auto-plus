@@ -719,6 +719,7 @@ class Racing(private val game: Game, private val campaign: Campaign) {
         preserveRetriesOnNextStandaloneRun = false
         preselectedRaceStaged = false
         runCatching { resetActiveRaceAttempt(game.myContext) }
+        campaign.onActiveRaceAttemptCleared()
     }
 
     /** The fan count the goal text named at the last eligibility check, for the reason line; null when it named none. */
@@ -897,6 +898,23 @@ class Racing(private val game: Game, private val campaign: Campaign) {
 
     companion object {
         private val TAG: String = "[${MainActivity.loggerTag}]Racing"
+
+        /**
+         * Refreshes the turn date from a mandatory race list via [Campaign.updateDate] so scenario
+         * date resolvers and turn cycles stay reconciled, returning whether OCR succeeded.
+         */
+        internal fun refreshMandatoryRaceListDate(
+            isFinaleSeason: Boolean,
+            updateDate: () -> Unit,
+            readUpdateSucceeded: () -> Boolean,
+            onReadFailed: () -> Unit,
+        ): Boolean {
+            if (isFinaleSeason) return false
+            updateDate()
+            if (readUpdateSucceeded()) return true
+            onReadFailed()
+            return false
+        }
 
         /** Queue-state key persisting the once-per-race-turn stall restart marker across process deaths. */
         internal const val STALL_RESTART_STATE_KEY = "stallRestartBudget"
@@ -3838,9 +3856,9 @@ class Racing(private val game: Game, private val campaign: Campaign) {
                 // This is also the exit point for this function.
                 ButtonNextRaceEnd.click(game.imageUtils, sourceBitmap = bitmap, taps = 5) -> {
                     MessageLog.i(TAG, "[RACE] Clicked on Next (race end) button.")
+                    clearActiveRaceAttempt()
                     // Clicking this button triggers connection to server.
                     game.waitForLoading()
-                    clearActiveRaceAttempt()
                     return true
                 }
 
@@ -4954,16 +4972,14 @@ class Racing(private val game: Game, private val campaign: Campaign) {
         // A goal race day opens straight from training without the Main screen's date read, so the stored date is still the previous turn. Read it
         // from the race list so the lookup, its grade and the recorded race belong to the race run. Finale days are dated on the Main screen and the
         // race list does not name the finale round, so a read there could only move the date back.
-        var raceListDateRead = false
-        if (!campaign.date.bIsFinaleSeason) {
-            val lastMainScreenTurn = campaign.date.day
-            if (campaign.date.update(game.imageUtils, scenario = game.scenario, isOnMainScreen = false)) {
-                raceListDateRead = true
-                if (campaign.date.day != lastMainScreenTurn) MessageLog.v(TAG, "[DATE] New date: ${campaign.date}")
-            } else {
-                MessageLog.w(TAG, "[RACE] The race list date was not read. Using turn $lastMainScreenTurn from the last Main screen.")
-            }
-        }
+        val lastMainScreenTurn = campaign.date.day
+        val raceListDateRead =
+            refreshMandatoryRaceListDate(
+                isFinaleSeason = campaign.date.bIsFinaleSeason,
+                updateDate = { campaign.updateDate(isOnMainScreen = false) },
+                readUpdateSucceeded = { campaign.date.lastUpdateSucceeded },
+                onReadFailed = { MessageLog.w(TAG, "[RACE] The race list date was not read. Using turn $lastMainScreenTurn from the last Main screen.") },
+            )
         campaign.checkConfiguredTurnStops(dateReadFresh = raceListDateRead)
 
         // For Finale races, manually set the grade and fans.

@@ -66,6 +66,7 @@ import com.steve1316.uma_android_automation.utils.grandConcertConcertConfirmPres
 import com.steve1316.uma_android_automation.utils.grandConcertConcertPendingScreenPresent
 import com.steve1316.uma_android_automation.utils.grandConcertCutsceneCheckboxState
 import com.steve1316.uma_android_automation.utils.grandConcertDialogHeaderPresent
+import com.steve1316.uma_android_automation.utils.grandConcertLessonListPresent
 import com.steve1316.uma_android_automation.utils.grandConcertLessonSlotState
 import com.steve1316.uma_android_automation.utils.grandConcertOnStagePresent
 import com.steve1316.uma_android_automation.utils.grandConcertPendingHypeTier
@@ -167,6 +168,7 @@ class GrandConcert(game: Game) : Campaign(game) {
     private val purchasedSongTitles = mutableSetOf<String>()
 
     private var careerEndDrainDone = false
+    private var careerEndDrainAttempts = 0
 
     private val skillEconomy = GrandConcertSkillEconomy()
 
@@ -245,14 +247,70 @@ class GrandConcert(game: Game) : Campaign(game) {
         return false
     }
 
+    internal data class SampledFrame(
+        val sampler: SparkPixelSampler,
+        val width: Int,
+        val height: Int,
+    )
+
+    internal interface LessonRecoveryDevice {
+        fun captureFrame(): SampledFrame
+
+        fun isMainScreen(): Boolean
+
+        fun isCareerCompletePresent(): Boolean
+
+        fun isLessonListPresent(): Boolean
+
+        fun tapCareerCompleteLessons(): Boolean
+
+        fun readLessonList(): LessonList?
+
+        fun waitSeconds(seconds: Double)
+
+        fun exitLessonShop(isReturned: () -> Boolean)
+    }
+
+    internal var lessonRecoveryDeviceOverride: LessonRecoveryDevice? = null
+
+    private fun lessonRecoveryDevice(): LessonRecoveryDevice = lessonRecoveryDeviceOverride ?: defaultLessonRecoveryDevice()
+
+    private fun defaultLessonRecoveryDevice(): LessonRecoveryDevice =
+        object : LessonRecoveryDevice {
+            override fun captureFrame(): SampledFrame {
+                val frame = game.imageUtils.getSourceBitmap()
+                return SampledFrame(SparkPixelSampler { x, y -> frame.getPixel(x, y) }, frame.width, frame.height)
+            }
+
+            override fun isMainScreen(): Boolean = checkMainScreen()
+
+            override fun isCareerCompletePresent(): Boolean = isGrandConcertCareerCompletePresent()
+
+            override fun isLessonListPresent(): Boolean = isGrandConcertLessonListPresent()
+
+            override fun tapCareerCompleteLessons(): Boolean =
+                tap(GrandConcertCareerComplete.LESSONS_X, GrandConcertCareerComplete.LESSONS_Y, ScreenBand.BOTTOM, "gc_career_complete_lessons")
+
+            override fun readLessonList(): LessonList? = readLessonListSettled()
+
+            override fun waitSeconds(seconds: Double) {
+                game.wait(seconds)
+            }
+
+            override fun exitLessonShop(isReturned: () -> Boolean) {
+                this@GrandConcert.exitLessonShop(isReturned)
+            }
+        }
+
     /**
      * Owns the concert-pending screen; any unrecognized escort state ends in a career-preserving handoff. Complete
      * Career is handled earlier by [checkEndScreen].
      */
     override fun checkCampaignSpecificConditions(): Boolean {
         stopOnUnsupportedScreen()
-        val bitmap = game.imageUtils.getSourceBitmap()
-        val sampler = SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }
+        val recovery = lessonRecoveryDevice()
+        val bitmap = recovery.captureFrame()
+        val sampler = bitmap.sampler
 
         if (grandConcertConcertPendingScreenPresent(sampler, bitmap.width, bitmap.height)) {
             stopBeforeUnmeasuredFinale(bitmap.width, bitmap.height)
@@ -301,6 +359,19 @@ class GrandConcert(game: Game) : Campaign(game) {
 
         // No concert pending: reset the budget so the next concert does not inherit a spent attempt.
         concertEscortAttempts = 0
+        if (
+            recoverStrayLessonList(
+                listPresent = grandConcertLessonListPresent(sampler, bitmap.width, bitmap.height),
+                exitList = {
+                    MessageLog.w(TAG, "[GRAND_CONCERT] [LESSON_READ] Stray Lesson list detected outside shop visit; closing back to career screen.")
+                    recovery.exitLessonShop { recovery.isMainScreen() || recovery.isCareerCompletePresent() }
+                },
+                isReturnedToCareerScreen = { recovery.isMainScreen() || recovery.isCareerCompletePresent() },
+                isStillOnList = { recovery.isLessonListPresent() },
+            )
+        ) {
+            return true
+        }
         return false
     }
 
@@ -467,8 +538,48 @@ class GrandConcert(game: Game) : Campaign(game) {
     }
 
     /**
-     * The URA Learn-button template does not exist on the Complete Career screen: drain leftover points through Lessons
-     * once, then open Skills via the screen's own button. Other layouts use the shared entry.
+     * Drains leftover performance points through Lessons at Complete Career before either the optional
+     * `careerComplete` skill plan or final Details capture runs. Bounded retries let a fade-in miss
+     * retry on the next tick before Skills opens.
+     */
+    override fun prepareCareerEnd(): Boolean {
+        stopOnUnsupportedScreen()
+        if (careerEndDrainDone || careerEndDrainAttempts >= MAX_CAREER_END_DRAIN_ATTEMPTS) return false
+        val screenPresent = lessonRecoveryDevice().isCareerCompletePresent()
+        val step =
+            runCareerEndDrainStep(
+                alreadyDone = careerEndDrainDone,
+                attempts = careerEndDrainAttempts,
+                maxAttempts = MAX_CAREER_END_DRAIN_ATTEMPTS,
+                screenPresent = screenPresent,
+                drain = {
+                    MessageLog.i(
+                        TAG,
+                        "[GRAND_CONCERT] [CAREER_COMPLETE] Draining leftover performance points before career completion " +
+                            "(attempt ${careerEndDrainAttempts + 1}/$MAX_CAREER_END_DRAIN_ATTEMPTS).",
+                    )
+                    val spent = drainLessonsAtCareerComplete()
+                    careerEndDrainDone = spent >= 0
+                    spent
+                },
+            )
+        careerEndDrainAttempts = step.nextAttempts
+        careerEndDrainDone = step.drainDone
+        if (!careerEndDrainDone && careerEndDrainAttempts >= MAX_CAREER_END_DRAIN_ATTEMPTS) {
+            MessageLog.w(TAG, "[GRAND_CONCERT] [CAREER_COMPLETE] Could not open career-end Lessons after $MAX_CAREER_END_DRAIN_ATTEMPTS attempts; continuing career completion.")
+        }
+        return step.shouldReturnAndRecheck
+    }
+
+    private fun isGrandConcertCareerCompletePresent(): Boolean {
+        val bitmap = game.imageUtils.getSourceBitmap()
+        val sampler = SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }
+        return grandConcertCareerCompleteScreenPresent(sampler, bitmap.width, bitmap.height)
+    }
+
+    /**
+     * The URA Learn-button template does not exist on the Complete Career screen: open Skills via the screen's own
+     * button. Other layouts use the shared entry.
      */
     override fun openCareerEndSkillScreen() {
         stopOnUnsupportedScreen()
@@ -477,14 +588,6 @@ class GrandConcert(game: Game) : Campaign(game) {
         if (!grandConcertCareerCompleteScreenPresent(sampler, bitmap.width, bitmap.height)) {
             super.openCareerEndSkillScreen()
             return
-        }
-        if (!careerEndDrainDone) {
-            MessageLog.i(TAG, "[GRAND_CONCERT] [CAREER_COMPLETE] Draining leftover performance points before the skill purchase.")
-            val spent = drainLessonsAtCareerComplete()
-            // Leave the flag unset when the drain never saw the list (the first attempt can run on a fade-in frame) so
-            // the bounded retry in Campaign.process gets a real second drain.
-            careerEndDrainDone = spent >= 0
-            game.wait(1.0)
         }
         MessageLog.i(TAG, "[GRAND_CONCERT] [CAREER_COMPLETE] Opening the skill screen via the Complete Career layout's Skills button.")
         tap(GrandConcertCareerComplete.SKILLS_X, GrandConcertCareerComplete.SKILLS_Y, ScreenBand.BOTTOM, "gc_career_complete_skills")
@@ -540,42 +643,76 @@ class GrandConcert(game: Game) : Campaign(game) {
      * the caller keeps the drain retryable.
      */
     private fun drainLessonsAtCareerComplete(): Int {
-        tap(GrandConcertCareerComplete.LESSONS_X, GrandConcertCareerComplete.LESSONS_Y, ScreenBand.BOTTOM, "gc_career_complete_lessons")
-        game.wait(1.5)
-        val list = readLessonListSettled()
-        if (list == null) {
-            // "Did not open" is inferred from an empty read; a missed tap and an unparseable layout need opposite
-            // fixes, so capture the frame to tell them apart.
-            val shot =
-                try {
-                    val filename = "gc_drain_no_lessons_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}"
-                    game.imageUtils.saveBitmap(filename = filename, fullRes = true)
-                    "$filename.png"
-                } catch (e: Exception) {
-                    "unsaved (${e.message})"
+        val recovery = lessonRecoveryDevice()
+        val tapped = recovery.tapCareerCompleteLessons()
+        val list =
+            if (tapped) {
+                recovery.waitSeconds(1.5)
+                recovery.readLessonList()
+            } else {
+                null
+            }
+        val stillOnComplete = list == null && (!tapped || recovery.isCareerCompletePresent())
+        when (classifyLessonShopOpenResult(tapDispatched = tapped, listOpened = list != null, stillOnMainScreen = stillOnComplete)) {
+            LessonShopVisitOutcome.ROLLBACK_NOT_OPENED -> {
+                if (
+                    tapped &&
+                    confirmLateLessonShopOpen(
+                        waitBeforeRecheck = { recovery.waitSeconds(0.5) },
+                        isMainScreen = { recovery.isCareerCompletePresent() },
+                        isLessonListPresent = { recovery.isLessonListPresent() },
+                    )
+                ) {
+                    MessageLog.w(
+                        TAG,
+                        "[GRAND_CONCERT] [CAREER_COMPLETE] The Lessons shop finished opening late from Complete Career; closing back before retrying drain.",
+                    )
+                    recovery.exitLessonShop { recovery.isCareerCompletePresent() }
+                } else {
+                    MessageLog.w(
+                        TAG,
+                        "[GRAND_CONCERT] [CAREER_COMPLETE] The Lessons shop did not open from Complete Career (tapped=$tapped); keeping drain retryable.",
+                    )
                 }
-            MessageLog.w(
-                TAG,
-                "[GRAND_CONCERT] [CAREER_COMPLETE] The Lessons list did not open from the Complete Career screen " +
-                    "(tapped ${GrandConcertCareerComplete.LESSONS_X}, ${GrandConcertCareerComplete.LESSONS_Y}); " +
-                    "the drain stays retryable. Frame: $shot",
-            )
-            exitLessonShop()
-            return DRAIN_LIST_NEVER_SEEN
+                return DRAIN_LIST_NEVER_SEEN
+            }
+            LessonShopVisitOutcome.EXIT_UNREADABLE -> {
+                // "Did not open" is inferred from an empty read; a missed tap and an unparseable layout need opposite
+                // fixes, so capture the frame to tell them apart.
+                val shot =
+                    try {
+                        val filename = "gc_drain_no_lessons_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}"
+                        game.imageUtils.saveBitmap(filename = filename, fullRes = true)
+                        "$filename.png"
+                    } catch (e: Exception) {
+                        "unsaved (${e.message})"
+                    }
+                MessageLog.w(
+                    TAG,
+                    "[GRAND_CONCERT] [CAREER_COMPLETE] The Lessons list could not be read from the Complete Career screen " +
+                        "(tapped ${GrandConcertCareerComplete.LESSONS_X}, ${GrandConcertCareerComplete.LESSONS_Y}); " +
+                        "the drain stays retryable. Frame: $shot",
+                )
+                exitLessonShop { isGrandConcertCareerCompletePresent() }
+                return DRAIN_LIST_NEVER_SEEN
+            }
+            LessonShopVisitOutcome.SPEND_AND_EXIT -> {
+                val openedList = requireNotNull(list)
+                val context = LessonScoreContext(careerComplete = true, energyPercent = trainee.energy, statPriority = statPriority)
+                lessonReader.logLessonList(openedList)
+                logLessonScores(openedList, context)
+                val outcome =
+                    spendVisit(
+                        openedList,
+                        context,
+                        MAX_PURCHASES_CAREER_COMPLETE,
+                        GrandConcertPolicy.SPEND_MIN_SCORE_CAREER_COMPLETE,
+                        stage = null,
+                    )
+                exitLessonShop { isGrandConcertCareerCompletePresent() }
+                return careerEndDrainResult(outcome.purchases, outcome.abortedOnFailedLearn)
+            }
         }
-        val context = LessonScoreContext(careerComplete = true, energyPercent = trainee.energy, statPriority = statPriority)
-        lessonReader.logLessonList(list)
-        logLessonScores(list, context)
-        val spent =
-            spendVisit(
-                list,
-                context,
-                MAX_PURCHASES_CAREER_COMPLETE,
-                GrandConcertPolicy.SPEND_MIN_SCORE_CAREER_COMPLETE,
-                stage = null,
-            ).purchases
-        exitLessonShop()
-        return spent
     }
 
     override fun performTurnStartUpdates(sourceBitmap: Bitmap) {
@@ -762,41 +899,90 @@ class GrandConcert(game: Game) : Campaign(game) {
             return
         }
 
-        val careerBitmap = game.imageUtils.getSourceBitmap()
-        val sampler = SparkPixelSampler { x, y -> careerBitmap.getPixel(x, y) }
-        val slot = grandConcertLessonSlotState(sampler, careerBitmap.width, careerBitmap.height)
-        if (slot != LessonSlotState.UNLOCKED && slot != LessonSlotState.UNLOCKED_SCHEDULED) {
-            return
-        }
+        gateLessonShopWithTurnStops(
+            dateReadFresh = date.lastUpdateSucceeded,
+            checkTurnStops = { checkConfiguredTurnStops(dateReadFresh = date.lastUpdateSucceeded) },
+        ) {
+            val careerBitmap = game.imageUtils.getSourceBitmap()
+            val sampler = SparkPixelSampler { x, y -> careerBitmap.getPixel(x, y) }
+            val slot = grandConcertLessonSlotState(sampler, careerBitmap.width, careerBitmap.height)
+            if (slot != LessonSlotState.UNLOCKED && slot != LessonSlotState.UNLOCKED_SCHEDULED) {
+                return
+            }
 
-        lessonVisitsThisRun++
-        lastLessonVisitDay = visitDay
-        persistLessonVisitState()
-        MessageLog.i(
-            TAG,
-            "[GRAND_CONCERT] [LESSON_READ] Lessons button state=$slot; opening shop for visit " +
-                "$lessonVisitsThisRun/$MAX_LESSON_VISITS_PER_RUN on turn $visitDay.",
-        )
-        tap(GrandConcertTheme.LESSON_SLOT_X, GrandConcertTheme.LESSON_SLOT_Y, ScreenBand.BOTTOM, "gc_open_lessons")
-        game.wait(1.0)
-
-        val list = readLessonListSettled()
-        if (list != null) {
-            val context = buildLessonContext(visitDay)
-            lessonReader.logLessonList(list)
-            logLessonScores(list, context)
-            val stage = if (visitDay > 1) CONCERT_TURNS.count { it < visitDay } + 1 else null
-            spendVisit(list, context, MAX_PURCHASES_PER_VISIT, GrandConcertPolicy.SPEND_MIN_SCORE, stage)
-            // spendVisit() already loops through restocked offers inside this single visit (up to MAX_PURCHASES_PER_VISIT),
-            // so close this turn unconditionally rather than reopening after mid-turn dialogs or a Stop/Start resume.
-            lastNoBuyVisitDay = visitDay
+            val prevVisits = lessonVisitsThisRun
+            val prevLessonVisitDay = lastLessonVisitDay
+            lessonVisitsThisRun++
             lastLessonVisitDay = visitDay
             persistLessonVisitState()
-        } else {
-            MessageLog.w(TAG, "[GRAND_CONCERT] [LESSON_READ] Lesson list did not open or was unreadable; clawing back to the career screen.")
+            MessageLog.i(
+                TAG,
+                "[GRAND_CONCERT] [LESSON_READ] Lessons button state=$slot; opening shop for visit " +
+                    "$lessonVisitsThisRun/$MAX_LESSON_VISITS_PER_RUN on turn $visitDay.",
+            )
+            val rollbackVisit: () -> Unit = {
+                lessonVisitsThisRun = prevVisits
+                lastLessonVisitDay = prevLessonVisitDay
+                persistLessonVisitState()
+            }
+            val tapped =
+                runLessonShopTapWithPreDispatchRollback(
+                    dispatchTap = { tapWithoutWait(GrandConcertTheme.LESSON_SLOT_X, GrandConcertTheme.LESSON_SLOT_Y, ScreenBand.BOTTOM, "gc_open_lessons") },
+                    afterDispatch = {
+                        game.wait(0.20)
+                        game.waitForLoading()
+                    },
+                    rollback = rollbackVisit,
+                )
+            val list =
+                if (tapped) {
+                    game.wait(1.0)
+                    readLessonListSettled()
+                } else {
+                    null
+                }
+            when (
+                classifyLessonShopOpenResult(
+                    tapDispatched = tapped,
+                    listOpened = list != null,
+                    stillOnMainScreen = list == null && (!tapped || checkMainScreen()),
+                )
+            ) {
+                LessonShopVisitOutcome.SPEND_AND_EXIT -> {
+                    val context = buildLessonContext(visitDay)
+                    lessonReader.logLessonList(list!!)
+                    logLessonScores(list, context)
+                    val stage = if (visitDay > 1) CONCERT_TURNS.count { it < visitDay } + 1 else null
+                    spendVisit(list, context, MAX_PURCHASES_PER_VISIT, GrandConcertPolicy.SPEND_MIN_SCORE, stage)
+                    // spendVisit() already loops through restocked offers inside this single visit (up to MAX_PURCHASES_PER_VISIT),
+                    // so close this turn unconditionally rather than reopening after mid-turn dialogs or a Stop/Start resume.
+                    lastNoBuyVisitDay = visitDay
+                    lastLessonVisitDay = visitDay
+                    persistLessonVisitState()
+                    exitLessonShop()
+                }
+                LessonShopVisitOutcome.ROLLBACK_NOT_OPENED -> {
+                    if (
+                        tapped &&
+                        confirmLateLessonShopOpen(
+                            waitBeforeRecheck = { game.wait(0.5) },
+                            isMainScreen = { checkMainScreen() },
+                            isLessonListPresent = { isGrandConcertLessonListPresent() },
+                        )
+                    ) {
+                        MessageLog.w(TAG, "[GRAND_CONCERT] [LESSON_READ] Lesson shop finished opening after initial read window; closing back to the career screen.")
+                        exitLessonShop()
+                    } else {
+                        rollbackVisit()
+                        MessageLog.w(TAG, "[GRAND_CONCERT] [LESSON_READ] Lesson shop did not open (tapped=$tapped); rolled back visit count for turn $visitDay.")
+                    }
+                }
+                LessonShopVisitOutcome.EXIT_UNREADABLE -> {
+                    MessageLog.w(TAG, "[GRAND_CONCERT] [LESSON_READ] Lesson list did not open or was unreadable; clawing back to the career screen.")
+                    exitLessonShop()
+                }
+            }
         }
-
-        exitLessonShop()
     }
 
     /** A date read past a concert proves it was performed; covers an escort that did not see the concert finish. */
@@ -975,6 +1161,7 @@ class GrandConcert(game: Game) : Campaign(game) {
     private fun spendVisit(initialList: LessonList, initialContext: LessonScoreContext, maxPurchases: Int, minScore: Int, stage: Int?): SpendVisitOutcome {
         var purchases = 0
         var gateAdvances = 0
+        var abortedOnFailedLearn = false
         var list = initialList
         var context = initialContext
         while (purchases < maxPurchases) {
@@ -1065,7 +1252,10 @@ class GrandConcert(game: Game) : Campaign(game) {
                 )
             }
             val intended = list.cards.first { it.slot == pick.slot }
-            if (!attemptLearn(intended, pick.score)) break
+            if (!attemptLearn(intended, pick.score)) {
+                abortedOnFailedLearn = true
+                break
+            }
             purchases++
             if (gateAdvance) gateAdvances++
             if (intended.kind == LessonCardKind.SONG) {
@@ -1091,10 +1281,10 @@ class GrandConcert(game: Game) : Campaign(game) {
         if (purchases > 0) {
             MessageLog.i(TAG, "[GRAND_CONCERT] [LESSON_BUY] Learned $purchases lesson(s) this visit.")
         }
-        return SpendVisitOutcome(purchases, gateAdvances)
+        return SpendVisitOutcome(purchases, gateAdvances, abortedOnFailedLearn)
     }
 
-    private data class SpendVisitOutcome(val purchases: Int, val gateAdvances: Int)
+    private data class SpendVisitOutcome(val purchases: Int, val gateAdvances: Int, val abortedOnFailedLearn: Boolean = false)
 
     /** Names the technique the score or cost order would have bought when sparing the next song's types changed the pick. */
     private fun logSparedTypes(pick: LessonOfferLine?, byOrder: LessonOfferLine?) {
@@ -1122,8 +1312,10 @@ class GrandConcert(game: Game) : Campaign(game) {
         if (date.lastUpdateSucceeded) {
             cycle.noteDateRead()
         }
-        lastNoBuyVisitDay = cycle.noBuyMarkAfterDateRead(lastNoBuyVisitDay, date.day)
-        lastLessonVisitDay = cycle.noBuyMarkAfterDateRead(lastLessonVisitDay, date.day)
+        if (shouldClampLessonVisitMarks(date.lastUpdateSucceeded, date.lastUpdateDayExact)) {
+            lastNoBuyVisitDay = cycle.noBuyMarkAfterDateRead(lastNoBuyVisitDay, date.day)
+            lastLessonVisitDay = cycle.noBuyMarkAfterDateRead(lastLessonVisitDay, date.day)
+        }
         return changed
     }
 
@@ -1230,16 +1422,22 @@ class GrandConcert(game: Game) : Campaign(game) {
      * Returns to the career screen from the Lesson list without spending: the list's Back, then generic
      * Back/Cancel/Close (none confirm a learn or schedule).
      */
-    private fun exitLessonShop() {
+    private fun exitLessonShop(isReturned: () -> Boolean = ::checkMainScreen) {
         tap(GrandConcertLessonGeometry.LIST_BACK_X, GrandConcertLessonGeometry.LIST_BACK_Y, ScreenBand.BOTTOM, "gc_lesson_back")
         game.wait(1.0)
-        if (checkMainScreen()) return
+        if (isReturned()) return
         ButtonCancel.click(game.imageUtils)
         game.wait(0.5)
         ButtonBack.click(game.imageUtils)
         game.wait(0.5)
         ButtonClose.click(game.imageUtils)
         game.wait(0.5)
+    }
+
+    private fun isGrandConcertLessonListPresent(): Boolean {
+        val bitmap = game.imageUtils.getSourceBitmap()
+        val sampler = SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }
+        return grandConcertLessonListPresent(sampler, bitmap.width, bitmap.height)
     }
 
     /** A point measured on 1080x1920, tapped where its band puts it on this screen. */
@@ -1249,6 +1447,13 @@ class GrandConcert(game: Game) : Campaign(game) {
         band: ScreenBand,
         label: String,
     ) = game.tapCoordinate(x.toDouble(), gameY(y.toDouble(), band, CanonicalScreen.width, CanonicalScreen.height), label)
+
+    private fun tapWithoutWait(
+        x: Int,
+        y: Int,
+        band: ScreenBand,
+        label: String,
+    ) = game.tapCoordinate(x.toDouble(), gameY(y.toDouble(), band, CanonicalScreen.width, CanonicalScreen.height), label, ignoreWaiting = true)
 
     private fun logLessonScores(list: LessonList, context: LessonScoreContext) {
         val report = GrandConcertPolicy.describeLessonOffer(list, HypeTier.UNKNOWN, context)
@@ -1266,6 +1471,18 @@ class GrandConcert(game: Game) : Campaign(game) {
         }
         report.notes.forEach { MessageLog.i(TAG, "[GRAND_CONCERT] [LESSON_SCORE] note: $it") }
         report.missingEvidence.forEach { MessageLog.w(TAG, "[GRAND_CONCERT] [LESSON_SCORE] missing: $it") }
+    }
+
+    internal data class CareerEndDrainStepResult(
+        val shouldReturnAndRecheck: Boolean,
+        val drainDone: Boolean,
+        val nextAttempts: Int,
+    )
+
+    internal enum class LessonShopVisitOutcome {
+        ROLLBACK_NOT_OPENED,
+        EXIT_UNREADABLE,
+        SPEND_AND_EXIT,
     }
 
     companion object {
@@ -1467,6 +1684,107 @@ class GrandConcert(game: Game) : Campaign(game) {
 
         internal fun clearPersistedLessonVisitState(context: Context) {
             StartModule.setQueueStateValue(context, LESSON_VISIT_STATE_KEY, "")
+        }
+
+        internal fun careerEndDrainResult(
+            purchases: Int,
+            abortedOnFailedLearn: Boolean,
+        ): Int = if (purchases == 0 && abortedOnFailedLearn) DRAIN_LIST_NEVER_SEEN else purchases
+
+        private const val MAX_CAREER_END_DRAIN_ATTEMPTS = 3
+
+        internal fun runCareerEndDrainStep(
+            alreadyDone: Boolean,
+            attempts: Int,
+            maxAttempts: Int,
+            screenPresent: Boolean,
+            drain: () -> Int,
+        ): CareerEndDrainStepResult {
+            if (alreadyDone || attempts >= maxAttempts) {
+                return CareerEndDrainStepResult(shouldReturnAndRecheck = false, drainDone = alreadyDone, nextAttempts = attempts)
+            }
+            val nextAttempts = attempts + 1
+            if (!screenPresent) {
+                return CareerEndDrainStepResult(shouldReturnAndRecheck = true, drainDone = false, nextAttempts = nextAttempts)
+            }
+            val spent = drain()
+            return CareerEndDrainStepResult(shouldReturnAndRecheck = true, drainDone = spent >= 0, nextAttempts = nextAttempts)
+        }
+
+        internal fun classifyLessonShopOpenResult(
+            tapDispatched: Boolean,
+            listOpened: Boolean,
+            stillOnMainScreen: Boolean,
+        ): LessonShopVisitOutcome =
+            when {
+                !tapDispatched -> LessonShopVisitOutcome.ROLLBACK_NOT_OPENED
+                listOpened -> LessonShopVisitOutcome.SPEND_AND_EXIT
+                stillOnMainScreen -> LessonShopVisitOutcome.ROLLBACK_NOT_OPENED
+                else -> LessonShopVisitOutcome.EXIT_UNREADABLE
+            }
+
+        /**
+         * Rolls back the pre-persisted lesson visit if [dispatchTap] throws [InterruptedException]
+         * before gesture dispatch returns (for example inside foreground or run-liveness checks).
+         * Library tap() also sleeps 0.10 s after dispatchGesture returns, so an interrupt inside
+         * that short window rolls back the visit as well.
+         * Post-tap waiting runs in [afterDispatch] outside the rollback catch so an interrupt after
+         * a dispatched tap keeps the persisted visit intact.
+         */
+        internal fun runLessonShopTapWithPreDispatchRollback(
+            dispatchTap: () -> Boolean,
+            afterDispatch: () -> Unit,
+            rollback: () -> Unit,
+        ): Boolean {
+            val tapped =
+                try {
+                    dispatchTap()
+                } catch (e: InterruptedException) {
+                    rollback()
+                    throw e
+                }
+            if (tapped) {
+                afterDispatch()
+            }
+            return tapped
+        }
+
+        /**
+         * Rechecks once after a short delay when a dispatched shop tap still saw Main on the first
+         * check; returns true when Main disappeared (the shop finished opening late).
+         */
+        internal fun confirmLateLessonShopOpen(
+            waitBeforeRecheck: () -> Unit,
+            isMainScreen: () -> Boolean,
+            isLessonListPresent: () -> Boolean = { true },
+        ): Boolean {
+            waitBeforeRecheck()
+            return !isMainScreen() && isLessonListPresent()
+        }
+
+        internal fun recoverStrayLessonList(
+            listPresent: Boolean,
+            exitList: () -> Unit,
+            isStillOnList: () -> Boolean,
+            isReturnedToCareerScreen: () -> Boolean = { true },
+        ): Boolean {
+            if (!listPresent) return false
+            exitList()
+            return !isStillOnList() && isReturnedToCareerScreen()
+        }
+
+        internal fun shouldClampLessonVisitMarks(
+            dateReadFresh: Boolean,
+            dateDayExact: Boolean,
+        ): Boolean = dateReadFresh && dateDayExact
+
+        internal inline fun gateLessonShopWithTurnStops(
+            dateReadFresh: Boolean,
+            checkTurnStops: (Boolean) -> Unit,
+            openShop: () -> Unit,
+        ) {
+            checkTurnStops(dateReadFresh)
+            openShop()
         }
 
         /** Every Grand Concert screen the bot drives, the finale included, is measured on the mapped surfaces. */

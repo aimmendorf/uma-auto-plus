@@ -76,7 +76,9 @@ internal fun runTrainingFacilityScan(
     checkTrainingNotStopped(isStopped)
     for (stat in stats) {
         checkTrainingNotStopped(isStopped)
-        if (!scanOne(stat)) return
+        val keepGoing = scanOne(stat)
+        checkTrainingNotStopped(isStopped)
+        if (!keepGoing) return
     }
     checkTrainingNotStopped(isStopped)
 }
@@ -100,6 +102,7 @@ internal fun switchTrainingTab(
         checkTrainingNotStopped(isStopped)
         before = activeTab()
     }
+    checkTrainingNotStopped(isStopped)
     if (before == target) return true
     if (before == null) {
         warn("No training tab could be read, so $target was not tapped.")
@@ -125,11 +128,15 @@ internal fun switchTrainingTab(
     val settled = nowMs() + TRAINING_TAB_SETTLE_MS
     while (nowMs() < settled) {
         checkTrainingNotStopped(isStopped)
-        if (targetHeaderShown()) return true
+        val shown = targetHeaderShown()
+        checkTrainingNotStopped(isStopped)
+        if (shown) return true
         pause()
     }
     checkTrainingNotStopped(isStopped)
-    if (targetHeaderShown() || activeTab() == target) return true
+    val finalMatch = targetHeaderShown() || activeTab() == target
+    checkTrainingNotStopped(isStopped)
+    if (finalMatch) return true
     warn("$target did not show after its tap; it is not tapped again, since the tap may still select it.")
     return false
 }

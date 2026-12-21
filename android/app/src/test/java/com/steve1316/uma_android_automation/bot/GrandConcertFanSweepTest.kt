@@ -250,15 +250,15 @@ class GrandConcertFanSweepTest {
             val oracle = summary(model, Policy.ORACLE, parity = true).misses
             return "${s.misses.size} ${(s.misses - oracle).size} ${s.forced} ${s.juniorForced} ${s.juniorTrainees}"
         }
-        assertEquals("6 0 3222 783 74", row(Model.PESSIMISTIC, Policy.ORACLE))
-        assertEquals("39 33 835 364 68", row(Model.PESSIMISTIC, Policy.OLD))
-        // The external simulation (71 trainees, without Shinko Windy, Mr. C.B. or Twin Turbo) has 980; the 1012 here includes those
-        // three rows, which the simulation lacks. Production fails safe on a goal due this turn or overdue. That adds one race on
-        // Wonder Acute's deadline turn and leaves seven fewer after a miss (Copano Rickey, Hokko Tarumae, Smart Falcon, Wonder
-        // Acute), on turns where the game would already have ended the career.
-        assertEquals("6 0 1012 425 74", row(Model.PESSIMISTIC, Policy.NEW))
-        assertEquals("0 0 161 142 35", row(Model.REALISTIC, Policy.OLD))
-        assertEquals("0 0 108 74 48", row(Model.REALISTIC, Policy.NEW))
+        assertEquals("6 0 3308 805 76", row(Model.PESSIMISTIC, Policy.ORACLE))
+        assertEquals("40 34 861 377 70", row(Model.PESSIMISTIC, Policy.OLD))
+        // The external simulation (71 trainees, without Shinko Windy, Mr. C.B., Twin Turbo, Daiichi Ruby or Symboli Kris S) has 980;
+        // the 1037 here includes those five rows, which the simulation lacks. Production fails safe on a goal due this turn or overdue.
+        // That adds one race on Wonder Acute's deadline turn and leaves seven fewer after a miss (Copano Rickey, Hokko Tarumae,
+        // Smart Falcon, Wonder Acute), on turns where the game would already have ended the career.
+        assertEquals("6 0 1037 433 76", row(Model.PESSIMISTIC, Policy.NEW))
+        assertEquals("0 0 168 149 37", row(Model.REALISTIC, Policy.OLD))
+        assertEquals("0 0 115 78 50", row(Model.REALISTIC, Policy.NEW))
     }
 
     private fun placeShare(place: Int): Double =

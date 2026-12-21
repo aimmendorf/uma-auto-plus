@@ -474,6 +474,129 @@ class BaseTrainingTelemetryCompletenessTest {
                 assertFalse(body.contains(forbidden), "helper must not $forbidden")
             }
         }
+
+        @Test
+        fun `warning closure check, allowance snapshot lookup, and DecisionTracer retry suppression handle failed clicks and Trackblazer item exits`() {
+            // 1. Warning OK clicked but warning stays open -> fails without committing, and purchase/unreadable banner titles fail closed without clicking OK or committing.
+            assertFalse(Training.isSafeTrainingWarningDialogTitle("Purchase Carats"))
+            assertFalse(Training.isSafeTrainingWarningDialogTitle("Purchase Alarm Clock"))
+            assertFalse(Training.isSafeTrainingWarningDialogTitle("Age Confirmation"))
+            assertFalse(Training.isSafeTrainingWarningDialogTitle(null, bannerVisible = true))
+            assertTrue(Training.isSafeTrainingWarningDialogTitle(null, bannerVisible = false))
+            assertTrue(Training.isSafeTrainingWarningDialogTitle("Scheduled Race"))
+
+            var unsafeWarningClickedOk = false
+            var unsafeWarningCommitted = false
+            var unsafeWarningFailed: Boolean? = null
+            val unsafeResult =
+                Training.executeTrainingWithWarningDismissal(
+                    clickButton = { true },
+                    waitForWarningDialog = {},
+                    checkStopBeforeWarning = {},
+                    warningOkVisible = { true },
+                    isSafeWarningDialog = { Training.isSafeTrainingWarningDialogTitle("Purchase Alarm Clock", bannerVisible = true) },
+                    clickWarningOk = {
+                        unsafeWarningClickedOk = true
+                        true
+                    },
+                    waitAfterWarningOk = {},
+                    isWarningStillOpen = { false },
+                    waitForLoading = {},
+                    onCommitted = { unsafeWarningCommitted = true },
+                    onFailed = { unsafeWarningFailed = it },
+                )
+            assertFalse(unsafeResult, "unsafe purchase dialog must return false")
+            assertFalse(unsafeWarningClickedOk, "unsafe purchase dialog must never click OK")
+            assertFalse(unsafeWarningCommitted, "unsafe purchase dialog must never commit the training")
+            assertEquals(true, unsafeWarningFailed)
+
+            var committedOnStuckWarning = false
+            var warningFailedFlag: Boolean? = null
+            val stuckWarning =
+                Training.executeTrainingWithWarningDismissal(
+                    clickButton = { true },
+                    waitForWarningDialog = {},
+                    checkStopBeforeWarning = {},
+                    warningOkVisible = { true },
+                    clickWarningOk = { true },
+                    waitAfterWarningOk = {},
+                    isWarningStillOpen = { true },
+                    waitForLoading = {},
+                    onCommitted = { committedOnStuckWarning = true },
+                    onFailed = { warningFailedFlag = it },
+                )
+            assertFalse(stuckWarning)
+            assertFalse(committedOnStuckWarning)
+            assertEquals(true, warningFailedFlag)
+
+            // 2. Allowance lookup resolves qualifying trainings from skippedTrainingMap and post-clear snapshot.
+            val skippedWit =
+                Training.TrainingOption(
+                    name = StatName.WIT,
+                    statGains = mapOf(StatName.WIT to 25),
+                    failureChance = 0,
+                    relationshipBars = arrayListOf(),
+                    numRainbow = 2,
+                )
+            val snapSpeed = skippedWit.copy(name = StatName.SPEED, statGains = mapOf(StatName.SPEED to 35))
+            assertEquals(
+                skippedWit,
+                Training.lookupTrainingForAllowance(
+                    selected = StatName.WIT,
+                    trainingMap = emptyMap(),
+                    skippedTrainingMap = mapOf(StatName.WIT to skippedWit),
+                    lastSnapshot = emptyMap(),
+                ),
+            )
+            assertEquals(
+                snapSpeed,
+                Training.lookupTrainingForAllowance(
+                    selected = StatName.SPEED,
+                    trainingMap = emptyMap(),
+                    skippedTrainingMap = emptyMap(),
+                    lastSnapshot = mapOf(StatName.SPEED to snapSpeed),
+                ),
+            )
+
+            // 3. DecisionTracer suppresses unexecuted emit after failed click or Trackblazer item-dialog abort and allows same-day retry.
+            val emitted = mutableListOf<TurnEvidence>()
+            val tracer = DecisionTracer(humanReportEnabled = false).apply {
+                traceSink = { emitted.add(it) }
+            }
+            val date = com.steve1316.uma_android_automation.types.GameDate(day = 25)
+            val trainee = com.steve1316.uma_android_automation.types.Trainee()
+            tracer.startTurn(date, trainee)
+            tracer.recordTrainingSelection(StatName.SPEED, SelectionSource.ANALYSIS, "best score")
+            tracer.markTrainingExecutionFailed(StatName.SPEED)
+            assertEquals(null, tracer.lastTrainingSelection()?.selected)
+            tracer.emit()
+            assertTrue(emitted.isEmpty(), "failed training click must not emit an unexecuted trace")
+            assertFalse(tracer.hasEmitted, "hasEmitted must stay false so a same-day retry can emit")
+
+            // Trackblazer item-dialog early exit also suppresses emit without setting hasEmitted.
+            tracer.recordTrainingSelection(StatName.POWER, SelectionSource.ANALYSIS, "item exit")
+            tracer.markTrainingAbortedForRetry(StatName.POWER, "item dialog stayed open")
+            tracer.emit()
+            assertTrue(emitted.isEmpty(), "Trackblazer item-dialog exit must not emit an unexecuted trace")
+            assertFalse(tracer.hasEmitted)
+
+            // Successful same-day retry emits cleanly once.
+            tracer.recordTrainingSelection(StatName.STAMINA, SelectionSource.ANALYSIS, "retry succeeded")
+            tracer.emit()
+            assertEquals(1, emitted.size)
+            assertTrue(tracer.hasEmitted)
+            assertEquals(StatName.STAMINA, emitted.single().events.filterIsInstance<DecisionTracer.DecisionEvent.TrainingSelection>().last().selected)
+
+            // 4. Verify Trackblazer only clears firstTrainingCheck after confirmed recovery, never before ButtonBack.
+            val tbSrc = sourceFile("bot/campaigns/Trackblazer.kt").readText().replace("\r\n", "\n")
+            val recoveryBack1 = tbSrc.substringAfter("Still no suitable training found. Backing out for recovery.").substringBefore("val forcedStat =")
+            assertFalse(
+                recoveryBack1.substringBefore("ButtonBack.click").contains("training.firstTrainingCheck = false"),
+                "Trackblazer must not clear firstTrainingCheck before ButtonBack and confirmed recovery",
+            )
+            assertTrue(recoveryBack1.contains("if (ButtonBack.click(game.imageUtils))"))
+            assertTrue(tbSrc.contains("decisionTracer?.markTrainingAbortedForRetry(trainingSelected"))
+        }
     }
 
     private fun sourceFile(relative: String): File = File(kotlinRoot(), relative).also { require(it.isFile) { "missing ${it.path}" } }

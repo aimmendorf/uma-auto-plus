@@ -1,6 +1,7 @@
 package com.steve1316.uma_android_automation.bot
 
 import com.steve1316.uma_android_automation.types.Mood
+import com.steve1316.uma_android_automation.utils.FixturePng
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -495,8 +496,8 @@ class EnergyRecoveryTest {
             val openPartnerDialogCase =
                 campaign.substringAfter("\"choose_recreation_partner\" -> {").substringBefore("\"continue_career\" -> {")
             assertTrue(
-                openPartnerDialogCase.contains("cancelPartnerDialog()"),
-                "Campaign.handleDialogs must close both layers via cancelPartnerDialog so tryHandleAllDialogs never hits Recreation",
+                openPartnerDialogCase.contains("cancelPartnerDialogConfirmed()"),
+                "Campaign.handleDialogs must close both layers via cancelPartnerDialogConfirmed so tryHandleAllDialogs never hits Recreation",
             )
             assertFalse(
                 openPartnerDialogCase.contains("result.dialog.close("),
@@ -885,6 +886,87 @@ class EnergyRecoveryTest {
         }
 
         @Test
+        fun `direct handleDialogs reconciles infirmary and recovery dialogs once after banner clears and Campaign clears forcedTargetMood`() {
+            // 1. handleRecoveryDialogAction marks infirmary only when OK succeeded.
+            assertEquals(
+                "infirmary",
+                handleRecoveryDialogAction(
+                    dialogName = "infirmary",
+                    hasTraineeRow = { false },
+                    clickTraineeRow = { false },
+                    clickCheckbox = { true },
+                    clickOk = { true },
+                    clickClose = { false },
+                    waitForLoading = {},
+                ),
+            )
+            assertEquals(
+                null,
+                handleRecoveryDialogAction(
+                    dialogName = "infirmary",
+                    hasTraineeRow = { false },
+                    clickTraineeRow = { false },
+                    clickCheckbox = { true },
+                    clickOk = { false },
+                    clickClose = { false },
+                    waitForLoading = {},
+                ),
+            )
+
+            // 2. Direct handleDialogs reconciles once when not inside tryHandleAllDialogs and banner is gone.
+            val pending = PendingRecoveryDialog(name = "infirmary")
+            val reconciled = mutableListOf<String>()
+            // Inside tryHandleAllDialogs loop: skipped so the outer loop owns reconciliation.
+            reconcileDirectHandleDialogs(
+                insideLoop = true,
+                pendingState = pending,
+                isDialogBannerVisible = { false },
+                onReconciled = { reconciled.add(it) },
+            )
+            assertTrue(reconciled.isEmpty())
+            assertEquals("infirmary", pending.name)
+
+            // Direct caller while banner still visible: held until banner closes.
+            reconcileDirectHandleDialogs(
+                insideLoop = false,
+                pendingState = pending,
+                isDialogBannerVisible = { true },
+                onReconciled = { reconciled.add(it) },
+            )
+            assertTrue(reconciled.isEmpty())
+            assertEquals("infirmary", pending.name)
+
+            // Direct caller once banner clears: reconciles once and clears pending.
+            reconcileDirectHandleDialogs(
+                insideLoop = false,
+                pendingState = pending,
+                isDialogBannerVisible = { false },
+                onReconciled = { reconciled.add(it) },
+            )
+            reconcileDirectHandleDialogs(
+                insideLoop = false,
+                pendingState = pending,
+                isDialogBannerVisible = { false },
+                onReconciled = { reconciled.add(it) },
+            )
+            assertEquals(listOf("infirmary"), reconciled)
+            assertEquals(null, pending.name)
+
+            // 3. Verify Campaign.onRecoveryDialogCompletedTurn clears forcedTargetMood and DialogHandler wires infirmary + direct reconcile.
+            val campaignSrc = sourceFile("bot/Campaign.kt").readText().replace("\r\n", "\n")
+            val recoveryBody =
+                campaignSrc
+                    .substringAfter("override fun onRecoveryDialogCompletedTurn(dialogName: String) {")
+                    .substringBefore("\n    }\n")
+            assertTrue(recoveryBody.contains("forcedTargetMood = null"), "late recovery reconciliation must clear forcedTargetMood")
+
+            val dialogSrc = sourceFile("bot/DialogHandler.kt").readText().replace("\r\n", "\n")
+            assertTrue(dialogSrc.contains("reconcileDirectHandleDialogs("))
+            val infirmaryBranch = dialogSrc.substringAfter("\"infirmary\" -> {").substringBefore("\"log\" -> {")
+            assertTrue(infirmaryBranch.contains("handleRecoveryDialogAction("))
+        }
+
+        @Test
         fun `explicit recovery dialog cancel clears pending confirmation while fading retry keeps it`() {
             // 1. Pass 1 confirms "recreation", Pass 2 sees it still open and closes it via clickClose -> must NOT reconcile.
             val cancelPending = PendingRecoveryDialog()
@@ -1018,6 +1100,30 @@ class EnergyRecoveryTest {
         }
 
         @Test
+        fun `pending recovery dialog with banner still visible returns true and waits instead of falling through`() {
+            val pending = PendingRecoveryDialog(name = "rest")
+            val reconciled = mutableListOf<String>()
+            var waited = 0
+            val handled =
+                runHandleAllDialogsLoop(
+                    timeoutMs = 5000,
+                    handleOne = { DialogHandlerResult.NoDialogDetected },
+                    consumeConfirmedRecoveryDialogName = { null },
+                    isDialogBannerVisible = { true },
+                    pendingState = pending,
+                    onBannerStillVisible = { waited++ },
+                    onRecoveryDialogCompletedTurn = { reconciled.add(it) },
+                )
+            assertTrue(handled, "must return true so Campaign.process does not act on top of a visible recovery dialog banner")
+            assertEquals(1, waited, "must pause briefly while the recovery dialog banner is still visible")
+            assertEquals("rest", pending.name)
+            assertTrue(reconciled.isEmpty())
+
+            val taskSrc = sourceFile("bot/Task.kt").readText().replace("\r\n", "\n")
+            assertTrue(taskSrc.contains("onBannerStillVisible = { game.wait(0.5) }"))
+        }
+
+        @Test
         fun `dismissPartnerDialog taps Cancel only once when the first Cancel already returns to the Main screen`() {
             var dialogDepth = 1
             var cancels = 0
@@ -1038,6 +1144,142 @@ class EnergyRecoveryTest {
             assertEquals(0, dialogDepth)
             assertEquals(1, cancels, "no second Cancel tap when the outer Recreation popup is not shown")
             assertEquals(1, waits)
+        }
+
+        @Test
+        fun `Event Progress tap polls for modal close so a fading Recreation popup does not mark the Pal chain completed`() {
+            // Immediate close after initial post-tap settle needs zero extra waits.
+            var immediateWaits = 0
+            assertTrue(
+                awaitEventProgressPopupClosed(
+                    isPopupStillOpen = { false },
+                    waitSettle = { immediateWaits++ },
+                ),
+            )
+            assertEquals(0, immediateWaits)
+
+            // Modal still visible on polls 1 and 2 while fading into the outing cutscene, gone on poll 3 -> started (true).
+            var openFramesLeft = 2
+            var fadeWaits = 0
+            assertTrue(
+                awaitEventProgressPopupClosed(
+                    isPopupStillOpen = {
+                        if (openFramesLeft > 0) {
+                            openFramesLeft--
+                            true
+                        } else {
+                            false
+                        }
+                    },
+                    waitSettle = { fadeWaits++ },
+                ),
+            )
+            assertEquals(2, fadeWaits, "waits between open reads until the Recreation modal finishes closing")
+
+            // Genuinely completed Pal row stays open across every poll -> unselectable (false).
+            var stuckChecks = 0
+            var stuckWaits = 0
+            assertFalse(
+                awaitEventProgressPopupClosed(
+                    isPopupStillOpen = {
+                        stuckChecks++
+                        true
+                    },
+                    waitSettle = { stuckWaits++ },
+                ),
+            )
+            assertEquals(EVENT_PROGRESS_CLOSE_POLLS, stuckChecks)
+            assertEquals(EVENT_PROGRESS_CLOSE_POLLS - 1, stuckWaits)
+
+            val campaign = sourceFile("bot/Campaign.kt").readText().replace("\r\n", "\n")
+            val handler = campaign.indexOf("open fun handleRecreationDate(")
+            val eventProgressBranch =
+                campaign.substring(
+                    campaign.indexOf("} else if (LabelEventProgress.click(game.imageUtils)) {", handler),
+                    campaign.indexOf("Failed to find a way to start the recreation date", handler),
+                )
+            assertTrue(
+                eventProgressBranch.contains("val closeCheckWait = maxOf(game.dialogWaitDelay, 0.5)") &&
+                    eventProgressBranch.indexOf("game.wait(closeCheckWait)") < eventProgressBranch.indexOf("!awaitEventProgressPopupClosed("),
+                "Event Progress tap must settle before polling LabelRecreationUmamusume so an immediate post-tap frame cannot latch completion",
+            )
+            assertTrue(
+                eventProgressBranch.contains("!awaitEventProgressPopupClosed(") &&
+                    eventProgressBranch.contains("isPopupStillOpen = { LabelRecreationUmamusume.check(game.imageUtils) }"),
+                "handleRecreationDate must poll awaitEventProgressPopupClosed before latching recreationDateCompleted and recreationChainComplete",
+            )
+        }
+
+        @Test
+        fun `partner selection dialog uses dialog scroll-list corner anchors so lower partner rows stay inside the list bbox`() {
+            val crop = loadFixturePng("fixtures/grandmasters/recreation_dialog_list_crop.png")
+            val defaultTopLeft = loadAssetPng("components/icon/scroll_list_top_left.png")
+            val defaultBottomRight = loadAssetPng("components/icon/scroll_list_bottom_right.png")
+            val dialogTopLeft = loadAssetPng("components/icon/dialog_scroll_list_top_left.png")
+            val dialogBottomRight = loadAssetPng("components/icon/dialog_scroll_list_bottom_right.png")
+
+            // Default full-screen scroll-list corners false-match Row 1's pill/card border above the 0.80 bar,
+            // collapsing bboxList to Row 1 alone so ScrollList.detectEntries drops lower partner rows once Row 1 is complete.
+            val badTl = bestGrayNccMatch(crop, defaultTopLeft, minX = 0, maxXExclusive = crop.width / 2)
+            val badBr = bestGrayNccMatch(crop, defaultBottomRight, minX = crop.width / 2, maxXExclusive = crop.width)
+            assertTrue(badTl.score >= 0.80 && badBr.score >= 0.80, "default corners cross-match inside the dialog row (${badTl.score}, ${badBr.score})")
+            val badY0 = badTl.centerY - (defaultTopLeft.height / 2)
+            val badY1 = badBr.centerY + (defaultBottomRight.height / 2)
+            val badHeight = kotlin.math.abs(badY1 - badY0)
+            assertTrue(badHeight < 250, "default corners collapse the modal list height to Row 1 ($badHeight px)")
+            assertTrue(
+                badY0 + badHeight + 150 < 410,
+                "collapsed bbox + 150px padding (${badY0 + badHeight + 150}) excludes Row 2 (~415) and Row 3 (~640)",
+            )
+
+            // Dialog scroll-list corners match the modal list well corners and admit every visible partner row.
+            val goodTl = bestGrayNccMatch(crop, dialogTopLeft, minX = 0, maxXExclusive = crop.width / 2)
+            val goodBr = bestGrayNccMatch(crop, dialogBottomRight, minX = crop.width / 2, maxXExclusive = crop.width)
+            assertTrue(goodTl.score >= 0.98 && goodBr.score >= 0.98, "dialog corners match modal list well (${goodTl.score}, ${goodBr.score})")
+            val goodX0 = goodTl.centerX - (dialogTopLeft.width / 2)
+            val goodY0 = goodTl.centerY - (dialogTopLeft.height / 2)
+            val goodX1 = goodBr.centerX + (dialogBottomRight.width / 2)
+            val goodY1 = goodBr.centerY + (dialogBottomRight.height / 2)
+            val goodWidth = kotlin.math.abs(goodX1 - goodX0)
+            val goodHeight = kotlin.math.abs(goodY1 - goodY0)
+            assertTrue(goodWidth >= 1000 && goodHeight >= 700, "dialog corners span the full modal scroll well (${goodWidth}x$goodHeight)")
+            assertTrue(goodY0 + goodHeight + 150 >= 755, "full modal scroll well admits Row 2 and Row 3 chevrons")
+
+            val campaign = sourceFile("bot/Campaign.kt").readText().replace("\r\n", "\n")
+            val handler = campaign.indexOf("open fun handleRecreationDate(")
+            val scrollCall =
+                campaign.substring(
+                    campaign.indexOf("ScrollList.processWithFallback(", handler),
+                    campaign.indexOf("if (bResult && dateRowTapped)", handler),
+                )
+            assertTrue(
+                scrollCall.contains("listTopLeftComponent = IconDialogScrollListTopLeft") &&
+                    scrollCall.contains("listBottomRightComponent = IconDialogScrollListBottomRight"),
+                "handleRecreationDate must pass IconDialogScrollListTopLeft and IconDialogScrollListBottomRight to ScrollList.processWithFallback",
+            )
+        }
+
+        @Test
+        fun `completed group date chain marks completion and backs out without scanning chevrons`() {
+            assertFalse(isGroupDateChainComplete(completed = 0, total = 0), "unknown total never marks complete")
+            assertFalse(isGroupDateChainComplete(completed = 3, total = 5))
+            assertFalse(isGroupDateChainComplete(completed = 4, total = 5))
+            assertTrue(isGroupDateChainComplete(completed = 5, total = 5))
+            assertTrue(isGroupDateChainComplete(completed = 6, total = 5))
+
+            val campaign = sourceFile("bot/Campaign.kt").readText().replace("\r\n", "\n")
+            val handler = campaign.indexOf("open fun handleRecreationDate(")
+            val groupBranch =
+                campaign.substring(
+                    campaign.indexOf("getGroupEventProgress(", handler),
+                    campaign.indexOf("ScrollList.processWithFallback(", handler),
+                )
+            assertTrue(
+                groupBranch.contains("isGroupDateChainComplete(recreationOutingsStarted, recreationTotalOutingsKnown)") &&
+                    groupBranch.contains("recreationDateCompleted = true") &&
+                    groupBranch.contains("recreationChainComplete = true"),
+                "completed group progress must mark the chain done before ScrollList scans for chevrons",
+            )
         }
 
         @Test
@@ -1076,7 +1318,199 @@ class EnergyRecoveryTest {
         }
     }
 
+    private data class NccMatch(
+        val score: Double,
+        val centerX: Int,
+        val centerY: Int,
+    )
+
+    private fun loadFixturePng(resourcePath: String): FixturePng {
+        val stream = requireNotNull(javaClass.classLoader?.getResourceAsStream(resourcePath)) { "missing fixture $resourcePath" }
+        return stream.use { FixturePng.read(it) }
+    }
+
+    private fun loadAssetPng(relativePath: String): FixturePng {
+        var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
+        repeat(8) {
+            for (candidate in listOf(File(dir, "android/app/src/main/assets/images/$relativePath"), File(dir, "src/main/assets/images/$relativePath"))) {
+                if (candidate.isFile) return candidate.inputStream().use { FixturePng.read(it) }
+            }
+            dir = dir?.parentFile
+        }
+        throw AssertionError("missing asset $relativePath")
+    }
+
+    private fun bestGrayNccMatch(
+        haystack: FixturePng,
+        needle: FixturePng,
+        minX: Int,
+        maxXExclusive: Int,
+    ): NccMatch {
+        fun luma(argb: Int): Double {
+            val r = (argb ushr 16) and 0xFF
+            val g = (argb ushr 8) and 0xFF
+            val b = argb and 0xFF
+            return 0.299 * r + 0.587 * g + 0.114 * b
+        }
+        val hw = haystack.width
+        val hh = haystack.height
+        val hayLuma = DoubleArray(hw * hh)
+        for (y in 0 until hh) {
+            val row = y * hw
+            for (x in 0 until hw) {
+                hayLuma[row + x] = luma(haystack.getRGB(x, y))
+            }
+        }
+        val nw = needle.width
+        val nh = needle.height
+        val n = nw * nh
+        val tmpl = DoubleArray(n)
+        var tMean = 0.0
+        for (y in 0 until nh) {
+            for (x in 0 until nw) {
+                val v = luma(needle.getRGB(x, y))
+                tmpl[y * nw + x] = v
+                tMean += v
+            }
+        }
+        tMean /= n
+        var tVar = 0.0
+        for (i in 0 until n) {
+            val d = tmpl[i] - tMean
+            tmpl[i] = d
+            tVar += d * d
+        }
+        var bestScore = -1.0
+        var bestOx = minX
+        var bestOy = 0
+        val lastOx = (maxXExclusive - nw).coerceAtLeast(minX)
+        for (oy in 0..(hh - nh)) {
+            for (ox in minX..lastOx) {
+                var sMean = 0.0
+                for (y in 0 until nh) {
+                    val hRow = (oy + y) * hw + ox
+                    for (x in 0 until nw) {
+                        sMean += hayLuma[hRow + x]
+                    }
+                }
+                sMean /= n
+                var num = 0.0
+                var sVar = 0.0
+                for (y in 0 until nh) {
+                    val hRow = (oy + y) * hw + ox
+                    val tRow = y * nw
+                    for (x in 0 until nw) {
+                        val sd = hayLuma[hRow + x] - sMean
+                        num += sd * tmpl[tRow + x]
+                        sVar += sd * sd
+                    }
+                }
+                val denom = kotlin.math.sqrt(sVar * tVar)
+                if (denom > 1e-6) {
+                    val score = num / denom
+                    if (score > bestScore) {
+                        bestScore = score
+                        bestOx = ox
+                        bestOy = oy
+                    }
+                }
+            }
+        }
+        return NccMatch(
+            score = bestScore,
+            centerX = bestOx + (nw / 2),
+            centerY = bestOy + (nh / 2),
+        )
+    }
+
     private fun sourceFile(relative: String): File = File(kotlinRoot(), relative).also { require(it.isFile) { "missing ${it.path}" } }
+
+    @Test
+    fun `missed partner cancel does not clear pending recovery and unclosed Event Progress dialog reports cleanup failure`() {
+        // 1. Missed Cancel on Choose Recreation Partner must return false so pending recovery is not wrongly cancelled.
+        assertFalse(
+            cancelPartnerDialogConfirmed(
+                clickCancel = { false },
+                waitAfterCancel = {},
+                isOuterRecreationOpen = { true },
+                isPartnerPickerOpen = { true },
+                maxAttemptsPerLayer = 2,
+            ),
+            "missed Cancel clicks must not confirm partner-dialog dismissal",
+        )
+        // Successful Cancel that closes both layers returns true.
+        var pickerOpen = true
+        var outerOpen = true
+        assertTrue(
+            cancelPartnerDialogConfirmed(
+                clickCancel = {
+                    if (pickerOpen) {
+                        pickerOpen = false
+                    } else {
+                        outerOpen = false
+                    }
+                    true
+                },
+                waitAfterCancel = {},
+                isOuterRecreationOpen = { outerOpen },
+                isPartnerPickerOpen = { pickerOpen },
+            ),
+            "verified dismissal of both layers must return true",
+        )
+
+        // 2. Event Progress outing cleanup whose Cancel and Close both miss reports cleanup failure.
+        var cleanupFailedCalls = 0
+        val counted =
+            completeEventProgressDateOuting(
+                dialogStillOpen = { true },
+                stillOnMainScreen = { true },
+                closeOpenDialog = { false },
+                onCleanupFailed = { cleanupFailedCalls++ },
+            )
+        assertFalse(counted)
+        assertEquals(1, cleanupFailedCalls, "unclosed dialog after Event Progress cleanup must invoke onCleanupFailed")
+
+        // 3. Production wiring in Campaign.kt gates markRecoveryDialogCancelled on cancelPartnerDialogConfirmed()
+        // and blocks fallback Rest and Recreation when a dialog remains visible.
+        val campaignSrc = sourceFile("bot/Campaign.kt").readText().replace("\r\n", "\n")
+        assertTrue(campaignSrc.contains("if (cancelPartnerDialogConfirmed()) {\n                    markRecoveryDialogCancelled(\"recreation\")"))
+        assertTrue(campaignSrc.contains("if (DialogUtils.check(game.imageUtils, sourceBitmap = bitmap)) {"))
+        assertTrue(campaignSrc.contains("if (dateAvailable && DialogUtils.check(game.imageUtils, sourceBitmap = recreationBitmap)) {"))
+        assertTrue(campaignSrc.contains("!DialogUtils.check(game.imageUtils)"))
+    }
+
+    @Test
+    fun `recovery dialogs confirm with OK without ticking Do not show again checkbox`() {
+        var checkboxClicks = 0
+        var okClicks = 0
+        for (dialogName in listOf("rest", "recreation", "infirmary", "rest_and_recreation")) {
+            val confirmed =
+                handleRecoveryDialogAction(
+                    dialogName = dialogName,
+                    hasTraineeRow = { false },
+                    clickTraineeRow = { false },
+                    clickCheckbox = {
+                        checkboxClicks++
+                        true
+                    },
+                    clickOk = {
+                        okClicks++
+                        true
+                    },
+                    clickClose = { false },
+                    waitForLoading = {},
+                )
+            assertEquals(dialogName, confirmed, "$dialogName confirmation should still return its dialog name")
+        }
+        assertEquals(0, checkboxClicks, "Rest, Recreation, and Infirmary handlers must never tick Do not show again")
+        assertEquals(4, okClicks)
+
+        val dialogSrc = sourceFile("bot/DialogHandler.kt").readText().replace("\r\n", "\n")
+        val infirmaryBranch = dialogSrc.substringAfter("\"infirmary\" -> {").substringBefore("\"log\" -> {")
+        val recoveryBranch = dialogSrc.substringAfter("\"recreation\", \"rest\", \"rest_and_recreation\" -> {").substringBefore("\"scheduled_races\" -> {")
+        assertFalse(infirmaryBranch.contains("Checkbox.click"), "infirmary dialog handler must not click Checkbox")
+        assertFalse(recoveryBranch.contains("Checkbox.click"), "recreation/rest dialog handler must not click Checkbox")
+    }
 
     private fun kotlinRoot(): File {
         var dir: File? = File(System.getProperty("user.dir") ?: ".")

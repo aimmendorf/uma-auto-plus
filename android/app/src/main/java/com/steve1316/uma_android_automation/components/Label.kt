@@ -47,7 +47,7 @@ object LabelUnityCupOpponentSelectionLaurel : ComponentInterface {
     // Recaptured 2026-07-06: the July patch replaced the laurel medals with per-rank colored
     // ones, so the asset is now the rank-agnostic "Win to become rank" pill text that sits on
     // every opponent card (name kept for history; one match per card, tap lands on the card).
-    override val template = Template("components/label/unitycup_opponent_selection_laurel", region = Region.rightHalf)
+    override val template = Template("components/label/unitycup_opponent_selection_laurel", region = Region.rightHalf, confidence = 0.8)
 }
 
 object LabelScenarioSelectHeader : ComponentInterface {
@@ -481,4 +481,19 @@ object LabelHomeShopDailyBadge : ComponentInterface {
 /** "Select an item to purchase." above the Daily Sales Select All button. */
 object LabelDailySalesPrompt : ComponentInterface {
     override val template = Template("components/label/daily_sales_prompt", region = Region.bottomHalf)
+}
+
+/** "Ready to evolve!" ribbon on a Skills list row: an unlearned gold skill whose evolution conditions are met. */
+object LabelSkillReadyToEvolve : ComponentInterface {
+    override val template = Template("components/label/skill_ready_to_evolve")
+}
+
+/** "Evolvable" ribbon on a Skills list row: that gold skill after it is learned. */
+object LabelSkillEvolvable : ComponentInterface {
+    override val template = Template("components/label/skill_evolvable")
+}
+
+/** "Don't evolve" row label in the career-end Skill Evolution dialog, one per evolvable skill. */
+object LabelSkillDontEvolve : ComponentInterface {
+    override val template = Template("components/label/skill_dont_evolve")
 }

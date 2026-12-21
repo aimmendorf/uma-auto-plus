@@ -327,7 +327,7 @@
             },
             "text": {
                 "title": "Run stopped",
-                "reason": "The bot stopped the run: the career's screen did not show the button its scenario always shows, so it may be a career from another scenario, or from a scenario the bot does not support yet. The career is kept.",
+                "reason": "The bot stopped the run: the career's screen did not show the markers its scenario expects, so it may be a career from another scenario, or from a scenario the bot does not support yet. The career is kept.",
                 "nextAction": "Check the career's scenario in the game: select a preset for it on Home, or finish the career in the game, then press Start in UMA Auto+."
             }
         },
@@ -782,7 +782,7 @@
             },
             "text": {
                 "title": "Queue stopped",
-                "reason": "The bot stopped the queue with 1 of 3 runs done: the career's screen did not show the button its scenario always shows, so it may be a career from another scenario, or from a scenario the bot does not support yet. The career is kept.",
+                "reason": "The bot stopped the queue with 1 of 3 runs done: the career's screen did not show the markers its scenario expects, so it may be a career from another scenario, or from a scenario the bot does not support yet. The career is kept.",
                 "nextAction": "Check the career's scenario in the game: select a preset for it on Home, discarding any saved queue there, or finish the career in the game, then press Start in UMA Auto+."
             }
         },
@@ -1788,7 +1788,7 @@
             },
             "text": {
                 "title": "Queue paused",
-                "reason": "The queue stopped during run 2 of 2: the game's daily reset or another interruption stopped the career's Finish. The career is kept, and Start finishes it.",
+                "reason": "The queue stopped during run 2 of 2: the game's daily reset or another interruption stopped the career's Finish. The career is kept, and Start finishes it. Finishing it by hand instead can make the queue play an extra career.",
                 "nextAction": "Press Start in UMA Auto+ within 24 hours, with Run Queue on and the same number of runs, to continue the queue."
             }
         },
@@ -2399,6 +2399,74 @@
             }
         },
         {
+            "name": "app died after finishing the final run during Daily Extras",
+            "report": {
+                "kind": "PROCESS_ENDED",
+                "queueEnabled": true,
+                "totalRuns": 3,
+                "completedRuns": 3,
+                "runReached": 3,
+                "careerInFlight": false,
+                "resumable": false,
+                "exitInfo": null
+            },
+            "text": {
+                "title": "App stopped unexpectedly",
+                "reason": "UMA Auto+ stopped unexpectedly after finishing run 3 of 3.",
+                "nextAction": null
+            }
+        },
+        {
+            "name": "app died mid-finalize on the final run with career still in flight",
+            "report": {
+                "kind": "PROCESS_ENDED",
+                "queueEnabled": true,
+                "totalRuns": 3,
+                "completedRuns": 3,
+                "runReached": 3,
+                "careerInFlight": true,
+                "resumable": true,
+                "exitInfo": null
+            },
+            "text": {
+                "title": "App stopped unexpectedly",
+                "reason": "UMA Auto+ stopped unexpectedly during run 3 of 3.",
+                "nextAction": "Press Start in UMA Auto+ within 24 hours, with Run Queue on and the same number of runs, to continue the queue."
+            }
+        },
+        {
+            "name": "app died during Daily Extras after the final run finished with an earlier skipped run",
+            "report": {
+                "kind": "PROCESS_ENDED",
+                "queueEnabled": true,
+                "totalRuns": 3,
+                "completedRuns": 2,
+                "runReached": 3,
+                "careerInFlight": false,
+                "resumable": false,
+                "runs": [
+                    {
+                        "run": 1,
+                        "resultCode": "TASK_RESULT_SKIPPED_BY_QUEUE"
+                    },
+                    {
+                        "run": 2,
+                        "resultCode": "TASK_RESULT_COMPLETE"
+                    },
+                    {
+                        "run": 3,
+                        "resultCode": "TASK_RESULT_COMPLETE"
+                    }
+                ],
+                "exitInfo": null
+            },
+            "text": {
+                "title": "App stopped unexpectedly",
+                "reason": "UMA Auto+ stopped unexpectedly after finishing run 3 of 3.",
+                "nextAction": null
+            }
+        },
+        {
             "name": "app died before a run",
             "report": {
                 "kind": "PROCESS_ENDED",
@@ -2753,7 +2821,7 @@
             }
         },
         {
-            "name": "bot stop: mid-career lobby recovery found empty slot, queue paused",
+            "name": "bot stop: mid-career lobby recovery found no career in slot, queue kept",
             "report": {
                 "kind": "STOPPED_BY_BOT",
                 "queueEnabled": true,
@@ -2769,7 +2837,7 @@
             }
         },
         {
-            "name": "single run: mid-career lobby recovery found empty slot",
+            "name": "single run: mid-career lobby recovery found no career in slot",
             "report": {
                 "kind": "SINGLE_RUN_ENDED",
                 "totalRuns": 1,
@@ -2788,23 +2856,23 @@
             }
         },
         {
-            "name": "bot stop: resumed career dialog could not be dismissed, queue paused",
+            "name": "bot stop: confirmation dialog stayed open on resume, queue kept",
             "report": {
                 "kind": "STOPPED_BY_BOT",
                 "queueEnabled": true,
                 "totalRuns": 3,
-                "completedRuns": 1,
+                "completedRuns": 0,
                 "resumable": true,
                 "reasonKey": "RESUME_DIALOG_UNSETTLED"
             },
             "text": {
                 "title": "Queue paused",
-                "reason": "The bot stopped the queue with 1 of 3 runs done: an open turn-committing dialog in the resumed career could not be dismissed, so the bot stopped before confirming it. The career is kept.",
+                "reason": "The bot stopped the queue with 0 of 3 runs done: it could not dismiss a confirmation dialog that was already open on resume, so it stopped without confirming it. The career is kept.",
                 "nextAction": "Close that dialog in the game, then press Start in UMA Auto+ within 24 hours, with Run Queue on and the same number of runs, to continue the queue."
             }
         },
         {
-            "name": "single run: resumed career dialog could not be dismissed",
+            "name": "single run: confirmation dialog stayed open on resume",
             "report": {
                 "kind": "SINGLE_RUN_ENDED",
                 "totalRuns": 1,
@@ -2818,7 +2886,7 @@
             },
             "text": {
                 "title": "Run stopped",
-                "reason": "The bot stopped the run: an open turn-committing dialog in the resumed career could not be dismissed, so the bot stopped before confirming it. The career is kept.",
+                "reason": "The bot stopped the run: it could not dismiss a confirmation dialog that was already open on resume, so it stopped without confirming it. The career is kept.",
                 "nextAction": "Close that dialog in the game, then press Start in UMA Auto+."
             }
         },
@@ -2868,6 +2936,29 @@
                 "title": "Queue paused",
                 "reason": "The queue stopped during run 1 of 3: it got stuck on the mid-career Learn skills screen and could not move past it.",
                 "nextAction": "Open the game and clear the screen it stopped on, then press Start in UMA Auto+ within 24 hours, with Run Queue on and the same number of runs, to continue the queue."
+            }
+        },
+        {
+            "name": "run halted: queue state write failure stops before advancing to the next run",
+            "report": {
+                "kind": "RUN_HALTED",
+                "queueEnabled": true,
+                "totalRuns": 3,
+                "completedRuns": 1,
+                "runReached": 1,
+                "resumable": true,
+                "reasonKey": "QUEUE_STATE_WRITE_FAILED",
+                "runs": [
+                    {
+                        "run": 1,
+                        "resultCode": "TASK_RESULT_COMPLETE"
+                    }
+                ]
+            },
+            "text": {
+                "title": "Queue paused",
+                "reason": "The queue stopped during run 1 of 3: the bot could not save its queue state to storage, so it stopped before starting the next run.",
+                "nextAction": "Check free storage on the device and restart the app, then press Start in UMA Auto+ within 24 hours, with Run Queue on and the same number of runs, to continue the queue."
             }
         }
     ]

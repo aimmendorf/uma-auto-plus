@@ -195,10 +195,11 @@ class RunRetryAndResumeTest {
             assertTrue(leave.contains("saveQueueState(context, active = true, currentRun = run, totalRuns = totalRuns, phase = PHASE_LAUNCHING, completedRuns = completedRuns)"))
             val notStarted = loop.substringAfter("if (unplayable == UnplayableRunStep.HALT && launchStop != null) {").substringBefore("// Evaluate the result.")
             assertTrue(notStarted.contains("saveQueueState(context, active = true, currentRun = i - 1, totalRuns = totalRuns, phase = PHASE_LAUNCHING, completedRuns = completedRuns)"))
-            val gate = loop.indexOf("val runFinished = effectiveResult.code == TaskResultCode.TASK_RESULT_COMPLETE\n                        var careerFinished = completedCareerForScenario(effectiveResult.code, runScenario)\n                        if (runFinished) {")
+            val gate = loop.indexOf("val runFinished = effectiveResult.code == TaskResultCode.TASK_RESULT_COMPLETE\n                        var careerFinished = completedCareerForScenario(effectiveResult.code, runScenario)\n                        var careerInSlot = runLeftCareerInFlight(effectiveResult, enteredWithCareerInFlight)\n                        if (runFinished || advancesQueuePhaseOnSkip(effectiveResult.code, careerInSlot)) {")
             val save = loop.indexOf("saveQueueState(context, active = true, currentRun = i, totalRuns = totalRuns, phase = PHASE_LAUNCHING, completedRuns = completedRuns)", gate)
             assertTrue(gate in 0 until save, "gate $gate, save $save")
-            assertTrue(loop.substring(gate, save).count { it == '\n' } == 3, "the save is the first thing inside the gate")
+            assertTrue(loop.substring(gate, save).contains("shouldPersistLaunchingPhase("), "career-end credit persistence must gate the PHASE_LAUNCHING save")
+            assertTrue(loop.substring(gate, save).count { it == '\n' } <= 8, "the save stays directly inside the finished-run and credit gate")
         }
 
         @Test
@@ -220,6 +221,36 @@ class RunRetryAndResumeTest {
             for (forbidden in listOf("saveQueueState(", "applyRotationForRun(", "navigateWithDeadline(", "completedRuns")) assertFalse(retryBlock.contains(forbidden), forbidden)
             assertTrue(retryBlock.contains("runRetriesLeft--"))
             assertTrue(retryBlock.contains("CareerFinalizeGate.beginCareer("), "the re-entered career gets its own finalize identity")
+            assertTrue(retryBlock.contains("val seqBeforeRetry = lastCareerEndSeq") && retryBlock.contains("careerEndSeqBeforeRun = seqBeforeRetry"), "retry baseline advances past first-attempt career-end outcome during duplicate check")
+            assertTrue(retryBlock.contains("currentRunCareerEndKey = null"), "retry clears first-attempt career-end key before rerunning")
+            assertTrue(loop.contains("resolveRetryCareerEndState("), "retry restores attempt 1 stash and key when the retry writes none")
+            val attempt1Key = com.steve1316.uma_android_automation.bot.CareerEndKey("Oguri Cap", "Grandmasters", 120_000, 1_000L)
+            val attempt1Stash = CareerEndStash(seq = 5L, trainee = "Oguri_Cap", scenario = "Grandmasters", outcome = "COMPLETE", turn = 78, traineeName = "Oguri Cap", result = null)
+            val (keptSeq, keptKey) =
+                StartModule.resolveRetryCareerEndState(
+                    seqBeforeAttempt1 = 4L,
+                    seqBeforeRetry = 5L,
+                    seqAfterRetry = 5L,
+                    keyBeforeRetry = attempt1Key,
+                    keyAfterRetry = null,
+                )
+            assertEquals(4L, keptSeq, "retry that wrote no new career end keeps attempt 1's baseline so attempt 1's outcome is not dropped")
+            assertEquals(attempt1Key, keptKey, "retry that wrote no new career end keeps attempt 1's key for credit")
+            assertEquals(attempt1Stash, careerEndForRun(seqBeforeRun = keptSeq, stash = attempt1Stash))
+
+            val attempt2Key = com.steve1316.uma_android_automation.bot.CareerEndKey("Oguri Cap", "Grandmasters", 130_000, 2_000L)
+            val (replacedSeq, replacedKey) =
+                StartModule.resolveRetryCareerEndState(
+                    seqBeforeAttempt1 = 4L,
+                    seqBeforeRetry = 5L,
+                    seqAfterRetry = 6L,
+                    keyBeforeRetry = attempt1Key,
+                    keyAfterRetry = attempt2Key,
+                )
+            assertEquals(5L, replacedSeq, "retry that writes its own career end advances baseline past attempt 1")
+            assertEquals(attempt2Key, replacedKey)
+            val attempt2Stash = attempt1Stash.copy(seq = 6L, outcome = "COMPLETE", turn = 78, result = null)
+            assertEquals(attempt2Stash, careerEndForRun(seqBeforeRun = replacedSeq, stash = attempt2Stash), "retry that finishes its own career still records attempt 2's outcome")
         }
 
         @Test

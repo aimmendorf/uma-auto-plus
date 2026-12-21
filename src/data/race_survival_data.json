@@ -52,7 +52,7 @@
         2
       ]
     },
-    "hpRecoveryWitnessCount": 149,
+    "hpRecoveryWitnessCount": 150,
     "hpSelfDrainWitnessCount": 19,
     "hpOpponentEffectWitnessCount": 28
   },
@@ -5716,6 +5716,52 @@
         {
           "slot": "1_1",
           "hpValueRaw": 950,
+          "targetType": 1,
+          "targetValue": 0
+        }
+      ]
+    },
+    {
+      "id": 108301111,
+      "name": "Simple and Sturdy",
+      "desc": "Moderately expend endurance to increase acceleration when in midpack or further back in the last spurt. If at Nakayama Racecourse, slightly recover endurance instead of expending it. (Late, Long)",
+      "rarity": 6,
+      "condition1": "distance_type==4&running_style==3&is_lastspurt==1&order_rate>=40&track_id==10005",
+      "precondition1": "",
+      "condition2": "distance_type==4&running_style==3&is_lastspurt==1&order_rate>=40",
+      "precondition2": "",
+      "cooldown1Raw": 5000000,
+      "cooldown2Raw": 5000000,
+      "effects": [
+        {
+          "slot": "1_2",
+          "hpValueRaw": 150,
+          "targetType": 1,
+          "targetValue": 0
+        },
+        {
+          "slot": "2_2",
+          "hpValueRaw": -200,
+          "targetType": 1,
+          "targetValue": 0
+        }
+      ]
+    },
+    {
+      "id": 108301211,
+      "name": "Imposing Innovation",
+      "desc": "Increase velocity and slightly recover endurance when positioned toward the back upon approaching late-race. (Medium/Long)",
+      "rarity": 6,
+      "condition1": "distance_type==3&phase_laterhalf_random==1&order_rate>=50@distance_type==4&phase_laterhalf_random==1&order_rate>=50",
+      "precondition1": "",
+      "condition2": "",
+      "precondition2": "",
+      "cooldown1Raw": 5000000,
+      "cooldown2Raw": 0,
+      "effects": [
+        {
+          "slot": "1_2",
+          "hpValueRaw": 150,
           "targetType": 1,
           "targetValue": 0
         }

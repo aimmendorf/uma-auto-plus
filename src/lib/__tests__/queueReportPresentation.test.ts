@@ -347,6 +347,43 @@ describe("interruptedBannerReport", () => {
         expect(interruptedBannerReport(halted, { totalRuns: 4 }, now)).toBeNull()
         expect(interruptedBannerReport({ ...halted, totalRuns: null }, { totalRuns: 5 }, now)).toBeNull()
     })
+    it("labels the final run Not finished when finalizeStopKey is CAREER_NOT_FINISHED even without finishLost", () => {
+        const view = parseLastSession(
+            payload(
+                {
+                    sessionId: "single-cnf-no-finish-lost",
+                    kind: "SINGLE_RUN_ENDED",
+                    queueEnabled: false,
+                    totalRuns: 1,
+                    completedRuns: 1,
+                    careerInFlight: true,
+                    finalizeStopKey: "CAREER_NOT_FINISHED",
+                    runs: [{ run: 1, trainee: "Oguri_Cap", traineeName: "Oguri Cap", resultCode: "TASK_RESULT_COMPLETE", outcome: "COMPLETED" }],
+                },
+                { title: "Career not finished", reason: "The game is still inside the career." }
+            )
+        )
+        expect(view?.runs).toEqual(["Run 1: Oguri Cap, Not finished"])
+
+        const multiWithEarlier = parseLastSession(
+            payload(
+                {
+                    sessionId: "resumed-cnf-no-finish-lost",
+                    kind: "COMPLETED",
+                    queueEnabled: true,
+                    totalRuns: 2,
+                    completedRuns: 2,
+                    finalizeStopKey: "CAREER_NOT_FINISHED",
+                    earlier: {
+                        runs: [{ run: 1, trainee: "King_Halo", traineeName: "King Halo", resultCode: "TASK_RESULT_COMPLETE", outcome: "COMPLETED" }],
+                    },
+                    runs: [{ run: 2, trainee: "Oguri_Cap", traineeName: "Oguri Cap", resultCode: "TASK_RESULT_COMPLETE", outcome: "COMPLETED" }],
+                },
+                { title: "Career not finished", reason: "The game is still inside the career." }
+            )
+        )
+        expect(multiWithEarlier?.runs).toEqual(["Run 1: King Halo, Completed", "Run 2: Oguri Cap, Not finished"])
+    })
 })
 
 describe("Home wiring", () => {

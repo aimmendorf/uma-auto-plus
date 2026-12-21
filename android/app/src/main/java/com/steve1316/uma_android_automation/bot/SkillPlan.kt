@@ -9,6 +9,7 @@ import com.steve1316.uma_android_automation.bot.campaigns.GrandConcert
 import com.steve1316.uma_android_automation.types.Aptitude
 import com.steve1316.uma_android_automation.types.RunningStyle
 import com.steve1316.uma_android_automation.types.SkillData
+import com.steve1316.uma_android_automation.types.SkillEvolveState
 import com.steve1316.uma_android_automation.types.SkillList
 import com.steve1316.uma_android_automation.types.SkillListEntry
 import com.steve1316.uma_android_automation.types.SkillScanUnnamedHistory
@@ -85,6 +86,13 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
     /** Names whose purchase was VERIFIED (Skill Points moved); they survive each round's simulation reset. */
     private val sessionVerifiedBuys: MutableSet<String> = mutableSetOf()
 
+    /** Staged buys awaiting Confirm commit; applied to ownedSkillNames and onSkillBought only after Confirm succeeds. */
+    private val stagedSessionBuys: MutableList<StagedSkillBuy> = mutableListOf()
+
+    /** Outcome recorded by the most recent [start] pass. */
+    internal var lastSpendOutcome: SkillSpendOutcome? = null
+        private set
+
     /** The original race strategy from settings. */
     private val racingSettingRunningStyleString = SettingsHelper.getStringSetting("racing", "originalRaceStrategy")
 
@@ -113,6 +121,7 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
                                 bEnableBuyInheritedUniqueSkills = planData.optBoolean("enableBuyInheritedUniqueSkills", false),
                                 bEnableBuyNegativeSkills = planData.optBoolean("enableBuyNegativeSkills", false),
                                 skillNames = skillNames,
+                                bBuyReadyToEvolve = planData.optBoolean("buyReadyToEvolve", true),
                             )
                     } catch (e: Exception) {
                         // Skip just this entry: one bad plan must not empty ALL plans.
@@ -169,6 +178,7 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
      * @property bEnableBuyInheritedUniqueSkills Whether to purchase inherited unique skills.
      * @property bEnableBuyNegativeSkills Whether to purchase negative (blue) skills.
      * @property skillNames The list of specific skill names to purchase as part of this plan.
+     * @property bBuyReadyToEvolve Whether to buy gold skills marked "Ready to evolve!" before other skills.
      */
     data class SkillPlanSettings(
         val bIsEnabled: Boolean,
@@ -176,6 +186,7 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
         val bEnableBuyInheritedUniqueSkills: Boolean,
         val bEnableBuyNegativeSkills: Boolean,
         val skillNames: List<String>,
+        val bBuyReadyToEvolve: Boolean = true,
     )
 
     companion object {
@@ -191,6 +202,7 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
          * @property isInheritedUnique Whether this is an inherited unique skill.
          * @property isUserPlanned Whether this skill is in the user's plan.
          * @property communityTier The community tier ranking (lower is better, null = unranked).
+         * @property isReadyToEvolve Whether the Skills list marks this gold skill "Ready to evolve!".
          */
         data class SkillCandidate(
             val name: String,
@@ -200,6 +212,7 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
             val isInheritedUnique: Boolean = false,
             val isUserPlanned: Boolean = false,
             val communityTier: Int? = null,
+            val isReadyToEvolve: Boolean = false,
         ) {
             /** The ratio of rank gained to price. Higher is better. */
             val evaluationPointRatio: Double
@@ -669,7 +682,7 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
         /**
          * Pure calculation function that determines which skills to buy using the common strategy.
          *
-         * Buys in order: negative skills, inherited unique skills, then user-planned skills,
+         * Buys in order: ready-to-evolve gold skills, negative skills, inherited unique skills, then user-planned skills,
          * respecting the budget and enabled flags.
          *
          * @param candidates All available skill candidates.
@@ -685,6 +698,18 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
             val result = mutableListOf<Pair<String, Int>>()
             var remaining = budget
             val bought = mutableSetOf<String>()
+
+            // Phase 0: Gold skills marked Ready to evolve. Buying one unlocks its evolution at career end.
+            if (settings.bBuyReadyToEvolve) {
+                for (skill in candidates.filter { it.isReadyToEvolve }) {
+                    if (skill.name in bought) continue
+                    if (skill.price <= remaining) {
+                        result.add(skill.name to skill.price)
+                        remaining -= skill.price
+                        bought.add(skill.name)
+                    }
+                }
+            }
 
             // Phase 1: Negative skills
             if (settings.bEnableBuyNegativeSkills) {
@@ -848,6 +873,29 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
     // //////////////////////////////////////////////////////////////////////////////////////////////////
 
     /**
+     * Retrieve available gold skills marked "Ready to evolve!" on the Skills list.
+     * Buying one unlocks its evolution at the end of the career.
+     */
+    private fun getReadyToEvolveSkills(skillPlanSettings: SkillPlanSettings, skillList: SkillList, skillsToBuy: List<String>, availableSkillPoints: Int): Map<String, Int> {
+        if (!skillPlanSettings.bBuyReadyToEvolve) {
+            return emptyMap()
+        }
+        val result: MutableMap<String, Int> = mutableMapOf()
+        var remainingSkillPoints = availableSkillPoints
+        for ((name, entry) in skillList.getAvailableSkills()) {
+            if (name in skillsToBuy || name in result || name in skillList.deadTapSkills) {
+                continue
+            }
+            if (entry.bIsAvailable && entry.evolveState == SkillEvolveState.READY && entry.screenPrice <= remainingSkillPoints) {
+                result[name] = entry.screenPrice
+                remainingSkillPoints -= entry.screenPrice
+                entry.buy()
+            }
+        }
+        return result.toMap()
+    }
+
+    /**
      * Retrieve all available negative skills from the skill list.
      *
      * @param skillPlanSettings The [SkillPlanSettings] to follow.
@@ -1003,7 +1051,7 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
     }
 
     /**
-     * Retrieve all available negative, inherited unique, and user-planned skills.
+     * Retrieve all available ready-to-evolve, negative, inherited unique, and user-planned skills.
      *
      * These common skill checks are performed across all spending strategies.
      *
@@ -1015,6 +1063,14 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
      */
     private fun getSkillsToBuyCommon(skillPlanSettings: SkillPlanSettings, skillList: SkillList, skillsToBuy: List<String>, availableSkillPoints: Int): Map<String, Int> {
         val result: MutableMap<String, Int> = mutableMapOf()
+
+        result +=
+            getReadyToEvolveSkills(
+                skillPlanSettings = skillPlanSettings,
+                skillList = skillList,
+                skillsToBuy = skillsToBuy,
+                availableSkillPoints = availableSkillPoints,
+            )
 
         result +=
             getNegativeSkills(
@@ -1788,9 +1844,8 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
                 val purchaseResult: SkillListEntry? = skillList.buySkill(name, point)
                 if (purchaseResult != null) {
                     MessageLog.i(TAG, "[INFO] Buying \"${purchaseResult.name}\" for ${purchaseResult.price} pts")
-                    campaign.trainee.ownedSkillNames.add(purchaseResult.name)
                     sessionVerifiedBuys.add(purchaseResult.name)
-                    campaign.onSkillBought(purchaseResult.name, spBeforeBuy - skillList.skillPoints, purchaseResult.skillData.bIsGold)
+                    stagedSessionBuys.add(StagedSkillBuy(purchaseResult.name, spBeforeBuy - skillList.skillPoints, purchaseResult.skillData.bIsGold))
                 } else {
                     break
                 }
@@ -1800,9 +1855,8 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
             val purchaseResult: SkillListEntry? = skillList.buySkill(entry.name, point)
             if (purchaseResult != null) {
                 MessageLog.i(TAG, "[INFO] Buying \"${purchaseResult.name}\" for ${purchaseResult.price} pts")
-                campaign.trainee.ownedSkillNames.add(purchaseResult.name)
                 sessionVerifiedBuys.add(purchaseResult.name)
-                campaign.onSkillBought(purchaseResult.name, spBeforeBuy - skillList.skillPoints, purchaseResult.skillData.bIsGold)
+                stagedSessionBuys.add(StagedSkillBuy(purchaseResult.name, spBeforeBuy - skillList.skillPoints, purchaseResult.skillData.bIsGold))
             }
         }
 
@@ -1840,6 +1894,8 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
         sessionRecoverySkill = null
         sessionRecoveryObservedPrice = null
         sessionVerifiedBuys.clear()
+        stagedSessionBuys.clear()
+        lastSpendOutcome = null
 
         val initialBitmap: Bitmap = game.imageUtils.getSourceBitmap()
 
@@ -1911,7 +1967,8 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
             skillPlanSettings.skillNames.isEmpty() &&
             skillPlanSettings.strategy == SpendingStrategy.DEFAULT &&
             !skillPlanSettings.bEnableBuyInheritedUniqueSkills &&
-            !skillPlanSettings.bEnableBuyNegativeSkills
+            !skillPlanSettings.bEnableBuyNegativeSkills &&
+            !skillPlanSettings.bBuyReadyToEvolve
         ) {
             MessageLog.w(TAG, "[WARN] start:: Skill Plan is empty and no options to purchase any skills are enabled. Aborting...")
             recordSkillSpend(SkillSpendOutcome.EMPTY_PLAN, effectiveTrigger, resolvedPlanKey, skillPlanSettings)
@@ -2132,28 +2189,70 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
             return shouldReturnHandledOnAbort(effectiveTrigger)
         }
 
+        if (!boughtAny && stagedSessionBuys.isEmpty()) {
+            MessageLog.i(TAG, "[SKILLS] No planned skills were selected during buy passes ($totalEntriesSeen entries scanned). Exiting without confirming.")
+            recordSkillSpend(
+                SkillSpendOutcome.NOTHING_TO_BUY,
+                effectiveTrigger,
+                resolvedPlanKey,
+                skillPlanSettings,
+                spBefore = skillPoints,
+                spAfter = skillList.skillPoints,
+                proposed = proposedByName.values.toList(),
+                confirmed = emptyList(),
+                skillList = skillList,
+            )
+            campaign.trainee.skillPoints = skillList.skillPoints
+            skillList.cancelAndExit()
+            return true
+        }
+
         if (!game.ensureAccessibilityService()) {
             MessageLog.e(TAG, "[SKILLS] The Accessibility Service is off and cannot be restored without WRITE_SECURE_SETTINGS; the purchase commit below cannot land.")
         }
         val committed: Boolean = skillList.confirmAndExit()
-        if (!committed) {
+        val serverCommitted: Boolean = committed || skillList.lastConfirmCommittedOnServer
+        if (!serverCommitted) {
             MessageLog.e(TAG, "[ERROR] start:: Purchase commit could not be verified - selections may still be pending on the Learn screen.")
+        } else if (!committed) {
+            MessageLog.w(TAG, "[WARN] start:: Purchases committed on server but leaving the Learn screen could not be verified; recording committed state.")
+        }
+        val commitSummary =
+            finalizeSkillPlanCommit(
+                committed = serverCommitted,
+                spBefore = skillPoints,
+                spAfterConfirm = skillList.skillPoints,
+                stagedBuys = stagedSessionBuys,
+                confirmedNamesWhenCommitted = { confirmedPurchases(skillList, allPlannedNames, ownedAtParse) },
+                onCommitOwnedSkill = { campaign.trainee.ownedSkillNames.add(it) },
+                onCommitSkillBought = { buy -> campaign.onSkillBought(buy.name, buy.spSpent, buy.isGold) },
+                onCommitSkillPoints = { campaign.trainee.skillPoints = it },
+            )
+        if (serverCommitted) {
+            stagedSessionBuys.clear()
         }
         recordSkillSpend(
-            if (committed) SkillSpendOutcome.COMMITTED else SkillSpendOutcome.COMMIT_UNVERIFIED,
+            commitSummary.outcome,
             effectiveTrigger,
             resolvedPlanKey,
             skillPlanSettings,
             spBefore = skillPoints,
-            spAfter = if (committed) skillList.skillPoints else skillPoints,
+            spAfter = commitSummary.spAfter,
             proposed = proposedByName.values.toList(),
-            confirmed = if (committed) confirmedPurchases(skillList, allPlannedNames, ownedAtParse) else emptyList(),
+            confirmed = commitSummary.confirmedNames,
             skillList = skillList,
         )
-        if (committed) {
-            campaign.trainee.skillPoints = skillList.skillPoints
-        }
         return committed || shouldReturnHandledOnAbort(effectiveTrigger)
+    }
+
+    internal fun commitStagedPurchasesOnRetry(committed: Boolean) {
+        if (!committed) return
+        stagedSessionBuys.forEach { buy ->
+            campaign.trainee.ownedSkillNames.add(buy.name)
+            campaign.onSkillBought(buy.name, buy.spSpent, buy.isGold)
+        }
+        stagedSessionBuys.clear()
+        lastSpendOutcome = SkillSpendOutcome.COMMITTED
     }
 
     /**
@@ -2178,6 +2277,7 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
         confirmed: List<String> = emptyList(),
         skillList: SkillList? = null,
     ) {
+        lastSpendOutcome = outcome
         // The points delta is the arbiter: if purchases happened that the obtained set never saw, every "skipped"
         // verdict below is unsound, so flag the gap and name nothing as unbought.
         val confirmedIncomplete: Boolean =
@@ -2339,4 +2439,50 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
             waivedUnnamedRow = sessionWaivedUnnamedRow,
         )
     }
+}
+
+internal data class StagedSkillBuy(
+    val name: String,
+    val spSpent: Int,
+    val isGold: Boolean,
+)
+
+internal data class CommittedSkillBuySummary(
+    val outcome: SkillSpendOutcome,
+    val spAfter: Int,
+    val confirmedNames: List<String>,
+)
+
+/**
+ * Applies staged skill buys to [ownedSkillNames], `onSkillBought`, and remaining Skill Points only
+ * when `confirmAndExit()` actually verified the commit. When uncommitted, reports `COMMIT_UNVERIFIED`,
+ * preserves `spBefore`, reports empty confirmed purchases, and mutates none of the career state.
+ */
+internal fun finalizeSkillPlanCommit(
+    committed: Boolean,
+    spBefore: Int,
+    spAfterConfirm: Int,
+    stagedBuys: List<StagedSkillBuy>,
+    confirmedNamesWhenCommitted: () -> List<String>,
+    onCommitOwnedSkill: (String) -> Unit,
+    onCommitSkillBought: (StagedSkillBuy) -> Unit,
+    onCommitSkillPoints: (Int) -> Unit,
+): CommittedSkillBuySummary {
+    if (!committed) {
+        return CommittedSkillBuySummary(
+            outcome = SkillSpendOutcome.COMMIT_UNVERIFIED,
+            spAfter = spBefore,
+            confirmedNames = emptyList(),
+        )
+    }
+    stagedBuys.forEach { buy ->
+        onCommitOwnedSkill(buy.name)
+        onCommitSkillBought(buy)
+    }
+    onCommitSkillPoints(spAfterConfirm)
+    return CommittedSkillBuySummary(
+        outcome = SkillSpendOutcome.COMMITTED,
+        spAfter = spAfterConfirm,
+        confirmedNames = confirmedNamesWhenCommitted(),
+    )
 }

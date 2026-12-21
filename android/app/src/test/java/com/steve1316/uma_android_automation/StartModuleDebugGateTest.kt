@@ -125,7 +125,7 @@ class StartModuleDebugGateTest {
         private val rotationParse = startModule.indexOf("val rotation = loadRotationConfig()", diagRun)
         private val onStartEvent = startModule.indexOf("fun onStartEvent(event: StartEvent)")
         private val firstLoadQueueState = startModule.indexOf("loadQueueState(context)", onStartEvent)
-        private val phaseCareerWrite = startModule.indexOf("phase = PHASE_CAREER")
+        private val phaseCareerWrite = startModule.indexOf("phase = PHASE_CAREER", onStartEvent)
 
         @Test
         fun `the diagnostic runs exactly one runSingleGame, distinct from and before the queue loop`() {

@@ -11,10 +11,8 @@ import com.steve1316.uma_android_automation.bot.ScenarioCheckStep
 import com.steve1316.uma_android_automation.bot.ScenarioScreenRead
 import com.steve1316.uma_android_automation.bot.awaitScenarioHeaderClear
 import com.steve1316.uma_android_automation.bot.careerEndAlreadyRecorded
-import com.steve1316.uma_android_automation.bot.careerScenarioUnproven
 import com.steve1316.uma_android_automation.bot.evaluateRaceDayCareerScenario
 import com.steve1316.uma_android_automation.bot.evaluateReEnteredCareerScenario
-import com.steve1316.uma_android_automation.bot.foreignCareerScenario
 import com.steve1316.uma_android_automation.bot.needsSecondMainScenarioLook
 import com.steve1316.uma_android_automation.bot.needsSecondRaceDayScenarioLook
 import com.steve1316.uma_android_automation.bot.pickedScenarioMatchesRun
@@ -45,11 +43,24 @@ class ResumedCareerScenarioTest {
     @Nested
     @DisplayName("decision")
     inner class Decision {
+        private fun clearRead(scenarios: Set<String>) =
+            ScenarioScreenRead(
+                scenarios,
+                grandConcertMarkersMatched = false,
+                headerClear = true,
+                grandConcertHeaderMatched = gc in scenarios,
+            )
+
         @Test
         fun `another scenario's button on both captures stops, for every configured scenario`() {
             for (configured in listOf(gc, gm, tb, uc, ura)) {
                 for (seen in listOf(gc, gm, tb, uc).filter { it != configured }) {
-                    assertEquals(seen, foreignCareerScenario(configured, setOf(seen), setOf(seen)), "$configured career showing $seen")
+                    val read = clearRead(setOf(seen))
+                    assertEquals(
+                        ReEnteredScenarioDecision.StopForeign(seen),
+                        evaluateReEnteredCareerScenario(configured, read, read, { true }, inconclusiveBefore = 0),
+                        "$configured career showing $seen",
+                    )
                 }
             }
         }
@@ -57,69 +68,155 @@ class ResumedCareerScenarioTest {
         @Test
         fun `the configured scenario's own button plays on`() {
             for (configured in listOf(gc, gm, tb, uc)) {
-                assertNull(foreignCareerScenario(configured, setOf(configured), emptySet()))
+                assertEquals(
+                    ReEnteredScenarioDecision.Play(confirmed = true),
+                    evaluateReEnteredCareerScenario(configured, clearRead(setOf(configured)), clearRead(emptySet()), { true }, inconclusiveBefore = 0),
+                )
             }
         }
 
         @Test
-        fun `a foreign button on one capture only plays on`() {
-            assertNull(foreignCareerScenario(ura, setOf(gc), emptySet()))
-            assertNull(foreignCareerScenario(ura, emptySet(), setOf(gc)))
-            assertNull(foreignCareerScenario(ura, setOf(gc), setOf(tb)))
+        fun `a foreign button on one capture only plays on when the screen holds`() {
+            assertEquals(
+                ReEnteredScenarioDecision.Play(confirmed = false),
+                evaluateReEnteredCareerScenario(ura, clearRead(setOf(gc)), clearRead(emptySet()), { true }, inconclusiveBefore = 0),
+            )
+            assertEquals(
+                ReEnteredScenarioDecision.Play(confirmed = false),
+                evaluateReEnteredCareerScenario(ura, clearRead(emptySet()), clearRead(setOf(gc)), { true }, inconclusiveBefore = 0),
+            )
+            assertEquals(
+                ReEnteredScenarioDecision.Play(confirmed = false),
+                evaluateReEnteredCareerScenario(ura, clearRead(setOf(gc)), clearRead(setOf(tb)), { true }, inconclusiveBefore = 0),
+            )
         }
 
         @Test
         fun `no scenario button proves no other known scenario`() {
-            for (configured in listOf(gc, tb, uc, ura)) {
-                assertNull(foreignCareerScenario(configured, emptySet(), emptySet()))
+            for (configured in listOf(tb, uc, ura)) {
+                assertEquals(
+                    ReEnteredScenarioDecision.Play(confirmed = false),
+                    evaluateReEnteredCareerScenario(configured, clearRead(emptySet()), clearRead(emptySet()), { true }, inconclusiveBefore = 0),
+                )
             }
+            assertEquals(
+                ReEnteredScenarioDecision.StopUnproven,
+                evaluateReEnteredCareerScenario(gc, clearRead(emptySet()), clearRead(emptySet()), { true }, inconclusiveBefore = 0),
+            )
         }
 
         @Test
-        fun `the configured button next to a foreign one plays on`() {
-            assertNull(foreignCareerScenario(gc, setOf(gc, tb), setOf(gc, tb)))
-            assertNull(foreignCareerScenario(gc, setOf(tb), setOf(gc, tb)))
+        fun `conflicting simultaneous scenario markers fail closed instead of proving either scenario`() {
+            val both = clearRead(setOf(gc, tb))
+            assertEquals(
+                ReEnteredScenarioDecision.StopUnproven,
+                evaluateReEnteredCareerScenario(gc, both, both, { true }, inconclusiveBefore = 0),
+            )
+            assertEquals(
+                ReEnteredScenarioDecision.StopUnproven,
+                evaluateReEnteredCareerScenario(gc, clearRead(setOf(tb)), both, { true }, inconclusiveBefore = 0),
+            )
         }
 
         @Test
-        fun `two foreign buttons at once are ambiguous and play on`() {
-            assertNull(foreignCareerScenario(ura, setOf(gc, tb), setOf(gc, tb)))
+        fun `two foreign buttons at once are ambiguous and do not stop URA as foreign`() {
+            val both = clearRead(setOf(gc, tb))
+            assertEquals(
+                ReEnteredScenarioDecision.Play(confirmed = false),
+                evaluateReEnteredCareerScenario(ura, both, both, { true }, inconclusiveBefore = 0),
+            )
         }
     }
 
     @Nested
     @DisplayName("unproven career")
     inner class Unproven {
+        private fun clearRead(scenarios: Set<String>) =
+            ScenarioScreenRead(
+                scenarios,
+                grandConcertMarkersMatched = false,
+                headerClear = true,
+                grandConcertHeaderMatched = gc in scenarios,
+            )
+
         @Test
         fun `a Grand Concert career screen without any scenario button on both captures is unproven`() {
-            assertTrue(careerScenarioUnproven(gc, emptySet(), emptySet()))
+            assertEquals(
+                ReEnteredScenarioDecision.StopUnproven,
+                evaluateReEnteredCareerScenario(gc, clearRead(emptySet()), clearRead(emptySet()), { true }, inconclusiveBefore = 0),
+            )
         }
 
         @Test
-        fun `its Races button on either capture proves it`() {
-            assertFalse(careerScenarioUnproven(gc, setOf(gc), emptySet()))
-            assertFalse(careerScenarioUnproven(gc, emptySet(), setOf(gc)))
+        fun `its Races button on either capture proves it when the top header is clear`() {
+            assertEquals(
+                ReEnteredScenarioDecision.Play(confirmed = true),
+                evaluateReEnteredCareerScenario(gc, clearRead(setOf(gc)), clearRead(emptySet()), { true }, inconclusiveBefore = 0),
+            )
+            assertEquals(
+                ReEnteredScenarioDecision.Play(confirmed = true),
+                evaluateReEnteredCareerScenario(gc, clearRead(emptySet()), clearRead(setOf(gc)), { true }, inconclusiveBefore = 0),
+            )
         }
 
         @Test
         fun `scenarios without a button on every turn still play on with no button`() {
             for (configured in listOf(tb, uc, ura)) {
-                assertFalse(careerScenarioUnproven(configured, emptySet(), emptySet()), configured)
+                assertEquals(
+                    ReEnteredScenarioDecision.Play(confirmed = false),
+                    evaluateReEnteredCareerScenario(configured, clearRead(emptySet()), clearRead(emptySet()), { true }, inconclusiveBefore = 0),
+                    configured,
+                )
             }
         }
 
         @Test
-        fun `another scenario's button on any capture leaves the decision to the mismatch check`() {
-            assertFalse(careerScenarioUnproven(gc, setOf(tb), emptySet()))
-            assertFalse(careerScenarioUnproven(gc, emptySet(), setOf(uc)))
-            assertFalse(careerScenarioUnproven(gc, setOf(tb), setOf(tb)))
-            assertEquals(tb, foreignCareerScenario(gc, setOf(tb), setOf(tb)))
+        fun `another scenario's button on both captures stops as foreign and on one capture stays unproven for steady scenarios`() {
+            assertEquals(
+                ReEnteredScenarioDecision.StopUnproven,
+                evaluateReEnteredCareerScenario(gc, clearRead(setOf(tb)), clearRead(emptySet()), { true }, inconclusiveBefore = 0),
+            )
+            assertEquals(
+                ReEnteredScenarioDecision.StopUnproven,
+                evaluateReEnteredCareerScenario(gc, clearRead(emptySet()), clearRead(setOf(uc)), { true }, inconclusiveBefore = 0),
+            )
+            assertEquals(
+                ReEnteredScenarioDecision.StopForeign(tb),
+                evaluateReEnteredCareerScenario(gc, clearRead(setOf(tb)), clearRead(setOf(tb)), { true }, inconclusiveBefore = 0),
+            )
         }
 
         @Test
         fun `only Grand Concert and Grandmasters count as showing a button on every turn`() {
             // Unity Cup's race button is a race-turn button, URA Finale has none, and no Trackblazer career-screen fixture proves its Shop button.
             assertEquals(setOf(gc, gm), STEADY_SCENARIO_BUTTONS.keys)
+            assertTrue(STEADY_SCENARIO_BUTTONS.getValue(gm).contains("top header"))
+            assertTrue(STEADY_SCENARIO_BUTTONS.getValue(gc).contains("top markers"))
+            val queueUnproven =
+                queueReportText(
+                    org.json.JSONObject()
+                        .put("kind", "STOPPED_BY_BOT")
+                        .put("queueEnabled", true)
+                        .put("totalRuns", 3)
+                        .put("completedRuns", 1)
+                        .put("reasonKey", "CAREER_SCENARIO_UNPROVEN"),
+                )
+            val singleUnproven =
+                queueReportText(
+                    org.json.JSONObject()
+                        .put("kind", "SINGLE_RUN_ENDED")
+                        .put("totalRuns", 1)
+                        .put("reasonKey", "CAREER_SCENARIO_UNPROVEN"),
+                )
+            assertFalse(queueUnproven.reason.contains("always shows"))
+            assertFalse(singleUnproven.reason.contains("always shows"))
+            assertTrue(queueUnproven.reason.contains("markers its scenario expects"))
+            assertTrue(singleUnproven.reason.contains("markers its scenario expects"))
+            val raceDayLog =
+                source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt")
+                    .let { it.substring(it.indexOf("private fun checkRaceDayCareerScenario()"), it.indexOf("private fun stopOnForeignCareerScenario(")) }
+            assertFalse(raceDayLog.contains("shows the \${game.scenario} button"))
+            assertTrue(raceDayLog.contains("matched \${game.scenario}"))
         }
     }
 
@@ -278,7 +375,7 @@ class ResumedCareerScenarioTest {
             assertTrue(
                 navigator.contains("is TransitionResult.Success -> {\n                    return buildTransitionSuccessResult(currentState.name)") &&
                     navigator.contains(
-                        "careerLaunched = exportsCareerLaunched(careerLaunchInitiated, careerLaunchScreenSeen),\n" +
+                        "careerLaunched = hasAcceptedCareerLaunch(),\n" +
                             "            scenarioPicked = launchPickedScenario(careerLaunchInitiated, scenarioSelectAdvanced),\n" +
                             "            pickedScenario = launchPickedScenarioName(careerLaunchInitiated, scenarioSelectAdvanced, scenarioSelectPickedName),\n",
                     ),
@@ -482,7 +579,10 @@ class ResumedCareerScenarioTest {
                     current = LaunchLatchUpdate(),
                 )
             assertTrue(existingCareerCinematic.careerLaunchInitiated)
-            assertTrue(existingCareerCinematic.careerStartTapped)
+            assertFalse(
+                existingCareerCinematic.careerStartTapped,
+                "landing directly on an existing career's CINEMATIC_INTRO without Home or PRE_RUN_CONFIRMATION must not latch careerStartTapped",
+            )
             assertFalse(existingCareerCinematic.newCareerLaunched)
             assertFalse(
                 existingCareerCinematic.careerLaunchScreenSeen,
@@ -539,7 +639,7 @@ class ResumedCareerScenarioTest {
                     navigator.contains(
                         "lastDetectedState = lastDetectedState,\n" +
                             "            careerResumed = careerResumed,\n" +
-                            "            careerLaunched = exportsCareerLaunched(careerLaunchInitiated, careerLaunchScreenSeen),\n",
+                            "            careerLaunched = hasAcceptedCareerLaunch(),\n",
                     ),
             )
             assertTrue(
@@ -607,6 +707,36 @@ class ResumedCareerScenarioTest {
                         com.steve1316.uma_android_automation.utils.grandConcertCareerScreenMarkersPresent(occluded, img.width, img.height),
                         "$path with Races button occluded must still prove Grand Concert",
                     )
+                }
+
+                // Tall 1080x2316 Grand Concert capture with Races button obscured and a wrong stored top inset
+                // (0, 40, 71, 150) must still prove Grand Concert through readScenarioScreenFromProbes.
+                val tallImg = loadPng("fixtures/tallphone/career_scheduled.png")
+                val tallOccluded =
+                    com.steve1316.uma_android_automation.utils.SparkPixelSampler { x, y ->
+                        if (x >= 720 && y >= 1500) 0xFF886644.toInt() else tallImg.getRGB(x, y)
+                    }
+                for (wrongInset in listOf(0, 40, 71, 150)) {
+                    com.steve1316.uma_android_automation.utils.screenTopInset = wrongInset
+                    val read =
+                        com.steve1316.uma_android_automation.bot.readScenarioScreenFromProbes(
+                            matchedButtons = emptySet(),
+                            sampler = tallOccluded,
+                            width = tallImg.width,
+                            height = tallImg.height,
+                        )
+                    assertTrue(read.grandConcertMarkersMatched, "tallphone GC markers must recover at wrong inset $wrongInset")
+                    assertEquals(setOf(gc), read.scenarios, "tallphone GC read must resolve to Grand Concert at wrong inset $wrongInset")
+                    assertEquals(
+                        ReEnteredScenarioDecision.Play(confirmed = true),
+                        evaluateReEnteredCareerScenario(gc, read, read, { true }, inconclusiveBefore = 0),
+                    )
+                    for (other in listOf(gm, ura, uc, tb)) {
+                        assertEquals(
+                            ReEnteredScenarioDecision.StopForeign(gc),
+                            evaluateReEnteredCareerScenario(other, read, read, { true }, inconclusiveBefore = 0),
+                        )
+                    }
                 }
             } finally {
                 com.steve1316.uma_android_automation.utils.screenTopInset = savedInset
@@ -814,10 +944,20 @@ class ResumedCareerScenarioTest {
             assertTrue(treeScore < bar, "turn-1 padlocked '?' slot does not match ButtonTreeGrandmasters ($treeScore < $bar)")
             assertTrue(gcRacesScore >= bar, "turn-1 padlocked 4-button Races slot cross-matches ButtonRacesGrandConcert ($gcRacesScore >= $bar) at 1080p")
 
-            // Without the top-band Grandmasters marker, turn 1 either trips CAREER_SCENARIO_UNPROVEN
-            // (when Races misses on a phone) or cross-matches Grand Concert via the shared narrow Races slot.
-            assertTrue(careerScenarioUnproven(gm, emptySet(), emptySet()))
-            assertEquals(gc, foreignCareerScenario(gm, setOf(gc), setOf(gc)))
+            // Without the top-band Grandmasters marker, turn 1 either trips StopUnproven
+            // (when Races misses on a phone) or stops as foreign Grand Concert via the shared narrow Races slot.
+            assertEquals(
+                ReEnteredScenarioDecision.StopUnproven,
+                evaluateReEnteredCareerScenario(gm, ScenarioScreenRead(emptySet()), ScenarioScreenRead(emptySet()), { true }, inconclusiveBefore = 0),
+            )
+            val gcLavenderRead = ScenarioScreenRead(setOf(gc), headerClear = true, grandConcertHeaderMatched = true)
+            assertEquals(
+                ReEnteredScenarioDecision.StopForeign(gc),
+                evaluateReEnteredCareerScenario(gm, gcLavenderRead, gcLavenderRead, { true }, inconclusiveBefore = 0),
+            )
+            // Default ScenarioScreenRead(setOf(gc)) must NOT assume lavender header chrome without an explicit signal.
+            assertFalse(ScenarioScreenRead(setOf(gc)).grandConcertHeaderMatched)
+            assertFalse(com.steve1316.uma_android_automation.bot.provesScenario(gc, ScenarioScreenRead(setOf(gc))))
 
             val positives =
                 listOf(
@@ -872,14 +1012,17 @@ class ResumedCareerScenarioTest {
                         grandmastersHeaderMatched = gmHeaderOnTurn1,
                     )
                 assertEquals(setOf(gm), detectedOnTurn1)
-                assertFalse(careerScenarioUnproven(gm, detectedOnTurn1, emptySet()))
-                assertNull(foreignCareerScenario(gm, detectedOnTurn1, emptySet()))
-                assertEquals(hcForeignStop(ura, detectedOnTurn1), gm)
+                val turn1Read = ScenarioScreenRead(detectedOnTurn1, grandConcertMarkersMatched = false, headerClear = true)
+                assertEquals(
+                    ReEnteredScenarioDecision.Play(confirmed = true),
+                    evaluateReEnteredCareerScenario(gm, turn1Read, ScenarioScreenRead(emptySet()), { true }, inconclusiveBefore = 0),
+                )
+                assertEquals(
+                    ReEnteredScenarioDecision.StopForeign(gm),
+                    evaluateReEnteredCareerScenario(ura, turn1Read, turn1Read, { true }, inconclusiveBefore = 0),
+                )
             }
         }
-
-        private fun hcForeignStop(configured: String, seen: Set<String>): String? =
-            foreignCareerScenario(configured, seen, seen)
 
         @Test
         fun `Grandmasters header fallback is refused when another scenario's own exclusive marker matched`() {
@@ -933,6 +1076,23 @@ class ResumedCareerScenarioTest {
                 com.steve1316.uma_android_automation.bot.resolveDetectedCareerScenarios(
                     buttonMatches = setOf(gm, gc),
                     grandConcertMarkersMatched = false,
+                    grandmastersHeaderMatched = false,
+                ),
+            )
+            // Tree button plus Grand Concert's own top-band markers keeps Grand Concert (never suppressed).
+            assertEquals(
+                setOf(gm, gc),
+                com.steve1316.uma_android_automation.bot.resolveDetectedCareerScenarios(
+                    buttonMatches = setOf(gm),
+                    grandConcertMarkersMatched = true,
+                    grandmastersHeaderMatched = false,
+                ),
+            )
+            assertEquals(
+                setOf(gm, gc),
+                com.steve1316.uma_android_automation.bot.resolveDetectedCareerScenarios(
+                    buttonMatches = setOf(gm, gc),
+                    grandConcertMarkersMatched = true,
                     grandmastersHeaderMatched = false,
                 ),
             )
@@ -1453,8 +1613,6 @@ class ResumedCareerScenarioTest {
             val gmBannerCovered = readFromTurn1Top(fullScreenTopBandSampler(realBannerTop), 1080, 1920, buttonMatches = setOf(gc))
             val gcBannerCovered = readFromTurn1Top(fullScreenTopBandSampler(gcTurn1) { _, y -> y < 240 }, gcTurn1.width, gcTurn1.height, buttonMatches = setOf(gc))
             val gcClear = ScenarioScreenRead(setOf(gc), grandConcertMarkersMatched = false, headerClear = true, grandConcertHeaderMatched = true)
-            assertFalse(ScenarioScreenRead(setOf(gc)).grandConcertHeaderMatched)
-            assertFalse(com.steve1316.uma_android_automation.bot.provesScenario(gc, ScenarioScreenRead(setOf(gc))))
 
             assertEquals(setOf(gm), gmRead.scenarios)
             assertEquals(setOf(gc), gmBannerCovered.scenarios)
@@ -1682,7 +1840,8 @@ class ResumedCareerScenarioTest {
             )
 
             // Saturated primary-colour covers over the Goal badge (pure blue, red, yellow, green, magenta)
-            // must also fail scenarioTopBandGoalCardWhite so a non-badge overlay never confirms Grand Concert.
+            // must fail BOTH scenarioTopBandGoalCardWhite AND grandmastersCareerScreenMarkersPresent so a
+            // pure-red overlay never proves Grandmasters and a non-badge overlay never confirms Grand Concert.
             for ((label, rgb) in listOf(
                 "pure blue" to 0xFF0000FF.toInt(),
                 "pure red" to 0xFFFF0000.toInt(),
@@ -1707,6 +1866,8 @@ class ResumedCareerScenarioTest {
                 assertFalse(com.steve1316.uma_android_automation.bot.provesScenario(gm, fullRead))
                 assertFalse(com.steve1316.uma_android_automation.bot.provesScenario(gc, fullRead))
             }
+            // A pure-red cover over all three GM coral/warm points with a white (860, 182) Goal margin
+            // must also never falsely prove Grandmasters on a non-GM frame.
             val pureRedTopOverlay =
                 com.steve1316.uma_android_automation.utils.SparkPixelSampler { x, y ->
                     if (x in 760..920 && y in 165..200) 0xFFFFFFFF.toInt() else 0xFFFF0000.toInt()
@@ -2161,6 +2322,53 @@ class ResumedCareerScenarioTest {
             assertEquals(
                 ReEnteredScenarioDecision.Play(confirmed = true),
                 evaluateReEnteredCareerScenario(gc, gcTurn1Read, gcTurn1Read, { true }, inconclusiveBefore = 0),
+            )
+        }
+
+        @Test
+        fun `unconfirmed play after a foreign scenario hit stays unlatched so later turns recheck`() {
+            val mixed = ScenarioScreenRead(setOf(gm, tb))
+            val gmOnly = ScenarioScreenRead(setOf(gm))
+            val tbDecision = evaluateReEnteredCareerScenario(tb, mixed, gmOnly, { true }, inconclusiveBefore = 0)
+            assertEquals(ReEnteredScenarioDecision.Play(confirmed = false), tbDecision)
+            assertFalse(
+                com.steve1316.uma_android_automation.bot.shouldLatchCareerScenarioChecked(tbDecision, tb, mixed, gmOnly),
+                "unconfirmed play with a foreign hit must not latch bCareerScenarioChecked",
+            )
+
+            val twoForeign = ScenarioScreenRead(setOf(gc, tb))
+            val uraAmbiguous = evaluateReEnteredCareerScenario(ura, twoForeign, twoForeign, { true }, inconclusiveBefore = 0)
+            assertEquals(ReEnteredScenarioDecision.Play(confirmed = false), uraAmbiguous)
+            assertFalse(
+                com.steve1316.uma_android_automation.bot.shouldLatchCareerScenarioChecked(uraAmbiguous, ura, twoForeign, twoForeign),
+                "ambiguous two-foreign URA pass must recheck on the next turn",
+            )
+
+            val cleanUra = ScenarioScreenRead(emptySet())
+            val uraClean = evaluateReEnteredCareerScenario(ura, cleanUra, cleanUra, { true }, inconclusiveBefore = 0)
+            assertEquals(ReEnteredScenarioDecision.Play(confirmed = false), uraClean)
+            assertTrue(
+                com.steve1316.uma_android_automation.bot.shouldLatchCareerScenarioChecked(uraClean, ura, cleanUra, cleanUra),
+                "clean URA pass with no foreign hit latches checked",
+            )
+
+            val confirmedTb = ScenarioScreenRead(setOf(tb))
+            assertTrue(
+                com.steve1316.uma_android_automation.bot.shouldLatchCareerScenarioChecked(
+                    ReEnteredScenarioDecision.Play(confirmed = true),
+                    tb,
+                    confirmedTb,
+                    ScenarioScreenRead(emptySet()),
+                ),
+            )
+
+            val campaignSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt")
+            assertTrue(campaignSrc.contains("bCareerScenarioChecked = shouldLatchCareerScenarioChecked(decision, game.scenario, first, second)"))
+            val probeFn = campaignSrc.substringAfter("internal fun readScenarioScreenFromProbes(").substringBefore("internal fun needsSecondMainScenarioLook(")
+            val gmFallback = probeFn.substringAfter("val grandmastersHeader =").substringBefore("val scenarios =")
+            assertTrue(
+                gmFallback.contains("!grandConcertHeader &&") && gmFallback.contains("grandmastersCareerScreenMarkersPresent("),
+                "readScenarioScreenFromProbes must gate grandmastersCareerScreenMarkersPresent on !grandConcertHeader",
             )
         }
     }

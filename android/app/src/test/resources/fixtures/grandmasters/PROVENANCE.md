@@ -8,7 +8,7 @@ Captured on Global at 1080x1920 during a full Grandmasters career, with trainer-
 - `quick_mode_settings_gm.png`: Quick Mode Settings dialog shown at Grandmasters career start.
 - `main_turn1_top.png`: Top-band crop (1080x280) of a Grandmasters turn-1 career main screen (`11 turn(s) left`, coral-red calendar and Goal header, warm reddish `?` sub-calendar box before the Fragments panel unlocks).
 - `main_turn1_bottom_row.png`: Bottom action-row crop (1080x260) of the same Grandmasters turn-1 career main screen showing the padlocked grey `?` slot where the Tree button unlocks on turn 3, plus padlocked Races.
-- `main_turn3_long_goal_1_top.png` to `main_turn3_long_goal_5_top.png`: Top-band crops (1080x280) of five turn-3+ Grandmasters career main screens with a long goal line ("Place top 3 in Tenno Sho (Spring)"), verifying the Goal-card white margin sample and Grandmasters top-band markers.
+- `main_turn3_long_goal_1_top.png` to `main_turn3_long_goal_5_top.png`: Top-band crops (1080x280) of five turn-3+ Grandmasters career main screens with long goal lines ("Place top 3 in Tenno Sho (Spring)" and "Place top 3 in Takarazuka Kinen"), verifying the Goal-card white margin sample and Grandmasters top-band markers.
 - `main_turn3_wisdom_ready_1_bottom.png` to `main_turn3_wisdom_ready_5_bottom.png`: Bottom action-row crops (1080x300) of the same five turn-3+ Grandmasters career main screens with the pulsing "Wisdom Ready" badge over the Tree button, verifying the Tree-button crystal and coral-base probe.
 - `main_turn_predebut.png`: First Grandmasters career main screen (Junior Year Pre-Debut, Fragments sidebar, 4-button bottom row with Tree button).
 - `continue_career_gm.png`: Continue Career resume dialog showing the Grandmasters logo, Cancel, Resume, and Delete Data (never tapped).
@@ -28,6 +28,8 @@ Captured on Global at 1080x1920 during a full Grandmasters career, with trainer-
 - `training_wit_x2.png`: Training screen with unselected Wit x2 fragment badge (and non-x2 Guts negative control).
 - `training_summer_x2.png`: Summer Camp Lvl 5 training screen with selected Speed x2 and unselected Wit x2 badges.
 - `main_wisdom_ready_8slots.png`: Normal main screen with all 8 fragment slots filled and pink Wisdom Ready pill above Tree.
+- `main_camp_wisdom_ready_1_bottom.png`, `main_camp_wisdom_ready_2_bottom.png`: Bottom action-row crops (1080x360, y=1560..1920) of two Senior Summer Camp main screens with the pink Wisdom Ready pill centered over the 3-button camp Tree slot.
+- `main_camp_not_ready_bottom.png`: Bottom action-row crop (1080x360, y=1560..1920) of a Classic Summer Camp main screen without the Wisdom Ready pill (negative control).
 - `main_raceday_wisdom_ready.png`: Goal race-day main screen with pink Wisdom Ready pill above the right-side Tree button.
 - `main_x2_badges.png`: Normal main screen showing x2 badges on Rest, Recreation, and Races.
 - `wisdom_acquired_blue.png`: Turn-start Wisdom Acquired! popup for Godolphin Barb (Blue).
@@ -40,3 +42,4 @@ Captured on Global at 1080x1920 during a full Grandmasters career, with trainer-
 - `absorb_confirm_blue.png`: Absorb Confirmation dialog over the Insight Tree.
 - `race_details_gr.png`: Growth Race Race Details dialog with Predictions and Cancel/Race buttons (negative control for Insight Tree and Absorb Confirm probes).
 - `complete_career_confirm.png`: Career-end Finish this Career playthrough confirmation dialog (negative control for Absorb Confirm probe).
+- `recreation_dialog_list_crop.png`: Modal Recreation dialog scroll-list well crop (1080x755) showing the rounded dialog list corners and partner rows used to verify dialog scroll-list bounding-region anchors.

@@ -7,7 +7,7 @@
  * model the character's base card, whose outfit title comes from characterBaseOutfits.
  * Base-outfit names come from the cards' gametora pages, except Nakayama Festa, Wonder Acute, Agnes Digital,
  * Inari One, Ines Fujin, Mejiro Bright, Satono Diamond, Aston Machan, Kawakami Princess, Seeking the Pearl,
- * Yamanin Zephyr, Yukino Bijin, Shinko Windy, Mr. C.B. and Twin Turbo, which come from the game's master data. The base card is the character's
+ * Yamanin Zephyr, Yukino Bijin, Shinko Windy, Mr. C.B., Twin Turbo, Daiichi Ruby and Symboli Kris S, which come from the game's master data. The base card is the character's
  * lowest card id in build_budget_data.json.
  */
 
@@ -23,6 +23,7 @@ export const characterBaseOutfits: Record<string, string> = {
     "Biwa Hayahide": "pf. Winning Equation...",
     "Copano Rickey": "Eightfold☆Fortune",
     "Curren Chan": "Fille Éclair",
+    "Daiichi Ruby": "Opulent Gem",
     "Daitaku Helios": "Fun☆Fun☆Party Night",
     "Daiwa Scarlet": "Peak Blue",
     "Eishin Flash": "Meisterschaft",
@@ -70,6 +71,7 @@ export const characterBaseOutfits: Record<string, string> = {
     "Special Week": "Special Dreamer",
     "Super Creek": "Murmuring Stream",
     "Sweep Tosho": "Platanus Witch",
+    "Symboli Kris S": "Onyx Soldier",
     "Taiki Shuttle": "Wild Frontier",
     "Tamamo Cross": "Fast as Lightning",
     "Tokai Teio": "Peak Joy",

@@ -117,18 +117,68 @@ internal fun dismissPartnerDialog(
     isPartnerPickerOpen: () -> Boolean = { false },
     maxAttemptsPerLayer: Int = MAX_PARTNER_DIALOG_CANCEL_ATTEMPTS,
 ): Boolean {
+    cancelPartnerDialogConfirmed(
+        clickCancel = clickCancel,
+        waitAfterCancel = waitAfterCancel,
+        isOuterRecreationOpen = isOuterRecreationOpen,
+        isPartnerPickerOpen = isPartnerPickerOpen,
+        maxAttemptsPerLayer = maxAttemptsPerLayer,
+    )
+    return false
+}
+
+/**
+ * Dismisses the Choose Recreation Partner dialog and any outer Recreation popup underneath it,
+ * returning true only when at least one Cancel click succeeded and neither layer remains open.
+ */
+internal fun cancelPartnerDialogConfirmed(
+    clickCancel: () -> Boolean,
+    waitAfterCancel: () -> Unit,
+    isOuterRecreationOpen: () -> Boolean,
+    isPartnerPickerOpen: () -> Boolean = { false },
+    maxAttemptsPerLayer: Int = MAX_PARTNER_DIALOG_CANCEL_ATTEMPTS,
+): Boolean {
+    var anyCancelClicked = false
     var firstLayerAttempts = 0
     while (firstLayerAttempts < maxAttemptsPerLayer) {
         val clicked = clickCancel()
+        if (clicked) anyCancelClicked = true
         waitAfterCancel()
         firstLayerAttempts++
         if (clicked && !isPartnerPickerOpen()) break
     }
     var outerLayerAttempts = 0
     while (outerLayerAttempts < maxAttemptsPerLayer && isOuterRecreationOpen()) {
-        clickCancel()
+        if (clickCancel()) anyCancelClicked = true
         waitAfterCancel()
         outerLayerAttempts++
+    }
+    return anyCancelClicked && !isPartnerPickerOpen() && !isOuterRecreationOpen()
+}
+
+/** True when the Group Support Card partner dialog reports all outings in the chain already completed (e.g. 5/5). */
+internal fun isGroupDateChainComplete(
+    completed: Int,
+    total: Int,
+): Boolean = total > 0 && completed >= total
+
+/** Polls after tapping a Pal row's Event Progress pill so a modal still fading into the outing scene is not mistaken for an unselectable completed row. */
+internal const val EVENT_PROGRESS_CLOSE_POLLS = 4
+
+/**
+ * Waits up to [maxPolls] checks for the Recreation modal to leave the screen after tapping an
+ * Event Progress row. Returns true as soon as [isPopupStillOpen] reads false, and false only when
+ * the modal stays visible across every check (a completed unselectable Pal row).
+ */
+internal fun awaitEventProgressPopupClosed(
+    isPopupStillOpen: () -> Boolean,
+    waitSettle: () -> Unit,
+    maxPolls: Int = EVENT_PROGRESS_CLOSE_POLLS,
+): Boolean {
+    require(maxPolls >= 1) { "maxPolls must be >= 1" }
+    repeat(maxPolls) { index ->
+        if (index > 0) waitSettle()
+        if (!isPopupStillOpen()) return true
     }
     return false
 }

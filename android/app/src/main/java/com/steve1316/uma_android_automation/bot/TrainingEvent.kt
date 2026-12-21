@@ -1147,6 +1147,11 @@ class TrainingEvent(private val game: Game, private val campaign: Campaign) {
                         } else {
                             selectionWeight.indexOf(max)
                         }
+                    campaign.selectScenarioEventOptionOverride(eventTitle, eventRewards, selectionWeight)?.let { scenarioChoice ->
+                        if (scenarioChoice in eventRewards.indices) {
+                            optionSelected = scenarioChoice
+                        }
+                    }
 
                     // Print the selection weights.
                     printEventSummary(eventTitle, characterOrSupportName, eventRewards, selectionWeight, optionSelected, confidence)

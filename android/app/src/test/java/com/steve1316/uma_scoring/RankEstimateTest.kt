@@ -128,4 +128,52 @@ class RankEstimateTest {
         assertEquals("B", result.rankLabel)
         assertEquals(10, result.rankImageIndex)
     }
+
+    @Test
+    fun incompleteResumedStatsRefuseEstimatedRank() {
+        assertEquals(
+            false,
+            com.steve1316.uma_android_automation.bot.hasCompleteStatsForRankEstimate(
+                hasUpdatedStats = false,
+                speed = 1200,
+                stamina = 800,
+                power = 900,
+                guts = 500,
+                wit = 700,
+            ),
+        )
+        assertEquals(
+            false,
+            com.steve1316.uma_android_automation.bot.hasCompleteStatsForRankEstimate(
+                hasUpdatedStats = true,
+                speed = -1,
+                stamina = 800,
+                power = 900,
+                guts = 500,
+                wit = 700,
+            ),
+        )
+        assertEquals(
+            false,
+            com.steve1316.uma_android_automation.bot.hasCompleteStatsForRankEstimate(
+                hasUpdatedStats = true,
+                speed = 1200,
+                stamina = 800,
+                power = 900,
+                guts = 500,
+                wit = 0,
+            ),
+        )
+        assertEquals(
+            true,
+            com.steve1316.uma_android_automation.bot.hasCompleteStatsForRankEstimate(
+                hasUpdatedStats = true,
+                speed = 1200,
+                stamina = 800,
+                power = 900,
+                guts = 500,
+                wit = 700,
+            ),
+        )
+    }
 }

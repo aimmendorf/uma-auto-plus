@@ -169,7 +169,16 @@ interface BaseComponentInterface {
      * @param confidence The threshold (0.0, 1.0] to use when performing OCR.
      * @return True if the component was detected and clicked.
      */
-    fun click(imageUtils: CustomImageUtils, region: IntArray? = null, sourceBitmap: Bitmap? = null, tries: Int = 1, taps: Int = 1, confidence: Double? = null): Boolean
+    fun click(
+        imageUtils: CustomImageUtils,
+        region: IntArray? = null,
+        sourceBitmap: Bitmap? = null,
+        tries: Int = 1,
+        taps: Int = 1,
+        confidence: Double? = null,
+        expectedGeneration: Long? = null,
+        isStopped: () -> Boolean = ::isStopOrInterruptRequested,
+    ): Boolean
 
     /**
      * Performs a tap on the screen at the coordinates and then will wait until the game processes the server request and gets a response back.
@@ -213,16 +222,6 @@ internal inline fun dispatchTapAndRecord(
 }
 
 /**
- * True when any user stop, queue skip, service shutdown, or thread interrupt has requested
- * aborting pending component gestures before dispatch.
- */
-internal fun isGestureAborted(): Boolean =
-    !BotService.isRunning ||
-        StartModule.queueStopRequested ||
-        StartModule.queueSkipRequested ||
-        Thread.currentThread().isInterrupted
-
-/**
  * Dispatches a component click after template lookup, returning false and skipping [afterTap] when
  * lookup missed, own UI entered or flickered across lookup (generation changed), or the underlying
  * tap gesture was rejected. Waits for the game to return to foreground before returning false when
@@ -236,12 +235,14 @@ internal fun <P> dispatchComponentClick(
     currentGeneration: () -> Long = { OwnUiForeground.generation() },
     ownUiInFront: () -> Boolean = { OwnUiForeground.resumed },
     waitForGame: () -> Boolean = { OwnUiForeground.waitForGame() },
+    isStopped: () -> Boolean = ::isStopOrInterruptRequested,
 ): Boolean {
-    if (point == null) return false
+    if (point == null || isStopped()) return false
     if (startGeneration != null && (ownUiInFront() || currentGeneration() != startGeneration)) {
         if (ownUiInFront()) waitForGame()
         return false
     }
+    if (isStopped()) return false
     if (!performTap(point)) return false
     afterTap()
     return true
@@ -456,8 +457,18 @@ interface ComponentInterface : BaseComponentInterface {
         return res > 0
     }
 
-    override fun click(imageUtils: CustomImageUtils, region: IntArray?, sourceBitmap: Bitmap?, tries: Int, taps: Int, confidence: Double?): Boolean {
-        val startGen = OwnUiForeground.generation()
+    override fun click(
+        imageUtils: CustomImageUtils,
+        region: IntArray?,
+        sourceBitmap: Bitmap?,
+        tries: Int,
+        taps: Int,
+        confidence: Double?,
+        expectedGeneration: Long?,
+        isStopped: () -> Boolean,
+    ): Boolean {
+        if (isStopped()) return false
+        val startGen = expectedGeneration ?: OwnUiForeground.generation()
         val point =
             if (sourceBitmap == null) {
                 find(imageUtils = imageUtils, region = region ?: template.region, tries = tries, confidence = confidence ?: template.confidence).first
@@ -468,8 +479,40 @@ interface ComponentInterface : BaseComponentInterface {
             point = point,
             performTap = { point -> tap(point.x, point.y, template.path, taps = taps) },
             startGeneration = startGen,
+            isStopped = isStopped,
         )
     }
+
+    /**
+     * Clicks a component only if [isStopped] stays false both before and after template lookup,
+     * preventing a late tap when a Stop, Skip, or interrupt arrives during template matching.
+     */
+    fun clickIfNotStopped(
+        imageUtils: CustomImageUtils,
+        isStopped: () -> Boolean = ::isGestureAborted,
+        region: IntArray? = null,
+        sourceBitmap: Bitmap? = null,
+        tries: Int = 1,
+        taps: Int = 1,
+        confidence: Double? = null,
+        onTapStarted: () -> Unit = {},
+    ): Boolean =
+        dispatchStopCheckedComponentClick(
+            isStopped = isStopped,
+            findPoint = {
+                if (sourceBitmap == null) {
+                    find(imageUtils = imageUtils, region = region ?: template.region, tries = tries, confidence = confidence ?: template.confidence).first
+                } else {
+                    findImageWithBitmap(imageUtils = imageUtils, region = region, sourceBitmap = sourceBitmap, confidence = confidence ?: template.confidence)
+                }
+            },
+            performTap = { point ->
+                if (OwnUiForeground.waitForGame()) return@dispatchStopCheckedComponentClick false
+                if (isStopped()) return@dispatchStopCheckedComponentClick false
+                onTapStarted()
+                tapDispatched(point.x, point.y, template.path, taps = taps)
+            },
+        )
 
     /**
      * Clicks a component located on a pre-validated [sourceBitmap], aborting with zero gesture if
@@ -523,8 +566,11 @@ interface ButtonInterface : ComponentInterface {
         confidence: Double? = null,
         handleDialogs: ((dialog: DialogInterface?, args: Map<String, Any>) -> DialogHandlerResult)? = null,
         bTriggersLoading: Boolean = false,
+        expectedGeneration: Long? = null,
+        isStopped: () -> Boolean = ::isStopOrInterruptRequested,
     ): Boolean {
-        val startGen = OwnUiForeground.generation()
+        if (isStopped()) return false
+        val startGen = expectedGeneration ?: OwnUiForeground.generation()
         val point =
             if (sourceBitmap == null) {
                 find(imageUtils = imageUtils, region = region ?: template.region, tries = tries, confidence = confidence ?: template.confidence).first
@@ -546,6 +592,7 @@ interface ButtonInterface : ComponentInterface {
                 }
             },
             startGeneration = startGen,
+            isStopped = isStopped,
         )
     }
 }
@@ -666,8 +713,18 @@ interface ComplexComponentInterface : BaseComponentInterface {
         return true
     }
 
-    override fun click(imageUtils: CustomImageUtils, region: IntArray?, sourceBitmap: Bitmap?, tries: Int, taps: Int, confidence: Double?): Boolean {
-        val startGen = OwnUiForeground.generation()
+    override fun click(
+        imageUtils: CustomImageUtils,
+        region: IntArray?,
+        sourceBitmap: Bitmap?,
+        tries: Int,
+        taps: Int,
+        confidence: Double?,
+        expectedGeneration: Long?,
+        isStopped: () -> Boolean,
+    ): Boolean {
+        if (isStopped()) return false
+        val startGen = expectedGeneration ?: OwnUiForeground.generation()
         var resultTemplate: Template? = null
         var resultPoint: Point? = null
         for (template in templates) {
@@ -704,6 +761,7 @@ interface ComplexComponentInterface : BaseComponentInterface {
             point = resultPoint,
             performTap = { tap(it.x, it.y, resultTemplate.path, taps = taps) },
             startGeneration = startGen,
+            isStopped = isStopped,
         )
     }
 }
@@ -723,4 +781,46 @@ interface MultiStateButtonInterface : ComplexComponentInterface {
         }
         return Pair(null, createBitmap(1, 1))
     }
+}
+
+/** True when a user/bot Stop or thread interrupt has requested an abort. */
+internal fun isStopOrInterruptRequested(): Boolean =
+    StartModule.queueStopRequested ||
+        Thread.currentThread().isInterrupted
+
+/** True when the bot service is not running, a Stop was requested, or the thread is interrupted (ignores queue skip). */
+internal fun isHardStopped(): Boolean =
+    !BotService.isRunning ||
+        isStopOrInterruptRequested()
+
+/** True when a stop, queue skip, or thread interrupt has aborted pending gesture dispatch. */
+internal fun isGestureAborted(): Boolean =
+    isHardStopped() ||
+        StartModule.queueSkipRequested
+
+/**
+ * Looks up a click target and dispatches it only when [isStopped] stays false and foreground
+ * generation stays unchanged before lookup and again right before tap dispatch.
+ */
+internal fun <P> dispatchStopCheckedComponentClick(
+    isStopped: () -> Boolean,
+    findPoint: () -> P?,
+    performTap: (P) -> Boolean,
+    currentGeneration: () -> Long = { OwnUiForeground.generation() },
+    ownUiInFront: () -> Boolean = { OwnUiForeground.resumed },
+    waitForGame: () -> Boolean = { OwnUiForeground.waitForGame() },
+): Boolean {
+    if (isStopped()) return false
+    if (ownUiInFront()) {
+        waitForGame()
+        return false
+    }
+    val startGen = currentGeneration()
+    val point = findPoint() ?: return false
+    if (isStopped()) return false
+    if (ownUiInFront() || currentGeneration() != startGen) {
+        if (ownUiInFront()) waitForGame()
+        return false
+    }
+    return performTap(point)
 }

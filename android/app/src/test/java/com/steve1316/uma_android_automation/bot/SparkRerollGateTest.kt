@@ -324,6 +324,13 @@ class SparkRerollGateTest {
         }
 
         @Test
+        fun `a spend-approved transaction does not survive a Home pass`() {
+            driveTo(SparkTxState.SPEND_APPROVED)
+            assertTrue(SparkRerollGate.clearOnHome(), "an unconfirmed SPEND_APPROVED must not survive a Home return")
+            assertNull(SparkRerollGate.transaction)
+        }
+
+        @Test
         fun `Home before attachment cannot act as post-career cleanup`() {
             // With nothing armed, a Home pass is a no-op rather than a silent cleanup that
             // would mask a missing attachment.

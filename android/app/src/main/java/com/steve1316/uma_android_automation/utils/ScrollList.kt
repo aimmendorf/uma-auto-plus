@@ -901,6 +901,7 @@ class ScrollList private constructor(private val game: Game, private val bboxLis
      * @param entryComponent Optional component to use for identifying rows.
      * @param bForceComponentDetection If true, force component-based detection even if the scroll list region is found.
      * @param shouldRetryOverlap Optional predicate run on each overlapping row from the previous frame; return true to re-invoke [onEntry] for that row.
+     * @param onFrameStart Optional callback invoked with the full frame [Bitmap] once rows are detected on a frame.
      * @param onFrameEnd Optional callback invoked after processing each non-empty frame.
      * @param onEntry Callback executed for each entry. Return true to exit early.
      * @return True if processing completed or exited early via callback.
@@ -912,6 +913,7 @@ class ScrollList private constructor(private val game: Game, private val bboxLis
         entryComponent: ComponentInterface? = null,
         bForceComponentDetection: Boolean = false,
         shouldRetryOverlap: ((ScrollListEntry, String) -> Boolean)? = null,
+        onFrameStart: ((Bitmap) -> Unit)? = null,
         onFrameEnd: (() -> Unit)? = null,
         onEntry: OnEntryDetectedCallback,
     ): Boolean {
@@ -1050,6 +1052,7 @@ class ScrollList private constructor(private val game: Game, private val bboxLis
                 }
             } else {
                 consecutiveEmptyFrames = 0
+                onFrameStart?.invoke(bitmap)
                 // Extract keys once per frame before onEntry so Frame 0 rows get cached keys too.
                 val currentFrameKeys: List<String> =
                     if (keyExtractor != null) {

@@ -521,13 +521,31 @@ class QueueReportTest {
         }
 
         @Test
+        fun `GAME_UNRECOVERABLE keeps its reasonKey in queue reports and earlier stops`() {
+            val l =
+                ledger(queueEnabled = true).apply {
+                    haltEnd = SessionEnd.GAME_UNRECOVERABLE
+                    reasonKey = "GAME_UNRECOVERABLE"
+                    haltRun = 2
+                    haltCareerInFlight = true
+                }
+            val report = l.report(classifySessionEnd(l.facts(false, false, true, true)), 5L)
+            assertEquals(SessionEnd.GAME_UNRECOVERABLE, report.kind)
+            assertEquals("GAME_UNRECOVERABLE", report.reasonKey)
+            assertEquals("GAME_UNRECOVERABLE", report.toJson().getString("reasonKey"))
+            val earlier = earlierQueueFor(report.toJson(), totalRuns = l.totalRuns, startFromRun = 2)!!
+            assertEquals("GAME_UNRECOVERABLE", earlier.getJSONArray("stops").getJSONObject(0).getString("reasonKey"))
+        }
+
+        @Test
         fun `a halt's own key reaches the card in its own words, and a halt without one keeps the generic text`() {
             val unfinished = ledger(queueEnabled = true).apply { haltEnd = SessionEnd.RUN_HALTED; reasonKey = "CAREER_NOT_FINISHED"; haltRun = 1; haltCareerInFlight = true }
             val report = unfinished.report(classifySessionEnd(unfinished.facts(false, false, true, true)), 5L)
             assertEquals(SessionEnd.RUN_HALTED, report.kind)
             assertEquals("CAREER_NOT_FINISHED", report.reasonKey)
             assertEquals(
-                "The queue stopped during run 1 of 3: the game's daily reset or another interruption stopped the career's Finish. The career is kept, and Start finishes it.",
+                "The queue stopped during run 1 of 3: the game's daily reset or another interruption stopped the career's Finish. " +
+                    "The career is kept, and Start finishes it. Finishing it by hand instead can make the queue play an extra career.",
                 queueReportText(report.toJson()).reason,
             )
 

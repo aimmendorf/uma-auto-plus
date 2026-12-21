@@ -653,6 +653,442 @@ class AccessibilityRepairTest {
                 midCareerLobbyReentryHaltKey(success = false, reasonKey = STUCK_ON_SCREEN),
             )
         }
+
+        @Test
+        fun `misc frozen recovery preserves reasonKey and screen, accessibilityHaltResult carries reasonKey, and accessibility halt beats queue skip on interrupt`() {
+            val prevKey = com.steve1316.uma_android_automation.StartModule.accessibilityHaltKey
+            try {
+                com.steve1316.uma_android_automation.StartModule.accessibilityHaltKey = null
+                val failedHome =
+                    com.steve1316.uma_android_automation.NavigationResult(
+                        success = false,
+                        lastDetectedState = "TITLE_SCREEN",
+                        failureReason = "Taps stopped on title screen",
+                        reasonKey = A11Y_TAPS_STOPPED,
+                    )
+                val miscErr = com.steve1316.uma_android_automation.bot.misc.miscFrozenRecoveryFailureResult(failedHome)
+                assertEquals(A11Y_TAPS_STOPPED, miscErr.reasonKey)
+                assertEquals("TITLE_SCREEN", miscErr.reasonScreen)
+                assertEquals(A11Y_TAPS_STOPPED, com.steve1316.uma_android_automation.StartModule.accessibilityHaltKey)
+
+                com.steve1316.uma_android_automation.StartModule.accessibilityHaltKey = null
+                val haltRes = accessibilityHaltResult(A11Y_INPUT_DEAD, "Input died") as TaskResult.Error
+                assertEquals(A11Y_INPUT_DEAD, haltRes.reasonKey)
+                assertEquals(A11Y_INPUT_DEAD, com.steve1316.uma_android_automation.StartModule.accessibilityHaltKey)
+
+                // Accessibility halt takes precedence over a concurrent queueSkipRequested in interruptResultCode.
+                assertEquals(
+                    TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION,
+                    Task.interruptResultCode(
+                        skipRequested = true,
+                        stopRequested = false,
+                        serviceRunning = true,
+                        connectionLost = false,
+                        accessibilityHaltKey = A11Y_INPUT_DEAD,
+                    ),
+                )
+                assertEquals(
+                    TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE,
+                    Task.interruptResultCode(
+                        skipRequested = true,
+                        stopRequested = false,
+                        serviceRunning = true,
+                        connectionLost = false,
+                        accessibilityHaltKey = null,
+                    ),
+                )
+            } finally {
+                com.steve1316.uma_android_automation.StartModule.accessibilityHaltKey = prevKey
+            }
+        }
+
+        @Test
+        fun `misc frozen recovery failure sets gameRecoveryFailed so unrecoverable queue halts even when stopOnError is off`() {
+            val prevKey = com.steve1316.uma_android_automation.StartModule.accessibilityHaltKey
+            val prevFailed = com.steve1316.uma_android_automation.StartModule.gameRecoveryFailed
+            try {
+                com.steve1316.uma_android_automation.StartModule.accessibilityHaltKey = null
+                com.steve1316.uma_android_automation.StartModule.gameRecoveryFailed = false
+                val defaultUnrecoverable =
+                    com.steve1316.uma_android_automation.NavigationResult(
+                        success = false,
+                        lastDetectedState = "UNKNOWN",
+                        failureReason = "Could not reach Home",
+                        reasonKey = "",
+                    )
+                val err = com.steve1316.uma_android_automation.bot.misc.miscFrozenRecoveryFailureResult(defaultUnrecoverable)
+                assertEquals("GAME_UNRECOVERABLE", err.reasonKey)
+                assertTrue(com.steve1316.uma_android_automation.StartModule.gameRecoveryFailed, "misc GAME_UNRECOVERABLE must raise StartModule.gameRecoveryFailed")
+                assertEquals(null, com.steve1316.uma_android_automation.StartModule.accessibilityHaltKey)
+
+                val plan =
+                    com.steve1316.uma_android_automation.StartModule.classifyRunErrorHalt(
+                        result = err,
+                        gameRecoveryFailed = com.steve1316.uma_android_automation.StartModule.gameRecoveryFailed,
+                        accessibilityHaltKey = com.steve1316.uma_android_automation.StartModule.accessibilityHaltKey,
+                        gameLoadingStalled = false,
+                        stopOnError = false,
+                        enableRunQueue = true,
+                        enteredWithCareerInFlight = false,
+                        runScenario = "Daily Races",
+                        runNumber = 1,
+                        startFromRun = 1,
+                        coldStartConfirmedCareer = false,
+                    )
+                assertEquals(com.steve1316.uma_android_automation.StartModule.Companion.RunErrorHaltKind.GAME_UNRECOVERABLE, plan.kind)
+
+                // Normal finalize-to-Home failures after misc restart (STUCK_ON_SCREEN, GAME_LOADING_TIMEOUT)
+                // must also raise gameRecoveryFailed so stopOnError=false halts instead of advancing onto a dead screen,
+                // while preserving the navigation reasonKey on the TaskResult.Error.
+                for (navKey in listOf("STUCK_ON_SCREEN", "GAME_LOADING_TIMEOUT")) {
+                    com.steve1316.uma_android_automation.StartModule.gameRecoveryFailed = false
+                    val navErr =
+                        com.steve1316.uma_android_automation.bot.misc.miscFrozenRecoveryFailureResult(
+                            defaultUnrecoverable.copy(reasonKey = navKey),
+                        )
+                    assertEquals(navKey, navErr.reasonKey)
+                    assertTrue(
+                        com.steve1316.uma_android_automation.StartModule.gameRecoveryFailed,
+                        "$navKey after misc frozen restart must raise gameRecoveryFailed",
+                    )
+                }
+
+                // User/bot STOPPED navigation exit (either lastDetectedState=="STOPPED" or navigate()'s STOPPED_DURING_NAVIGATION) must NOT set gameRecoveryFailed.
+                com.steve1316.uma_android_automation.StartModule.gameRecoveryFailed = false
+                com.steve1316.uma_android_automation.bot.misc.miscFrozenRecoveryFailureResult(
+                    defaultUnrecoverable.copy(lastDetectedState = "STOPPED", reasonKey = "STUCK_ON_SCREEN"),
+                )
+                assertFalse(com.steve1316.uma_android_automation.StartModule.gameRecoveryFailed, "STOPPED navigation must not raise gameRecoveryFailed")
+                com.steve1316.uma_android_automation.StartModule.gameRecoveryFailed = false
+                com.steve1316.uma_android_automation.bot.misc.miscFrozenRecoveryFailureResult(
+                    defaultUnrecoverable.copy(
+                        lastDetectedState = "TITLE_SCREEN",
+                        failureReason = com.steve1316.uma_android_automation.CareerLaunchNavigator.STOPPED_DURING_NAVIGATION,
+                        reasonKey = "",
+                    ),
+                )
+                assertFalse(
+                    com.steve1316.uma_android_automation.StartModule.gameRecoveryFailed,
+                    "CareerLaunchNavigator STOPPED_DURING_NAVIGATION must not raise gameRecoveryFailed",
+                )
+
+                // recoverFrozenGame must also fail closed when reopenGame returns NOT_DISPATCHED.
+                com.steve1316.uma_android_automation.StartModule.gameRecoveryFailed = false
+                val notDispatchedErr = com.steve1316.uma_android_automation.bot.misc.miscFrozenReopenNotDispatchedResult()
+                assertEquals("GAME_UNRECOVERABLE", notDispatchedErr.reasonKey)
+                assertTrue(com.steve1316.uma_android_automation.StartModule.gameRecoveryFailed)
+                val miscSrc = source("$main/bot/misc/MiscTask.kt")
+                val recoverFn = miscSrc.substringAfter("private fun recoverFrozenGame(): FrozenGameRecovery {").substringBefore("protected fun tapRaceTab()")
+                assertTrue(
+                    recoverFn.contains("if (reopen == GameReopen.NOT_DISPATCHED) return FrozenGameRecovery.Failed(miscFrozenReopenNotDispatchedResult())"),
+                    "NOT_DISPATCHED reopen on a confirmed frozen game must halt unrecoverable instead of returning NotTriggered",
+                )
+            } finally {
+                com.steve1316.uma_android_automation.StartModule.accessibilityHaltKey = prevKey
+                com.steve1316.uma_android_automation.StartModule.gameRecoveryFailed = prevFailed
+            }
+        }
+
+        @Test
+        fun `misc recovery halt preserves actionable failure reason keys and leaves careerInFlight false on later misc queue runs`() {
+            for (actionableKey in listOf("PURCHASE_PROMPT", "GAME_UPDATE_REQUIRED", "DATA_UPDATE")) {
+                val err =
+                    TaskResult.Error(
+                        TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION,
+                        "The restarted game did not reach Home ($actionableKey)",
+                        reasonKey = actionableKey,
+                        careerStarted = false,
+                    )
+                val plan =
+                    com.steve1316.uma_android_automation.StartModule.classifyRunErrorHalt(
+                        result = err,
+                        gameRecoveryFailed = true,
+                        accessibilityHaltKey = null,
+                        gameLoadingStalled = false,
+                        stopOnError = false,
+                        enableRunQueue = true,
+                        enteredWithCareerInFlight = false,
+                        runScenario = "Daily Races",
+                        runNumber = 2,
+                        startFromRun = 1,
+                        coldStartConfirmedCareer = false,
+                    )
+                assertEquals(
+                    actionableKey,
+                    plan.reasonKey,
+                    "classifyRunErrorHalt must preserve actionable recovery reasonKey $actionableKey instead of overwriting with GAME_UNRECOVERABLE",
+                )
+                assertFalse(
+                    plan.careerInFlight,
+                    "later misc queue run ($actionableKey) must not claim careerInFlight = true",
+                )
+            }
+
+            // Generic unkeyed gameRecoveryFailed on a career run still defaults to GAME_UNRECOVERABLE and keeps careerInFlight.
+            val unkeyedCareerErr =
+                TaskResult.Error(
+                    TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION,
+                    "Could not reach Home",
+                    reasonKey = "",
+                    careerStarted = false,
+                )
+            val careerPlan =
+                com.steve1316.uma_android_automation.StartModule.classifyRunErrorHalt(
+                    result = unkeyedCareerErr,
+                    gameRecoveryFailed = true,
+                    accessibilityHaltKey = null,
+                    gameLoadingStalled = false,
+                    stopOnError = false,
+                    enableRunQueue = true,
+                    enteredWithCareerInFlight = false,
+                    runScenario = "URA Finale",
+                    runNumber = 2,
+                    startFromRun = 1,
+                    coldStartConfirmedCareer = false,
+                )
+            assertEquals("GAME_UNRECOVERABLE", careerPlan.reasonKey)
+            assertTrue(careerPlan.careerInFlight)
+
+            val startSrc = source("$main/StartModule.kt")
+            val recoveryBlock =
+                startSrc
+                    .substringAfter("if (gameRecoveryFailed) {")
+                    .substringBefore("val accessibilityKey = effectiveAccessibilityHaltKey(")
+            assertTrue(
+                recoveryBlock.contains("val recoveryKey = errorHaltPlan.reasonKey") &&
+                    recoveryBlock.contains("ledger.haltEnd = SessionEnd.RUN_HALTED") &&
+                    recoveryBlock.contains("ledger.reasonKey = errorHaltPlan.reasonKey"),
+                "gameRecoveryFailed halt block must preserve actionable reasonKeys instead of overwriting them with GAME_UNRECOVERABLE",
+            )
+        }
+
+        @Test
+        fun `unrecoverable game keeps careerInFlight for careers started on run 1 and resolveEffectiveRunResult preserves accessibilityHaltKey on unkeyed errors`() {
+            // Part 1: Run 1 launched a career inside Game.start() (coldStartConfirmedCareer=false, careerStarted=true), then hit gameRecoveryFailed.
+            val startedError =
+                TaskResult.Error(
+                    TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION,
+                    "unrecoverable screen",
+                    reasonKey = "",
+                    careerStarted = true,
+                )
+            val plan =
+                com.steve1316.uma_android_automation.StartModule.classifyRunErrorHalt(
+                    result = startedError,
+                    gameRecoveryFailed = true,
+                    accessibilityHaltKey = null,
+                    gameLoadingStalled = false,
+                    stopOnError = true,
+                    enableRunQueue = true,
+                    enteredWithCareerInFlight = false,
+                    runScenario = "URA Finale",
+                    runNumber = 1,
+                    startFromRun = 1,
+                    coldStartConfirmedCareer = false,
+                )
+            assertEquals(com.steve1316.uma_android_automation.StartModule.Companion.RunErrorHaltKind.GAME_UNRECOVERABLE, plan.kind)
+            assertTrue(plan.careerInFlight, "GAME_UNRECOVERABLE must preserve careerInFlight when the first run launched a career")
+
+            // Part 2: An Error carrying an empty reasonKey while accessibilityHaltKey is active must carry that key into effectiveResult for single-run reporting.
+            val effective =
+                com.steve1316.uma_android_automation.StartModule.resolveEffectiveRunResult(
+                    result = startedError,
+                    queueStopRequested = false,
+                    queueStopReason = null,
+                    queueSkipRequested = false,
+                    accessibilityHaltKey = A11Y_TAPS_STOPPED,
+                    unplayable = null,
+                    runNumber = 1,
+                ) as TaskResult.Error
+            assertEquals(A11Y_TAPS_STOPPED, effective.reasonKey, "resolveEffectiveRunResult must attach active accessibilityHaltKey when result.reasonKey is empty")
+
+            // A TaskResult.Error that already carries a specific non-empty reasonKey must keep that key instead of being overwritten by activeA11yKey.
+            val keyedError =
+                TaskResult.Error(
+                    TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED,
+                    "unspent skill points",
+                    reasonKey = "UNSPENT_SKILL_POINTS",
+                    careerStarted = true,
+                )
+            val preservedKeyed =
+                com.steve1316.uma_android_automation.StartModule.resolveEffectiveRunResult(
+                    result = keyedError,
+                    queueStopRequested = false,
+                    queueStopReason = null,
+                    queueSkipRequested = false,
+                    accessibilityHaltKey = A11Y_TAPS_STOPPED,
+                    unplayable = null,
+                    runNumber = 1,
+                ) as TaskResult.Error
+            assertEquals(
+                "UNSPENT_SKILL_POINTS",
+                preservedKeyed.reasonKey,
+                "resolveEffectiveRunResult must preserve an existing non-empty specific reasonKey instead of overwriting it",
+            )
+
+            // Production wiring: gameRecoveryFailed branch in StartModule run loop reads errorHaltPlan.careerInFlight.
+            val startSrc = source("$main/StartModule.kt")
+            val recoveryBranch = startSrc.substringAfter("if (gameRecoveryFailed) {").substringBefore("val accessibilityKey =")
+            assertTrue(
+                recoveryBranch.contains("queueHaltCareerInFlight = errorHaltPlan.careerInFlight"),
+                "gameRecoveryFailed halt branch must read errorHaltPlan.careerInFlight",
+            )
+        }
+
+        @Test
+        fun `accessibility halt classifier and ledger preserve a specific error reasonKey instead of overwriting it`() {
+            val keyedError =
+                TaskResult.Error(
+                    TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED,
+                    "unspent skill points",
+                    reasonKey = "UNSPENT_SKILL_POINTS",
+                    careerStarted = true,
+                )
+            val effective =
+                com.steve1316.uma_android_automation.StartModule.resolveEffectiveRunResult(
+                    result = keyedError,
+                    queueStopRequested = false,
+                    queueStopReason = null,
+                    queueSkipRequested = false,
+                    accessibilityHaltKey = A11Y_TAPS_STOPPED,
+                    unplayable = null,
+                    runNumber = 1,
+                )
+            val plan =
+                com.steve1316.uma_android_automation.StartModule.classifyRunErrorHalt(
+                    result = effective,
+                    gameRecoveryFailed = false,
+                    accessibilityHaltKey = A11Y_TAPS_STOPPED,
+                    gameLoadingStalled = false,
+                    stopOnError = true,
+                    enableRunQueue = true,
+                    enteredWithCareerInFlight = false,
+                    runScenario = "URA Finale",
+                    runNumber = 1,
+                    startFromRun = 1,
+                    coldStartConfirmedCareer = false,
+                )
+            assertEquals(com.steve1316.uma_android_automation.StartModule.Companion.RunErrorHaltKind.ACCESSIBILITY_HALT, plan.kind)
+            assertEquals(
+                "UNSPENT_SKILL_POINTS",
+                plan.reasonKey,
+                "classifyRunErrorHalt must keep a specific error reasonKey when an accessibility halt also fired",
+            )
+
+            // When the error has no specific key, the accessibility key still applies.
+            val unkeyedPlan =
+                com.steve1316.uma_android_automation.StartModule.classifyRunErrorHalt(
+                    result = TaskResult.Error(TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION, "boom", reasonKey = "", careerStarted = true),
+                    gameRecoveryFailed = false,
+                    accessibilityHaltKey = A11Y_TAPS_STOPPED,
+                    gameLoadingStalled = false,
+                    stopOnError = true,
+                    enableRunQueue = true,
+                    enteredWithCareerInFlight = false,
+                    runScenario = "URA Finale",
+                    runNumber = 1,
+                    startFromRun = 1,
+                    coldStartConfirmedCareer = false,
+                )
+            assertEquals(A11Y_TAPS_STOPPED, unkeyedPlan.reasonKey)
+            val specificReason =
+                com.steve1316.uma_android_automation.StartModule.accessibilityHaltReason(
+                    runNumber = 1,
+                    planReasonKey = plan.reasonKey,
+                    accessibilityKey = A11Y_TAPS_STOPPED,
+                )
+            assertTrue(specificReason.contains("UNSPENT_SKILL_POINTS"), "expected preserved key in halt reason, got: $specificReason")
+            val defaultReason =
+                com.steve1316.uma_android_automation.StartModule.accessibilityHaltReason(
+                    runNumber = 1,
+                    planReasonKey = unkeyedPlan.reasonKey,
+                    accessibilityKey = A11Y_TAPS_STOPPED,
+                )
+            assertEquals("run 1 stopped because its taps changed nothing and could not be repaired ($A11Y_TAPS_STOPPED)", defaultReason)
+
+            val start = source("$main/StartModule.kt")
+            val a11yBranch = start.substringAfter("val accessibilityKey = effectiveAccessibilityHaltKey(accessibilityHaltKey, effectiveResult)").substringBefore("if (gameLoadingStalled)")
+            assertTrue(
+                a11yBranch.contains("ledger.reasonKey = errorHaltPlan.reasonKey"),
+                "StartModule accessibility halt branch must write errorHaltPlan.reasonKey to the ledger",
+            )
+            assertTrue(
+                a11yBranch.contains("accessibilityHaltReason(i, errorHaltPlan.reasonKey, accessibilityKey)"),
+                "StartModule accessibility halt log and queueHaltReason must surface preserved errorHaltPlan.reasonKey",
+            )
+        }
+
+        @Test
+        fun `queue skip does not override gameRecoveryFailed in Task interruptResult or StartModule effective result`() {
+            val unsafeClass = Class.forName("sun.misc.Unsafe")
+            val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+            val gameObj = unsafeClass.getMethod("allocateInstance", Class::class.java).invoke(theUnsafe, Game::class.java) as Game
+            Game::class.java.getDeclaredField("connectionLostReason").apply {
+                isAccessible = true
+                set(gameObj, null)
+            }
+            Game::class.java.getDeclaredField("careerStartedInRun").apply {
+                isAccessible = true
+                setBoolean(gameObj, true)
+            }
+            val task =
+                unsafeClass.getMethod("allocateInstance", Class::class.java)
+                    .invoke(theUnsafe, com.steve1316.uma_android_automation.bot.campaigns.Grandmasters::class.java) as Task
+            DialogHandler::class.java.getDeclaredField("game").apply {
+                isAccessible = true
+                set(task, gameObj)
+            }
+            val interruptMethod = Task::class.java.getDeclaredMethod("interruptResult", InterruptedException::class.java).apply { isAccessible = true }
+
+            val prevRunning = com.steve1316.automation_library.utils.BotService.isRunning
+            val prevStop = com.steve1316.uma_android_automation.StartModule.queueStopRequested
+            val prevSkip = com.steve1316.uma_android_automation.StartModule.queueSkipRequested
+            val prevRecoveryFailed = com.steve1316.uma_android_automation.StartModule.gameRecoveryFailed
+            val prevA11yKey = com.steve1316.uma_android_automation.StartModule.accessibilityHaltKey
+            try {
+                com.steve1316.automation_library.utils.BotService.isRunning = true
+                com.steve1316.uma_android_automation.StartModule.queueStopRequested = false
+                com.steve1316.uma_android_automation.StartModule.queueSkipRequested = true
+                com.steve1316.uma_android_automation.StartModule.gameRecoveryFailed = true
+                com.steve1316.uma_android_automation.StartModule.accessibilityHaltKey = null
+
+                val result = interruptMethod.invoke(task, InterruptedException("game recovery failed")) as TaskResult
+                assertTrue(
+                    result is TaskResult.Error && result.code == TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION,
+                    "Task.interruptResult must not coerce gameRecoveryFailed into TASK_RESULT_SKIPPED_BY_QUEUE, got $result",
+                )
+                assertEquals("GAME_UNRECOVERABLE", (result as TaskResult.Error).reasonKey)
+                assertTrue(result.careerStarted)
+
+                val effective =
+                    com.steve1316.uma_android_automation.StartModule.resolveEffectiveRunResult(
+                        result = TaskResult.Success(TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE, "skipped"),
+                        queueStopRequested = false,
+                        queueStopReason = null,
+                        queueSkipRequested = true,
+                        accessibilityHaltKey = null,
+                        unplayable = null,
+                        runNumber = 1,
+                        gameRecoveryFailed = true,
+                    )
+                assertTrue(effective is TaskResult.Error && effective.code == TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION)
+                assertEquals("GAME_UNRECOVERABLE", (effective as TaskResult.Error).reasonKey)
+
+                val start = source("$main/StartModule.kt")
+                val effectiveBlock = start.substringAfter("val effectiveResult =").substringBefore("if (finishesLastCareer(")
+                assertTrue(
+                    effectiveBlock.contains("gameRecoveryFailed || effectiveAccessibilityHaltKey(accessibilityHaltKey, result) != null") &&
+                        effectiveBlock.contains("gameRecoveryFailed = gameRecoveryFailed"),
+                    "StartModule effectiveResult must route gameRecoveryFailed ahead of queueSkipRequested",
+                )
+            } finally {
+                com.steve1316.automation_library.utils.BotService.isRunning = prevRunning
+                com.steve1316.uma_android_automation.StartModule.queueStopRequested = prevStop
+                com.steve1316.uma_android_automation.StartModule.queueSkipRequested = prevSkip
+                com.steve1316.uma_android_automation.StartModule.gameRecoveryFailed = prevRecoveryFailed
+                com.steve1316.uma_android_automation.StartModule.accessibilityHaltKey = prevA11yKey
+            }
+        }
     }
 
     @Nested

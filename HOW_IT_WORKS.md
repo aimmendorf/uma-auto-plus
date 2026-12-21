@@ -1472,6 +1472,22 @@ bought Cooldown) and otherwise by recoveries already owned from earlier planned 
 The injection-purchase arm has not fired live -- no shipped profile genuinely lacks a planned
 or owned recovery -- so that arm's coverage remains the deterministic fixture suite.
 
+### Evolved skills
+
+Some gold skills show a "Ready to evolve!" ribbon on the skill list once the trainee meets their
+evolution conditions (and an "Evolvable" ribbon after they are bought). Each skill plan has a
+**Buy Skills That Are Ready to Evolve** toggle (on by default) that buys those unlearned gold skills
+ahead of negative skills, inherited uniques, and the user's planned skills, still respecting the
+plan's skill-point budget and upgrade chain tracking.
+
+When the bot finishes a career and moves past the end screen (queued runs and runs finalized to
+Home), `CareerLaunchNavigator` hands the post-career **Skill Evolution** dialog to
+`bot/SkillEvolution.kt`. The **Evolve Skills On Completion** toggle in Run Queue Settings (on by
+default) chooses whether it picks the first evolution option on each block (falling back to "Don't
+evolve" per block if a card cannot be read, using both OCR and the `skill_dont_evolve` label
+template) or selects "Don't evolve" for every skill when off. Runs that stop at the career end
+screen still leave the evolution choice to the player.
+
 ## 14. Spark Reroll and the Selection Chooser
 
 The career-end sparks flow lives in the between-run navigator (`CareerLaunchNavigator`), not

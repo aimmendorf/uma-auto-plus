@@ -3,6 +3,7 @@ package com.steve1316.uma_android_automation.bot
 import com.steve1316.automation_library.utils.MessageLog
 import com.steve1316.automation_library.utils.MyAccessibilityService
 import com.steve1316.uma_android_automation.MainActivity
+import com.steve1316.uma_android_automation.components.isStopOrInterruptRequested
 import com.steve1316.uma_android_automation.utils.ProgressTracker
 import com.steve1316.uma_android_automation.utils.tapCanonical
 import kotlin.random.Random
@@ -34,17 +35,124 @@ object CoordinateTap {
         return Pair(jx, jy)
     }
 
+    /**
+     * Returns true only when own UI is not in front and the foreground generation still matches
+     * [captureGeneration], preventing a coordinate fallback from tapping stale coordinates after
+     * a foreground switch caused an earlier template click to abort.
+     */
+    internal fun shouldAllowCoordinateFallback(
+        captureGeneration: Long,
+        currentGeneration: () -> Long = { OwnUiForeground.generation() },
+        ownUiInFront: () -> Boolean = { OwnUiForeground.resumed },
+    ): Boolean = !ownUiInFront() && currentGeneration() == captureGeneration
+
+    /**
+     * Dispatches a coordinate tap only if foreground [captureGeneration] is unchanged and no hold
+     * intervened. Returns false without calling [onDispatched] when foreground changed or the
+     * accessibility gesture was rejected.
+     */
+    internal fun dispatchCoordinateTapIfForegroundUnchanged(
+        captureGeneration: Long,
+        dispatch: () -> Boolean,
+        onDispatched: () -> Unit = {},
+        currentGeneration: () -> Long = { OwnUiForeground.generation() },
+        ownUiInFront: () -> Boolean = { OwnUiForeground.resumed },
+        waitForGame: () -> Boolean = { OwnUiForeground.waitForGame() },
+        isStopped: () -> Boolean = ::isStopOrInterruptRequested,
+    ): Boolean {
+        if (isStopped()) return false
+        if (!shouldAllowCoordinateFallback(captureGeneration, currentGeneration, ownUiInFront)) {
+            if (ownUiInFront()) waitForGame()
+            return false
+        }
+        if (waitForGame() || isStopped() || !shouldAllowCoordinateFallback(captureGeneration, currentGeneration, ownUiInFront)) {
+            return false
+        }
+        if (!dispatch()) return false
+        onDispatched()
+        return true
+    }
+
+    /**
+     * Attempts a template click on a pre-captured frame and falls back to [fallbackCoordinateTap]
+     * only when the template itself was absent and foreground [captureGeneration] is unchanged.
+     * When the template matched but [tapTemplatePoint] returned false (foreground flicker or
+     * rejected gesture), returns false without running the coordinate fallback.
+     */
+    internal fun <P> tapTemplateOrCoordinateFallback(
+        captureGeneration: Long,
+        findTemplatePoint: () -> P?,
+        tapTemplatePoint: (P) -> Boolean,
+        fallbackCoordinateTap: () -> Boolean,
+        currentGeneration: () -> Long = { OwnUiForeground.generation() },
+        ownUiInFront: () -> Boolean = { OwnUiForeground.resumed },
+        waitForGame: () -> Boolean = { OwnUiForeground.waitForGame() },
+        isStopped: () -> Boolean = ::isStopOrInterruptRequested,
+    ): Boolean {
+        if (isStopped()) return false
+        if (!shouldAllowCoordinateFallback(captureGeneration, currentGeneration, ownUiInFront)) {
+            if (ownUiInFront()) waitForGame()
+            return false
+        }
+        val point = findTemplatePoint()
+        if (isStopped()) return false
+        if (!shouldAllowCoordinateFallback(captureGeneration, currentGeneration, ownUiInFront)) {
+            if (ownUiInFront()) waitForGame()
+            return false
+        }
+        if (point != null) {
+            return tapTemplatePoint(point)
+        }
+        return fallbackCoordinateTap()
+    }
+
+    /**
+     * Dispatches a coordinate tap only when [shouldAllowCoordinateFallback] still holds for
+     * [captureGeneration]. Returns null when own UI entered or flickered since capture, when
+     * [isStopped] becomes true, or when the accessibility gesture was rejected.
+     */
+    fun tapIfForegroundUnchanged(
+        service: MyAccessibilityService,
+        x: Double,
+        y: Double,
+        label: String,
+        captureGeneration: Long,
+        taps: Int = 1,
+        isStopped: () -> Boolean = ::isStopOrInterruptRequested,
+    ): Pair<Int, Int>? {
+        var tappedPoint: Pair<Int, Int>? = null
+        val dispatched =
+            dispatchCoordinateTapIfForegroundUnchanged(
+                captureGeneration = captureGeneration,
+                dispatch = {
+                    val (jx, jy) = resolve(x, y, label)
+                    tappedPoint = Pair(jx, jy)
+                    dispatchResolvedTap(service, jx, jy, taps)
+                },
+                isStopped = isStopped,
+            )
+        return if (dispatched) tappedPoint else null
+    }
+
     /** Raw coordinate tap without the post-tap loading wait; use [Game.tapCoordinate] when that wait is needed. */
     fun tap(service: MyAccessibilityService, x: Double, y: Double, label: String, taps: Int = 1): Pair<Int, Int> {
         // A hold can outlast an accessibility rebind, which would leave the passed service dead.
         val live = if (OwnUiForeground.waitForGame()) MyAccessibilityService.getInstance() else service
         val (jx, jy) = resolve(x, y, label)
+        dispatchResolvedTap(live, jx, jy, taps)
+        return Pair(jx, jy)
+    }
+
+    private fun dispatchResolvedTap(
+        live: MyAccessibilityService,
+        jx: Int,
+        jy: Int,
+        taps: Int,
+    ): Boolean =
         com.steve1316.uma_android_automation.components.dispatchTapAndRecord(
             dispatch = { live.tapCanonical(jx.toDouble(), jy.toDouble(), null, taps = taps) },
             onDispatched = {
                 ProgressTracker.noteAction()
             },
         )
-        return Pair(jx, jy)
-    }
 }

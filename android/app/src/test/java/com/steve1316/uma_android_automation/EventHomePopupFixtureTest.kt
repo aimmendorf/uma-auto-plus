@@ -4,6 +4,7 @@ import com.steve1316.automation_library.utils.TextUtils
 import com.steve1316.uma_android_automation.components.ButtonCancel
 import com.steve1316.uma_android_automation.components.DialogEventHome
 import com.steve1316.uma_android_automation.components.DialogObjects
+import com.steve1316.uma_android_automation.components.DialogUmamusumeDetails
 import com.steve1316.uma_android_automation.components.DialogUtils
 import com.steve1316.uma_android_automation.utils.FixturePng
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -110,6 +111,63 @@ class EventHomePopupFixtureTest {
     fun `every other title still reads as itself`() {
         for (title in DialogObjects.items.map { it.title }) assertEquals(title, DialogUtils.matchDialogTitle(title), title)
         assertEquals("Date Changed", DialogUtils.matchDialogTitle("Date Chanqed"))
+
+        // Garbled thresholded OCR (e.g. "A R") retries without thresholding instead of failing immediately.
+        var fallbackReads = 0
+        assertEquals(
+            DialogUmamusumeDetails.title,
+            DialogUtils.resolveDialogTitleFallback("A R", {
+                fallbackReads++
+                "Umamusume Details"
+            }),
+        )
+        assertEquals(1, fallbackReads)
+        assertNull(DialogUtils.resolveDialogTitleFallback("A R", { "" }))
+        assertTrue(source("components/Dialog.kt").contains("resolveDialogTitleFallback(text, ::readTitleWithoutThreshold)"))
+    }
+
+    @Test
+    fun `truncated Final Confirmation and Age Confirmation titles never match Confirmation while single-token OCR variants still do`() {
+        val titles = DialogObjects.items.map { it.title }
+        val rejected =
+            listOf(
+                "l Confirmation",
+                "al Confirmation",
+                "nal Confirmation",
+                "inal Confirmation",
+                "e Confirmation",
+                "ge Confirmation",
+                "geConfirmation",
+            )
+        assertEquals("Confirmation", TextUtils.matchStringInList("l Confirmation", titles), "precondition: plain fuzzy matches 'l Confirmation' as Confirmation")
+        for (read in rejected) {
+            val matched = DialogUtils.matchDialogTitle(read)
+            assertTrue(matched != "Confirmation", "truncated/merged OCR '$read' must not resolve to Confirmation (was $matched)")
+            val learnRead =
+                com.steve1316.uma_android_automation.bot.SkillListLearnDialogRead(
+                    bannerVisible = true,
+                    dialogTitle = matched,
+                    isGrandConcertLesson = false,
+                    hasLearn = true,
+                    hasCancel = true,
+                )
+            assertTrue(!learnRead.isConfirmedLearnDialog, "truncated/merged OCR '$read' must not satisfy isConfirmedLearnDialog")
+        }
+        assertEquals("Final Confirmation", DialogUtils.matchDialogTitle("Final Confirmation"))
+        assertEquals("Age Confirmation", DialogUtils.matchDialogTitle("Age Confirmation"))
+        for (variant in listOf("Confirmation", " Confirmation ", "confirmation", "Confirmatlon", "Confirmation.", "Confirrnation")) {
+            val matched = DialogUtils.matchDialogTitle(variant)
+            assertEquals("Confirmation", matched, "OCR variant '$variant' must resolve to Confirmation")
+            val learnRead =
+                com.steve1316.uma_android_automation.bot.SkillListLearnDialogRead(
+                    bannerVisible = true,
+                    dialogTitle = matched,
+                    isGrandConcertLesson = false,
+                    hasLearn = true,
+                    hasCancel = true,
+                )
+            assertTrue(learnRead.isConfirmedLearnDialog, variant)
+        }
     }
 
     @Test

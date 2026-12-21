@@ -228,6 +228,104 @@ class LaunchDeckObservationTest {
             assertFalse(launchDeckJson(LaunchDeckObservation.forCareer(adopted.id)).getBoolean("observed"))
             assertEquals(3, built.slot)
         }
+
+        @Test
+        @DisplayName("a resumed career restores its persisted launch deck and borrow when trainee, scenario, and age match")
+        fun resumedCareerRestoresPersistedDeck() {
+            val saved = observation(id = "proc-1", slot = 5)
+            val raw = persistedLaunchDeckValue(saved, trainee = "[Emerald Shimmer] Silence Suzuka", scenario = "Unity Cup", atMs = 10_000L)
+
+            val restored =
+                restoreLaunchDeckForResumedCareer(
+                    careerResumed = true,
+                    raw = raw,
+                    trainee = "Silence_Suzuka",
+                    scenario = "Unity Cup",
+                    nowMs = 20_000L,
+                )
+            assertEquals(saved, restored)
+            assertEquals(" deck=5 borrow=\"[Fire at My Heels] Kitasan Black\"", launchDeckLedgerTokens(restored))
+
+            // Mismatched trainee, mismatched scenario, non-resumed run, expired age, or blank input all stay null.
+            assertNull(restoreLaunchDeckForResumedCareer(true, raw, "Oguri_Cap", "Unity Cup", 20_000L))
+            assertNull(restoreLaunchDeckForResumedCareer(true, raw, "Silence_Suzuka", "URA Finale", 20_000L))
+            assertNull(restoreLaunchDeckForResumedCareer(false, raw, "Silence_Suzuka", "Unity Cup", 20_000L))
+            assertNull(restoreLaunchDeckForResumedCareer(true, raw, "Silence_Suzuka", "Unity Cup", 10_000L + CAREER_END_KEY_MAX_AGE_MS + 1L))
+            assertNull(restoreLaunchDeckForResumedCareer(true, "", "Silence_Suzuka", "Unity Cup", 20_000L))
+            assertNull(restoreLaunchDeckForResumedCareer(true, "{broken", "Silence_Suzuka", "Unity Cup", 20_000L))
+        }
+
+        @Test
+        @DisplayName("a newly launched career clears a leftover persisted deck from an unfinished earlier career while keeping its own published deck")
+        fun newCareerClearsStalePersistedDeckButKeepsOwnPublishedDeck() {
+            LaunchTransactionGate.initProcess("proc")
+            // Career 1 launches with Deck 5, persists its deck, and ends unfinished (no [CAREER_END]).
+            val launch1 = LaunchTransactionGate.beginLaunch(1_000L)
+            val saved1 = observation(id = launch1.id, slot = 5)
+            LaunchDeckObservation.latest = saved1
+            var persistedRaw = persistedLaunchDeckValue(saved1, trainee = "Silence_Suzuka", scenario = "Unity Cup", atMs = 1_000L)
+            LaunchTransactionGate.adopt(1_500L)
+
+            // Career 2 of the same trainee and scenario launches without publishing a deck (for example Auto-Fill / Quick Start).
+            val launch2 = LaunchTransactionGate.beginLaunch(5_000L)
+            val clearedStale =
+                clearStaleLaunchDeckOnNewCareer(
+                    rawPersisted = persistedRaw,
+                    currentLaunchTxId = launch2.id,
+                    clearPersisted = { persistedRaw = "" },
+                )
+            assertTrue(clearedStale, "unfinished career 1's persisted deck must be cleared when career 2 replaces the slot")
+            assertEquals("", persistedRaw)
+            assertNull(LaunchDeckObservation.latest)
+            // When career 2 is later stopped and resumed within 24 h, it must NOT inherit career 1's Deck 5.
+            assertNull(
+                restoreLaunchDeckForResumedCareer(
+                    careerResumed = true,
+                    raw = persistedRaw,
+                    trainee = "Silence_Suzuka",
+                    scenario = "Unity Cup",
+                    nowMs = 10_000L,
+                ),
+            )
+
+            // Career 3 launches through Support Formation and publishes Deck 7 for its own pending transaction id
+            // before StartModule.clearPriorCareerInFlightState runs.
+            val launch3 = LaunchTransactionGate.beginLaunch(15_000L)
+            val saved3 = observation(id = launch3.id, slot = 7)
+            LaunchDeckObservation.latest = saved3
+            persistedRaw = persistedLaunchDeckValue(saved3, trainee = "Silence_Suzuka", scenario = "Unity Cup", atMs = 15_000L)
+            val clearedOwn =
+                clearStaleLaunchDeckOnNewCareer(
+                    rawPersisted = persistedRaw,
+                    currentLaunchTxId = launch3.id,
+                    clearPersisted = { persistedRaw = "" },
+                )
+            assertFalse(clearedOwn, "career 3's just-published deck must survive clearPriorCareerInFlightState")
+            assertEquals(
+                saved3,
+                restoreLaunchDeckForResumedCareer(
+                    careerResumed = true,
+                    raw = persistedRaw,
+                    trainee = "Silence_Suzuka",
+                    scenario = "Unity Cup",
+                    nowMs = 20_000L,
+                ),
+            )
+
+            // Missing or blank currentLaunchTxId fails closed by clearing any stale persisted deck and latest in-memory deck.
+            assertTrue(shouldClearPersistedLaunchDeckOnNewCareer(persistedRaw, currentLaunchTxId = null, latestPublished = null))
+            assertTrue(shouldClearPersistedLaunchDeckOnNewCareer(persistedRaw, currentLaunchTxId = "", latestPublished = saved3))
+            var persistedForNullTx = persistedRaw
+            assertTrue(
+                clearStaleLaunchDeckOnNewCareer(
+                    rawPersisted = persistedForNullTx,
+                    currentLaunchTxId = null,
+                    clearPersisted = { persistedForNullTx = "" },
+                ),
+            )
+            assertEquals("", persistedForNullTx)
+            assertNull(LaunchDeckObservation.latest)
+        }
     }
 
     @Nested
@@ -236,12 +334,23 @@ class LaunchDeckObservationTest {
         private val base = "android/app/src/main/java/com/steve1316/uma_android_automation"
 
         @Test
-        @DisplayName("the career record takes the deck by the adopted launch id and the ledger line carries its tokens")
+        @DisplayName("the career record takes the deck by the adopted launch id, the ledger line carries its tokens, and fresh career launch clears stale persisted decks")
         fun campaignWiring() {
             val campaign = source("$base/bot/Campaign.kt")
-            assertTrue(campaign.contains("val launchDeck = LaunchDeckObservation.forCareer(LaunchTransactionGate.active?.id)"))
+            assertTrue(campaign.contains("LaunchDeckObservation.forCareer(LaunchTransactionGate.active?.id)"))
+            assertTrue(campaign.contains("restoreLaunchDeckForResumedCareer("))
+            assertTrue(campaign.contains("LAUNCH_DECK_OBSERVATION_SETTING"))
             assertTrue(campaign.contains("put(\"deck\", launchDeckJson(launchDeck))"))
             assertTrue(campaign.contains("append(launchDeckLedgerTokens(launchDeck))"))
+            val startModule = source("$base/StartModule.kt")
+            val clearHelper =
+                startModule
+                    .substringAfter("internal fun clearPriorCareerInFlightState(context: Context) {")
+                    .substringBefore("\n        }")
+            assertTrue(
+                clearHelper.contains("clearStalePersistedLaunchDeck(context)"),
+                "clearPriorCareerInFlightState must clear stale persisted launch decks when a new career replaces the slot",
+            )
         }
 
         @Test

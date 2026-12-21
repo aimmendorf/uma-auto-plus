@@ -206,6 +206,18 @@ internal fun parseDeckTypeCounts(raws: List<String>, activeLegend: BooleanArray?
     return counts
 }
 
+/** Formats why [counts] is absent from the launch deck record, carrying the specific read failure reason when attempted. */
+internal fun resolveDeckTypeCountsReason(
+    counts: IntArray?,
+    attempted: Boolean,
+    failureReason: String?,
+): String? =
+    when {
+        counts != null -> null
+        attempted -> "read failed: ${failureReason ?: "no count badge read on the Support Formation screen"}"
+        else -> "not read: this launch did not pass the Support Formation Start Career tap"
+    }
+
 /**
  * Whether a Borrow Card row's OCR text contains the user's preferred card/character name.
  * Both sides are lowercased and stripped to alphanumerics, so OCR line breaks, brackets, and
@@ -292,6 +304,7 @@ internal data class LaunchLatchUpdate(
     val newCareerLaunched: Boolean = false,
     val careerLaunchScreenSeen: Boolean = false,
     val careerStartTapped: Boolean = false,
+    val careerLaunchAccepted: Boolean = false,
 )
 
 /**
@@ -313,6 +326,11 @@ private fun isRealCareerLaunchScreen(
  * unchanged keeps pre-roster Skip pills, finished-career epilogue pills before Home, and non-launch
  * screens from poisoning the detector or faking a career start.
  */
+internal fun preservePendingOnLaunchRestart(
+    preservePendingLaunchTransaction: Boolean,
+    priorLaunchAccepted: Boolean,
+): Boolean = preservePendingLaunchTransaction || priorLaunchAccepted
+
 internal fun applyLaunchStateLatch(
     detectedState: CareerLaunchNavigator.LaunchScreenState,
     rosterSelectionPending: Boolean,
@@ -320,20 +338,40 @@ internal fun applyLaunchStateLatch(
     launchFlowEntered: Boolean,
     current: LaunchLatchUpdate,
     previousCareerScreensAhead: Boolean = false,
+    loadingConfirmsTransition: Boolean = true,
 ): LaunchLatchUpdate {
+    if (detectedState == CareerLaunchNavigator.LaunchScreenState.TP_RESTORE_DIALOG ||
+        (detectedState == CareerLaunchNavigator.LaunchScreenState.RECOVER_TP_QUANTITY && launchFlowEntered)
+    ) {
+        // Reaching a TP-short prompt after clicking Start Career proves the game rejected that
+        // Start Career tap instead of starting a career; clear careerStartTapped until Start Career
+        // is clicked again after TP is restored.
+        return current.copy(careerStartTapped = false, careerLaunchAccepted = false)
+    }
+    if (((detectedState == CareerLaunchNavigator.LaunchScreenState.GAME_LOADING && loadingConfirmsTransition) ||
+            detectedState == CareerLaunchNavigator.LaunchScreenState.ACTIVE_TRAINING_MENU) &&
+        current.careerStartTapped &&
+        exportsCareerLaunched(current.careerLaunchInitiated, current.careerLaunchScreenSeen) &&
+        !previousCareerScreensAhead &&
+        !finalizeToHomeMode
+    ) {
+        return current.copy(careerLaunchAccepted = true)
+    }
     val isLatchState =
         detectedState == CareerLaunchNavigator.LaunchScreenState.PRE_RUN_CONFIRMATION ||
             detectedState == CareerLaunchNavigator.LaunchScreenState.CINEMATIC_INTRO ||
             detectedState == CareerLaunchNavigator.LaunchScreenState.QUICK_MODE_PROMPT ||
             detectedState == CareerLaunchNavigator.LaunchScreenState.TAP_TO_CONTINUE
-    if (!isLatchState || previousCareerScreensAhead || !RosterLivenessPolicy.mayLatchCareerLaunch(rosterSelectionPending)) {
-        return current
-    }
+    if (!isLatchState || previousCareerScreensAhead || !RosterLivenessPolicy.mayLatchCareerLaunch(rosterSelectionPending)) return current
+    val entered = launchFlowEntered || current.careerLaunchScreenSeen
+    val postStart = entered && isPostStartCareerScreen(detectedState)
+    val atConfirm = detectedState == CareerLaunchNavigator.LaunchScreenState.PRE_RUN_CONFIRMATION
     return LaunchLatchUpdate(
         careerLaunchInitiated = true,
         newCareerLaunched = current.newCareerLaunched || launchesNewCareer(finalizeToHomeMode, homeSeen = launchFlowEntered),
         careerLaunchScreenSeen = current.careerLaunchScreenSeen || isRealCareerLaunchScreen(detectedState, finalizeToHomeMode, launchFlowEntered),
-        careerStartTapped = current.careerStartTapped || isPostStartCareerScreen(detectedState),
+        careerStartTapped = current.careerStartTapped || postStart,
+        careerLaunchAccepted = if (atConfirm) false else current.careerLaunchAccepted || postStart,
     )
 }
 
@@ -354,6 +392,222 @@ internal fun launchPickedScenarioName(
     } else {
         ""
     }
+
+/** Maximum consecutive missed ButtonNext clicks on a confirmed Legacy Select screen before failing the launch. */
+internal const val LEGACY_NEXT_MAX_RETRIES = 3
+
+/** Outcome of the post-Auto-Select step on Legacy Select. */
+internal enum class LegacyPostAutoSelectOutcome {
+    /** Next clicked cleanly; wait and continue the launch loop. */
+    ADVANCED,
+
+    /** Legacy Select is no longer confirmed on screen (e.g. after Sparks capture); re-detect without clicking Next or halting. */
+    REDETECT_SCREEN,
+
+    /** Legacy Select is still on screen but Next did not click yet; wait and retry Next within the retry cap. */
+    RETRY_NEXT,
+
+    /** Next failed across the retry cap on a confirmed Legacy Select screen; halt safely. */
+    FAILED,
+}
+
+/**
+ * Decides whether to send the fixed-coordinate Sparks close tap (538, 1774).
+ * That coordinate lands directly on the bottom nav bar's Home tab on Legacy Select, so a close tap
+ * is allowed only when the Sparks view was proven open and Legacy Select is not already visible.
+ */
+internal fun shouldTapLegacySparksClose(
+    sparksViewProvenOpen: Boolean,
+    legacySelectVisible: Boolean,
+): Boolean = sparksViewProvenOpen && !legacySelectVisible
+
+internal fun runLegacySparksCloseLoop(
+    sparksViewProvenOpen: Boolean,
+    isLegacySelectVisible: () -> Boolean,
+    isStillInSparks: () -> Boolean,
+    clickCloseButton: () -> Boolean,
+    tapFixedClose: () -> Unit,
+    waitAfterTap: () -> Unit,
+    maxAttempts: Int = 3,
+): Boolean {
+    if (!sparksViewProvenOpen) return false
+    repeat(maxAttempts) {
+        if (!shouldTapLegacySparksClose(sparksViewProvenOpen = true, legacySelectVisible = isLegacySelectVisible())) {
+            return true
+        }
+        if (!isStillInSparks()) return false
+        if (!clickCloseButton()) {
+            tapFixedClose()
+        }
+        waitAfterTap()
+        if (isLegacySelectVisible()) return true
+    }
+    return false
+}
+
+/**
+ * Pure decision for `handleLegacySelectScreen()` once Auto-Select has already run:
+ * 1. Runs optional passive lineage capture (fail-open; [InterruptedException] propagates).
+ * 2. Re-verifies Legacy Select on a fresh capture before clicking Next, returning
+ *    [LegacyPostAutoSelectOutcome.REDETECT_SCREEN] when Legacy Select is not confirmed so Next is
+ *    never clicked on Home or another screen.
+ * 3. Clicks Next; on a miss, re-verifies Legacy Select: if the screen already moved away, returns
+ *    [LegacyPostAutoSelectOutcome.REDETECT_SCREEN]; if Legacy Select is still on screen, retries up to
+ *    [maxNextRetries] times before returning [LegacyPostAutoSelectOutcome.FAILED].
+ */
+internal fun stepLegacySelectAfterAutoSelect(
+    runLineageCapture: Boolean,
+    captureLineage: () -> Unit,
+    isLegacySelectVisible: () -> Boolean,
+    clickNext: () -> Boolean,
+    priorNextFailures: Int,
+    maxNextRetries: Int = LEGACY_NEXT_MAX_RETRIES,
+): LegacyPostAutoSelectOutcome {
+    if (runLineageCapture) {
+        try {
+            captureLineage()
+        } catch (e: InterruptedException) {
+            throw e
+        } catch (_: Exception) {
+            // Passive lineage capture is observational and fail-open; re-detect Legacy Select below.
+        }
+    }
+    if (!isLegacySelectVisible()) return LegacyPostAutoSelectOutcome.REDETECT_SCREEN
+    if (clickNext()) return LegacyPostAutoSelectOutcome.ADVANCED
+    if (!isLegacySelectVisible()) return LegacyPostAutoSelectOutcome.REDETECT_SCREEN
+    return if (priorNextFailures + 1 < maxNextRetries) {
+        LegacyPostAutoSelectOutcome.RETRY_NEXT
+    } else {
+        LegacyPostAutoSelectOutcome.FAILED
+    }
+}
+
+/** Per-navigation retry counter for post-Auto-Select Legacy Select Next clicks. */
+internal class LegacyPostAutoSelectState(
+    val maxNextRetries: Int = LEGACY_NEXT_MAX_RETRIES,
+) {
+    var nextClickFailures: Int = 0
+        private set
+
+    fun reset() {
+        nextClickFailures = 0
+    }
+
+    fun step(
+        runLineageCapture: Boolean,
+        captureLineage: () -> Unit,
+        isLegacySelectVisible: () -> Boolean,
+        clickNext: () -> Boolean,
+    ): LegacyPostAutoSelectOutcome {
+        val outcome =
+            stepLegacySelectAfterAutoSelect(
+                runLineageCapture = runLineageCapture,
+                captureLineage = captureLineage,
+                isLegacySelectVisible = isLegacySelectVisible,
+                clickNext = clickNext,
+                priorNextFailures = nextClickFailures,
+                maxNextRetries = maxNextRetries,
+            )
+        nextClickFailures =
+            when (outcome) {
+                LegacyPostAutoSelectOutcome.RETRY_NEXT -> nextClickFailures + 1
+                LegacyPostAutoSelectOutcome.ADVANCED,
+                LegacyPostAutoSelectOutcome.REDETECT_SCREEN,
+                LegacyPostAutoSelectOutcome.FAILED,
+                -> 0
+            }
+        return outcome
+    }
+}
+
+/**
+ * True when a `ButtonNo` dialog's body OCR belongs to the career-launch "Restore TP?" prompt
+ * rather than the career-end sparks-reroll prompt ("You need N more TP to reroll Sparks. Restore TP?").
+ * Explicit career-start wording ("Career", "Start", "Playthrough") always classifies as a launch
+ * prompt so it clears `careerStartTapped` and applies the player's launch TP setting, whereas an
+ * ambiguous pre-Home "Restore TP?" during career finalization or direct resume stays out of the
+ * launch path so it never raises `TP_EMPTY` or restores TP on an open career's sparks prompt.
+ */
+internal fun isLaunchTpRestorePrompt(
+    ocrBody: String,
+    launchFlowEntered: Boolean,
+    finalizeToHomeMode: Boolean,
+    previousCareerCompleteMode: Boolean,
+    resumeInProgressCareerMode: Boolean,
+    careerInFlightMode: Boolean = false,
+): Boolean {
+    val upper = ocrBody.uppercase()
+    if (!Regex("\\bTP\\b").containsMatchIn(upper)) return false
+    if (Regex("\\b(REROLL|SPARKS?)\\b").containsMatchIn(upper)) return false
+    if (Regex("\\b(CAREER|START|PLAYTHROUGH)\\b").containsMatchIn(upper)) return true
+    if ((finalizeToHomeMode || previousCareerCompleteMode || resumeInProgressCareerMode || careerInFlightMode) && !launchFlowEntered) {
+        return false
+    }
+    return true
+}
+
+internal enum class TpRestorePromptKind {
+    LAUNCH,
+    SPARKS_REROLL,
+    NONE,
+}
+
+/**
+ * Classifies a `ButtonNo` dialog's body OCR into a career-launch TP prompt (which may restore
+ * or fail closed with `TP_EMPTY`), a career-end sparks-reroll TP prompt (which is declined with
+ * `No` so the original sparks can be kept and career finalization continues), or neither.
+ */
+internal fun classifyTpRestorePrompt(
+    ocrBody: String,
+    launchFlowEntered: Boolean,
+    finalizeToHomeMode: Boolean,
+    previousCareerCompleteMode: Boolean,
+    resumeInProgressCareerMode: Boolean,
+    careerInFlightMode: Boolean = false,
+): TpRestorePromptKind {
+    val upper = ocrBody.uppercase()
+    if (!Regex("\\bTP\\b").containsMatchIn(upper)) return TpRestorePromptKind.NONE
+    if (Regex("\\b(REROLL|SPARKS?)\\b").containsMatchIn(upper)) return TpRestorePromptKind.SPARKS_REROLL
+    if (Regex("\\b(CAREER|START|PLAYTHROUGH)\\b").containsMatchIn(upper)) return TpRestorePromptKind.LAUNCH
+    if ((finalizeToHomeMode || previousCareerCompleteMode || careerInFlightMode) && !launchFlowEntered) {
+        return TpRestorePromptKind.SPARKS_REROLL
+    }
+    if (resumeInProgressCareerMode && !launchFlowEntered) {
+        return TpRestorePromptKind.NONE
+    }
+    return TpRestorePromptKind.LAUNCH
+}
+
+/**
+ * Dismisses an unavailable spark-reroll prompt inline: clicks `No` first (for the "Restore TP?"
+ * dialog, which offers No / Restore rather than Cancel), falling back to `Cancel` only when a
+ * spend-confirmation dialog is up instead.
+ */
+internal fun dismissUnavailableRerollPrompt(
+    clickNo: () -> Boolean,
+    clickCancel: () -> Boolean,
+): Boolean = clickNo() || clickCancel()
+
+internal data class SparksRerollTpDeclineResult(
+    val clickedNo: Boolean,
+    val markRerollAttempted: Boolean,
+    val continuesNavigation: Boolean,
+)
+
+/**
+ * Pure step for `SPARKS_REROLL_TP_PROMPT`: clicks `No` once, marks the reroll attempted only
+ * when `No` actually landed so the returning Sparks screen keeps the original sparks (a missed
+ * tap retries on the next tick until bounded stuck bail), and continues navigation without ever
+ * raising `TP_EMPTY`.
+ */
+internal fun declineSparksRerollTpPrompt(clickNo: () -> Boolean): SparksRerollTpDeclineResult {
+    val clicked = clickNo()
+    return SparksRerollTpDeclineResult(
+        clickedNo = clicked,
+        markRerollAttempted = clicked,
+        continuesNavigation = true,
+    )
+}
 
 /**
  * Logo checks on Scenario Select for a carousel the bot has [knownCards] logos for: a full cycle with room for two cards a game update
@@ -384,6 +638,25 @@ internal fun scenarioForSlotLaunch(live: String, slotScenario: String): String =
 
 /** How long after the first 2 s a Scenario Select Next waits for the screen to change (an advance took about 9 s on a busy host). */
 internal const val SCENARIO_SELECT_LEAVE_WAIT_MS = 10_000L
+
+/**
+ * True when a post-Start-Career dialog is the game's non-spending Data Download prompt, which must
+ * still route through [BetweenRunDialog.DATA_DOWNLOAD] (revalidated OK + loading wait) instead of
+ * being cancelled as an unmatched OK+Cancel dialog.
+ */
+internal fun shouldHandlePostLatchDataDownload(title: String?): Boolean = BetweenRunDialog.forTitle(title) == BetweenRunDialog.DATA_DOWNLOAD
+
+/**
+ * Runs immediately after Start Career succeeds so prior-career credit and in-flight state are
+ * cleared before publishing the new launch deck and before any post-tap wait or crash window.
+ */
+internal fun onStartCareerTapped(
+    clearPriorCareerState: () -> Unit,
+    publishLaunchDeck: () -> Unit,
+) {
+    clearPriorCareerState()
+    publishLaunchDeck()
+}
 
 /**
  * Classifies post-career Skill Evolution screens ahead of generic button matching.
@@ -896,6 +1169,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 LaunchScreenState.PURCHASE_ALARM_CLOCK_DIALOG,
                 LaunchScreenState.SPARKS_SCREEN,
                 LaunchScreenState.CONFIRM_REROLL_DIALOG,
+                LaunchScreenState.SPARKS_REROLL_TP_PROMPT,
                 LaunchScreenState.SPARKS_REROLLED_RESULT,
                 LaunchScreenState.SPARK_SELECTION_INTRO,
                 LaunchScreenState.SPARK_SELECTION_PAGER,
@@ -926,6 +1200,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 LaunchScreenState.PRE_RUN_CONFIRMATION,
                 LaunchScreenState.TP_RESTORE_DIALOG,
                 LaunchScreenState.RECOVER_TP_QUANTITY,
+                LaunchScreenState.VETERAN_UMAMUSUME_MAX,
                 -> true
                 else -> false
             }
@@ -1053,6 +1328,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 LaunchScreenState.COMPLETE_CAREER_CONFIRMATION,
                 LaunchScreenState.SPARKS_SCREEN,
                 LaunchScreenState.CONFIRM_REROLL_DIALOG,
+                LaunchScreenState.SPARKS_REROLL_TP_PROMPT,
                 LaunchScreenState.SPARKS_REROLLED_RESULT,
                 LaunchScreenState.SPARK_SELECTION_INTRO,
                 LaunchScreenState.SPARK_SELECTION_PAGER,
@@ -1099,7 +1375,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             }
 
         /**
-         * True when a post-Resume detection may hand the resumed career back to the campaign. In
+         * True when a post-Resume screen should hand control back to the campaign. In
          * [resumeInProgressCareerMode] (live lobby recovery), landing on Home or any fresh-career
          * setup screen must NOT hand over as success; falling through to [handleState] refuses it
          * with `CAREER_SLOT_EMPTY_MID_RUN` instead of letting the campaign loop proceed unverified.
@@ -1110,7 +1386,9 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             resumeInProgressCareerMode: Boolean,
         ): Boolean {
             if (!resumeHandoverPending || detectedState == LaunchScreenState.CONTINUE_CAREER_DIALOG) return false
-            if (resumeInProgressCareerMode && (detectedState == LaunchScreenState.HOME_SCREEN || resumeInProgressRefusalReason(detectedState) != null)) {
+            if (resumeInProgressCareerMode &&
+                (detectedState == LaunchScreenState.HOME_SCREEN || resumeInProgressRefusalReason(detectedState) != null)
+            ) {
                 return false
             }
             return true
@@ -1139,6 +1417,9 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                     com.steve1316.uma_android_automation.components.DialogConfirmAutoSelect.title,
                     com.steve1316.uma_android_automation.components.DialogAutoSelect.title,
                 )
+
+        internal fun formatBorrowRollbackLogStatus(rolledBack: Boolean): String =
+            if (rolledBack) "committed borrow rolled back (empty=true)" else "committed borrow rollback failed (empty=false)"
 
         /** True when `navigate()` should mint a fresh [LaunchTransactionGate] pending id. */
         internal fun shouldBeginLaunchTransaction(
@@ -1189,6 +1470,18 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
          * controls (`ButtonRaceExclamation`, `ButtonViewResults`) also appear in Daily Races and
          * Team Trials, so they are excluded during cold-start Home probes ([allowSharedRaceControls] = false).
          */
+        internal fun shouldAllowSharedRaceControls(
+            careerInFlight: Boolean,
+            resumingInProgressCareer: Boolean,
+            liveGameAttached: Boolean,
+            careerResumed: Boolean,
+            careerLaunchInitiated: Boolean,
+            followsFinishedCareer: Boolean,
+            newCareerLaunched: Boolean,
+        ): Boolean =
+            (!followsFinishedCareer || newCareerLaunched) &&
+                (careerInFlight || resumingInProgressCareer || liveGameAttached || careerResumed || careerLaunchInitiated)
+
         internal fun isActiveCareerScreenControl(
             allowSharedRaceControls: Boolean,
             careerOnlyControl: () -> Boolean,
@@ -1263,13 +1556,15 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             confirmExitDialog: () -> SkillListExitConfirmResult,
             waitAfterConfirm: () -> Unit,
             onBackFailed: () -> Unit = {},
+            foregroundGeneration: () -> Long = { OwnUiForeground.generation() },
         ): Boolean {
             if (isStopped()) return false
+            val startGen = foregroundGeneration()
             if (clickReset()) {
-                if (isStopped()) return false
+                if (isStopped() || foregroundGeneration() != startGen) return false
                 waitAfterReset()
             }
-            if (isStopped()) return false
+            if (isStopped() || foregroundGeneration() != startGen) return false
             if (clickBack()) {
                 onBackSucceeded()
                 waitAfterBack()
@@ -1399,10 +1694,6 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             val rawDisplay = if (ocrError != null) "<ocr failed: $ocrError>" else raw.replace("\n", " ").trim()
             val guidance =
                 when {
-                    dotProbe is SupportDeckTypeProbe.DeckDotProbeResult.NotSupportFormation ->
-                        "Blocked: current screen failed Support Formation geometry check."
-                    dotProbe is SupportDeckTypeProbe.DeckDotProbeResult.Contradictory ->
-                        "Blocked: Support Formation page dots were contradictory (active=${dotProbe.activeSlots}, inactive=${dotProbe.inactiveSlots})."
                     resolved != null && ocrDeck == null ->
                         "Resolved Deck $resolved from Support Formation page dots (custom deck name or unreadable OCR label; no OCR box tuning needed)."
                     resolved != null ->
@@ -1445,6 +1736,112 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 furthestStage = BuildAwareLaunchGate.furthestStageReached(brokenPre),
                 deckNumberAtEnd = currentDeck,
                 reason = "active support deck changed or became unreadable before Start Career retry",
+            )
+        }
+
+        internal fun assembleLaunchDeckObservation(
+            launchTxId: String,
+            requiredDeck: Int?,
+            supportDeckPreBorrowVerified: Boolean,
+            postBorrowVerified: Boolean,
+            typeCounts: IntArray?,
+            typeCountsAttempted: Boolean,
+            typeCountsFailureReason: String?,
+            launchBorrowTap: Pair<String, String>?,
+            borrowPickerOpenedThisLaunch: Boolean,
+            curatedBorrows: List<String>,
+        ): LaunchDeckObservation {
+            val slot = requiredDeck?.takeIf { supportDeckPreBorrowVerified && postBorrowVerified }
+            val slotReason =
+                when {
+                    requiredDeck == null -> "not read: Required Support Deck is off"
+                    slot == null -> "Deck $requiredDeck was not verified on both sides of the borrow"
+                    else -> null
+                }
+            val typeCountsReason = resolveDeckTypeCountsReason(typeCounts, typeCountsAttempted, typeCountsFailureReason)
+            val borrow = launchBorrowTap?.let { (identity, action) -> launchBorrowFromTap(identity, action, curatedBorrows) }
+            val borrowReason =
+                when {
+                    borrow != null -> null
+                    !borrowPickerOpenedThisLaunch -> "not tapped: the Friends slot was already filled"
+                    else -> "not tapped: the picker opened but no row tap was recorded"
+                }
+            return LaunchDeckObservation(
+                launchTransactionId = launchTxId,
+                slot = slot,
+                slotReason = slotReason,
+                typeCounts = typeCounts?.toList(),
+                typeCountsReason = typeCountsReason,
+                borrow = borrow,
+                borrowReason = borrowReason,
+            )
+        }
+
+        internal fun buildReadyWrongDeckFailure(
+            deckNumberAtEnd: Int,
+            requiredDeck: Int,
+            slotCommitted: Boolean,
+            rollbackSucceeded: Boolean,
+        ): TransitionResult.Failed {
+            val rollbackReason =
+                if (slotCommitted && !rollbackSucceeded) {
+                    " Committed borrow rollback did not clear the Friends slot; check or clear the Friends slot on Support Formation before restarting."
+                } else {
+                    ""
+                }
+            val rollbackAction =
+                if (slotCommitted && !rollbackSucceeded) {
+                    " Re-select Deck $requiredDeck, check or clear the Friends slot on Support Formation, and restart the queue."
+                } else {
+                    " Re-select Deck $requiredDeck on the Support Formation screen and restart the queue."
+                }
+            return TransitionResult.Failed(
+                reason =
+                    "Build-aware launch reached READY but the active deck is $deckNumberAtEnd, not required $requiredDeck; " +
+                        "Start Career refused so no TP is spent on the wrong deck.$rollbackReason",
+                transition = "SUPPORT_DECK_SCREEN -> PRE_RUN_CONFIRMATION",
+                recommendedAction = rollbackAction.trim(),
+                reasonKey = "REQUIRED_DECK",
+            )
+        }
+
+        internal fun buildBlockedBuildAwareFailure(
+            launch: BuildAwareLaunchResult,
+            requiredDeck: Int?,
+            rollbackSucceeded: Boolean,
+        ): TransitionResult.Failed {
+            val deckIntegrityBlocked = launch.preconditions.borrowIdentityVerified && !launch.preconditions.ownedDeckIntact
+            val rollbackNote =
+                if (launch.slotCommitted && !rollbackSucceeded) {
+                    " Committed borrow rollback did not clear the Friends slot; check or clear the Friends slot on Support Formation before restarting."
+                } else {
+                    ""
+                }
+            if (deckIntegrityBlocked) {
+                val deckDetail =
+                    when {
+                        launch.deckNumberAtEnd == null ->
+                            "active support deck identity was unreadable or disagreed with page dots after the borrow (started on Deck ${launch.deckNumberAtStart ?: "?"})"
+                        else ->
+                            "active support deck changed from Deck ${launch.deckNumberAtStart ?: "?"} to Deck ${launch.deckNumberAtEnd} during the borrow"
+                    }
+                val action =
+                    if (requiredDeck != null) {
+                        "Confirm Deck $requiredDeck is selected on the Support Formation screen and restart the queue.$rollbackNote"
+                    } else {
+                        "Confirm the intended support deck is selected on the Support Formation screen and restart the queue.$rollbackNote"
+                    }
+                return TransitionResult.Failed(
+                    reason = "Build-aware launch blocked (${launch.state}): $deckDetail. Start Career refused; no legacy fallback.$rollbackNote",
+                    transition = "SUPPORT_DECK_SCREEN -> PRE_RUN_CONFIRMATION",
+                    recommendedAction = action,
+                    reasonKey = "REQUIRED_DECK",
+                )
+            }
+            return TransitionResult.Failed(
+                reason = "Build-aware launch blocked: ${launch.state}${launch.reason?.let { " ($it)" } ?: ""}. Start Career refused; no legacy fallback.$rollbackNote",
+                transition = "SUPPORT_DECK_SCREEN -> PRE_RUN_CONFIRMATION",
+                recommendedAction = "Push a fresh BUILD_AWARE intent (outcomes/smart_borrow_intent.json) for this target, or disable Build-Aware Launch to use the legacy borrow.$rollbackNote",
             )
         }
 
@@ -1568,6 +1965,10 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
          * this career's transaction holds an approved spend, as a recovery net for a missed
          * inline spend click; its green button is the spend and must never be pressed blind. */
         CONFIRM_REROLL_DIALOG,
+
+        /** Career-end "You need N more TP to reroll Sparks. Restore TP?" prompt (No / Restore).
+         * Declined with No so the original sparks can be kept and career finalization continues. */
+        SPARKS_REROLL_TP_PROMPT,
 
         /** "Sparks Rerolled" result screen after a successful spend: the redrawn set + Next. */
         SPARKS_REROLLED_RESULT,
@@ -1723,6 +2124,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
     private var legacyAutoSelectAlreadyDone: Boolean = false
     private var awaitingLegacyAutoSelect: Boolean = false
     private var pendingLegacyConfirmAutoSelectDialog: Boolean = false
+    private val legacyPostAutoSelectState = LegacyPostAutoSelectState()
 
     /** The Home tab was tapped once this navigation: Home showed no CAREER button, or an unknown screen showed the tab unselected. */
     private var homeTabRetried: Boolean = false
@@ -1761,6 +2163,14 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
     @Volatile
     var careerStartTapped: Boolean = false
         private set
+
+    /** True once the game accepted Start Career (reached a post-Start screen or post-tap loading) rather than stopping on a second confirmation or TP-short dialog. */
+    @Volatile
+    var careerLaunchAccepted: Boolean = false
+        private set
+
+    /** True when the most recent [gameLoading] match saw "Now Loading" (a scene transition) rather than bare "Connecting". */
+    private var lastLoadingConfirmedTransition: Boolean = false
 
     // Set by a Resume tap in this pass; a launch started over from the title screen drives again.
     private var resumeHandoverPending = false
@@ -1884,9 +2294,10 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
     private var supportDeckPostBorrowVerified: Boolean = false
 
     // The type count badges read on the Support Formation screen at its Start Career tap (the only screen that shows them);
-    // null when the check is off or the badges did not read. Reset per navigate().
+    // null when the badges could not be read. Reset per navigate() and per borrow replacement.
     private var deckTypeCountsAtStart: IntArray? = null
     private var deckTypeCountsAttempted: Boolean = false
+    private var deckTypeCountsFailureReason: String? = null
     private var supportDeckAutoFillSuppressedLogged: Boolean = false
 
     // Build-aware launch state (reset per navigate()). lastBuildAwareLaunchResult holds the transaction
@@ -1977,6 +2388,17 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
      * career loop. Returns false on any initialisation or detection problem - the queue
      * then behaves exactly as it did before this probe existed.
      */
+    private fun allowSharedRaceControlsNow(): Boolean =
+        shouldAllowSharedRaceControls(
+            careerInFlight = careerInFlightMode,
+            resumingInProgressCareer = resumeInProgressCareerMode,
+            liveGameAttached = liveGameAttached,
+            careerResumed = careerResumed,
+            careerLaunchInitiated = careerLaunchInitiated,
+            followsFinishedCareer = followsFinishedCareer,
+            newCareerLaunched = newCareerLaunched,
+        )
+
     /** Refuses Continue Career and Purchase Alarm Clock during cold-start Home launch after a credited PHASE_LAUNCHING run. */
     internal var refuseUnfinishedCareerOnColdStart: Boolean = false
 
@@ -2065,7 +2487,6 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         // Reset session-scoped flags for this navigation run. A launch that starts over from the title
         // screen resets everything else below, as a fresh call would, so no latch from the abandoned
         // pass (Start Career, Auto-Select, the deck checks) can skip a check on the new one.
-        if (!restartingLaunch) careerStartTapped = false
         if (!restartingLaunch) careerResumed = false
         resumeHandoverPending = false
         if (restartingLaunch) {
@@ -2089,6 +2510,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         legacyAutoSelectAlreadyDone = false
         awaitingLegacyAutoSelect = false
         pendingLegacyConfirmAutoSelectDialog = false
+        legacyPostAutoSelectState.reset()
         homeTabRetried = false
         traineeSelectBacks = 0
         lineageCaptureAttempted = false
@@ -2097,6 +2519,9 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         scenarioSelectAdvanced = false
         scenarioSelectPickedName = ""
         careerLaunchScreenSeen = false
+        careerStartTapped = false
+        careerLaunchAccepted = false
+        lastLoadingConfirmedTransition = false
         borrowDuplicateReplacements = 0
         borrowExcludedCharacters.clear()
         lastBorrowPickEntry = null
@@ -2146,6 +2571,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         supportDeckAutoFillSuppressedLogged = false
         deckTypeCountsAtStart = null
         deckTypeCountsAttempted = false
+        deckTypeCountsFailureReason = null
         lastBuildAwareLaunchResult = null
         buildAwareLaunchBlocked = false
         // Finalization-guard context for THIS navigation: the verdict present when the
@@ -2313,7 +2739,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                     // From the second consecutive unknown on, arm the deep home tier: the primary
                     // lobby anchors may be what the current screen's skin broke, and the rebinds
                     // below have already had their chance to fix a dead capture/dispatch instead.
-                    detectScreenState(deepHomeProbe = consecutiveUnknowns >= 2)
+                    detectScreenState(deepHomeProbe = consecutiveUnknowns >= 2, allowSharedRaceControls = allowSharedRaceControlsNow())
                 } catch (e: InterruptedException) {
                     throw e
                 } catch (e: Exception) {
@@ -2360,7 +2786,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             if (detectedState != LaunchScreenState.DIALOG_HANDLED || pendingBetweenRunDialog != BetweenRunDialog.DATA_DOWNLOAD) betweenRunRecovery.dataDownloadPromptGone()
             // After a Resume the career belongs to the campaign: only the Continue Career dialog itself is
             // still tapped here, every other screen is handed over rather than driven by launch handlers
-            // (except in mid-career lobby recovery, where Home or fresh-career setup must not hand over).
+            // (except fresh setup or Home during live mid-career recovery, which fall through to refusal).
             if (shouldHandOverResumedCareer(resumeHandoverPending, detectedState, resumeInProgressCareerMode)) {
                 MessageLog.i(TAG, "[NAV] The resumed career is on $detectedState; handing it to the campaign.")
                 return NavigationResult(success = true, lastDetectedState = detectedState.name, careerResumed = true)
@@ -2563,13 +2989,16 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                                 newCareerLaunched = newCareerLaunched,
                                 careerLaunchScreenSeen = careerLaunchScreenSeen,
                                 careerStartTapped = careerStartTapped,
+                                careerLaunchAccepted = careerLaunchAccepted,
                             ),
                         previousCareerScreensAhead = previousCareerScreensAhead,
+                        loadingConfirmsTransition = lastLoadingConfirmedTransition,
                     )
                 careerLaunchInitiated = updatedLatch.careerLaunchInitiated
                 newCareerLaunched = updatedLatch.newCareerLaunched
                 careerLaunchScreenSeen = updatedLatch.careerLaunchScreenSeen
                 careerStartTapped = updatedLatch.careerStartTapped
+                careerLaunchAccepted = updatedLatch.careerLaunchAccepted
             } else {
                 if (betweenRunRecovery.downloadingData(SystemClock.elapsedRealtime())) {
                     waitOutDataDownload()
@@ -2781,7 +3210,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             previousCareerComplete = previousCareerComplete,
             resumeInProgressCareer = resumeInProgressCareer,
             coldStartOnHome = coldStartOnHome,
-            preservePendingLaunchTransaction = preservePendingLaunchTransaction,
+            preservePendingLaunchTransaction = preservePendingOnLaunchRestart(preservePendingLaunchTransaction, careerLaunchAccepted),
             careerInFlight = careerInFlight,
         )
     }
@@ -2837,8 +3266,9 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
      */
     private fun detectScreenState(
         deepHomeProbe: Boolean = false,
-        allowSharedRaceControls: Boolean = true,
+        allowSharedRaceControls: Boolean = false,
     ): LaunchScreenState {
+        lastLoadingConfirmedTransition = false
         val bitmap = iu.getSourceBitmap()
 
         // Detection order is performance-sensitive: each check on a non-matching screen still
@@ -3103,6 +3533,10 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             if (BetweenRunDialog.forTitle(postLatchTitle) == BetweenRunDialog.PURCHASE_ALARM_CLOCK) {
                 return LaunchScreenState.PURCHASE_ALARM_CLOCK_DIALOG
             }
+            if (shouldHandlePostLatchDataDownload(postLatchTitle)) {
+                pendingBetweenRunDialog = BetweenRunDialog.DATA_DOWNLOAD
+                return LaunchScreenState.DIALOG_HANDLED
+            }
             val postLatchDialog = BetweenRunDialog.forTitle(postLatchTitle)
             if (postLatchDialog != null && postLatchDialog in POST_LATCH_BETWEEN_RUN_DIALOGS) {
                 pendingBetweenRunDialog = postLatchDialog
@@ -3230,9 +3664,16 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                         scale = 2.0,
                         debugName = "nav_tp_dialog_ocr",
                     )
-                if (Regex("\\bTP\\b").containsMatchIn(body.uppercase())) {
-                    MessageLog.i(TAG, "[NAV] Restore-TP confirmation detected: \"${body.replace("\n", " ").take(70)}\"")
-                    return LaunchScreenState.TP_RESTORE_DIALOG
+                when (classifyTpRestorePrompt(body, launchFlowEntered, finalizeToHomeMode, previousCareerCompleteMode, resumeInProgressCareerMode, careerInFlightMode)) {
+                    TpRestorePromptKind.LAUNCH -> {
+                        MessageLog.i(TAG, "[NAV] Restore-TP confirmation detected: \"${body.replace("\n", " ").take(70)}\"")
+                        return LaunchScreenState.TP_RESTORE_DIALOG
+                    }
+                    TpRestorePromptKind.SPARKS_REROLL -> {
+                        MessageLog.i(TAG, "[NAV] Sparks-reroll Restore-TP prompt detected: \"${body.replace("\n", " ").take(70)}\"")
+                        return LaunchScreenState.SPARKS_REROLL_TP_PROMPT
+                    }
+                    TpRestorePromptKind.NONE -> Unit
                 }
             } catch (e: InterruptedException) {
                 throw e
@@ -3376,7 +3817,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         // the success/exit state and hand off: the campaign's process loop reads the card via its
         // umamusume_details handler (real in-career name + verifyRotationTrainee) and closes it. The
         // DialogUtils gradient-banner match is OCR-free, so it cannot repeat the header-OCR false read.
-        if (careerLaunchInitiated && DialogUtils.check(iu, sourceBitmap = bitmap)) {
+        if (hasAcceptedCareerLaunch() && DialogUtils.check(iu, sourceBitmap = bitmap)) {
             MessageLog.i(TAG, "[NAV] Post-Start-Career dialog detected (the career has started); handing off to the campaign to read and close it.")
             return LaunchScreenState.ACTIVE_TRAINING_MENU
         }
@@ -3456,12 +3897,15 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
     /** True when this navigation latched on a real launch screen (not a resume Skip pill or TAP_TO_CONTINUE). */
     internal fun hasExportedCareerLaunch(): Boolean = exportsCareerLaunched(careerLaunchInitiated, careerLaunchScreenSeen)
 
+    /** True when this navigation saw the game accept a real career launch past Start Career. */
+    internal fun hasAcceptedCareerLaunch(): Boolean = careerLaunchAccepted && hasExportedCareerLaunch()
+
     internal fun buildTransitionSuccessResult(lastDetectedState: String): NavigationResult =
         NavigationResult(
             success = true,
             lastDetectedState = lastDetectedState,
             careerResumed = careerResumed,
-            careerLaunched = exportsCareerLaunched(careerLaunchInitiated, careerLaunchScreenSeen),
+            careerLaunched = hasAcceptedCareerLaunch(),
             scenarioPicked = launchPickedScenario(careerLaunchInitiated, scenarioSelectAdvanced),
             pickedScenario = launchPickedScenarioName(careerLaunchInitiated, scenarioSelectAdvanced, scenarioSelectPickedName),
             careerStartTapped = careerStartTapped,
@@ -3522,8 +3966,8 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 return TransitionResult.Failed(
                     reason = "Mid-career lobby recovery refused fresh-career screen ${state.name}.",
                     transition = "${state.name} -> ACTIVE_TRAINING_MENU (refused in resume-in-progress mode)",
-                    isRecoverable = true,
-                    recommendedAction = "Return to the in-progress career and restart the bot.",
+                    isRecoverable = false,
+                    recommendedAction = "Check the game: the in-progress career was no longer in the slot.",
                     reasonKey = refusalKey,
                 )
             }
@@ -3569,6 +4013,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             LaunchScreenState.COMPLETE_CAREER_CONFIRMATION -> handleCompleteCareerConfirmation()
             LaunchScreenState.SPARKS_SCREEN -> handleSparksScreen()
             LaunchScreenState.CONFIRM_REROLL_DIALOG -> handleConfirmRerollDialog()
+            LaunchScreenState.SPARKS_REROLL_TP_PROMPT -> handleSparksRerollTpPrompt()
             LaunchScreenState.SPARKS_REROLLED_RESULT -> handleSparksRerolledResult()
             LaunchScreenState.SPARK_SELECTION_INTRO -> handleSparkSelectionIntro()
             LaunchScreenState.SPARK_SELECTION_PAGER -> handleSparkSelectionPager()
@@ -3770,10 +4215,12 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
 
     /**
      * SKILL_EVOLUTION_DIALOG: selects the first evolution option for every evolvable skill (scrolling
-     * if needed), confirms once Confirm enables, and handles any follow-up confirmation dialog.
+     * if needed) when Evolve Skills On Completion is enabled, or "Don't evolve" for every skill when
+     * disabled, confirms once Confirm enables, and handles any follow-up confirmation dialog.
      * Falls back to "Don't evolve" if evolution options cannot be read.
      */
     private fun handleSkillEvolutionDialog(): TransitionResult {
+        val evolveSkills = SettingsHelper.getBooleanSetting("runQueue", "evolveSkillsOnCompletion", true)
         val device =
             object : SkillEvolutionDevice {
                 override fun captureFrame(): SkillEvolutionFrame {
@@ -3804,7 +4251,17 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                                 EvolutionOcrBlock(top = b.top + listTopY, bottom = b.bottom + listTopY, left = b.left, text = b.text)
                             }
                         } ?: emptyList()
-                    val analysis = analyzeSkillEvolutionFrameDetailed(sampler, bitmap.width, bitmap.height, ocrBlocks, listTopY, listBottomY)
+                    val dontEvolvePoints = LabelSkillDontEvolve.findAll(iu, sourceBitmap = bitmap).map { it.x to it.y }
+                    val analysis =
+                        analyzeSkillEvolutionFrameDetailed(
+                            sampler,
+                            bitmap.width,
+                            bitmap.height,
+                            ocrBlocks,
+                            listTopY,
+                            listBottomY,
+                            dontEvolveTemplatePoints = dontEvolvePoints,
+                        )
                     val blocks = analysis.blocks
                     val dontEvolveRows = analysis.dontEvolveRows
                     val sig =
@@ -3867,7 +4324,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 override fun shouldStop(): Boolean = !BotService.isRunning || StartModule.queueStopRequested
             }
 
-        return when (val outcome = SkillEvolutionRunner.resolve(device) { MessageLog.i(TAG, it) }) {
+        return when (val outcome = SkillEvolutionRunner.resolve(device, evolveSkills = evolveSkills) { MessageLog.i(TAG, it) }) {
             SkillEvolutionOutcome.Confirmed,
             SkillEvolutionOutcome.FallbackConfirmed,
             SkillEvolutionOutcome.LeftDialog,
@@ -3976,6 +4433,10 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         if (BetweenRunDialog.forTitle(title) == BetweenRunDialog.PURCHASE_ALARM_CLOCK) {
             return handlePurchaseAlarmClockDialog()
         }
+        if (shouldHandlePostLatchDataDownload(title)) {
+            pendingBetweenRunDialog = BetweenRunDialog.DATA_DOWNLOAD
+            return handleBetweenRunDialog()
+        }
         MessageLog.w(
             TAG,
             "[NAV] Unmatched between-run OK+Cancel dialog (banner=$bannerUp, title=${title ?: "<unreadable>"}); dismissing with Cancel (never generic OK).",
@@ -4063,7 +4524,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             waitSafe(2.0)
             val state =
                 try {
-                    detectScreenState(deepHomeProbe = false)
+                    detectScreenState(deepHomeProbe = false, allowSharedRaceControls = allowSharedRaceControlsNow())
                 } catch (e: InterruptedException) {
                     throw e
                 } catch (_: Exception) {
@@ -4073,8 +4534,36 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         }
     }
 
+    /** Records whether a GAME_LOADING poll saw Now Loading rather than bare Connecting, latching acceptance mid-wait. */
+    internal fun recordLoadingPoll(nowLoading: Boolean) {
+        lastLoadingConfirmedTransition = nowLoading
+        if (!nowLoading) return
+        val updatedLatch =
+            applyLaunchStateLatch(
+                detectedState = LaunchScreenState.GAME_LOADING,
+                rosterSelectionPending = rosterSelectionPending,
+                finalizeToHomeMode = finalizeToHomeMode,
+                launchFlowEntered = launchFlowEntered,
+                current =
+                    LaunchLatchUpdate(
+                        careerLaunchInitiated = careerLaunchInitiated,
+                        newCareerLaunched = newCareerLaunched,
+                        careerLaunchScreenSeen = careerLaunchScreenSeen,
+                        careerStartTapped = careerStartTapped,
+                        careerLaunchAccepted = careerLaunchAccepted,
+                    ),
+                previousCareerScreensAhead = (previousCareerCompleteMode || finalizeToHomeMode) && !launchFlowEntered,
+                loadingConfirmsTransition = true,
+            )
+        careerLaunchAccepted = updatedLatch.careerLaunchAccepted
+    }
+
     /** The in-career loading templates, as `Game.checkLoading` reads them. */
-    private fun gameLoading(bitmap: Bitmap): Boolean = LabelConnecting.check(iu, sourceBitmap = bitmap) || LabelNowLoading.check(iu, sourceBitmap = bitmap)
+    private fun gameLoading(bitmap: Bitmap): Boolean {
+        val nowLoading = LabelNowLoading.check(iu, sourceBitmap = bitmap)
+        recordLoadingPoll(nowLoading)
+        return nowLoading || LabelConnecting.check(iu, sourceBitmap = bitmap)
+    }
 
     /**
      * GAME_LOADING: waits out the game's loading screen in this one step, tapping nothing, until it
@@ -4677,46 +5166,72 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             return confirmSparks(bitmap)
         }
 
-        if (!ButtonRerollSparks.click(iu, sourceBitmap = bitmap)) {
-            MessageLog.w(TAG, "[REROLL] Failed to click Reroll Sparks. Keeping the original set.")
-            liveTransaction.declineSpend("Reroll Sparks click failed")
-            return confirmSparks(bitmap)
-        }
-        waitSafe(1.5)
-        // The dialog's GREEN button is the SPEND action - the one career-end screen where green
-        // is not a safe advance. This click is the deliberate 30 TP spend. tries=3 rides out a
-        // slow dialog-open animation with fresh captures per attempt.
-        if (!ButtonRerollSparksConfirm.click(iu, tries = 3)) {
-            // Capture whatever is actually on screen: the spend button's template has never
-            // matched a live TP-sufficient confirm dialog (three priced-positive rerolls lost
-            // 2026-07-12), and these pixels are the recapture material for fixing that.
-            runCatching {
-                iu.saveBitmap(filename = "reroll_confirm_fail_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}", fullRes = true)
+        try {
+            if (!ButtonRerollSparks.click(iu, sourceBitmap = bitmap)) {
+                MessageLog.w(TAG, "[REROLL] Failed to click Reroll Sparks. Keeping the original set.")
+                liveTransaction.declineSpend("Reroll Sparks click failed")
+                return confirmSparks(bitmap)
             }
-            // With TP < 30 the game swaps the spend dialog for "You need N more TP to reroll
-            // Sparks. Restore TP?" (seen live 2026-07-10). Restore and retry once when item
-            // restore is enabled: the next career start draws on the same items anyway, and a
-            // confirmed set can never be rerolled, so declining here saves nothing.
-            if (tryRestoreTpForReroll() && retryRerollSpend()) {
-                MessageLog.i(TAG, "[REROLL] Spent 30 TP to reroll sparks after restoring TP (${verdict.reason}).")
-                liveTransaction.confirmSpend(System.currentTimeMillis(), restoreSource = "item_restore")
+            waitSafe(1.5)
+            // The dialog's GREEN button is the SPEND action - the one career-end screen where green
+            // is not a safe advance. This click is the deliberate 30 TP spend. tries=3 rides out a
+            // slow dialog-open animation with fresh captures per attempt.
+            if (!ButtonRerollSparksConfirm.click(iu, tries = 3)) {
+                // Capture whatever is actually on screen: the spend button's template has never
+                // matched a live TP-sufficient confirm dialog (three priced-positive rerolls lost
+                // 2026-07-12), and these pixels are the recapture material for fixing that.
+                runCatching {
+                    iu.saveBitmap(filename = "reroll_confirm_fail_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}", fullRes = true)
+                }
+                // With TP < 30 the game swaps the spend dialog for "You need N more TP to reroll
+                // Sparks. Restore TP?" (seen live 2026-07-10). Restore and retry once when item
+                // restore is enabled: the next career start draws on the same items anyway, and a
+                // confirmed set can never be rerolled, so declining here saves nothing.
+                if (tryRestoreTpForReroll() && retryRerollSpend()) {
+                    MessageLog.i(TAG, "[REROLL] Spent 30 TP to reroll sparks after restoring TP (${verdict.reason}).")
+                    liveTransaction.confirmSpend(System.currentTimeMillis(), restoreSource = "item_restore")
+                    sparksRerollAttempted = true
+                    waitSafe(4.0)
+                    captureRerollChoiceScreen()
+                    return TransitionResult.Continue
+                }
+                MessageLog.w(TAG, "[REROLL] The spend was not available (dialog never opened, or TP is short with item restore off/exhausted). Keeping the original set.")
+                dismissUnavailableRerollPrompt(
+                    clickNo = { ButtonNo.click(iu) },
+                    clickCancel = { ButtonCancel.click(iu) },
+                )
+                liveTransaction.declineSpend("spend unavailable (no dialog, or TP short with restore off/exhausted)")
                 sparksRerollAttempted = true
-                waitSafe(4.0)
-                captureRerollChoiceScreen()
+                waitSafe(1.0)
                 return TransitionResult.Continue
             }
-            MessageLog.w(TAG, "[REROLL] The spend was not available (dialog never opened, or TP is short with item restore off/exhausted). Keeping the original set.")
-            ButtonCancel.click(iu)
-            liveTransaction.declineSpend("spend unavailable (no dialog, or TP short with restore off/exhausted)")
+            MessageLog.i(TAG, "[REROLL] Spent 30 TP to reroll sparks (${verdict.reason}).")
+            liveTransaction.confirmSpend(System.currentTimeMillis())
             sparksRerollAttempted = true
-            waitSafe(1.0)
+            waitSafe(4.0)
+            captureRerollChoiceScreen()
             return TransitionResult.Continue
+        } finally {
+            if (liveTransaction.state == SparkTxState.SPEND_APPROVED) {
+                liveTransaction.declineSpend("reroll spend aborted before confirmation")
+            }
         }
-        MessageLog.i(TAG, "[REROLL] Spent 30 TP to reroll sparks (${verdict.reason}).")
-        liveTransaction.confirmSpend(System.currentTimeMillis())
-        sparksRerollAttempted = true
-        waitSafe(4.0)
-        captureRerollChoiceScreen()
+    }
+
+    /**
+     * SPARKS_REROLL_TP_PROMPT: career-end "Restore TP?" prompt opened for a sparks reroll (e.g.
+     * after a restart while the prompt was open). Declines with No and revokes any active
+     * SPEND_APPROVED transaction so the returning Sparks screen keeps the original sparks and
+     * career finalization continues without raising TP_EMPTY or spending 30 TP later.
+     */
+    private fun handleSparksRerollTpPrompt(): TransitionResult {
+        SparkRerollGate.transaction
+            ?.takeIf { it.state == SparkTxState.SPEND_APPROVED }
+            ?.declineSpend("declined sparks-reroll Restore TP prompt")
+        val step = declineSparksRerollTpPrompt(clickNo = { ButtonNo.click(iu) })
+        MessageLog.i(TAG, "[REROLL] Declining sparks-reroll Restore TP prompt (No clicked=${step.clickedNo}); keeping the original sparks.")
+        if (step.markRerollAttempted) sparksRerollAttempted = true
+        waitSafe(1.0)
         return TransitionResult.Continue
     }
 
@@ -4860,14 +5375,21 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             )
         }
         transaction!!.introPassed()
+        val captureGen = OwnUiForeground.generation()
         val bitmap = iu.getSourceBitmap()
         val advanced =
-            ButtonNext.click(iu, sourceBitmap = bitmap) ||
-                ButtonClose.click(iu, sourceBitmap = bitmap) ||
-                ButtonOk.click(iu, sourceBitmap = bitmap)
+            ButtonNext.click(iu, sourceBitmap = bitmap, expectedGeneration = captureGen) ||
+                ButtonClose.click(iu, sourceBitmap = bitmap, expectedGeneration = captureGen) ||
+                ButtonOk.click(iu, sourceBitmap = bitmap, expectedGeneration = captureGen)
         if (!advanced) {
             // The intro's single bottom button sits at a fixed position on the card.
-            CoordinateTap.tap(gestureUtils, SPARK_INTRO_BUTTON_X.toDouble(), gameY(SPARK_INTRO_BUTTON_Y.toDouble(), ScreenBand.DIALOG, bitmap.width, bitmap.height), "spark_intro_advance")
+            CoordinateTap.tapIfForegroundUnchanged(
+                gestureUtils,
+                SPARK_INTRO_BUTTON_X.toDouble(),
+                gameY(SPARK_INTRO_BUTTON_Y.toDouble(), ScreenBand.DIALOG, bitmap.width, bitmap.height),
+                "spark_intro_advance",
+                captureGeneration = captureGen,
+            )
         }
         waitSafe(2.0)
         return TransitionResult.Continue
@@ -6113,6 +6635,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
      * [TP_RESTORE_CARATS_NOT_ALLOWED_REASON].
      */
     private fun handleTpRestoreDialog(): TransitionResult {
+        careerStartTapped = false
         val restoreWithItems = SettingsHelper.getBooleanSetting("runQueue", "enableTpRestoreWithItems", false)
         val declineResult = {
             ButtonNo.click(iu)
@@ -6228,6 +6751,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         CoordinateTap.tap(gestureUtils, rowLocation.x + TP_USE_FROM_DRINK_DX, rowLocation.y + TP_USE_FROM_DRINK_DY, "tp_use_button")
         waitSafe(1.2)
 
+        val quantityGen = OwnUiForeground.generation()
         val okLocation = ButtonOk.find(iu).first
         if (okLocation == null) {
             MessageLog.w(TAG, "[NAV] Quantity dialog OK button not found after Use. Re-detecting...")
@@ -6237,9 +6761,19 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         // but an Event Boost (TP Usage x2) career costs 60 - more than one use covers - and
         // Max-filling means fewer restore round-trips across a long unattended chain.
         // Max not found: fall back to a single +30 via the plus button above OK.
-        if (!ButtonMax.click(iu)) {
+        if (!ButtonMax.click(iu, expectedGeneration = quantityGen)) {
+            if (!CoordinateTap.shouldAllowCoordinateFallback(quantityGen)) {
+                if (OwnUiForeground.resumed) OwnUiForeground.waitForGame()
+                return TpRestoreOutcome.NO_QUANTITY_OK
+            }
             MessageLog.w(TAG, "[NAV] Max button not found on the TP quantity popup; falling back to a single +30 use.")
-            CoordinateTap.tap(gestureUtils, okLocation.x + TP_PLUS_FROM_OK_DX, okLocation.y + TP_PLUS_FROM_OK_DY, "tp_plus_one")
+            CoordinateTap.tapIfForegroundUnchanged(
+                gestureUtils,
+                okLocation.x + TP_PLUS_FROM_OK_DX,
+                okLocation.y + TP_PLUS_FROM_OK_DY,
+                "tp_plus_one",
+                captureGeneration = quantityGen,
+            ) ?: return TpRestoreOutcome.NO_QUANTITY_OK
         }
         waitSafe(0.6)
         ButtonOk.click(iu)
@@ -6735,11 +7269,12 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         if (isRewardsCollectedDialog(bitmap)) {
             lastPostRunLabel = "rewards_collected"
             MessageLog.i(TAG, "[NAV] Rewards Collected dialog detected; closing it by geometry (its Close does not template-match).")
-            CoordinateTap.tap(
+            CoordinateTap.tapIfForegroundUnchanged(
                 gestureUtils,
                 (bitmap.width * rewardsCloseFraction[0]).toDouble(),
                 (bitmap.height * rewardsCloseFraction[1]).toDouble(),
                 "nav_rewards_collected_close",
+                captureGeneration = captureGen,
             )
             waitSafe(1.5)
             return TransitionResult.Continue
@@ -6756,16 +7291,19 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         // structural read so it can never fire on another screen.
         if (isEventPointsRewardsScreen(bitmap)) {
             lastPostRunLabel = "event_rewards"
-            if (ButtonNext.click(iu, sourceBitmap = bitmap)) {
+            if (ButtonNext.click(iu, sourceBitmap = bitmap, expectedGeneration = captureGen)) {
                 MessageLog.i(TAG, "[NAV] Event rewards summary detected; clicked Next to advance.")
-            } else {
+            } else if (CoordinateTap.shouldAllowCoordinateFallback(captureGen)) {
                 MessageLog.i(TAG, "[NAV] Event rewards summary detected; Next template missed, tapping its fixed bottom position.")
-                CoordinateTap.tap(
+                CoordinateTap.tapIfForegroundUnchanged(
                     gestureUtils,
                     (bitmap.width * eventRewardsNextFraction[0]).toDouble(),
                     (bitmap.height * eventRewardsNextFraction[1]).toDouble(),
                     "nav_event_rewards_summary_advance",
+                    captureGeneration = captureGen,
                 )
+            } else {
+                if (OwnUiForeground.resumed) OwnUiForeground.waitForGame()
             }
             waitSafe(1.5)
             return TransitionResult.Continue
@@ -6880,8 +7418,14 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             // (observed 2026-07-08 on a Palmer -> next-run hand-off).
             if (isUmamusumeDetailsScreen(bitmap)) {
                 lastPostRunLabel = "details_card"
-                if (!ButtonCloseWide.click(iu, sourceBitmap = bitmap)) {
-                    CoordinateTap.tap(gestureUtils, bitmap.width * 0.5, bitmap.height * 0.86, "umamusume_details_close")
+                if (!ButtonCloseWide.click(iu, sourceBitmap = bitmap, expectedGeneration = captureGen)) {
+                    CoordinateTap.tapIfForegroundUnchanged(
+                        gestureUtils,
+                        bitmap.width * 0.5,
+                        bitmap.height * 0.86,
+                        "umamusume_details_close",
+                        captureGeneration = captureGen,
+                    )
                 }
                 MessageLog.i(TAG, "[NAV] Dismissed the post-career \"Umamusume Details\" summary card to continue the between-run hand-off.")
                 waitSafe(1.5)
@@ -7409,32 +7953,34 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             lastBuildAwareLaunchResult = launch
             if (!BuildAwareLaunchGate.canStartCareer(launch.state)) {
                 // Part 5 failure cleanup: reverse any committed borrow, drop the pending launch id, fail closed.
-                if (launch.slotCommitted) {
-                    val rolled = rollbackCommittedBorrow()
-                    MessageLog.w(TAG, "[NAV] [LAUNCH] Build-aware launch blocked (${launch.state}); committed borrow rolled back (empty=$rolled). No career started.")
-                }
+                val rolledBack =
+                    if (launch.slotCommitted) {
+                        val rolled = rollbackCommittedBorrow()
+                        MessageLog.w(TAG, "[NAV] [LAUNCH] Build-aware launch blocked (${launch.state}); ${formatBorrowRollbackLogStatus(rolled)}. No career started.")
+                        rolled
+                    } else {
+                        true
+                    }
                 // Launch-transaction telemetry (Part 4) needs no explicit cancel here: this launch never
                 // adopted its pending id, and the next navigate()'s beginLaunch discards any un-adopted
                 // pending before minting a fresh one, so a blocked attempt cannot poison the next career's
                 // lineage correlation. The active id belongs to a career and is untouched by a pre-tap block.
                 buildAwareLaunchBlocked = true
-                return TransitionResult.Failed(
-                    reason = "Build-aware launch blocked: ${launch.state}${launch.reason?.let { " ($it)" } ?: ""}. Start Career refused; no legacy fallback.",
-                    transition = "SUPPORT_DECK_SCREEN -> PRE_RUN_CONFIRMATION",
-                    recommendedAction = "Push a fresh BUILD_AWARE intent (outcomes/smart_borrow_intent.json) for this target, or disable Build-Aware Launch to use the legacy borrow.",
-                )
+                return buildBlockedBuildAwareFailure(launch, requiredDeck, rolledBack)
             }
             // READY. Required-deck belt-and-suspenders on top of the module's deck-unchanged check: the
             // active deck must be exactly the required one before the tap (the 2026-08-13 wrong-deck rule).
             if (requiredDeck != null && launch.deckNumberAtEnd != null && launch.deckNumberAtEnd != requiredDeck) {
-                if (launch.slotCommitted) rollbackCommittedBorrow()
+                val rolledBack =
+                    if (launch.slotCommitted) {
+                        val rolled = rollbackCommittedBorrow()
+                        MessageLog.w(TAG, "[NAV] [LAUNCH] Build-aware READY active deck ${launch.deckNumberAtEnd} != required $requiredDeck; ${formatBorrowRollbackLogStatus(rolled)}.")
+                        rolled
+                    } else {
+                        true
+                    }
                 buildAwareLaunchBlocked = true
-                return TransitionResult.Failed(
-                    reason = "Build-aware launch reached READY but the active deck is ${launch.deckNumberAtEnd}, not required $requiredDeck; Start Career refused so no TP is spent on the wrong deck.",
-                    transition = "SUPPORT_DECK_SCREEN -> PRE_RUN_CONFIRMATION",
-                    recommendedAction = "Re-select Deck $requiredDeck on the Support Formation screen and restart the queue.",
-                    reasonKey = "REQUIRED_DECK",
-                )
+                return buildReadyWrongDeckFailure(launch.deckNumberAtEnd, requiredDeck, launch.slotCommitted, rolledBack)
             }
             // The module verified deck integrity + the committed borrow identity, satisfying the same
             // pre/post deck latches the legacy path uses at the final confirmation gate.
@@ -7450,19 +7996,13 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 val rolledBack =
                     if (existing.slotCommitted) {
                         val rolled = rollbackCommittedBorrow()
-                        MessageLog.w(TAG, "[NAV] [LAUNCH] Build-aware Start Career retry blocked (deck ${existing.deckNumberAtEnd}->$currentDeck); committed borrow rollback empty=$rolled.")
+                        MessageLog.w(TAG, "[NAV] [LAUNCH] Build-aware Start Career retry blocked (deck ${existing.deckNumberAtEnd}->$currentDeck); ${formatBorrowRollbackLogStatus(rolled)}.")
                         rolled
                     } else {
                         true
                     }
                 buildAwareLaunchBlocked = true
-                val rollbackNote = if (rolledBack) "" else " Friends slot rollback did not confirm empty; verify the borrowed support card before retrying."
-                return TransitionResult.Failed(
-                    reason = "Build-aware Start Career retry refused: active support deck changed or became unreadable (expected ${existing.deckNumberAtEnd}, read $currentDeck).$rollbackNote",
-                    transition = "SUPPORT_DECK_SCREEN -> PRE_RUN_CONFIRMATION",
-                    recommendedAction = "Re-select the expected support deck on Support Formation and restart the queue.$rollbackNote",
-                    reasonKey = "REQUIRED_DECK",
-                )
+                return buildBlockedBuildAwareFailure(revoked, requiredDeck, rolledBack)
             }
         }
 
@@ -7795,6 +8335,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         // belonged to the replaced borrow; clear both so the next pass re-verifies the deck slot.
         deckTypeCountsAttempted = false
         deckTypeCountsAtStart = null
+        deckTypeCountsFailureReason = null
         supportDeckPostBorrowVerified = false
         val refused = lastBorrowPickEntry?.let { borrowEntryCharacter(it) }
         refused?.let { borrowExcludedCharacters.add(it) }
@@ -8697,14 +9238,17 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
      * both Power and Friend are active, falls back to exact digit-half OCR on the "xN" row and
      * accepts the result only if the full OCR row agrees with every resolved pixel stat and legend.
      */
-    private fun readDeckTypeCounts(bitmap: Bitmap): IntArray? {
-        val pixelRead =
-            SupportDeckTypeProbe.readDeck(
+    private fun readDeckTypeCounts(bitmap: Bitmap): IntArray? = readDeckTypeCountsWithReason(bitmap).first
+
+    private fun readDeckTypeCountsWithReason(bitmap: Bitmap): Pair<IntArray?, String?> {
+        val pixelAttempt =
+            SupportDeckTypeProbe.readDeckWithReason(
                 SparkPixelSampler { x, y -> bitmap.getPixel(x, y) },
                 bitmap.width,
                 bitmap.height,
-            ) ?: return null
-        if (pixelRead.exactCounts != null) return pixelRead.exactCounts
+            )
+        val pixelRead = pixelAttempt.read ?: return null to pixelAttempt.failureReason
+        if (pixelRead.exactCounts != null) return pixelRead.exactCounts to null
 
         val raws = ArrayList<String>(deckCountColFractions.size)
         val boxW = (bitmap.width * deckCountBoxW).toInt()
@@ -8736,38 +9280,53 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             raws.add(raw)
         }
         val ocrCounts = parseDeckTypeCounts(raws, activeLegend = pixelRead.activeLegend)
-        return SupportDeckTypeProbe.resolveDeckTypeCounts(pixelRead, ocrCounts)
-    }
-
-    /** One read per launch, at the Start Career tap of the Support Formation screen, where the badges are; [capture] runs only when the check is on. */
-    private fun readDeckTypeCountsOnce(capture: () -> Bitmap) {
-        if (deckTypeCountsAttempted || !SettingsHelper.getBooleanSetting("training", "enableDeckConcentrationCheck", false)) return
-        deckTypeCountsAttempted = true
-        deckTypeCountsAtStart = checkDeckConcentration(capture())
+        val resolved = SupportDeckTypeProbe.resolveDeckTypeCounts(pixelRead, ocrCounts)
+        if (resolved != null) return resolved to null
+        val rawSummary = raws.joinToString(",") { it.trim().replace("\n", " ").ifEmpty { "-" } }
+        return null to "Power and Friend both active; OCR count fallback failed (raw=[$rawSummary])"
     }
 
     /**
-     * Reads the support-deck composition off the deck screen and warns when it looks too spread for
-     * the build. A spread deck (few same-type cards on the build facility) cannot generate the
-     * friendship/rainbow trainings a stacked deck does, so its careers under-perform — this flags
-     * that at turn 0 instead of after a wasted hour. Advisory only: every failure path is swallowed
-     * so the career launch is never blocked by a bad read.
+     * One read per launch, at the Start Career tap of the Support Formation screen, where the badges
+     * are. Always captures deck types for the launch deck record on career scenarios; logs the
+     * advisory concentration warning only when `enableDeckConcentrationCheck` is on.
+     */
+    private fun readDeckTypeCountsOnce(capture: () -> Bitmap) {
+        if (deckTypeCountsAttempted) return
+        val scenario = SettingsHelper.getStringSetting("general", "scenario")
+        if (scenario == "Daily Races" || scenario == "Team Trials") return
+        deckTypeCountsAttempted = true
+        val (counts, failureReason) =
+            try {
+                readDeckTypeCountsWithReason(capture())
+            } catch (e: InterruptedException) {
+                throw e
+            } catch (e: Exception) {
+                null to "exception: ${e.message ?: e.javaClass.simpleName}"
+            }
+        deckTypeCountsAtStart = counts
+        deckTypeCountsFailureReason = failureReason
+        if (counts == null) {
+            MessageLog.w(TAG, "[DECK] Support deck type counts could not be read (${failureReason ?: "no count badge read"}); the run continues normally.")
+            return
+        }
+        if (SettingsHelper.getBooleanSetting("training", "enableDeckConcentrationCheck", false)) {
+            checkDeckConcentration(counts, scenario)
+        }
+    }
+
+    /**
+     * Logs an advisory warning when the read support-deck composition looks too spread for the
+     * build. A spread deck (few same-type cards on the build facility) cannot generate the
+     * friendship/rainbow trainings a stacked deck does, so its careers under-perform. Advisory
+     * only: every failure path is swallowed so the career launch is never blocked.
      *
      * Scenario-aware: Trackblazer decks are intentionally spread and run on Race Bonus, not rainbow
      * concentration, so the count is informational there (the Race-Bonus gate is a separate check).
      * Unity Cup gets extra non-rainbow growth from team mechanics, so its floor is one lower.
      */
-    private fun checkDeckConcentration(bitmap: Bitmap): IntArray? {
+    private fun checkDeckConcentration(counts: IntArray, scenario: String) {
         try {
-            if (!SettingsHelper.getBooleanSetting("training", "enableDeckConcentrationCheck", false)) return null
-            val scenario = SettingsHelper.getStringSetting("general", "scenario")
-            if (scenario == "Daily Races" || scenario == "Team Trials") return null // No support deck in misc modes.
-
-            val counts = readDeckTypeCounts(bitmap)
-            if (counts == null) {
-                MessageLog.w(TAG, "[DECK] Support deck type counts could not be read (no count badge read); skipping the concentration check. The run continues normally.")
-                return null
-            }
             val breakdown = deckStatLabels.indices.joinToString(", ") { "${deckStatLabels[it]}=${counts[it]}" }
 
             if (scenario == "Trackblazer") {
@@ -8775,7 +9334,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                     TAG,
                     "[DECK] Support deck: $breakdown. Trackblazer is Race-Bonus-driven, not rainbow-concentration-driven, so the count is informational here (the Race Bonus check is separate).",
                 )
-                return counts
+                return
             }
 
             // Resolve the build's core stat from the preset (spark focus first, then top priority).
@@ -8785,7 +9344,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             val coreIndex = core?.let { c -> deckStatLabels.indexOfFirst { it.equals(c, ignoreCase = true) } } ?: -1
             if (coreIndex < 0) {
                 MessageLog.i(TAG, "[DECK] Support deck: $breakdown. Build core stat unresolved (no focusOnSparkStatTarget/statPrioritization); skipping the concentration warning.")
-                return counts
+                return
             }
 
             val baseFloor = SettingsHelper.getIntSetting("training", "deckConcentrationCardFloor", 4)
@@ -8797,53 +9356,40 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 MessageLog.w(
                     TAG,
                     "[DECK] Likely rainbow-starved deck for a $coreLabel build: only $coreCount $coreLabel support card(s), want >= $floor for $scenario. Full deck: $breakdown. " +
-                        "A spread deck makes few $coreLabel rainbows, which the training scorer needs for big stat turns. Consider 4-5 $coreLabel cards. (Advisory only — the run continues.)",
+                        "A spread deck makes few $coreLabel rainbows, which the training scorer needs for big stat turns. Consider 4-5 $coreLabel cards. (Advisory only: the run continues.)",
                 )
             } else {
                 MessageLog.i(TAG, "[DECK] Deck concentration OK for a $coreLabel build: $coreCount $coreLabel card(s) (floor $floor for $scenario). Full deck: $breakdown.")
             }
-            return counts
         } catch (e: InterruptedException) {
             throw e
         } catch (e: Exception) {
             MessageLog.w(TAG, "[DECK] Concentration check skipped (read failed: ${e.message}). The run continues normally.")
-            return null
         }
     }
 
     /**
      * What this launch read of its deck, for the career that adopts this launch id ([LaunchDeckObservation.forCareer]).
      * Nothing new is read: the deck slot is the required deck the formation gate verified before and after the borrow,
-     * [typeCounts] is the concentration check's read when that check is on, and the borrow is the last row tap sent.
+     * [typeCounts] is the Support Formation pixel/OCR type count read taken before tapping Start Career, and the borrow
+     * is the last row tap sent.
      */
     private fun buildLaunchDeckObservation(typeCounts: IntArray?): LaunchDeckObservation? {
         val launchTxId = LaunchTransactionGate.pending?.id ?: return null
         val requiredDeck = requestedSupportDeckIndex
         val postBorrowVerified = supportDeckPostBorrowVerified || (requiredDeck != null && lastBuildAwareLaunchResult?.deckNumberAtEnd == requiredDeck)
-        val slot = requiredDeck?.takeIf { supportDeckPreBorrowVerified && postBorrowVerified }
-        val slotReason =
-            when {
-                requiredDeck == null -> "not read: Required Support Deck is off"
-                slot == null -> "Deck $requiredDeck was not verified on both sides of the borrow"
-                else -> null
-            }
-        val typeCountsReason = deckTypeCountsReason()
         val pinnedName = activePreferredBorrowName()
-        val borrow = launchBorrowTap?.let { (identity, action) -> launchBorrowFromTap(identity, action, listOfNotNull(pinnedName) + SmartBorrowList.priority) }
-        val borrowReason =
-            when {
-                borrow != null -> null
-                !borrowPickerOpenedThisLaunch -> "not tapped: the Friends slot was already filled"
-                else -> "not tapped: the picker opened but no row tap was recorded"
-            }
-        return LaunchDeckObservation(
-            launchTransactionId = launchTxId,
-            slot = slot,
-            slotReason = slotReason,
-            typeCounts = typeCounts?.toList(),
-            typeCountsReason = typeCountsReason,
-            borrow = borrow,
-            borrowReason = borrowReason,
+        return assembleLaunchDeckObservation(
+            launchTxId = launchTxId,
+            requiredDeck = requiredDeck,
+            supportDeckPreBorrowVerified = supportDeckPreBorrowVerified,
+            postBorrowVerified = postBorrowVerified,
+            typeCounts = typeCounts,
+            typeCountsAttempted = deckTypeCountsAttempted,
+            typeCountsFailureReason = deckTypeCountsFailureReason,
+            launchBorrowTap = launchBorrowTap,
+            borrowPickerOpenedThisLaunch = borrowPickerOpenedThisLaunch,
+            curatedBorrows = listOfNotNull(pinnedName) + SmartBorrowList.priority,
         )
     }
 
@@ -8852,19 +9398,43 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
      * player then starts by hand (which adopts the still pending launch id) records "not observed" rather than this deck.
      */
     private fun publishLaunchDeckObservation(observation: LaunchDeckObservation?) {
-        if (observation == null) return
         LaunchDeckObservation.latest = observation
+        if (observation == null) {
+            runCatching {
+                StartModule.setQueueStateValue(
+                    context,
+                    com.steve1316.uma_android_automation.bot.LAUNCH_DECK_OBSERVATION_SETTING,
+                    "",
+                )
+            }
+            return
+        }
+        val scenarioToken = SettingsHelper.getStringSetting("general", "scenario").trim()
+        val traineeToken = borrowLaunchTraineeTarget.trim()
+        if (traineeToken.isNotEmpty() && scenarioToken.isNotEmpty()) {
+            runCatching {
+                StartModule.setQueueStateValue(
+                    context,
+                    com.steve1316.uma_android_automation.bot.LAUNCH_DECK_OBSERVATION_SETTING,
+                    com.steve1316.uma_android_automation.bot.persistedLaunchDeckValue(
+                        observation = observation,
+                        trainee = traineeToken,
+                        scenario = scenarioToken,
+                        atMs = System.currentTimeMillis(),
+                    ),
+                )
+            }
+        } else {
+            runCatching {
+                StartModule.setQueueStateValue(
+                    context,
+                    com.steve1316.uma_android_automation.bot.LAUNCH_DECK_OBSERVATION_SETTING,
+                    "",
+                )
+            }
+        }
         MessageLog.i(TAG, launchDeckLogLine(observation))
     }
-
-    /** Why [deckTypeCountsAtStart] is null, for the deck record. */
-    private fun deckTypeCountsReason(): String? =
-        when {
-            deckTypeCountsAtStart != null -> null
-            !SettingsHelper.getBooleanSetting("training", "enableDeckConcentrationCheck", false) -> "not read: Deck Concentration Check is off"
-            deckTypeCountsAttempted -> "read failed: no count badge read on the Support Formation screen"
-            else -> "not read: this launch did not pass the Support Formation Start Career tap"
-        }
 
     /**
      * Read-only diagnostic for calibrating the deck-composition count read against a live device.
@@ -11444,29 +12014,60 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             // Passive lineage capture: on the populated summary, before Next. Observational and
             // fail-open - any failure is swallowed here so the launch always proceeds to Next, it
             // runs at most once, and it is off unless enableLineageCapture is set.
+            var captureEligible = false
             if (!lineageCaptureAttempted && SettingsHelper.getBooleanSetting("runQueue", "enableLineageCapture", false)) {
                 lineageCaptureAttempted = true
                 // The Sparks view it opens and closes by fixed points is measured on 1080x1920 only.
                 if (SharedData.displayWidth != 1080 || SharedData.displayHeight != 1920) {
                     MessageLog.i(TAG, "[LINEAGE] Passive lineage capture is skipped on a ${SharedData.displayWidth}x${SharedData.displayHeight} screen.")
                 } else {
-                    try {
-                        captureLineageTelemetry()
-                    } catch (e: Exception) {
-                        MessageLog.w(TAG, "[LINEAGE] Passive lineage capture failed; continuing the launch unchanged. $e")
-                    }
+                    captureEligible = true
                 }
             }
-            MessageLog.i(TAG, "[NAV] Legacy Auto-Select already done this session. Clicking Next to advance...")
-            if (ButtonNext.click(iu)) {
-                waitSafe(2.0)
-                return TransitionResult.Continue
+            return when (
+                legacyPostAutoSelectState.step(
+                    runLineageCapture = captureEligible,
+                    captureLineage = {
+                        try {
+                            captureLineageTelemetry()
+                        } catch (e: InterruptedException) {
+                            throw e
+                        } catch (e: Exception) {
+                            MessageLog.w(TAG, "[LINEAGE] Passive lineage capture failed; continuing the launch unchanged. $e")
+                        }
+                    },
+                    isLegacySelectVisible = { isLegacySelectVisible() },
+                    clickNext = {
+                        MessageLog.i(TAG, "[NAV] Legacy Auto-Select already done this session. Clicking Next to advance...")
+                        ButtonNext.click(iu)
+                    },
+                )
+            ) {
+                LegacyPostAutoSelectOutcome.ADVANCED -> {
+                    waitSafe(2.0)
+                    TransitionResult.Continue
+                }
+                LegacyPostAutoSelectOutcome.REDETECT_SCREEN -> {
+                    MessageLog.w(TAG, "[NAV] Legacy Select is no longer confirmed on screen before Next; re-detecting screen.")
+                    TransitionResult.Continue
+                }
+                LegacyPostAutoSelectOutcome.RETRY_NEXT -> {
+                    MessageLog.w(
+                        TAG,
+                        "[NAV] Legacy Select still on screen after ButtonNext miss (${legacyPostAutoSelectState.nextClickFailures}/$LEGACY_NEXT_MAX_RETRIES). Waiting to retry Next...",
+                    )
+                    waitSafe(1.5)
+                    TransitionResult.Continue
+                }
+                LegacyPostAutoSelectOutcome.FAILED -> {
+                    TransitionResult.Failed(
+                        reason = "LEGACY_SELECT_SCREEN detected after Auto-Select but ButtonNext click failed.",
+                        transition = "LEGACY_SELECT_SCREEN -> SUPPORT_DECK_SCREEN",
+                        recommendedAction = "Manually click Next on the Legacy Select screen and restart the queue.",
+                        reasonKey = "STUCK_ON_SCREEN",
+                    )
+                }
             }
-            return TransitionResult.Failed(
-                reason = "LEGACY_SELECT_SCREEN detected after Auto-Select but ButtonNext click failed.",
-                transition = "LEGACY_SELECT_SCREEN -> SUPPORT_DECK_SCREEN",
-                recommendedAction = "Manually click Next on the Legacy Select screen and restart the queue.",
-            )
         }
 
         if (pendingLegacyConfirmAutoSelectDialog) {
@@ -11563,59 +12164,77 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         var rows = readLegacySparkRows(SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }, bitmap.height)
         if (rows.none { it.kind == SparkRowKind.STAT }) {
             MessageLog.w(TAG, "[LINEAGE] The Sparks view did not open (no factor rows found); skipping capture.")
-            returnFromLegacySparksView()
             return
         }
 
-        val accumulator = LegacyLineageAccumulator()
-        val observed = mutableListOf<LineageAncestorObservation>()
-        var scrolls = 0
-        while (true) {
-            val alreadyHave = accumulator.ancestors.size
-            accumulator.offerFrame(rows)
-            val nowHave = accumulator.ancestors
-            for (i in alreadyHave until nowHave.size) {
-                observed.add(ocrLineageAncestorBlock(bitmap, nowHave[i]))
+        var interrupted = false
+        try {
+            val accumulator = LegacyLineageAccumulator()
+            val observed = mutableListOf<LineageAncestorObservation>()
+            var scrolls = 0
+            while (true) {
+                val alreadyHave = accumulator.ancestors.size
+                accumulator.offerFrame(rows)
+                val nowHave = accumulator.ancestors
+                for (i in alreadyHave until nowHave.size) {
+                    observed.add(ocrLineageAncestorBlock(bitmap, nowHave[i]))
+                }
+                if (accumulator.complete || accumulator.stalledRounds >= 2 || scrolls >= maxScrolls) break
+                OwnUiForeground.waitForGame()
+                gestureUtils.swipeCanonical(scrollX, scrollFromY, scrollX, scrollToY, duration = 900L)
+                scrolls++
+                waitSafe(0.9)
+                bitmap = iu.getSourceBitmap()
+                rows = readLegacySparkRows(SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }, bitmap.height)
             }
-            if (accumulator.complete || accumulator.stalledRounds >= 2 || scrolls >= maxScrolls) break
-            OwnUiForeground.waitForGame()
-            gestureUtils.swipeCanonical(scrollX, scrollFromY, scrollX, scrollToY, duration = 900L)
-            scrolls++
-            waitSafe(0.9)
-            bitmap = iu.getSourceBitmap()
-            rows = readLegacySparkRows(SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }, bitmap.height)
-        }
 
-        val event =
-            assembleLineageEvent(
-                launchTransactionId = launchTxId,
-                ts = System.currentTimeMillis(),
-                scenario = scenario,
-                trainee = trainee,
-                overallAffinity = null,
-                guestsIncluded = guestsIncluded,
-                observedAncestors = observed,
-                factorDomain = com.steve1316.uma_android_automation.utils.VeteranFactorDomain.loadFromAssets(context),
+            val event =
+                assembleLineageEvent(
+                    launchTransactionId = launchTxId,
+                    ts = System.currentTimeMillis(),
+                    scenario = scenario,
+                    trainee = trainee,
+                    overallAffinity = null,
+                    guestsIncluded = guestsIncluded,
+                    observedAncestors = observed,
+                    factorDomain = com.steve1316.uma_android_automation.utils.VeteranFactorDomain.loadFromAssets(context),
+                )
+            MessageLog.i(
+                TAG,
+                "[LINEAGE] Captured ${event.ancestors.size}/$LEGACY_EXPECTED_ANCESTORS ancestors, status=${event.captureStatus} after $scrolls scroll(s).",
             )
-        MessageLog.i(
-            TAG,
-            "[LINEAGE] Captured ${event.ancestors.size}/$LEGACY_EXPECTED_ANCESTORS ancestors, status=${event.captureStatus} after $scrolls scroll(s).",
-        )
-        OutcomeCorpus.append(context, serializeLineageEvent(event), OutcomeCorpus.LINEAGE_PATH)
-
-        returnFromLegacySparksView()
+            OutcomeCorpus.append(context, serializeLineageEvent(event), OutcomeCorpus.LINEAGE_PATH)
+        } catch (e: InterruptedException) {
+            interrupted = true
+            throw e
+        } finally {
+            if (!interrupted) {
+                try {
+                    returnFromLegacySparksView(sparksViewProvenOpen = true)
+                } catch (e: InterruptedException) {
+                    throw e
+                } catch (e: Exception) {
+                    MessageLog.w(TAG, "[LINEAGE] Returning from Sparks view failed after capture; re-detecting screen. $e")
+                }
+            }
+        }
     }
 
     /** OCR each factor-row name of one accepted ancestor block against [bitmap], pairing it with the
      * pixel-classified kind and stars. An unreadable name stays as empty evidence, never dropped. */
-    private fun ocrLineageAncestorBlock(bitmap: Bitmap, block: LegacyAncestorBlock): LineageAncestorObservation {
+    internal fun ocrLineageAncestorBlock(
+        block: LegacyAncestorBlock,
+        readRegion: (IntArray) -> String,
+    ): LineageAncestorObservation {
         val factors =
             block.rows.map { row ->
                 val region = legacyNameOcrRegion(row.rowY)
                 val name =
                     try {
-                        iu.performOCROnRegion(bitmap, region[0], region[1], region[2], region[3], debugName = "legacy_factor").trim()
-                    } catch (e: Exception) {
+                        readRegion(region).trim()
+                    } catch (e: InterruptedException) {
+                        throw e
+                    } catch (_: Exception) {
                         ""
                     }
                 LineageFactorObservation(row.kind, name, row.filledStars, row.ambiguousStars > 0, row.clipped)
@@ -11623,18 +12242,44 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         return LineageAncestorObservation(portraitObserved = block.statRow?.portraitOnRail ?: false, factors = factors)
     }
 
-    /** Best-effort return from the Sparks view to Legacy Select. Bounded; if it cannot confirm the
-     * return, the launch loop's own state detection re-converges - the caller proceeds regardless. */
-    private fun returnFromLegacySparksView() {
-        for (attempt in 0 until 3) {
-            CoordinateTap.tap(gestureUtils, lineageCloseButtonX, lineageCloseButtonY, "legacy_sparks_close")
-            waitSafe(1.2)
-            val bitmap = iu.getSourceBitmap()
-            if (ButtonAutoSelect.check(iu, sourceBitmap = bitmap) || LabelLegacySelectTitle.check(iu, sourceBitmap = bitmap)) {
-                return
-            }
+    private fun ocrLineageAncestorBlock(bitmap: Bitmap, block: LegacyAncestorBlock): LineageAncestorObservation =
+        ocrLineageAncestorBlock(block) { region ->
+            iu.performOCROnRegion(bitmap, region[0], region[1], region[2], region[3], debugName = "legacy_factor")
         }
-        MessageLog.w(TAG, "[LINEAGE] Could not confirm return to Legacy Select after closing the Sparks view; the launch loop will re-detect the screen.")
+
+    private fun isLegacySelectVisible(bitmap: Bitmap = iu.getSourceBitmap()): Boolean =
+        ButtonAutoSelect.check(iu, sourceBitmap = bitmap) || LabelLegacySelectTitle.check(iu, sourceBitmap = bitmap)
+
+    /** Best-effort return from the Sparks view to Legacy Select. Only taps Close when the Sparks
+     * view was proven open and Legacy Select is not already visible, because (538, 1774) lands on
+     * the Home tab when Legacy Select is on screen. */
+    private fun returnFromLegacySparksView(sparksViewProvenOpen: Boolean): Boolean {
+        var beforeBitmap: Bitmap? = null
+        val returned =
+            runLegacySparksCloseLoop(
+                sparksViewProvenOpen = sparksViewProvenOpen,
+                isLegacySelectVisible = {
+                    val bmp = iu.getSourceBitmap()
+                    beforeBitmap = bmp
+                    isLegacySelectVisible(bmp)
+                },
+                isStillInSparks = {
+                    val bmp = beforeBitmap ?: iu.getSourceBitmap()
+                    readLegacySparkRows(SparkPixelSampler { x, y -> bmp.getPixel(x, y) }, bmp.height).isNotEmpty()
+                },
+                clickCloseButton = {
+                    val bmp = beforeBitmap ?: iu.getSourceBitmap()
+                    ButtonClose.click(iu, sourceBitmap = bmp)
+                },
+                tapFixedClose = {
+                    CoordinateTap.tap(gestureUtils, lineageCloseButtonX, lineageCloseButtonY, "legacy_sparks_close")
+                },
+                waitAfterTap = { waitSafe(1.2) },
+            )
+        if (!returned && sparksViewProvenOpen) {
+            MessageLog.w(TAG, "[LINEAGE] Could not confirm return to Legacy Select after closing the Sparks view; the launch loop will re-detect the screen.")
+        }
+        return returned
     }
 
     private fun handlePreRunConfirmation(): TransitionResult {
@@ -11724,25 +12369,23 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         val launchDeck = buildLaunchDeckObservation(deckTypeCountsAtStart)
 
         MessageLog.i(TAG, "[NAV] Clicking 'Start Career!'...")
+        if (isHardStopped()) return TransitionResult.Continue
 
         if (ButtonStartCareer.click(iu) || ButtonStartCareerOffset.click(iu) || ButtonStartCareerRight.click(iu)) {
             careerStartTapped = true
-            runCatching { StartModule.clearPersistedCareerEndKey(context) }
-            publishLaunchDeckObservation(launchDeck)
+            onStartCareerTapped(
+                clearPriorCareerState = { StartModule.clearPriorCareerInFlightState(context) },
+                publishLaunchDeck = { publishLaunchDeckObservation(launchDeck) },
+            )
             waitSafe(3.0)
-            // Check for a second "Start Career!" confirmation screen.
-            if (ButtonStartCareer.check(iu) || ButtonStartCareerOffset.check(iu) || ButtonStartCareerRight.check(iu)) {
-                MessageLog.i(TAG, "[NAV] Second 'Start Career!' confirmation detected. Clicking...")
-                // Short-circuit: if the primary template clicks the button successfully, do NOT
-                // also fire the offset variant. Without this guard, the offset click lands on
-                // whatever screen appeared after the first click (cinematic, dialog) and produces
-                // an unintended early tap. Same rule down the chain: at most ONE click fires.
-                if (!ButtonStartCareer.click(iu) && !ButtonStartCareerOffset.click(iu)) {
-                    ButtonStartCareerRight.click(iu)
-                }
-                waitSafe(3.0)
-            }
-            return TransitionResult.Continue
+            return handleSecondStartCareerConfirmation(
+                checkSecondConfirmation = { ButtonStartCareer.check(iu) || ButtonStartCareerOffset.check(iu) || ButtonStartCareerRight.check(iu) },
+                clickPrimary = { ButtonStartCareer.click(iu, isStopped = ::isHardStopped) },
+                clickOffset = { ButtonStartCareerOffset.click(iu, isStopped = ::isHardStopped) },
+                clickRight = { ButtonStartCareerRight.click(iu, isStopped = ::isHardStopped) },
+                waitAfterSecondClick = { waitSafe(3.0) },
+                isStopped = ::isHardStopped,
+            )
         }
 
         return TransitionResult.Failed(
@@ -11750,6 +12393,43 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             transition = "PRE_RUN_CONFIRMATION -> CINEMATIC_INTRO",
             recommendedAction = "Manually click 'Start Career!' and restart the queue.",
         )
+    }
+
+    /**
+     * Handles an optional second "Start Career!" confirmation after the first tap.
+     *
+     * When all click templates miss (for example the first tap was already accepted and the
+     * confirmation left the screen between check and click), leaves [careerStartTapped] intact
+     * and [careerLaunchAccepted] false, returning [TransitionResult.Continue] so the next
+     * detection tick observes whether the game entered loading/intro, showed TP Restore, or
+     * stayed on confirmation.
+     */
+    internal fun handleSecondStartCareerConfirmation(
+        checkSecondConfirmation: () -> Boolean,
+        clickPrimary: () -> Boolean,
+        clickOffset: () -> Boolean,
+        clickRight: () -> Boolean,
+        waitAfterSecondClick: () -> Unit,
+        isStopped: () -> Boolean = ::isStopOrInterruptRequested,
+        logInfo: (String) -> Unit = { MessageLog.i(TAG, it) },
+        logWarn: (String) -> Unit = { MessageLog.w(TAG, it) },
+    ): TransitionResult {
+        if (isStopped()) return TransitionResult.Continue
+        if (checkSecondConfirmation()) {
+            if (isStopped()) return TransitionResult.Continue
+            logInfo("[NAV] Second 'Start Career!' confirmation detected. Clicking...")
+            // Short-circuit: if the primary template clicks the button successfully, do NOT
+            // also fire the offset variant. Without this guard, the offset click lands on
+            // whatever screen appeared after the first click (cinematic, dialog) and produces
+            // an unintended early tap. Same rule down the chain: at most ONE click fires.
+            val secondClicked = clickPrimary() || clickOffset() || clickRight()
+            if (secondClicked) {
+                waitAfterSecondClick()
+            } else {
+                logWarn("[NAV] Second 'Start Career!' confirmation click missed; continuing to re-detect screen state.")
+            }
+        }
+        return TransitionResult.Continue
     }
 
     /**

@@ -79,6 +79,16 @@ internal fun isUnobstructedTrainingMenu(
     raceDayRibbonVisible: () -> Boolean,
 ): Boolean = !dialogVisible && (trainingVisible() || restVisible() || raceDayRibbonVisible())
 
+/**
+ * True when a turn-committing confirmation or cancelable startup dialog is still visible after
+ * [settleResumedCareer] returns (either because repeated Cancel presses failed to dismiss it or
+ * because Cancel failed template detection). Handing such a frame to navigation or the campaign
+ * loop would let [DialogHandler] press OK and spend the turn or enter the race.
+ *
+ * The Grand Concert lesson probe matches any tall green dialog whose top-right area has chroma
+ * >= 60 (such as the Close-only career-end Umamusume Details card), so without Cancel visible it
+ * requires a lesson dialog title ("Confirmation", "Schedule", or "Schedule Race").
+ */
 internal fun hasUnsettledResumeCommitDialog(screen: ResumeScreen): Boolean =
     resumeSettleStep(screen)?.action == ResumeSettleAction.CANCEL ||
         screen.dialogTitle in TURN_COMMIT_DIALOG_TITLES ||
@@ -208,7 +218,9 @@ internal fun <T> confirmValidatedSkillListExitResult(
     if (isStopped() || ownUiInFront() || foregroundGeneration() != startGen) return SkillListExitConfirmResult.FAILED_OR_STOPPED
     val read = inspect(frame)
     if (isStopped() || ownUiInFront() || foregroundGeneration() != startGen) return SkillListExitConfirmResult.FAILED_OR_STOPPED
-    if (!read.isConfirmedExitDialog) return SkillListExitConfirmResult.NO_DIALOG
+    if (!read.isConfirmedExitDialog) {
+        return if (read.bannerVisible) SkillListExitConfirmResult.FAILED_OR_STOPPED else SkillListExitConfirmResult.NO_DIALOG
+    }
     return if (clickOk(frame)) SkillListExitConfirmResult.CONFIRMED else SkillListExitConfirmResult.FAILED_OR_STOPPED
 }
 
@@ -286,22 +298,32 @@ internal fun executeResumeSettlePress(
     clickBack: () -> Boolean,
     confirmDiscardExit: () -> Boolean,
     onLog: (String) -> Unit = {},
+    resetTapStarted: () -> Boolean = { true },
+    foregroundGeneration: () -> Long = { OwnUiForeground.generation() },
 ): Boolean {
     if (isStopped()) return false
     var resetPressed = false
+    var resetInterrupted = false
     var logged = false
     try {
         val effectiveAction =
             if (step.action == ResumeSettleAction.RESET_AND_BACK) {
-                resetPressed = clickReset()
-                if (isStopped()) {
+                val startGen = foregroundGeneration()
+                resetPressed =
+                    try {
+                        clickReset()
+                    } catch (e: InterruptedException) {
+                        resetInterrupted = true
+                        throw e
+                    }
+                if (isStopped() || foregroundGeneration() != startGen) {
                     logged = true
                     resumeSettlePressLog(step, resetPressed, pressed = false)?.let(onLog)
                     return false
                 }
                 if (resetPressed) {
                     waitAfterReset()
-                    if (isStopped()) {
+                    if (isStopped() || foregroundGeneration() != startGen) {
                         logged = true
                         resumeSettlePressLog(step, resetPressed, pressed = false)?.let(onLog)
                         return false
@@ -327,8 +349,9 @@ internal fun executeResumeSettlePress(
         resumeSettlePressLog(step, resetPressed, pressed)?.let(onLog)
         return pressed
     } finally {
-        if (resetPressed && !logged) {
-            resumeSettlePressLog(step, resetPressed, pressed = false)?.let(onLog)
+        val resetAttempted = resetPressed || (resetInterrupted && resetTapStarted())
+        if (resetAttempted && !logged) {
+            resumeSettlePressLog(step, resetPressed = true, pressed = false)?.let(onLog)
         }
     }
 }

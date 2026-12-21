@@ -168,7 +168,7 @@ internal fun markCareerEndKeyCreditedIfMatches(
     creditedRun: Int,
 ): CareerEndKey? {
     if (saved == null || expected == null || !careerEndKeysMatchIdentity(saved, expected)) return null
-    if (saved.credited && saved.creditedRun != null && saved.creditedRun != creditedRun) return null
+    if (saved.credited && saved.creditedRun != creditedRun) return null
     return markCareerEndKeyCredited(saved, creditedRun)
 }
 
@@ -179,8 +179,9 @@ internal fun clearCareerEndKeyCredit(saved: CareerEndKey?): CareerEndKey? =
 /**
  * Clears the credited flag on [saved] only when [expected] is non-null, identifies the same
  * recorded career-end row, and (when [expectedCreditedRun] is given) belongs to that run. Returns
- * null when this run wrote no key or recorded a different career, so a single-run or queued
- * revocation never clears an earlier career's credit.
+ * null when this run wrote no key, recorded a different career, or [saved] is already credited
+ * without proving [expectedCreditedRun] owned that credit, so revocation never clears an earlier
+ * or unowned career's credit.
  */
 internal fun clearCareerEndKeyCreditIfMatches(
     saved: CareerEndKey?,
@@ -188,7 +189,7 @@ internal fun clearCareerEndKeyCreditIfMatches(
     expectedCreditedRun: Int? = null,
 ): CareerEndKey? {
     if (saved == null || expected == null || !careerEndKeysMatchIdentity(saved, expected)) return null
-    if (expectedCreditedRun != null && saved.creditedRun != null && saved.creditedRun != expectedCreditedRun) return null
+    if (expectedCreditedRun != null && (saved.credited || saved.creditedRun != null) && saved.creditedRun != expectedCreditedRun) return null
     return clearCareerEndKeyCredit(saved)
 }
 

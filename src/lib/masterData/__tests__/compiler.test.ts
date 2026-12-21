@@ -418,13 +418,25 @@ describe("real committed dataset", () => {
 
     it("current snapshot counts (update intentionally when the scrape changes)", () => {
         const r = compileMasterData(inputs())
-        expect(r.stats.skillCompiledCount).toBe(884)
-        expect(r.stats.uniqueSkillIdCount).toBe(884)
+        expect(r.stats.skillCompiledCount).toBe(895)
+        expect(r.stats.uniqueSkillIdCount).toBe(895)
         expect(r.stats.raceCompiledCount).toBe(402)
         expect(r.stats.uniqueRaceKeyCount).toBe(402)
         expect(r.stats.distinctBareRaceNameCount).toBe(296)
         expect(r.stats.bareNameCollisionCount).toBe(106)
-        expect(r.stats.objectiveReferencesChecked).toBe(580)
+        expect(r.stats.objectiveReferencesChecked).toBe(596)
+    })
+
+    it("carries Daiichi Ruby unique and pressure-chain community tiers", () => {
+        const r = compileMasterData(inputs())
+        const reader = createMasterDataReader(r.artifacts!)
+        const everSupreme = reader.skillById(100851)
+        const vying = reader.skillById(202541)
+        const creepingPressure = reader.skillById(202542)
+
+        expect(everSupreme).toMatchObject({ id: 100851, name: "Ever Supreme", tier: 1 })
+        expect(vying).toMatchObject({ id: 202541, name: "Vying for the Throne", tier: 0 })
+        expect(creepingPressure).toMatchObject({ id: 202542, name: "Creeping Pressure", tier: 0 })
     })
 
     // Event names and ordered outcomes from src/data/supports.json.

@@ -43,6 +43,18 @@ class DuplicateCareerEndWindowTest {
         error("StartModule.kt not found")
     }
 
+    private fun gameSrc(): String {
+        var dir: File? = File(System.getProperty("user.dir") ?: ".")
+        repeat(5) {
+            val a = File(dir, "src/main/java/com/steve1316/uma_android_automation/bot/Game.kt")
+            if (a.isFile) return a.readText().replace("\r\n", "\n")
+            val b = File(dir, "android/app/src/main/java/com/steve1316/uma_android_automation/bot/Game.kt")
+            if (b.isFile) return b.readText().replace("\r\n", "\n")
+            dir = dir?.parentFile
+        }
+        error("Game.kt not found")
+    }
+
     @Test
     fun `stop during the duplicate finalize restores PHASE_LAUNCHING and the next Start does not double-credit X`() {
         // Start 2: resume PHASE_LAUNCHING(1) -> run 2; persisted CareerEndKey knows X was credited to run 1.
@@ -177,7 +189,7 @@ class DuplicateCareerEndWindowTest {
     fun `StartModule wires persisted credit, haltCareerNotFinished clear, and pending-run resolver exits`() {
         val src = startModuleSrc()
         val haltBody = src.substringAfter("fun haltCareerNotFinished(run: Int) {").substringBefore("\n                }\n")
-        assertTrue(haltBody.contains("clearPersistedCareerEndCredit(context, currentRunCareerEndKey, run)"), "haltCareerNotFinished must clear persisted CareerEndKey credit only for the current run's key and owner")
+        assertTrue(haltBody.contains("revokeCareerEndCreditAndSaveQueueState("), "haltCareerNotFinished must clear persisted CareerEndKey credit and save PHASE_CAREER atomically for the current run")
         val loop = src.substringAfter("for (i in startFromRun..totalRuns) {").substringBefore("ledger.completedRuns = completedRuns")
         assertTrue(loop.contains("currentRunCareerEndKey = if (lastCareerEndSeq != careerEndSeqBeforeRun) lastCareerEndKey else null"))
         assertTrue(loop.contains("markPersistedCareerEndCredited(context, i, currentRunCareerEndKey)"))
@@ -188,9 +200,41 @@ class DuplicateCareerEndWindowTest {
         val finalizeHaltBody = loop.substring(finalizeHaltIdx, whenIdx)
         assertTrue(finalizeHaltBody.contains("queueHaltRun = i - 1"))
         assertTrue(finalizeHaltBody.contains("queueHaltCareerInFlight = dupReportCareerInFlight"))
-        assertTrue(finalizeHaltBody.contains("restorePendingRun(i)"))
+        assertTrue(finalizeHaltBody.contains("restorePendingRun(i, dupReportCareerInFlight)"))
         assertTrue(finalizeHaltBody.contains("duplicateFinalizeHaltReason(i, navError.reasonKey, dupReportCareerInFlight, navError.message)"))
         assertTrue(loop.contains("phase = PHASE_LAUNCHING, completedRuns = completedRuns"))
+    }
+
+    @Test
+    fun `post-finalize duplicate exit prefers Stop over Skip and manual stop keeps non-started run pending`() {
+        // Simultaneous Stop + Skip before replacement launch: Stop wins over Skip.
+        assertEquals(
+            StartModule.Companion.DuplicateExitKind.STOPPED_BEFORE_RELAUNCH,
+            StartModule.duplicatePostFinalizeExitKind(relaunchedCareerInFlight = false, stopRequested = true, skipRequested = true),
+        )
+        assertEquals(
+            StartModule.Companion.DuplicateExitKind.STOPPED_BEFORE_RELAUNCH,
+            StartModule.duplicatePostFinalizeExitKind(relaunchedCareerInFlight = false, stopRequested = true, skipRequested = false),
+        )
+        assertEquals(
+            StartModule.Companion.DuplicateExitKind.SKIPPED_BEFORE_RELAUNCH,
+            StartModule.duplicatePostFinalizeExitKind(relaunchedCareerInFlight = false, stopRequested = false, skipRequested = true),
+        )
+        assertEquals(
+            StartModule.Companion.DuplicateExitKind.NONE,
+            StartModule.duplicatePostFinalizeExitKind(relaunchedCareerInFlight = true, stopRequested = true, skipRequested = true),
+        )
+        // Manual-stop branch via duplicateCareerEndInterruptResult (both stop+skip and pure stop) returns
+        // a non-started error whose effective result is TASK_RESULT_MANUALLY_STOPPED, while bot stop preserves its reason.
+        val bothStopAndSkip = StartModule.duplicateCareerEndInterruptResult(stopRequested = true, skipRequested = true, botStopReason = null)!!
+        assertTrue(bothStopAndSkip is TaskResult.Error && !bothStopAndSkip.careerStarted)
+        assertEquals(TaskResultCode.TASK_RESULT_MANUALLY_STOPPED, StartModule.resultForStoppedRun(bothStopAndSkip, null).code)
+        assertTrue(StartModule.stopEndedRunLaunch(bothStopAndSkip, careerInFlight = false))
+        val botStopped = StartModule.duplicateCareerEndInterruptResult(stopRequested = true, skipRequested = true, botStopReason = "watchdog stop")!!
+        assertEquals(TaskResultCode.TASK_RESULT_MANUALLY_STOPPED, botStopped.code)
+        assertEquals("watchdog stop", botStopped.message)
+        val pureSkip = StartModule.duplicateCareerEndInterruptResult(stopRequested = false, skipRequested = true, botStopReason = null)!!
+        assertEquals(TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE, pureSkip.code)
     }
 
     @Test
@@ -223,6 +267,64 @@ class DuplicateCareerEndWindowTest {
                 detail = "finish lost",
             )
         assertTrue(notFinished.contains("could not finish the prior credited career"))
+    }
+
+    @Test
+    fun `buildDuplicateRelaunchFailureResolution propagates leftCareer into both careerInFlight and careerStarted`() {
+        // Case 1: finalize failed before Home (for example UNSPENT_SKILL_POINTS on CAREER_SUMMARY -> leftCareer == true).
+        val stuckFinalize =
+            NavigationResult(
+                success = false,
+                lastDetectedState = "CAREER_SUMMARY",
+                failureReason = "unspent skill points",
+                reasonKey = "UNSPENT_SKILL_POINTS",
+            )
+        val resOccupied =
+            StartModule.buildDuplicateRelaunchFailureResolution(
+                runIndex = 2,
+                navResult = stuckFinalize,
+                careerEndSeqBeforeRun = 4L,
+                seqAfterInitialDuplicate = 5L,
+                initialCareerInFlight = false,
+                stopRequested = false,
+                botStopReason = null,
+            )
+        assertEquals(5L, resOccupied.careerEndSeqBaseline)
+        assertTrue(resOccupied.careerInFlight, "leftCareer == true must set careerInFlight == true")
+        assertTrue(resOccupied.reportCareerInFlight)
+        assertEquals(StartModule.Companion.DuplicateExitKind.FINALIZE_FAILED, resOccupied.exitKind)
+        val occupiedErr = resOccupied.result as TaskResult.Error
+        assertTrue(occupiedErr.careerStarted, "leftCareer == true must set TaskResult.Error.careerStarted == true")
+        assertEquals("UNSPENT_SKILL_POINTS", occupiedErr.reasonKey)
+        assertTrue(occupiedErr.message.contains("Could not finish prior credited career before run 2"))
+
+        // Case 2: finalize cleared the slot to Home, then relaunch failed before starting run 2 (for example TP_EMPTY -> leftCareer == false).
+        val relaunchRefused =
+            NavigationResult(
+                success = false,
+                lastDetectedState = "TP_RESTORE_DIALOG",
+                failureReason = "not enough TP",
+                reasonKey = "TP_EMPTY",
+                careerStartTapped = false,
+            )
+        val resEmpty =
+            StartModule.buildDuplicateRelaunchFailureResolution(
+                runIndex = 2,
+                navResult = relaunchRefused,
+                careerEndSeqBeforeRun = 4L,
+                seqAfterInitialDuplicate = 5L,
+                initialCareerInFlight = true,
+                stopRequested = false,
+                botStopReason = null,
+            )
+        assertEquals(5L, resEmpty.careerEndSeqBaseline)
+        assertFalse(resEmpty.careerInFlight, "leftCareer == false must set careerInFlight == false")
+        assertFalse(resEmpty.reportCareerInFlight)
+        assertEquals(StartModule.Companion.DuplicateExitKind.FINALIZE_FAILED, resEmpty.exitKind)
+        val emptyErr = resEmpty.result as TaskResult.Error
+        assertFalse(emptyErr.careerStarted, "leftCareer == false must set TaskResult.Error.careerStarted == false")
+        assertEquals("TP_EMPTY", emptyErr.reasonKey)
+        assertTrue(emptyErr.message.contains("Could not launch run 2 after finishing the prior credited career"))
     }
 
     @Test
@@ -546,6 +648,38 @@ class DuplicateCareerEndWindowTest {
     }
 
     @Test
+    fun `fresh queued cold start with rejected Resume confirms career in flight and persists PHASE_CAREER`() {
+        val rejectedResume =
+            NavigationResult(
+                success = false,
+                lastDetectedState = CareerLaunchNavigator.LaunchScreenState.CONTINUE_CAREER_DIALOG.name,
+                failureReason = "CONTINUE_CAREER_DIALOG detected (ButtonResume matched) but click failed.",
+                careerResumed = true,
+            )
+        assertTrue(
+            StartModule.coldStartFailureConfirmedCareer(resumeReEntersCareer = false, navResult = rejectedResume),
+            "rejected Resume on fresh queued start must confirm an in-flight career",
+        )
+        assertTrue(
+            StartModule.runEnteredWithCareerInFlight(
+                runCareerInFlight = true,
+                runIndex = 1,
+                startFromRun = 1,
+                coldStartConfirmedCareer = true,
+            ),
+        )
+        assertTrue(
+            StartModule.loopTopStopKeepsResumeRecord(
+                enableRunQueue = true,
+                isMiscQueue = false,
+                runIndex = 1,
+                careerAlreadyInSlot = true,
+                stopByPlayer = true,
+            ),
+        )
+    }
+
+    @Test
     fun `credited launching resume propagates refusal into Game and new career with careerResumed skips revocation`() {
         // 1. All unfinished mid-career states are caught by the cold-start guard without Resume/Back/Reset taps.
         for (state in listOf(
@@ -657,7 +791,101 @@ class DuplicateCareerEndWindowTest {
         // Retry re-arms launching resume guard and duplicate replacement launch persists PHASE_CAREER.
         val startSrc = startModuleSrc()
         assertTrue(startSrc.contains("onReplacementCareerLaunched = persistPhaseCareerOnLaunch"))
-        assertTrue(startSrc.contains("if (launchingPriorRunCreditedNow && !runCareerInFlight)"))
+        assertTrue(startSrc.contains("if (launchingPriorRunCreditedNow && !replacementCareerLaunched)"))
+    }
+
+    @Test
+    fun `retry after a non-launch failure keeps unfinished-career refusal armed and persists PHASE_CAREER on career attach`() {
+        val unsafeClass = Class.forName("sun.misc.Unsafe")
+        val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+        val startModule =
+            unsafeClass.getMethod("allocateInstance", Class::class.java)
+                .invoke(theUnsafe, StartModule::class.java) as StartModule
+        val refuseField = StartModule::class.java.getDeclaredField("nextRunRefuseUnfinishedPriorCareer").apply { isAccessible = true }
+        val callbackField = StartModule::class.java.getDeclaredField("nextRunOnNewCareerLaunched").apply { isAccessible = true }
+
+        var persistAttempts = 0
+        var persisted = false
+        val persistCallback: () -> Unit = {
+            persistAttempts++
+            persisted = true
+        }
+
+        // Attempt 1 entered with an unfinished prior career in flight but failed before launching run 2.
+        refuseField.setBoolean(startModule, false)
+        callbackField.set(startModule, null)
+        startModule.rearmRetryLaunchHandoff(
+            launchingPriorRunCreditedNow = true,
+            replacementCareerLaunched = false,
+            phaseCareerPersisted = false,
+            persistPhaseCareerOnLaunch = persistCallback,
+            retryCareerLaunched = false,
+        )
+        assertTrue(
+            refuseField.getBoolean(startModule),
+            "retry without a launched replacement career must keep nextRunRefuseUnfinishedPriorCareer armed even when a prior career was in flight",
+        )
+        assertEquals(0, persistAttempts, "non-launch retry must not persist PHASE_CAREER prematurely")
+        assertTrue(callbackField.get(startModule) != null)
+
+        // Attempt 1 launched run 2's career, but PHASE_CAREER persistence failed transiently before dying:
+        // retry turns refusal off, retries persistence immediately, and keeps callback armed for attach.
+        refuseField.setBoolean(startModule, false)
+        callbackField.set(startModule, null)
+        startModule.rearmRetryLaunchHandoff(
+            launchingPriorRunCreditedNow = true,
+            replacementCareerLaunched = true,
+            phaseCareerPersisted = false,
+            persistPhaseCareerOnLaunch = persistCallback,
+            retryCareerLaunched = true,
+        )
+        assertFalse(refuseField.getBoolean(startModule), "launched replacement career must not refuse its own career on retry")
+        assertEquals(1, persistAttempts, "launched replacement career retry must attempt PHASE_CAREER persistence immediately")
+        assertTrue(persisted)
+        assertTrue(callbackField.get(startModule) != null, "retry must keep onNewCareerLaunched armed if persistence fails again")
+
+        // Career attach helper persists PHASE_CAREER on launched or allowed attach, never on a pre-existing career-end screen or armed refusal.
+        assertTrue(
+            com.steve1316.uma_android_automation.bot.Game.shouldPersistPhaseOnCareerAttach(
+                careerLaunched = true,
+                refuseUnfinishedPriorCareer = true,
+                enteredOnCareerEndScreen = false,
+            ),
+        )
+        assertTrue(
+            com.steve1316.uma_android_automation.bot.Game.shouldPersistPhaseOnCareerAttach(
+                careerLaunched = false,
+                refuseUnfinishedPriorCareer = false,
+                enteredOnCareerEndScreen = false,
+            ),
+        )
+        assertFalse(
+            com.steve1316.uma_android_automation.bot.Game.shouldPersistPhaseOnCareerAttach(
+                careerLaunched = false,
+                refuseUnfinishedPriorCareer = true,
+                enteredOnCareerEndScreen = false,
+            ),
+        )
+        assertFalse(
+            com.steve1316.uma_android_automation.bot.Game.shouldPersistPhaseOnCareerAttach(
+                careerLaunched = false,
+                refuseUnfinishedPriorCareer = false,
+                enteredOnCareerEndScreen = true,
+            ),
+            "starting on a pre-existing career-end screen must never persist PHASE_CAREER on attach",
+        )
+        assertFalse(
+            com.steve1316.uma_android_automation.bot.Game.shouldPersistPhaseOnCareerAttach(
+                careerLaunched = true,
+                refuseUnfinishedPriorCareer = false,
+                enteredOnCareerEndScreen = true,
+            ),
+        )
+
+        // Career attach boundary in Game.kt invokes onNewCareerLaunched() through shouldPersistPhaseOnCareerAttach before SparkRerollGate.beginCareer.
+        val gameAttach = gameSrc().substringAfter("// CAREER ATTACHMENT:").substringBefore("SparkRerollGate.beginCareer(")
+        assertTrue(gameAttach.contains("shouldPersistPhaseOnCareerAttach(careerLaunched, refuseUnfinishedPriorCareer, enteredOnCareerEndScreen)"))
+        assertTrue(gameAttach.contains("onNewCareerLaunched()"))
     }
 
     @Test
@@ -800,7 +1028,116 @@ class DuplicateCareerEndWindowTest {
     }
 
     @Test
+    fun `duplicate sparks attach to exact credited owner run and revocation updates ledger currentRun`() {
+        val creditedRun1 =
+            com.steve1316.uma_android_automation.bot.CareerEndKey(
+                trainee = "Oguri Cap",
+                scenario = "URA Finale",
+                fans = 120_000,
+                atMs = 1_000L,
+                credited = true,
+                creditedRun = 1,
+            )
+        // Run 1 credited, Run 2 skipped, Run 3 hits Run 1's leftover end screen -> sparks belong to Run 1, never Run 2.
+        assertEquals(
+            1,
+            StartModule.creditedOwnerRunForDuplicate(currentRun = 3, savedCareerEndKey = creditedRun1, lastCreditedRun = 1),
+        )
+        // Prior session's rebased key (creditedRun = 0) must never attach sparks to a current-session run.
+        assertEquals(
+            null,
+            StartModule.creditedOwnerRunForDuplicate(currentRun = 2, savedCareerEndKey = creditedRun1.copy(creditedRun = 0), lastCreditedRun = null),
+        )
+        // Unkeyed prior credited run uses lastCreditedRun.
+        assertEquals(
+            1,
+            StartModule.creditedOwnerRunForDuplicate(currentRun = 3, savedCareerEndKey = null, lastCreditedRun = 1),
+        )
+
+        // Revocation updates ledger.currentRun so a process death after revocation reports the revoked run, not the skipped/subsequent run.
+        val ledger =
+            SessionLedger("sess-revoke-cur", 1_000L, "1.10.3", 10).apply {
+                queueEnabled = true
+                totalRuns = 3
+                currentRun = 3
+                completedRuns = 1
+                phase = StartModule.PHASE_LAUNCHING
+            }
+        ledger.currentRun = 1
+        ledger.completedRuns = 0
+        ledger.phase = StartModule.PHASE_CAREER
+        assertEquals(1, ledger.openJson().getInt("currentRun"))
+
+        val startSrc = startModuleSrc()
+        val haltBody = startSrc.substringAfter("fun haltCareerNotFinished(run: Int) {").substringBefore("\n                }\n")
+        assertTrue(haltBody.indexOf("targetRun = run") in 0 until haltBody.indexOf("QueueLedger.refreshOpenSession("))
+        val dupRevoke = startSrc.substringAfter("if (priorRunToRevoke != null) {").substringBefore("} else {")
+        assertTrue(dupRevoke.indexOf("targetRun = priorRunToRevoke") in 0 until dupRevoke.indexOf("QueueLedger.refreshOpenSession("))
+        assertTrue(startSrc.contains("dupSparksOwnerRun?.let { owner -> attachCareerEndSparks(ledger, owner, seqAfterInitialDuplicate) }"))
+    }
+
+    @Test
+    fun `Start Career tap clears prior active credit before publishing launch deck so a crash before navigate returns does not revoke credit`() {
+        var persistedKey: com.steve1316.uma_android_automation.bot.CareerEndKey? =
+            com.steve1316.uma_android_automation.bot.CareerEndKey(
+                trainee = "Oguri Cap",
+                scenario = "URA Finale",
+                fans = 120_000,
+                atMs = 1_000L,
+                credited = true,
+                creditedRun = 1,
+            )
+        var persistedLastCredited: Int? = 1
+        val events = mutableListOf<String>()
+        onStartCareerTapped(
+            clearPriorCareerState = {
+                events += "clear"
+                persistedKey = null
+                persistedLastCredited = null
+            },
+            publishLaunchDeck = {
+                events += "publish"
+            },
+        )
+        assertEquals(listOf("clear", "publish"), events, "prior credit must be cleared before publishing the new launch deck")
+        // Simulating process death immediately after Start Career (before navigate() returns): PHASE_LAUNCHING stays saved
+        // for run 2, but with prior credit cleared the next cold start must NOT revoke run 1's valid credit.
+        assertFalse(
+            StartModule.isPriorLaunchingRunCredited(
+                priorRun = 1,
+                savedCareerEndKey = persistedKey,
+                lastCreditedRun = persistedLastCredited,
+            ),
+        )
+        assertFalse(
+            StartModule.shouldHaltUnfinishedPriorCareerOnLaunchingResume(
+                resumedFromLaunchingRun = 1,
+                savedCareerEndKey = persistedKey,
+                probeState = CareerLaunchNavigator.LaunchScreenState.CINEMATIC_INTRO,
+                probeQuickModeDialog = false,
+                lastCreditedRun = persistedLastCredited,
+            ),
+        )
+
+        var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
+        var navSrc: String? = null
+        repeat(8) {
+            val f = File(dir, "android/app/src/main/java/com/steve1316/uma_android_automation/CareerLaunchNavigator.kt")
+            if (f.isFile) navSrc = f.readText().replace("\r\n", "\n")
+            dir = dir?.parentFile
+        }
+        val preRun = navSrc!!.substringAfter("private fun handlePreRunConfirmation(): TransitionResult {").substringBefore("\n    /**")
+        val tappedIdx = preRun.indexOf("careerStartTapped = true")
+        val hookIdx = preRun.indexOf("onStartCareerTapped(")
+        val clearIdx = preRun.indexOf("StartModule.clearPriorCareerInFlightState(context)")
+        val waitIdx = preRun.indexOf("waitSafe(3.0)")
+        assertTrue(tappedIdx in 0 until hookIdx && hookIdx < clearIdx && clearIdx < waitIdx, "handlePreRunConfirmation must clear prior credit right after careerStartTapped = true and before waitSafe")
+    }
+
+    @Test
     fun `stale uncredited key falls back to lastCreditedRun and failed post-tap nav persists PHASE_CAREER`() {
+        // 1. Stale uncredited key (from an earlier revocation) + replayed unreadable-fans credit (lastCreditedRun = 1):
+        // both duplicate spark owner and CAREER_NOT_FINISHED revocation resolve to run 1; with lastCreditedRun null, both stay null.
         val revokedKey =
             com.steve1316.uma_android_automation.bot.CareerEndKey(
                 trainee = "Oguri Cap",
@@ -810,6 +1147,8 @@ class DuplicateCareerEndWindowTest {
                 credited = false,
                 creditedRun = null,
             )
+        assertEquals(1, StartModule.creditedOwnerRunForDuplicate(currentRun = 2, savedCareerEndKey = revokedKey, lastCreditedRun = 1))
+        assertEquals(null, StartModule.creditedOwnerRunForDuplicate(currentRun = 2, savedCareerEndKey = revokedKey, lastCreditedRun = null))
         assertEquals(
             1,
             StartModule.priorRunForDuplicateCareerNotFinished(
@@ -833,6 +1172,8 @@ class DuplicateCareerEndWindowTest {
             ),
         )
 
+        // 3. Production wiring: Game.start close block persists PHASE_CAREER via onNewCareerLaunched when Start Career was tapped
+        // even if navigation fails or is interrupted; resolveDuplicateCareerEndCredit does the same on failed-after-launch.
         var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
         var gameSrc: String? = null
         repeat(8) {
@@ -843,6 +1184,10 @@ class DuplicateCareerEndWindowTest {
         val closeBlock = gameSrc!!.substringAfter("readNavCareerStarted = { navigator.careerStartTapped || navigator.careerResumed },").substringBefore("if (interruptedError != null)")
         assertTrue(closeBlock.contains("if (navigator.careerStartTapped && navigator.hasExportedCareerLaunch()) {") && closeBlock.contains("onNewCareerLaunched()"))
         assertFalse(closeBlock.contains("careerLaunched = true"), "close block must not mutate careerLaunched before shouldRefuseUnfinishedPriorCareerNavResult")
+
+        val startSrc = startModuleSrc()
+        val dupFailBlock = startSrc.substringAfter("if (!navResult.success) {\n            logNavigationFailure(navResult)").substringBefore("val leftCareer =")
+        assertTrue(dupFailBlock.contains("coldStartFailureLaunchedNewCareer(navResult)") && dupFailBlock.contains("onReplacementCareerLaunched?.invoke()"))
     }
 
     @Test
@@ -988,37 +1333,747 @@ class DuplicateCareerEndWindowTest {
     }
 
     @Test
-    fun `Start Career tap clears prior active credit so failed or interrupted navigation before training menu keeps run 1 credit`() {
-        // After run 1 completed and run 2 tapped Start Career (clearing prior credit), a timeout/stop/crash
-        // leaves PHASE_LAUNCHING(1) with cleared credit: restart resumes run 2 on its training screen without revoking run 1.
-        assertFalse(
-            StartModule.isPriorLaunchingRunCredited(priorRun = 1, savedCareerEndKey = null, lastCreditedRun = null),
-        )
-        assertFalse(
-            StartModule.shouldHaltUnfinishedPriorCareerOnLaunchingResume(
-                resumedFromLaunchingRun = 1,
-                savedCareerEndKey = null,
-                probeState = CareerLaunchNavigator.LaunchScreenState.ACTIVE_TRAINING_MENU,
-                probeQuickModeDialog = false,
-                lastCreditedRun = null,
-            ),
-            "restart on run 2 training screen after Start Career cleared run 1 credit must not revoke run 1",
-        )
-        val plan = StartModule.resumePlanFor(StartModule.PHASE_LAUNCHING, currentRun = 1, savedCompletedRuns = 1)
-        assertEquals(2, plan.startFromRun)
-        assertEquals(1, plan.priorCompletedRuns)
+    fun `failed PHASE_CAREER save does not latch phaseCareerPersisted and ledger stays PHASE_LAUNCHING until save succeeds`() {
+        var saveAttempts = 0
+        var ledgerUpdates = 0
+        var persisted = false
+        // First attempt fails (e.g. SQLite error): persisted stays false and ledger is not flipped to PHASE_CAREER.
+        persisted =
+            StartModule.tryPersistPhaseCareerOnce(
+                alreadyPersisted = persisted,
+                saveQueueState = {
+                    saveAttempts++
+                    false
+                },
+                onPersisted = { ledgerUpdates++ },
+            )
+        assertFalse(persisted, "failed saveQueueState must not latch phaseCareerPersisted")
+        assertEquals(1, saveAttempts)
+        assertEquals(0, ledgerUpdates)
 
-        var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
-        var navSrc: String? = null
-        repeat(8) {
-            val f = File(dir, "android/app/src/main/java/com/steve1316/uma_android_automation/CareerLaunchNavigator.kt")
-            if (f.isFile) navSrc = f.readText().replace("\r\n", "\n")
-            dir = dir?.parentFile
+        // Retry succeeds: persisted latches true and ledger updates once.
+        persisted =
+            StartModule.tryPersistPhaseCareerOnce(
+                alreadyPersisted = persisted,
+                saveQueueState = {
+                    saveAttempts++
+                    true
+                },
+                onPersisted = { ledgerUpdates++ },
+            )
+        assertTrue(persisted)
+        assertEquals(2, saveAttempts)
+        assertEquals(1, ledgerUpdates)
+
+        // Third call is a no-op once latched.
+        persisted =
+            StartModule.tryPersistPhaseCareerOnce(
+                alreadyPersisted = persisted,
+                saveQueueState = {
+                    saveAttempts++
+                    true
+                },
+                onPersisted = { ledgerUpdates++ },
+            )
+        assertTrue(persisted)
+        assertEquals(2, saveAttempts)
+        assertEquals(1, ledgerUpdates)
+
+        val startSrc = startModuleSrc()
+        assertTrue(startSrc.contains("fun saveQueueState(context: Context, active: Boolean, currentRun: Int = 0, totalRuns: Int = 0, phase: String = PHASE_CAREER, completedRuns: Int? = null): Boolean"))
+        assertTrue(startSrc.contains("ledger.phase = if (launchingPriorRunCreditedNow) StartModule.PHASE_LAUNCHING else StartModule.PHASE_CAREER"))
+        assertTrue(startSrc.contains("tryPersistPhaseCareerOnce("))
+    }
+
+    @Test
+    fun `navigator handleState refuses unfinished career states under cold-start guard and StartModule hands off refuseUnfinishedPriorCareer`() {
+        // Behavioral proof through private handleState() on an allocated navigator:
+        // with refuseUnfinishedCareerOnColdStart=true and no real career launch, handleState() must immediately
+        // return TransitionResult.Failed(reasonKey = "CAREER_NOT_FINISHED") without invoking any screen handler.
+        val unsafeClass = Class.forName("sun.misc.Unsafe")
+        val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+        val nav = unsafeClass.getMethod("allocateInstance", Class::class.java).invoke(theUnsafe, CareerLaunchNavigator::class.java) as CareerLaunchNavigator
+        nav.refuseUnfinishedCareerOnColdStart = true
+        val handleStateMethod =
+            CareerLaunchNavigator::class.java.getDeclaredMethod(
+                "handleState",
+                CareerLaunchNavigator.LaunchScreenState::class.java,
+                Boolean::class.javaPrimitiveType,
+                Boolean::class.javaPrimitiveType,
+            ).apply { isAccessible = true }
+        for (state in listOf(
+            CareerLaunchNavigator.LaunchScreenState.ACTIVE_TRAINING_MENU,
+            CareerLaunchNavigator.LaunchScreenState.CONTINUE_CAREER_DIALOG,
+            CareerLaunchNavigator.LaunchScreenState.PURCHASE_ALARM_CLOCK_DIALOG,
+            CareerLaunchNavigator.LaunchScreenState.TRAINING_SELECTION_SCREEN,
+            CareerLaunchNavigator.LaunchScreenState.MID_CAREER_SKILL_SCREEN,
+        )) {
+            val result = handleStateMethod.invoke(nav, state, false, false)
+            assertEquals("Failed", result.javaClass.simpleName, "handleState($state) must refuse unfinished career under cold-start guard")
+            val reasonKey = result.javaClass.getMethod("getReasonKey").invoke(result)
+            assertEquals("CAREER_NOT_FINISHED", reasonKey, "handleState($state) must return CAREER_NOT_FINISHED")
         }
-        val preRun = navSrc!!.substringAfter("private fun handlePreRunConfirmation(): TransitionResult {").substringBefore("\n    /**")
-        val tappedIdx = preRun.indexOf("careerStartTapped = true")
-        val clearIdx = preRun.indexOf("StartModule.clearPersistedCareerEndKey(context)")
-        val waitIdx = preRun.indexOf("waitSafe(3.0)")
-        assertTrue(tappedIdx in 0 until clearIdx && clearIdx < waitIdx, "handlePreRunConfirmation must clear prior credit right after Start Career tap")
+
+        // StartModule hands off nextRunRefuseUnfinishedPriorCareer from loop -> runSingleGame -> Game.
+        val startSrc = startModuleSrc()
+        val loop = startSrc.substringAfter("for (i in startFromRun..totalRuns) {")
+        val handoffIdx = loop.indexOf("nextRunRefuseUnfinishedPriorCareer = launchingPriorRunCreditedNow")
+        val runIdx = loop.indexOf("var result = runSingleGame()")
+        assertTrue(handoffIdx in 0 until runIdx, "loop must pass launchingPriorRunCreditedNow into nextRunRefuseUnfinishedPriorCareer before runSingleGame()")
+        val runSingle = startSrc.substringAfter("private fun runSingleGame(").substringBefore("private fun runQueue(")
+        assertTrue(runSingle.contains("val refuseUnfinishedPriorCareer = nextRunRefuseUnfinishedPriorCareer.also { nextRunRefuseUnfinishedPriorCareer = false }"))
+        assertTrue(runSingle.contains("Game(context, selection, careerInFlight, careerLaunched, scenarioPicked, refuseUnfinishedPriorCareer, onNewCareerLaunched)"))
+    }
+
+    @Test
+    fun `retry after credited launching resume over prior career end re-arms phase career callback and persists PHASE_CAREER`() {
+        val unsafeClass = Class.forName("sun.misc.Unsafe")
+        val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+        val startModule = unsafeClass.getMethod("allocateInstance", Class::class.java).invoke(theUnsafe, StartModule::class.java) as StartModule
+        val refuseField = StartModule::class.java.getDeclaredField("nextRunRefuseUnfinishedPriorCareer").apply { isAccessible = true }
+        val callbackField = StartModule::class.java.getDeclaredField("nextRunOnNewCareerLaunched").apply { isAccessible = true }
+
+        // Cold start resumed PHASE_LAUNCHING(1) with run 1 credited and probed CAREER_SUMMARY (prior career's own end screen).
+        val coldStartConfirmedCareer =
+            CareerLaunchNavigator.isPositiveCareerSignalState(CareerLaunchNavigator.LaunchScreenState.CAREER_SUMMARY)
+        assertTrue(coldStartConfirmedCareer)
+        val runReEntersCareer =
+            StartModule.runEnteredWithCareerInFlight(
+                runCareerInFlight = false,
+                runIndex = 2,
+                startFromRun = 2,
+                coldStartConfirmedCareer = coldStartConfirmedCareer,
+            )
+        assertTrue(runReEntersCareer)
+
+        var phaseCareerPersisted = false
+        var savedPhase = StartModule.PHASE_LAUNCHING
+        var savedRun = 1
+        val ledger =
+            SessionLedger("sess-retry-phase", 1_000L, "1.10.3", 10).apply {
+                queueEnabled = true
+                totalRuns = 3
+                currentRun = 2
+                completedRuns = 1
+                phase = StartModule.PHASE_LAUNCHING
+            }
+        val persistPhaseCareerOnLaunch: () -> Unit = {
+            phaseCareerPersisted =
+                StartModule.tryPersistPhaseCareerOnce(
+                    alreadyPersisted = phaseCareerPersisted,
+                    saveQueueState = {
+                        savedRun = 2
+                        savedPhase = StartModule.PHASE_CAREER
+                        true
+                    },
+                    onPersisted = {
+                        ledger.phase = StartModule.PHASE_CAREER
+                    },
+                )
+        }
+
+        // First attempt consumed both handoff fields in runSingleGame() and failed with a retryable error before launching run 2.
+        refuseField.setBoolean(startModule, false)
+        callbackField.set(startModule, null)
+        assertTrue(
+            StartModule.decideRunRetry(
+                resultCode = TaskResultCode.TASK_RESULT_CONNECTION_ERROR,
+                enableRunQueue = true,
+                miscMode = false,
+                diagnostic = false,
+                queueStopRequested = false,
+                skipRequested = false,
+                botRunning = true,
+                gameRecoveryFailed = false,
+                accessibilityHalt = false,
+                loadingStalled = false,
+                retriesLeft = 1,
+            ),
+        )
+        val runCareerInFlight = StartModule.retryCareerInFlight(runReEntersCareer, firstAttemptCareerStarted = false)
+        assertTrue(runCareerInFlight)
+
+        startModule.rearmRetryLaunchHandoff(
+            launchingPriorRunCreditedNow = true,
+            replacementCareerLaunched = false,
+            phaseCareerPersisted = phaseCareerPersisted,
+            persistPhaseCareerOnLaunch = persistPhaseCareerOnLaunch,
+        )
+
+        // Without a launched replacement career, refusal stays ON even when runCareerInFlight is true, and the phase callback is re-armed.
+        assertTrue(refuseField.getBoolean(startModule), "refusal stays armed when no replacement career launched even if runCareerInFlight is true")
+        @Suppress("UNCHECKED_CAST")
+        val retryCallback = callbackField.get(startModule) as? (() -> Unit)
+        assertTrue(retryCallback != null, "retry must re-arm nextRunOnNewCareerLaunched even when runReEntersCareer is true")
+        retryCallback!!.invoke()
+        assertTrue(phaseCareerPersisted)
+        assertEquals(2, savedRun)
+        assertEquals(StartModule.PHASE_CAREER, savedPhase)
+        assertEquals(StartModule.PHASE_CAREER, ledger.phase)
+
+        // Once PHASE_CAREER has already been persisted and replacement launched, neither refusal nor callback is re-armed.
+        refuseField.setBoolean(startModule, false)
+        callbackField.set(startModule, null)
+        startModule.rearmRetryLaunchHandoff(
+            launchingPriorRunCreditedNow = true,
+            replacementCareerLaunched = true,
+            phaseCareerPersisted = true,
+            persistPhaseCareerOnLaunch = persistPhaseCareerOnLaunch,
+        )
+        assertFalse(refuseField.getBoolean(startModule))
+        assertEquals(null, callbackField.get(startModule))
+
+        // When !replacementCareerLaunched and !phaseCareerPersisted, both refusal and phase callback are re-armed.
+        refuseField.setBoolean(startModule, false)
+        callbackField.set(startModule, null)
+        startModule.rearmRetryLaunchHandoff(
+            launchingPriorRunCreditedNow = true,
+            replacementCareerLaunched = false,
+            phaseCareerPersisted = false,
+            persistPhaseCareerOnLaunch = persistPhaseCareerOnLaunch,
+        )
+        assertTrue(refuseField.getBoolean(startModule))
+        assertTrue(callbackField.get(startModule) != null)
+
+        // Production wiring: retry block delegates to rearmRetryLaunchHandoff right before runSingleGame().
+        val retryBlock = startModuleSrc().substringAfter("if (retried) {").substringBefore("result = runSingleGame()")
+        assertTrue(retryBlock.contains("rearmRetryLaunchHandoff("))
+    }
+
+    @Test
+    fun `credit revocation and PHASE_CAREER queue save commit atomically in one transaction on both revocation branches`() {
+        // Behavioral rollback proof: if writing queueState rows throws inside the revocation transaction,
+        // setTransactionSuccessful is never called so credit stays intact alongside PHASE_LAUNCHING.
+        var committed = false
+        var ended = false
+        val stagedDb = mutableMapOf("lastCreditedRun" to "1", "careerEndKey" to "credited", "phase" to StartModule.PHASE_LAUNCHING)
+        val pendingWrites = mutableMapOf<String, String>()
+        val failedRevoke =
+            StartModule.executeAtomicCreditRevocation(
+                beginTransaction = { pendingWrites.clear() },
+                setTransactionSuccessful = {
+                    committed = true
+                    stagedDb.putAll(pendingWrites)
+                },
+                endTransaction = { ended = true },
+                clearCredit = {
+                    pendingWrites["lastCreditedRun"] = ""
+                    pendingWrites["careerEndKey"] = "uncredited"
+                },
+                writeQueueState = {
+                    throw RuntimeException("simulated SQLite write failure before PHASE_CAREER")
+                },
+            )
+        assertFalse(failedRevoke, "failing queueState write must fail the atomic revocation transaction")
+        assertFalse(committed, "transaction must not commit when queueState write throws")
+        assertTrue(ended, "transaction must always end in finally")
+        assertEquals("1", stagedDb["lastCreditedRun"], "rolled-back credit must remain intact when PHASE_CAREER fails")
+        assertEquals("credited", stagedDb["careerEndKey"])
+        assertEquals(StartModule.PHASE_LAUNCHING, stagedDb["phase"])
+
+        // Success commits both credit clear and PHASE_CAREER together.
+        val succeededRevoke =
+            StartModule.executeAtomicCreditRevocation(
+                beginTransaction = { pendingWrites.clear() },
+                setTransactionSuccessful = {
+                    committed = true
+                    stagedDb.putAll(pendingWrites)
+                },
+                endTransaction = { ended = true },
+                clearCredit = {
+                    pendingWrites["lastCreditedRun"] = ""
+                    pendingWrites["careerEndKey"] = "uncredited"
+                },
+                writeQueueState = {
+                    pendingWrites["phase"] = StartModule.PHASE_CAREER
+                },
+            )
+        assertTrue(succeededRevoke)
+        assertTrue(committed)
+        assertEquals("", stagedDb["lastCreditedRun"])
+        assertEquals("uncredited", stagedDb["careerEndKey"])
+        assertEquals(StartModule.PHASE_CAREER, stagedDb["phase"])
+
+        val startSrc = startModuleSrc()
+        val haltBody = startSrc.substringAfter("fun haltCareerNotFinished(run: Int) {").substringBefore("\n                }\n")
+        assertTrue(
+            haltBody.contains("revokeCareerEndCreditAndSaveQueueState("),
+            "haltCareerNotFinished must clear credit and save PHASE_CAREER atomically in one SQLite transaction",
+        )
+        assertFalse(
+            haltBody.contains("clearPersistedCareerEndCredit("),
+            "haltCareerNotFinished must not clear persisted credit in a separate transaction before saveQueueState",
+        )
+        assertTrue(
+            haltBody.indexOf("revokeCareerEndCreditAndSaveQueueState(") in 0 until haltBody.indexOf("QueueLedger.refreshOpenSession("),
+            "haltCareerNotFinished must commit atomic SQLite revocation before refreshing open-session JSON",
+        )
+
+        val dupRevoke = startSrc.substringAfter("if (priorRunToRevoke != null) {").substringBefore("} else {")
+        assertTrue(
+            dupRevoke.contains("revokeCareerEndCreditAndSaveQueueState("),
+            "duplicate CAREER_NOT_FINISHED revocation must clear credit and save PHASE_CAREER atomically in one SQLite transaction",
+        )
+        assertFalse(
+            dupRevoke.contains("clearPersistedCareerEndCredit("),
+            "duplicate CAREER_NOT_FINISHED revocation must not clear persisted credit in a separate transaction before saveQueueState",
+        )
+        assertTrue(
+            dupRevoke.indexOf("revokeCareerEndCreditAndSaveQueueState(") in 0 until dupRevoke.indexOf("QueueLedger.refreshOpenSession("),
+            "duplicate CAREER_NOT_FINISHED revocation must commit atomic SQLite revocation before refreshing open-session JSON",
+        )
+    }
+
+    @Test
+    fun `failed credit revocation leaves ledger intact and failed atomic credit mark falls back to lastCreditedRun`() {
+        val ledger =
+            SessionLedger("sess-revoke-fail", 1_000L, "1.10.3", 10).apply {
+                queueEnabled = true
+                totalRuns = 3
+                currentRun = 1
+                completedRuns = 1
+                phase = StartModule.PHASE_LAUNCHING
+                addRun(RunRecord(1, 1_100L, 2_000L, "TASK_RESULT_COMPLETE", "Special_Week", "URA_Finale", "WIN", 78))
+            }
+        var finishLostCallbacks = 0
+        var refreshCallbacks = 0
+        var failureCallbacks = 0
+
+        val failed =
+            StartModule.applyCreditRevocation(
+                revokedCompletedRuns = 0,
+                targetRun = 1,
+                ledger = ledger,
+                revokePersisted = { false },
+                onFinishLost = { finishLostCallbacks++ },
+                onRefreshOpenSession = { refreshCallbacks++ },
+                onFailure = { failureCallbacks++ },
+            )
+        assertFalse(failed, "applyCreditRevocation must return false when SQLite revocation failed")
+        assertEquals(1, ledger.completedRuns, "failed SQLite revocation must leave ledger.completedRuns unchanged")
+        assertEquals(StartModule.PHASE_LAUNCHING, ledger.phase, "failed SQLite revocation must leave ledger.phase unchanged")
+        assertFalse(
+            ledger.openJson(now = 2_500L).getJSONArray("runs").getJSONObject(0).optBoolean("finishLost"),
+            "failed SQLite revocation must not mark finishLost",
+        )
+        assertEquals(0, finishLostCallbacks)
+        assertEquals(0, refreshCallbacks)
+        assertEquals(1, failureCallbacks)
+
+        val succeeded =
+            StartModule.applyCreditRevocation(
+                revokedCompletedRuns = 0,
+                targetRun = 1,
+                ledger = ledger,
+                revokePersisted = { true },
+                onFinishLost = { finishLostCallbacks++ },
+                onRefreshOpenSession = { refreshCallbacks++ },
+                onFailure = { failureCallbacks++ },
+            )
+        assertTrue(succeeded)
+        assertEquals(0, ledger.completedRuns)
+        assertEquals(StartModule.PHASE_CAREER, ledger.phase)
+        assertTrue(ledger.openJson(now = 2_500L).getJSONArray("runs").getJSONObject(0).optBoolean("finishLost"))
+        assertEquals(1, finishLostCallbacks)
+        assertEquals(1, refreshCallbacks)
+
+        var fallbackWrites = 0
+        val recoveredFallback =
+            StartModule.executeMarkCareerEndCredited(
+                runAtomic = { false },
+                writeLastCreditedFallback = {
+                    fallbackWrites++
+                    true
+                },
+            )
+        assertTrue(recoveredFallback, "failed atomic career-end credit mark must fall back to writing lastCreditedRun")
+        assertEquals(1, fallbackWrites)
+
+        var unnecessaryFallback = 0
+        assertTrue(
+            StartModule.executeMarkCareerEndCredited(
+                runAtomic = { true },
+                writeLastCreditedFallback = {
+                    unnecessaryFallback++
+                    true
+                },
+            ),
+        )
+        assertEquals(0, unnecessaryFallback, "successful atomic credit mark must not invoke fallback writer")
+
+        val startSrc = startModuleSrc()
+        val haltBody = startSrc.substringAfter("fun haltCareerNotFinished(run: Int) {").substringBefore("\n                }\n")
+        assertTrue(haltBody.contains("applyCreditRevocation("))
+        val dupRevoke = startSrc.substringAfter("if (priorRunToRevoke != null) {").substringBefore("} else {")
+        assertTrue(dupRevoke.contains("applyCreditRevocation("))
+    }
+
+    @Test
+    fun `credit mark fallback persists credited career-end key and gates PHASE_LAUNCHING save when disk write fails`() {
+        val uncredited =
+            com.steve1316.uma_android_automation.bot.CareerEndKey(
+                trainee = "Oguri Cap",
+                scenario = "URA Finale",
+                fans = 120_000,
+                atMs = 1_000L,
+                credited = false,
+                creditedRun = null,
+            )
+        var persistedKey: com.steve1316.uma_android_automation.bot.CareerEndKey? = uncredited
+        var persistedLastCredited: Int? = null
+        val recovered =
+            StartModule.executeMarkCareerEndCredited(
+                runAtomic = { false },
+                writeLastCreditedFallback = {
+                    StartModule.executeMarkCareerEndCreditFallback(
+                        expectedKey = uncredited,
+                        creditedRun = 1,
+                        writeLastCredited = {
+                            persistedLastCredited = 1
+                            true
+                        },
+                        readSavedKey = { persistedKey },
+                        writeCreditedKey = { updated ->
+                            persistedKey = updated
+                            true
+                        },
+                    )
+                },
+            )
+        assertTrue(recovered, "fallback must succeed when both lastCreditedRun and careerEndKey writes succeed")
+        assertEquals(1, persistedLastCredited)
+        assertTrue(persistedKey?.credited == true && persistedKey?.creditedRun == 1, "fallback must mark the career-end key credited to run 1")
+        assertTrue(
+            com.steve1316.uma_android_automation.bot.careerEndKeyAlreadyCredited(persistedKey, currentRun = 2, resumedQueue = true),
+            "after fallback persistence, run 2 resuming on run 1's summary must detect duplicate credit",
+        )
+
+        val failedLastWrite =
+            StartModule.executeMarkCareerEndCredited(
+                runAtomic = { false },
+                writeLastCreditedFallback = {
+                    StartModule.executeMarkCareerEndCreditFallback(
+                        expectedKey = uncredited,
+                        creditedRun = 1,
+                        writeLastCredited = { false },
+                        readSavedKey = { uncredited },
+                        writeCreditedKey = { true },
+                    )
+                },
+            )
+        assertFalse(failedLastWrite, "failed lastCreditedRun write must return false")
+
+        val failedKeyWrite =
+            StartModule.executeMarkCareerEndCredited(
+                runAtomic = { false },
+                writeLastCreditedFallback = {
+                    StartModule.executeMarkCareerEndCreditFallback(
+                        expectedKey = uncredited,
+                        creditedRun = 1,
+                        writeLastCredited = { true },
+                        readSavedKey = { uncredited },
+                        writeCreditedKey = { false },
+                    )
+                },
+            )
+        assertFalse(failedKeyWrite, "failed careerEndKey write must return false")
+
+        var retries = 0
+        assertFalse(
+            StartModule.shouldPersistLaunchingPhase(
+                runFinished = true,
+                careerFinished = true,
+                creditMarkedOnDisk = false,
+                retryMarkCredit = {
+                    retries++
+                    false
+                },
+            ),
+            "must refuse PHASE_LAUNCHING save while career-end credit could not be persisted",
+        )
+        assertEquals(1, retries)
+        assertTrue(
+            StartModule.shouldPersistLaunchingPhase(
+                runFinished = true,
+                careerFinished = true,
+                creditMarkedOnDisk = false,
+                retryMarkCredit = {
+                    retries++
+                    true
+                },
+            ),
+            "recovering the credit write on retry allows PHASE_LAUNCHING save",
+        )
+        assertEquals(2, retries)
+        assertTrue(
+            StartModule.shouldPersistLaunchingPhase(
+                runFinished = true,
+                careerFinished = false,
+                creditMarkedOnDisk = false,
+                retryMarkCredit = {
+                    retries++
+                    false
+                },
+            ),
+            "non-career runs (misc) do not wait for career-end credit",
+        )
+        assertEquals(2, retries)
+    }
+
+    @Test
+    fun `duplicate-end relaunch re-arms nextRunOnNewCareerLaunched so attach-time persistence recovers a failed first write`() {
+        val unsafeClass = Class.forName("sun.misc.Unsafe")
+        val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+        val startModule = unsafeClass.getMethod("allocateInstance", Class::class.java).invoke(theUnsafe, StartModule::class.java) as StartModule
+        val callbackField = StartModule::class.java.getDeclaredField("nextRunOnNewCareerLaunched").apply { isAccessible = true }
+        val launchedField = StartModule::class.java.getDeclaredField("nextRunCareerLaunched").apply { isAccessible = true }
+
+        // Initial runSingleGame consumed nextRunOnNewCareerLaunched (now null), and direct write in duplicate recovery failed transiently.
+        callbackField.set(startModule, null)
+        var phaseCareerPersisted = false
+        var persistAttempts = 0
+        val persistPhaseCareerOnLaunch: () -> Unit = {
+            persistAttempts++
+            if (persistAttempts >= 2) phaseCareerPersisted = true
+        }
+        // Attempt 1 (direct call inside resolveDuplicateCareerEndCredit) failed transiently:
+        persistPhaseCareerOnLaunch()
+        assertFalse(phaseCareerPersisted)
+
+        // armDuplicateRelaunchHandoff must re-arm nextRunOnNewCareerLaunched when navResult.careerLaunched is true.
+        startModule.armDuplicateRelaunchHandoff(
+            NavigationResult(success = true, careerLaunched = true, scenarioPicked = true, pickedScenario = "URA Finale"),
+            persistPhaseCareerOnLaunch,
+        )
+        assertTrue(launchedField.getBoolean(startModule))
+        @Suppress("UNCHECKED_CAST")
+        val rearmed = callbackField.get(startModule) as? (() -> Unit)
+        assertTrue(rearmed != null, "duplicate-end relaunch must re-arm nextRunOnNewCareerLaunched for Game.start attach-time retry")
+        assertTrue(
+            com.steve1316.uma_android_automation.bot.Game.shouldPersistPhaseOnCareerAttach(
+                careerLaunched = true,
+                refuseUnfinishedPriorCareer = false,
+                enteredOnCareerEndScreen = false,
+            ),
+        )
+        rearmed!!.invoke()
+        assertTrue(phaseCareerPersisted, "invoking the re-armed attach callback must persist PHASE_CAREER")
+
+        // When navResult.careerLaunched is false (e.g. resumed career), callback must not be armed.
+        callbackField.set(startModule, null)
+        startModule.armDuplicateRelaunchHandoff(
+            NavigationResult(success = true, careerLaunched = false, careerResumed = true),
+            persistPhaseCareerOnLaunch,
+        )
+        assertTrue(callbackField.get(startModule) == null)
+
+        val startSrc = startModuleSrc()
+        val dupFn = startSrc.substringAfter("private fun resolveDuplicateCareerEndCredit(").substringBefore("private fun runSingleGame(")
+        assertTrue(
+            dupFn.contains("armDuplicateRelaunchHandoff(navResult, onReplacementCareerLaunched)"),
+            "resolveDuplicateCareerEndCredit must hand off relaunch state via armDuplicateRelaunchHandoff",
+        )
+    }
+
+    @Test
+    fun `credit mark fallback returns false when readSavedKey returns null for a non-null expected key`() {
+        val uncredited =
+            com.steve1316.uma_android_automation.bot.CareerEndKey(
+                trainee = "Oguri Cap",
+                scenario = "URA Finale",
+                fans = 88_000,
+                atMs = 1_000L,
+                credited = false,
+                creditedRun = null,
+            )
+        var writes = 0
+        val ok =
+            StartModule.executeMarkCareerEndCredited(
+                runAtomic = { false },
+                writeLastCreditedFallback = {
+                    StartModule.executeMarkCareerEndCreditFallback(
+                        expectedKey = uncredited,
+                        creditedRun = 1,
+                        writeLastCredited = { true },
+                        readSavedKey = { null },
+                        writeCreditedKey = {
+                            writes++
+                            true
+                        },
+                    )
+                },
+            )
+        assertFalse(ok, "transient null read of careerEndKey when expectedKey != null must not report credit marked on disk")
+        assertEquals(0, writes)
+
+        // When expectedKey is null (unreadable fan count), lastCreditedRun alone is sufficient.
+        val okWithoutExpectedKey =
+            StartModule.executeMarkCareerEndCreditFallback(
+                expectedKey = null,
+                creditedRun = 1,
+                writeLastCredited = { true },
+                readSavedKey = { null },
+                writeCreditedKey = {
+                    writes++
+                    true
+                },
+            )
+        assertTrue(okWithoutExpectedKey)
+    }
+
+    @Test
+    fun `failed credit persistence or PHASE_LAUNCHING save halts the queue before Stop After Career, rotation, or next launch`() {
+        assertFalse(StartModule.canAdvanceAfterLaunchingCheckpoint(requiresCheckpoint = true, creditReady = false, saveSucceeded = true))
+        assertFalse(StartModule.canAdvanceAfterLaunchingCheckpoint(requiresCheckpoint = true, creditReady = true, saveSucceeded = false))
+        assertTrue(StartModule.canAdvanceAfterLaunchingCheckpoint(requiresCheckpoint = true, creditReady = true, saveSucceeded = true))
+        assertTrue(StartModule.canAdvanceAfterLaunchingCheckpoint(requiresCheckpoint = false, creditReady = false, saveSucceeded = false))
+
+        val startSrc = startModuleSrc()
+        val launchNext = startSrc.substringAfter("if (postCareerAction == PostCareerAction.LAUNCH_NEXT) {").substringBefore("if (runFinished && stopAfterCareerRequested) {")
+        val saveIdx = launchNext.indexOf("val launchingSaved = creditReady && saveQueueState(context, active = true, currentRun = i, totalRuns = totalRuns, phase = PHASE_LAUNCHING, completedRuns = completedRuns)")
+        val gateIdx = launchNext.indexOf("if (canAdvanceAfterLaunchingCheckpoint(requiresCheckpoint = true, creditReady = creditReady, saveSucceeded = launchingSaved))")
+        val writeFailedIdx = launchNext.indexOf("ledger.reasonKey = \"QUEUE_STATE_WRITE_FAILED\"")
+        assertTrue(
+            saveIdx in 0 until gateIdx && gateIdx < writeFailedIdx,
+            "LAUNCH_NEXT must check saveQueueState(PHASE_LAUNCHING), gate via canAdvanceAfterLaunchingCheckpoint, and then halt with QUEUE_STATE_WRITE_FAILED",
+        )
+        val writeFailedBlock =
+            launchNext
+                .substringAfter("ledger.reasonKey = \"QUEUE_STATE_WRITE_FAILED\"")
+                .substringBefore("previousRunLeftCareer = careerInSlot")
+        assertTrue(
+            Regex("""(?m)^\s*break\s*$""").containsMatchIn(writeFailedBlock),
+            "QUEUE_STATE_WRITE_FAILED halt block itself must break before Stop After Career, finalize, rotation, or next launch",
+        )
+        val report =
+            org.json.JSONObject()
+                .put("kind", "RUN_HALTED")
+                .put("queueEnabled", true)
+                .put("totalRuns", 3)
+                .put("runReached", 1)
+                .put("resumable", true)
+                .put("reasonKey", "QUEUE_STATE_WRITE_FAILED")
+        val text = queueReportText(report)
+        assertTrue(text.reason.contains("save its queue state"), "QueueReportText must render player words for QUEUE_STATE_WRITE_FAILED, got: ${text.reason}")
+    }
+
+    @Test
+    fun `credit mark fallback rejects mismatched, conflicting, or missing careerEndKey before writing lastCreditedRun`() {
+        val current =
+            com.steve1316.uma_android_automation.bot.CareerEndKey(
+                trainee = "Oguri Cap",
+                scenario = "URA Finale",
+                fans = 95_000,
+                atMs = 2_000L,
+                credited = false,
+                creditedRun = null,
+            )
+        val olderCareer =
+            com.steve1316.uma_android_automation.bot.CareerEndKey(
+                trainee = "King Halo",
+                scenario = "URA Finale",
+                fans = 80_000,
+                atMs = 1_000L,
+                credited = false,
+                creditedRun = null,
+            )
+        val creditedToOtherRun = current.copy(credited = true, creditedRun = 1)
+
+        var lastCreditedWrites = 0
+        var keyWrites = 0
+        assertFalse(
+            StartModule.executeMarkCareerEndCreditFallback(
+                expectedKey = current,
+                creditedRun = 2,
+                writeLastCredited = {
+                    lastCreditedWrites++
+                    true
+                },
+                readSavedKey = { olderCareer },
+                writeCreditedKey = {
+                    keyWrites++
+                    true
+                },
+            ),
+            "fallback must fail when persisted careerEndKey belongs to a different career",
+        )
+        assertEquals(0, lastCreditedWrites, "mismatched careerEndKey must not write lastCreditedRun")
+        assertEquals(0, keyWrites)
+
+        assertFalse(
+            StartModule.executeMarkCareerEndCreditFallback(
+                expectedKey = current,
+                creditedRun = 2,
+                writeLastCredited = {
+                    lastCreditedWrites++
+                    true
+                },
+                readSavedKey = { creditedToOtherRun },
+                writeCreditedKey = {
+                    keyWrites++
+                    true
+                },
+            ),
+            "fallback must fail when persisted careerEndKey is already credited to another run",
+        )
+        assertEquals(0, lastCreditedWrites, "conflicting credit owner must not write lastCreditedRun")
+        assertEquals(0, keyWrites)
+
+        assertFalse(
+            StartModule.executeMarkCareerEndCreditFallback(
+                expectedKey = current,
+                creditedRun = 2,
+                writeLastCredited = {
+                    lastCreditedWrites++
+                    true
+                },
+                readSavedKey = { null },
+                writeCreditedKey = {
+                    keyWrites++
+                    true
+                },
+            ),
+            "fallback must fail when careerEndKey cannot be read for a non-null expected key",
+        )
+        assertEquals(0, lastCreditedWrites, "missing/unreadable careerEndKey must not write lastCreditedRun")
+
+        // Atomic resolver: recovers a blank row left by a transient Campaign write failure, and throws
+        // (rolling back the SQLite transaction) on unparseable, mismatched, or conflicting saved rows.
+        val recovered =
+            StartModule.resolveCareerEndKeyWriteForCredit(
+                rawSaved = "",
+                expectedKey = current,
+                creditedRun = 2,
+                matchAndCredit = { saved -> com.steve1316.uma_android_automation.bot.markCareerEndKeyCreditedIfMatches(saved, current, 2) },
+            )
+        assertEquals(current.copy(credited = true, creditedRun = 2, legacyUnversioned = false), recovered)
+        assertEquals(
+            null,
+            StartModule.resolveCareerEndKeyWriteForCredit(
+                rawSaved = com.steve1316.uma_android_automation.bot.careerEndKeyValue(olderCareer),
+                expectedKey = null,
+                creditedRun = 2,
+                matchAndCredit = { saved -> com.steve1316.uma_android_automation.bot.markCareerEndKeyCreditedIfMatches(saved, null, 2) },
+            ),
+            "null expectedKey must leave any unrelated persisted careerEndKey untouched",
+        )
+        for (badRow in listOf(
+            "corrupt-row",
+            com.steve1316.uma_android_automation.bot.careerEndKeyValue(olderCareer),
+            com.steve1316.uma_android_automation.bot.careerEndKeyValue(creditedToOtherRun),
+        )) {
+            var threw = false
+            try {
+                StartModule.resolveCareerEndKeyWriteForCredit(
+                    rawSaved = badRow,
+                    expectedKey = current,
+                    creditedRun = 2,
+                    matchAndCredit = { saved -> com.steve1316.uma_android_automation.bot.markCareerEndKeyCreditedIfMatches(saved, current, 2) },
+                )
+            } catch (_: IllegalStateException) {
+                threw = true
+            }
+            assertTrue(threw, "atomic credit mark must throw and roll back for bad persisted row: $badRow")
+        }
     }
 }

@@ -2358,4 +2358,200 @@ class TrainingScoringTest {
             )
         assertTrue(calculateRawTrainingScore(gmTurn70, speedTraining) > 0.0, "GM turn 70 must not over-reserve 3 URA finale races")
     }
+
+    @Test
+    @DisplayName("Grandmasters Year 2+ x2 fragment badge acts as a bounded tie-breaker when 2+ tree slots are free")
+    fun testGrandmastersDoubleFragmentScoring() {
+        val equalStats = StatName.entries.associateWith { 500 }
+        val equalTargets = StatName.entries.associateWith { 1000 }
+        // Equal-priority Speed and Power Year-2 options, where Power starts ~4.8% below Speed (20 vs 21 gain).
+        val speedOpt =
+            TrainingOption(
+                name = StatName.SPEED,
+                statGains = mapOf(StatName.SPEED to 21),
+                failureChance = 0,
+                relationshipBars = arrayListOf(),
+                numRainbow = 0,
+            )
+        val powerCloseOpt =
+            TrainingOption(
+                name = StatName.POWER,
+                statGains = mapOf(StatName.POWER to 20),
+                failureChance = 0,
+                relationshipBars = arrayListOf(),
+                numRainbow = 0,
+            )
+        val powerFarBehindOpt =
+            TrainingOption(
+                name = StatName.POWER,
+                statGains = mapOf(StatName.POWER to 16),
+                failureChance = 0,
+                relationshipBars = arrayListOf(),
+                numRainbow = 0,
+            )
+        val baseConfig =
+            createDefaultConfig(
+                currentStats = equalStats,
+                statPrioritization = emptyList(),
+                currentDate = GameDate(30),
+                scenario = GrandmastersScenario.KEY,
+                trainingOptions = listOf(speedOpt, powerCloseOpt),
+            ).copy(statTargets = equalTargets)
+        val baseSpeed = calculateRawTrainingScore(baseConfig, speedOpt)
+        val basePowerClose = calculateRawTrainingScore(baseConfig, powerCloseOpt)
+        val basePowerFar = calculateRawTrainingScore(baseConfig, powerFarBehindOpt)
+        assertTrue(baseSpeed > basePowerClose, "precondition: Speed starts ahead of close Power option")
+        val gapClose = (baseSpeed - basePowerClose) / baseSpeed
+        assertTrue(gapClose in 0.01..0.06, "precondition: close options must be within 5% (got $gapClose)")
+        val gapFar = (baseSpeed - basePowerFar) / baseSpeed
+        assertTrue(gapFar > 0.15, "precondition: far-behind option must trail by >15% (got $gapFar)")
+
+        val x1Speed = com.steve1316.uma_android_automation.utils.FragmentRead(
+            color = com.steve1316.uma_android_automation.utils.GoddessColor.RED,
+            stat = com.steve1316.uma_android_automation.utils.FragmentStat.SPEED,
+            isDouble = false,
+        )
+        val x2Power = com.steve1316.uma_android_automation.utils.FragmentRead(
+            color = com.steve1316.uma_android_automation.utils.GoddessColor.BLUE,
+            stat = com.steve1316.uma_android_automation.utils.FragmentStat.POWER,
+            isDouble = true,
+        )
+
+        // 1. Two Year-2 GM options within 5%, lower has x2 and 4 free slots -> x2 wins.
+        val fourFreeConfig =
+            baseConfig.copy(
+                grandmastersFragments =
+                    GrandmastersFragmentContext(
+                        badges = mapOf(StatName.SPEED to x1Speed, StatName.POWER to x2Power),
+                        freeSlots = 4,
+                    ),
+            )
+        val fourFreeSpeed = calculateRawTrainingScore(fourFreeConfig, speedOpt)
+        val fourFreePower = calculateRawTrainingScore(fourFreeConfig, powerCloseOpt)
+        assertEquals(baseSpeed, fourFreeSpeed, 1e-9, "x1 badge must not alter base score")
+        assertTrue(fourFreePower > fourFreeSpeed, "lower option within 5% carrying x2 with 4 free slots must win")
+        assertEquals(basePowerClose * 1.10, fourFreePower, 1e-6)
+
+        // 2. Same with 7 held (1 free slot) -> extra = min(2, 1) - 1 = 0 -> original pick stays.
+        val oneFreeConfig =
+            baseConfig.copy(
+                grandmastersFragments =
+                    GrandmastersFragmentContext(
+                        badges = mapOf(StatName.SPEED to x1Speed, StatName.POWER to x2Power),
+                        freeSlots = 1,
+                    ),
+            )
+        assertEquals(basePowerClose, calculateRawTrainingScore(oneFreeConfig, powerCloseOpt), 1e-9)
+        assertTrue(calculateRawTrainingScore(oneFreeConfig, speedOpt) > calculateRawTrainingScore(oneFreeConfig, powerCloseOpt))
+
+        // 3. x2 option >15% behind -> 1.10x tie-breaker must not override it.
+        val farPowerScore = calculateRawTrainingScore(fourFreeConfig, powerFarBehindOpt)
+        assertTrue(farPowerScore < fourFreeSpeed, "x2 tie-breaker must not override an option >15% behind")
+
+        // 4. Unread badge (null) -> no change.
+        val unreadConfig =
+            baseConfig.copy(
+                grandmastersFragments =
+                    GrandmastersFragmentContext(
+                        badges = mapOf(StatName.SPEED to x1Speed, StatName.POWER to null),
+                        freeSlots = 4,
+                    ),
+            )
+        assertEquals(basePowerClose, calculateRawTrainingScore(unreadConfig, powerCloseOpt), 1e-9)
+
+        // 5. Null context leaves every score identical; Junior year ignores fragment context.
+        assertEquals(basePowerClose, calculateRawTrainingScore(baseConfig.copy(grandmastersFragments = null), powerCloseOpt), 1e-9)
+        val juniorConfig = fourFreeConfig.copy(currentDate = GameDate(10))
+        assertEquals(
+            calculateRawTrainingScore(juniorConfig.copy(grandmastersFragments = null), powerCloseOpt),
+            calculateRawTrainingScore(juniorConfig, powerCloseOpt),
+            1e-9,
+            "Junior year scoring must ignore Grandmasters fragment multiplier",
+        )
+
+        // 6. Free-slot helper rejects partial gapped reads and counts contiguous held slots cleanly.
+        assertEquals(8, com.steve1316.uma_android_automation.bot.campaigns.freeGrandmastersFragmentSlots(List(8) { null }))
+        assertEquals(
+            4,
+            com.steve1316.uma_android_automation.bot.campaigns.freeGrandmastersFragmentSlots(
+                listOf(
+                    com.steve1316.uma_android_automation.utils.GoddessColor.RED,
+                    com.steve1316.uma_android_automation.utils.GoddessColor.BLUE,
+                    com.steve1316.uma_android_automation.utils.GoddessColor.YELLOW,
+                    com.steve1316.uma_android_automation.utils.GoddessColor.RED,
+                    null,
+                    null,
+                    null,
+                    null,
+                ),
+            ),
+        )
+        assertEquals(
+            1,
+            com.steve1316.uma_android_automation.bot.campaigns.freeGrandmastersFragmentSlots(
+                List(7) { com.steve1316.uma_android_automation.utils.GoddessColor.RED } + listOf(null),
+            ),
+        )
+        assertEquals(
+            0,
+            com.steve1316.uma_android_automation.bot.campaigns.freeGrandmastersFragmentSlots(
+                List(8) { com.steve1316.uma_android_automation.utils.GoddessColor.RED },
+            ),
+        )
+        assertEquals(
+            null,
+            com.steve1316.uma_android_automation.bot.campaigns.freeGrandmastersFragmentSlots(
+                listOf(
+                    com.steve1316.uma_android_automation.utils.GoddessColor.RED,
+                    null,
+                    com.steve1316.uma_android_automation.utils.GoddessColor.BLUE,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                ),
+            ),
+            "non-contiguous partial sidebar read must fail closed to null",
+        )
+
+        // 7. Log line format matches contract.
+        assertEquals(
+            "[GRANDMASTERS] [FRAGMENTS] SPEED=red/SPD/x1 STAMINA=- POWER=blue/POW/x2 GUTS=- WIT=- freeSlots=4",
+            Training.formatGrandmastersFragmentsLog(
+                GrandmastersFragmentContext(
+                    badges = mapOf(StatName.SPEED to x1Speed, StatName.POWER to x2Power),
+                    freeSlots = 4,
+                ),
+            ),
+        )
+
+        // 8. Second-frame backfill restores null raised tile and replaces stat-less raised read with canonical unselected read.
+        val raisedPartial = x1Speed.copy(stat = null, isDouble = false)
+        val unselectedFull = x1Speed.copy(isDouble = true)
+        val mergedFromNull =
+            com.steve1316.uma_android_automation.bot.campaigns.mergeGrandmastersTrainingFragments(
+                existing = mapOf(StatName.SPEED to null, StatName.POWER to x2Power),
+                fresh = mapOf(StatName.SPEED to unselectedFull, StatName.POWER to x1Speed),
+            )
+        assertEquals(unselectedFull, mergedFromNull[StatName.SPEED])
+        assertEquals(x2Power, mergedFromNull[StatName.POWER])
+        val mergedFromStatless =
+            com.steve1316.uma_android_automation.bot.campaigns.mergeGrandmastersTrainingFragments(
+                existing = mapOf(StatName.SPEED to raisedPartial, StatName.POWER to x2Power),
+                fresh = mapOf(StatName.SPEED to unselectedFull, StatName.POWER to null),
+            )
+        assertEquals(unselectedFull, mergedFromStatless[StatName.SPEED])
+        assertEquals(x2Power, mergedFromStatless[StatName.POWER])
+
+        // 9. Second-frame backfill preserves a real x2 read from frame 1 even when frame 2 missed the x2 marker.
+        val raisedX2 = x1Speed.copy(stat = null, isDouble = true)
+        val unselectedMissedX2 = x1Speed.copy(isDouble = false)
+        val mergedKeepX2 =
+            com.steve1316.uma_android_automation.bot.campaigns.mergeGrandmastersTrainingFragments(
+                existing = mapOf(StatName.SPEED to raisedX2, StatName.POWER to x2Power),
+                fresh = mapOf(StatName.SPEED to unselectedMissedX2, StatName.POWER to x1Speed),
+            )
+        assertEquals(x1Speed.copy(isDouble = true), mergedKeepX2[StatName.SPEED], "frame 2 backfill must preserve frame 1 isDouble = true")
+    }
 }

@@ -662,12 +662,15 @@ class Trackblazer(game: Game) : Campaign(game) {
             if (IconRaceDayRibbon.check(game.imageUtils, sourceBitmap = sourceBitmap) || IconGoalRibbon.check(game.imageUtils, sourceBitmap = sourceBitmap)) {
                 MessageLog.i(TAG, "[TRACKBLAZER] Mandatory race ribbon detected. Processing as mandatory race.")
                 val result = super.handleRaceEvents(true)
-                // Mandatory races can bypass executeAction(), so tick the megaphone counter here at most once per real turn.
+                // Mandatory races can bypass executeAction(), so tick both megaphone and shop counters here at most once per real turn.
                 if (result) {
                     val updated = megaphoneTurnTracker.tick(trainee.megaphoneTurnCounter, date.day, fromMandatoryRace = true)
                     if (updated != null) {
                         trainee.megaphoneTurnCounter = updated
                         MessageLog.i(TAG, "[TRACKBLAZER] Megaphone duration reduced. Turns remaining: ${trainee.megaphoneTurnCounter}.")
+                    }
+                    if (megaphoneTurnTracker.lastTickAdvancedTurn) {
+                        advanceShopCheckCounter()
                     }
                 }
                 return result
@@ -1038,6 +1041,10 @@ class Trackblazer(game: Game) : Campaign(game) {
                 // Consume both turn-advance latches so recursive executeAction(RECOVER_MOOD -> TRAIN) never ticks counters twice.
                 turnAdvancedThisAction = false
                 bLastActionTurnAdvanced = false
+                if (shouldResetConsecutiveRacesForAction(action) && consecutiveRaceCount > 0) {
+                    MessageLog.i(TAG, "[TRACKBLAZER] Resetting $consecutiveRaceCount consecutive race counts after $action completed.")
+                    consecutiveRaceCount = 0
+                }
                 advanceEndOfTurnCounters()
             }
 
@@ -1047,15 +1054,25 @@ class Trackblazer(game: Game) : Campaign(game) {
         }
     }
 
-    private fun advanceEndOfTurnCounters() {
-        // Turn is over, decrement megaphone counter at most once per real turn.
-        val updated = megaphoneTurnTracker.tick(trainee.megaphoneTurnCounter, date.day, fromMandatoryRace = false)
-        if (updated != null) {
-            trainee.megaphoneTurnCounter = updated
-            MessageLog.i(TAG, "[TRACKBLAZER] Megaphone duration reduced. Turns remaining: ${trainee.megaphoneTurnCounter}.")
+    override fun handleStandaloneRace(): Boolean {
+        val raced = super.handleStandaloneRace()
+        if (raced) {
+            consecutiveRaceCount++
+            advanceEndOfTurnCounters()
         }
+        return raced
+    }
 
-        // Increment the shop check counter if it is active.
+    override fun onInfirmaryVisitCompletedTurn() {
+        super.onInfirmaryVisitCompletedTurn()
+        if (consecutiveRaceCount > 0) {
+            MessageLog.i(TAG, "[TRACKBLAZER] Resetting $consecutiveRaceCount consecutive race counts after Infirmary visit completed.")
+            consecutiveRaceCount = 0
+        }
+        advanceEndOfTurnCounters()
+    }
+
+    private fun advanceShopCheckCounter() {
         if (shopCheckCounter > 0) {
             shopCheckCounter++
             if (shopCheckCounter >= shopCheckFrequency) {
@@ -1065,6 +1082,18 @@ class Trackblazer(game: Game) : Campaign(game) {
             } else {
                 MessageLog.i(TAG, "[TRACKBLAZER] Shop check counter: $shopCheckCounter / $shopCheckFrequency. Next check in ${shopCheckFrequency - shopCheckCounter} day(s).")
             }
+        }
+    }
+
+    private fun advanceEndOfTurnCounters() {
+        // Turn is over, decrement megaphone and shop counters at most once per real turn.
+        val updated = megaphoneTurnTracker.tick(trainee.megaphoneTurnCounter, date.day, fromMandatoryRace = false)
+        if (updated != null) {
+            trainee.megaphoneTurnCounter = updated
+            MessageLog.i(TAG, "[TRACKBLAZER] Megaphone duration reduced. Turns remaining: ${trainee.megaphoneTurnCounter}.")
+        }
+        if (megaphoneTurnTracker.lastTickAdvancedTurn) {
+            advanceShopCheckCounter()
         }
     }
 
@@ -1553,7 +1582,10 @@ class Trackblazer(game: Game) : Campaign(game) {
         val plusPoint = ButtonSkillUp.findImageWithBitmap(game.imageUtils, bitmapToUse)
         if (plusPoint != null) {
             MessageLog.i(TAG, logMessage)
-            game.tap(entry.bbox.x + plusPoint.x, entry.bbox.y + plusPoint.y)
+            if (!game.tap(entry.bbox.x + plusPoint.x, entry.bbox.y + plusPoint.y)) {
+                MessageLog.w(TAG, "[TRACKBLAZER] Tap on \"$itemName\" plus button was rejected; not counting item as staged.")
+                return false
+            }
 
             // Update the provided inventory map.
             val count = nextInventory[itemName] ?: 0
@@ -1658,6 +1690,7 @@ class Trackblazer(game: Game) : Campaign(game) {
                 useItems(trainee, trainingSelected, requireCharmForTraining = irregularRequireCharm)
             }
             if (bStopItemUseThisTurn && isItemDialogStillOpen()) {
+                decisionTracer?.markTrainingAbortedForRetry(trainingSelected, "item dialog stayed open")
                 bIsIrregularTraining = false
                 return false
             }
@@ -1666,6 +1699,7 @@ class Trackblazer(game: Game) : Campaign(game) {
                 useItems(trainee, trainingSelected)
             }
             if (bStopItemUseThisTurn && isItemDialogStillOpen()) {
+                decisionTracer?.markTrainingAbortedForRetry(trainingSelected, "item dialog stayed open")
                 bIsIrregularTraining = false
                 return false
             }
@@ -1709,12 +1743,18 @@ class Trackblazer(game: Game) : Campaign(game) {
         if (date.day >= 13 && trainingSelected != null) {
             useItems(trainee, trainingSelected, requireCharmForTraining = initialRequireCharm)
         }
-        if (bStopItemUseThisTurn && isItemDialogStillOpen()) return false
+        if (bStopItemUseThisTurn && isItemDialogStillOpen()) {
+            decisionTracer?.markTrainingAbortedForRetry(trainingSelected, "item dialog stayed open")
+            return false
+        }
         trainingSelected = revalidateIfUncharmed(trainingSelected, initialExceededLimit, initialFail)
         if (date.day >= 13 && initialRequireCharm && !bUsedCharmToday && trainingSelected != null) {
             useItems(trainee, trainingSelected)
         }
-        if (bStopItemUseThisTurn && isItemDialogStillOpen()) return false
+        if (bStopItemUseThisTurn && isItemDialogStillOpen()) {
+            decisionTracer?.markTrainingAbortedForRetry(trainingSelected, "item dialog stayed open")
+            return false
+        }
 
         // Reset Whistle Check: Use if recommendations are poor.
         // We define "poor" as no training being selected or certain other conditions.
@@ -1859,19 +1899,20 @@ class Trackblazer(game: Game) : Campaign(game) {
             // Resting is 62.5% chance of +50 energy; Shrine (clears status conditions) is 30% in recreation.
             if (trainee.mood <= Mood.NORMAL || trainee.energy <= 50) {
                 MessageLog.i(TAG, "[TRACKBLAZER] Still no suitable training found. Backing out for recovery.")
-                training.firstTrainingCheck = false
-                ButtonBack.click(game.imageUtils)
-                game.wait(1.0)
-
-                if (checkMainScreen()) {
-                    if (trainee.mood == Mood.AWFUL || (trainee.mood <= Mood.NORMAL && trainee.energy >= 20)) {
-                        MessageLog.i(TAG, "[TRACKBLAZER] Mood is ${trainee.mood}. Attempting to recover mood.")
-                        advanced = recoverMood()
-                        if (advanced) decisionTracer?.recordRecoveryExecuted("RECOVER_MOOD", "No suitable training; mood ${trainee.mood}.")
-                    } else {
-                        MessageLog.i(TAG, "[TRACKBLAZER] Energy is ${trainee.energy}%. Attempting to recover energy.")
-                        advanced = recoverEnergy()
-                        if (advanced) decisionTracer?.recordRecoveryExecuted("RECOVER_ENERGY", "No suitable training; energy ${trainee.energy}%.")
+                if (ButtonBack.click(game.imageUtils)) {
+                    game.wait(1.0)
+                    if (checkMainScreen()) {
+                        if (trainee.mood == Mood.AWFUL || (trainee.mood <= Mood.NORMAL && trainee.energy >= 20)) {
+                            MessageLog.i(TAG, "[TRACKBLAZER] Mood is ${trainee.mood}. Attempting to recover mood.")
+                            advanced = recoverMood()
+                            if (advanced) decisionTracer?.recordRecoveryExecuted("RECOVER_MOOD", "No suitable training; mood ${trainee.mood}.")
+                            if (advanced) training.firstTrainingCheck = false
+                        } else {
+                            MessageLog.i(TAG, "[TRACKBLAZER] Energy is ${trainee.energy}%. Attempting to recover energy.")
+                            advanced = recoverEnergy()
+                            if (advanced) decisionTracer?.recordRecoveryExecuted("RECOVER_ENERGY", "No suitable training; energy ${trainee.energy}%.")
+                            if (advanced) training.firstTrainingCheck = false
+                        }
                     }
                 }
             } else {
@@ -1898,19 +1939,20 @@ class Trackblazer(game: Game) : Campaign(game) {
                         "[WARN] handleTrackblazerTraining:: Cannot force $forcedStat training ($forceRefusal). Backing out for recovery instead.",
                     )
 
-                    training.firstTrainingCheck = false
-                    ButtonBack.click(game.imageUtils)
-                    game.wait(1.0)
-
-                    if (checkMainScreen()) {
-                        if (trainee.mood == Mood.AWFUL || (trainee.mood <= Mood.NORMAL && trainee.energy >= 20)) {
-                            MessageLog.i(TAG, "[TRACKBLAZER] Mood is ${trainee.mood}. Attempting to recover mood.")
-                            advanced = recoverMood()
-                            if (advanced) decisionTracer?.recordRecoveryExecuted("RECOVER_MOOD", "Cannot force $forcedStat training ($forceRefusal).")
-                        } else {
-                            MessageLog.i(TAG, "[TRACKBLAZER] Energy is ${trainee.energy}%. Attempting to recover energy.")
-                            advanced = recoverEnergy()
-                            if (advanced) decisionTracer?.recordRecoveryExecuted("RECOVER_ENERGY", "Cannot force $forcedStat training ($forceRefusal).")
+                    if (ButtonBack.click(game.imageUtils)) {
+                        game.wait(1.0)
+                        if (checkMainScreen()) {
+                            if (trainee.mood == Mood.AWFUL || (trainee.mood <= Mood.NORMAL && trainee.energy >= 20)) {
+                                MessageLog.i(TAG, "[TRACKBLAZER] Mood is ${trainee.mood}. Attempting to recover mood.")
+                                advanced = recoverMood()
+                                if (advanced) decisionTracer?.recordRecoveryExecuted("RECOVER_MOOD", "Cannot force $forcedStat training ($forceRefusal).")
+                                if (advanced) training.firstTrainingCheck = false
+                            } else {
+                                MessageLog.i(TAG, "[TRACKBLAZER] Energy is ${trainee.energy}%. Attempting to recover energy.")
+                                advanced = recoverEnergy()
+                                if (advanced) decisionTracer?.recordRecoveryExecuted("RECOVER_ENERGY", "Cannot force $forcedStat training ($forceRefusal).")
+                                if (advanced) training.firstTrainingCheck = false
+                            }
                         }
                     }
                 } else {
@@ -2891,24 +2933,29 @@ internal class MegaphoneTurnTracker {
      * Decrements [currentTurns] by 1 if the megaphone has not already ticked on this real turn.
      * Returns the updated turns remaining, or `null` when no decrement occurred.
      */
+    /** True when the most recent [tick] call represents a newly completed real turn (used to deduplicate shop ticks too). */
+    var lastTickAdvancedTurn: Boolean = false
+        private set
+
     fun tick(
         currentTurns: Int,
         day: Int,
         fromMandatoryRace: Boolean,
     ): Int? {
-        if (actionDepth > 0 && handledInCurrentAction) return null
+        if (actionDepth > 0 && handledInCurrentAction) {
+            lastTickAdvancedTurn = false
+            return null
+        }
         if (day >= 73 && day == lastTickedFinaleDay) {
             if (actionDepth > 0) handledInCurrentAction = true
             if (fromMandatoryRace) lastTickedFinaleDay = -1
-            return null
-        }
-        if (currentTurns <= 0) {
-            if (fromMandatoryRace && day >= 73) lastTickedFinaleDay = -1
+            lastTickAdvancedTurn = false
             return null
         }
         if (actionDepth > 0) handledInCurrentAction = true
         lastTickedFinaleDay = if (!fromMandatoryRace && day >= 73) day else -1
-        return currentTurns - 1
+        lastTickAdvancedTurn = true
+        return if (currentTurns > 0) currentTurns - 1 else null
     }
 }
 
@@ -2927,6 +2974,12 @@ internal fun shouldAdvanceTrackblazerTurnCounters(
  * Resets Trackblazer's consecutive race streak on mood recovery only when the recovery actually
  * succeeded, so a missed Recreation tap never clears the streak.
  */
+internal fun shouldResetConsecutiveRacesForAction(action: MainScreenAction): Boolean =
+    action == MainScreenAction.TRAIN ||
+        action == MainScreenAction.DATE ||
+        action == MainScreenAction.REST ||
+        action == MainScreenAction.RECOVER_MOOD
+
 internal fun applyTrackblazerMoodRecovery(
     currentConsecutiveRaceCount: Int,
     performRecovery: () -> Boolean,

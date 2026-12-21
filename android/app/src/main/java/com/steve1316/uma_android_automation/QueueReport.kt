@@ -489,6 +489,9 @@ internal class SessionLedger(val sessionId: String, val startedAt: Long, val app
     /** Set when the post-career Rewards and Club step stopped after Home was reached: the stop's reason key. */
     @Volatile var dailyExtrasStopKey: String? = null
 
+    /** Caches the queue-state active snapshot read for the halt log/Discord alert so [StartModule.writeSessionReport] agrees even on a transient SQLite failure. */
+    @Volatile var observedQueueStateActive: Boolean? = null
+
     private val runs = mutableListOf<RunRecord>()
 
     @Synchronized
@@ -496,12 +499,22 @@ internal class SessionLedger(val sessionId: String, val startedAt: Long, val app
         runs.add(record)
     }
 
-    /** Marks the latest record of [run] as a career the game did not finish, returning the updated record, or null when [run] has none. */
+    /** Marks the latest record of [run] as a career the game did not finish (updating `earlier.runs` on a resumed session too), returning the updated current-session record or null. */
     @Synchronized
     fun markFinishLost(run: Int): RunRecord? {
         val index = runs.indexOfLast { it.run == run }
-        if (index < 0) return null
-        return runs[index].copy(finishLost = true).also { runs[index] = it }
+        if (index >= 0) {
+            return runs[index].copy(finishLost = true).also { runs[index] = it }
+        }
+        val earlierRuns = earlier?.optJSONArray("runs") ?: return null
+        for (idx in earlierRuns.length() - 1 downTo 0) {
+            val obj = earlierRuns.optJSONObject(idx) ?: continue
+            if (obj.optInt("run", -1) == run) {
+                obj.put("finishLost", true)
+                break
+            }
+        }
+        return null
     }
 
     /** Adds [kept] to the latest record of [run], returning the updated record, or null when [run] has none. */
@@ -575,7 +588,7 @@ internal class SessionLedger(val sessionId: String, val startedAt: Long, val app
             stopByBot = stopByBot,
             serviceRunning = serviceRunning,
             queueStateActive = queueStateActive,
-            lastRunIncomplete = runs.lastOrNull()?.let { it.resultCode != "TASK_RESULT_COMPLETE" || it.finishLost } ?: false,
+            lastRunIncomplete = (runs.lastOrNull()?.let { it.resultCode != "TASK_RESULT_COMPLETE" || it.finishLost } ?: false) || finalizeStopKey == "CAREER_NOT_FINISHED",
             stopLeftNoCareer = stopLeftNoCareer,
         )
 
@@ -658,6 +671,7 @@ private val ENDINGS_WITH_REASON_KEY =
         SessionEnd.STOPPED_BY_BOT,
         SessionEnd.RUN_HALTED,
         SessionEnd.STOP_ON_ERROR,
+        SessionEnd.GAME_UNRECOVERABLE,
     )
 
 internal fun runRecordJson(r: RunRecord): JSONObject =

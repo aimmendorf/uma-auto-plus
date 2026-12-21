@@ -101,12 +101,12 @@ class ResumeTrainingSelectionTest {
         fun `Game start backs out once, before the navigator, and only on the identified screen`() {
             val start = body(game, "fun start(): TaskResult")
             val decide = start.indexOf("val onTrainingSelection = !isMiscTask && isOnTrainingSelection()")
-            val backOut = start.indexOf("if (onTrainingSelection && backOutOfTrainingSelection(::isOnTrainingSelection, { ButtonBack.click(imageUtils) }, { wait(1.0) }, ::isOnTrainingMenu)) {")
+            val backOut = start.indexOf("if (onTrainingSelection && backOutOfTrainingSelection(::isOnTrainingSelection, { ButtonBack.clickIfNotStopped(imageUtils, isStopped = ::isGestureAborted) }, { wait(1.0) }, ::isOnTrainingMenu, isStopped = ::isGestureAborted)) {")
             val navigation = start.indexOf("if (!isMiscTask && !isOnTrainingMenu()) {")
             assertTrue(decide > start.indexOf("runDiagnostic()?.let { return it }"))
             assertTrue(backOut in decide until navigation)
-            assertEquals(3, count(game, "ButtonBack.click("), "no other Back in Game than training-selection back-outs and the resume settle's")
-            assertTrue(game.contains("clickBack = { ButtonBack.click(imageUtils) }"))
+            assertEquals(3, count(game, "ButtonBack.clickIfNotStopped("), "no other Back in Game than training-selection back-outs and the resume settle's")
+            assertTrue(game.contains("clickBack = { ButtonBack.clickIfNotStopped(imageUtils, isStopped = ::isGestureAborted) }"))
             assertEquals(3, count(game, "backOutOfTrainingSelection("), "its definition, start() back-out, and post-resume settle back-out")
             assertTrue(game.contains("val bitmap = imageUtils.getSourceBitmap()\n        return TrainingSelectionProbe.isTrainingSelection("))
         }
@@ -122,12 +122,16 @@ class ResumeTrainingSelectionTest {
             assertTrue(navigator.contains("careerInFlight: Boolean = false,\n    ): NavigationResult {"))
             assertEquals(1, count(navigator, "careerInFlightMode = "), "set once per navigate()")
             assertTrue(navigator.contains("careerInFlightMode = careerInFlight\n"))
-            assertEquals(6, count(navigator, "careerInFlightMode"), "declaration, its mention in the navigate() KDoc, assignment, the pill decision and its log reason, and the event-choices handoff only")
+            assertEquals(
+                12,
+                count(navigator, "careerInFlightMode"),
+                "declaration, its mention in the navigate() KDoc, assignment, TP restore classification helpers and call, shared race-control gating, the pill decision and its log reason, and the event-choices handoff only",
+            )
             assertTrue(body(navigator, "private fun handleTapToContinue(").contains("careerInFlightMode || careerResumed) && IconTrainingEventHorseshoe.check("))
             assertTrue(navigator.contains("isLaunchQuickModePrompt(resumeInProgressCareerMode || careerInFlightMode || careerResumed, skipToggleAlreadyDone, previousCareerScreensAhead)"))
             // A launch that starts over from the title screen keeps both preservePendingLaunchTransaction and careerInFlight by name.
             val startOverBody = body(navigator, "private fun startLaunchOver(")
-            assertTrue(startOverBody.contains("preservePendingLaunchTransaction = preservePendingLaunchTransaction,"))
+            assertTrue(startOverBody.contains("preservePendingLaunchTransaction = preservePendingOnLaunchRestart(preservePendingLaunchTransaction, careerLaunchAccepted),"))
             assertTrue(startOverBody.contains("careerInFlight = careerInFlight,"))
         }
 
@@ -151,6 +155,10 @@ class ResumeTrainingSelectionTest {
             CareerLaunchNavigator::class.java.getDeclaredField("borrowExcludedCharacters").apply {
                 isAccessible = true
                 set(nav, mutableSetOf<String>())
+            }
+            CareerLaunchNavigator::class.java.getDeclaredField("legacyPostAutoSelectState").apply {
+                isAccessible = true
+                set(nav, LegacyPostAutoSelectState())
             }
             val prevRunning = com.steve1316.automation_library.utils.BotService.isRunning
             try {

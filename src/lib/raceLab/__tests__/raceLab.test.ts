@@ -62,10 +62,10 @@ describe("catalog", () => {
 // ---- Objectives (Part R) ----
 
 describe("objectives", () => {
-    it("resolves all 580 real options across 74 characters, 0 unresolved", () => {
+    it("resolves all 596 real options across 76 characters, 0 unresolved", () => {
         const { reconciliation } = buildAllObjectiveTimelines(rawObjectives, catalog)
-        expect(reconciliation.characterCount).toBe(74)
-        expect(reconciliation.optionCount).toBe(580)
+        expect(reconciliation.characterCount).toBe(76)
+        expect(reconciliation.optionCount).toBe(596)
         expect(reconciliation.unresolvedCount).toBe(0)
     })
     it("Yukino Bijin (v5.8.6 data refresh) resolves all 9 mandatory objectives canonically, including the adjacent t69/t70 G1 pair", () => {

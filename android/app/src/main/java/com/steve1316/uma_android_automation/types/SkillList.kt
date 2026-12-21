@@ -76,6 +76,25 @@ private const val VISIBLE_SKILL_ROWS = 5
 /** Maximum number of scroll passes when reading the Skills tab (bounds trainees with many skills). */
 private const val MAX_SKILL_SCROLLS = 10
 
+/** How far the evolve ribbon search band reaches above and below a row card's top edge. The ribbon starts ~12 px above the card. */
+private const val EVOLVE_RIBBON_REACH_Y = 40
+
+/** How far the evolve ribbon search band reaches left of the card's left edge, and its right edge past it. */
+private const val EVOLVE_RIBBON_LEFT_X = 48
+private const val EVOLVE_RIBBON_RIGHT_X = 340
+
+/**
+ * Returns the frame region to search for a Skills list row's evolve ribbon. The ribbon overlaps
+ * the card's top edge, so it falls outside the row's own crop.
+ */
+internal fun evolveRibbonBand(entryBbox: BoundingBox, frameWidth: Int, frameHeight: Int): BoundingBox {
+    val left = (entryBbox.x - EVOLVE_RIBBON_LEFT_X).coerceAtLeast(0)
+    val right = (entryBbox.x + EVOLVE_RIBBON_RIGHT_X).coerceAtMost(frameWidth)
+    val top = (entryBbox.y - EVOLVE_RIBBON_REACH_Y).coerceAtLeast(0)
+    val bottom = (entryBbox.y + EVOLVE_RIBBON_REACH_Y).coerceAtMost(frameHeight)
+    return BoundingBox(x = left, y = top, w = right - left, h = bottom - top)
+}
+
 /**
  * The result of reading the Umamusume Details "Skills" tab.
  *
@@ -747,11 +766,13 @@ internal fun cancelAndExitSkillList(
         if (isStopped()) return false
         val backClicked = clickBack()
         if (isStopped()) return false
-        if (backClicked) {
-            waitAfterBack()
-            if (isStopped()) return false
-            drainDialogs()
+        if (!backClicked) {
+            if (attempt < attempts) onRetry(attempt)
+            continue
         }
+        waitAfterBack()
+        if (isStopped()) return false
+        drainDialogs()
         if (isStopped()) return false
         waitSettle()
         if (!isStillOnSkillList()) {
@@ -866,6 +887,9 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
     /** The current amount of skill points available to spend. */
     var skillPoints: Int = 0
         private set
+
+    /** The current scan frame, kept so a row's evolve ribbon can be read above its card. Null outside a scan. */
+    private var frameBitmap: Bitmap? = null
 
     /** Skills whose Skill Up tap ran [buySkill]'s full retry budget this session without Skill
      * Points ever moving. The game refused the purchase: the row is owned, disabled, or not
@@ -1173,7 +1197,12 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
      *
      * @return True if the purchases were committed and the screen was exited, false otherwise.
      */
+    /** True when the most recent [confirmAndExit] observed `skills_learned` (purchases committed on the server, even if Back failed). */
+    internal var lastConfirmCommittedOnServer: Boolean = false
+        private set
+
     fun confirmAndExit(): Boolean {
+        lastConfirmCommittedOnServer = false
         val maxAttempts = 3
         val committed =
             confirmAndExitSkillList(
@@ -1184,6 +1213,7 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
                     val names = mutableListOf<String>()
                     var rounds = 0
                     while (rounds < 4) {
+                        if (!BotService.isRunning || StartModule.queueStopRequested || StartModule.queueSkipRequested || Thread.currentThread().isInterrupted) break
                         val res = campaign.handleDialogs()
                         if (res !is DialogHandlerResult.Handled) break
                         names.add(res.dialog.name)
@@ -1195,7 +1225,12 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
                 clickBack = { ButtonBack.click(game.imageUtils) },
                 waitAfterBack = { game.wait(1.0, skipWaitingForLoading = true) },
                 waitSettle = { game.wait(0.5, skipWaitingForLoading = true) },
-                isStillOnSkillList = { checkSkillListScreen() },
+                isStillOnSkillList = {
+                    val b = game.imageUtils.getSourceBitmap()
+                    isSkillListScreenVisible(b) || DialogUtils.check(game.imageUtils, sourceBitmap = b)
+                },
+                isStopped = { !BotService.isRunning || StartModule.queueStopRequested || StartModule.queueSkipRequested || Thread.currentThread().isInterrupted },
+                onServerCommitted = { lastConfirmCommittedOnServer = true },
                 onConfirmMissing = { attempt ->
                     MessageLog.w(TAG, "[WARN] confirmAndExit:: Confirm button not found or rejected on attempt $attempt; retrying without pressing Back.")
                 },
@@ -1222,11 +1257,11 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
     fun cancelAndExit(): Boolean {
         val exited =
             cancelAndExitSkillList(
-                clickReset = { ButtonReset.click(game.imageUtils) },
-                clickBack = { ButtonBack.click(game.imageUtils) },
+                clickReset = { ButtonReset.clickIfNotStopped(game.imageUtils, isStopped = ::isGestureAborted) },
+                clickBack = { ButtonBack.clickIfNotStopped(game.imageUtils, isStopped = ::isGestureAborted) },
                 drainDialogs = {
                     var rounds = 0
-                    while (rounds < 4 && campaign.handleDialogs() is DialogHandlerResult.Handled) {
+                    while (rounds < 4 && !isGestureAborted() && campaign.handleDialogs() is DialogHandlerResult.Handled) {
                         rounds++
                         game.wait(game.dialogWaitDelay, skipWaitingForLoading = true)
                     }
@@ -1238,7 +1273,7 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
                 onRetry = { attempt ->
                     MessageLog.w(TAG, "[WARN] cancelAndExit:: Still on the skill list screen after attempt $attempt; retrying...")
                 },
-                isStopped = { !BotService.isRunning || StartModule.queueStopRequested },
+                isStopped = ::isGestureAborted,
             )
         if (!exited) {
             game.imageUtils.saveBitmap(filename = "cancel_and_exit_stuck", fullRes = true)
@@ -1772,6 +1807,25 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
     }
 
     /**
+     * Reads a row's evolve ribbon from the current scan frame. Only gold skills with an evolution show one.
+     */
+    private fun readEvolveState(entry: ScrollListEntry): SkillEvolveState {
+        val frame: Bitmap = frameBitmap ?: return SkillEvolveState.NONE
+        val band: Bitmap =
+            game.imageUtils.createSafeBitmap(frame, evolveRibbonBand(entry.bbox, frame.width, frame.height), "evolveRibbon_${entry.index}")
+                ?: return SkillEvolveState.NONE
+        return try {
+            when {
+                LabelSkillReadyToEvolve.findImageWithBitmap(game.imageUtils, sourceBitmap = band) != null -> SkillEvolveState.READY
+                LabelSkillEvolvable.findImageWithBitmap(game.imageUtils, sourceBitmap = band) != null -> SkillEvolveState.EVOLVABLE
+                else -> SkillEvolveState.NONE
+            }
+        } finally {
+            if (band !== frame) band.recycle()
+        }
+    }
+
+    /**
      * Processes a single entry detected by the [ScrollList].
      *
      * This function locates the [ButtonSkillUp] or [IconObtainedPill] within the entry's [Bitmap]
@@ -1779,9 +1833,10 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
      *
      * @param entry The [ScrollListEntry] object containing the detected entry's [Bitmap] and bounding box.
      * @param cachedTitle Optional pre-detected title to avoid redundant OCR.
+     * @param readEvolveRibbon Whether to scan the frame band above this row for an evolve ribbon.
      * @return The [ScrollEntryOutcome] describing whether the row decoded, was ignored as obtained, or failed.
      */
-    private fun onScrollListEntry(entry: ScrollListEntry, cachedTitle: String? = null): ScrollEntryOutcome {
+    private fun onScrollListEntry(entry: ScrollListEntry, cachedTitle: String? = null, readEvolveRibbon: Boolean = false): ScrollEntryOutcome {
         // Search for the Skill Up (+) button.
         val skillUpLoc: Point? = ButtonSkillUp.findImageWithBitmap(game.imageUtils, sourceBitmap = entry.bitmap)
         // Search for the "Obtained" pill icon.
@@ -1838,6 +1893,13 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
             return if (bIsObtained) ScrollEntryOutcome.IgnoredObtained(resolvedCanonical) else ScrollEntryOutcome.Failed(resolvedCanonical, hasSkillUp = skillUpLoc != null)
         }
 
+        if (readEvolveRibbon && skillListEntry.skillData.bIsGold) {
+            skillListEntry.evolveState = readEvolveState(entry)
+            if (skillListEntry.evolveState == SkillEvolveState.READY) {
+                MessageLog.i(TAG, "[SKILLS] Ready to evolve: ${skillListEntry.name} (${skillListEntry.screenPrice} SP)")
+            }
+        }
+
         // Translate the local bitmap point back to global screen space coordinates.
         val point = Point(localPoint.x + entry.bbox.x, localPoint.y + entry.bbox.y)
 
@@ -1887,62 +1949,67 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
         val skillTitleMap = mutableMapOf<Int, String>()
         val retriedOverlapIndices = mutableSetOf<Int>()
         val rowTracker = SkillScanRowTracker()
-        list.process(
-            maxTimeMs = scanBudgetMs,
-            keyExtractor = { entry ->
-                val title = getSkillListEntryTitle(entry.bitmap)
-                if (title != null) skillTitleMap[entry.index] = title
-                title
-            },
-            shouldRetryOverlap = { entry, rawKey ->
-                val cleanRawKey = rawKey.takeUnless { it.startsWith("UNKNOWN_") }
-                val canonical = cleanRawKey?.let { game.skillDatabase.checkSkillName(it, fuzzySearch = true) }
-                if (rowTracker.shouldRetryOverlap(cleanRawKey, canonical)) {
-                    retriedOverlapIndices.add(entry.index)
-                    true
-                } else {
-                    rowTracker.recordOverlapAnchor(canonical, cleanRawKey)
-                    false
-                }
-            },
-            onFrameEnd = { rowTracker.endFrame() },
-        ) { _, entry: ScrollListEntry ->
-            // Process each entry bitmap found by the ScrollList.
-            val cachedTitle: String? = skillTitleMap[entry.index]
-            val isOverlapRetry: Boolean = retriedOverlapIndices.remove(entry.index)
-            when (val outcome = onScrollListEntry(entry, cachedTitle)) {
-                is ScrollEntryOutcome.Decoded -> {
-                    rowTracker.record(
-                        cachedTitle = outcome.preUpgradeName,
-                        decodedName = outcome.entry.name,
-                        isObtained = outcome.entry.bIsObtained,
-                        rawKey = cachedTitle,
-                        isOverlapRetry = isOverlapRetry,
-                    )
-                    if (onEntry != null) onEntry.onEntryDetected(this, outcome.entry, outcome.point) else false
-                }
-                is ScrollEntryOutcome.IgnoredObtained -> {
-                    rowTracker.record(
-                        cachedTitle = outcome.canonicalTitle,
-                        decodedName = null,
-                        isObtained = true,
-                        rawKey = cachedTitle,
-                        isOverlapRetry = isOverlapRetry,
-                    )
-                    false
-                }
-                is ScrollEntryOutcome.Failed -> {
-                    rowTracker.record(
-                        cachedTitle = outcome.canonicalTitle,
-                        decodedName = null,
-                        isObtained = false,
-                        rawKey = cachedTitle,
-                        isOverlapRetry = isOverlapRetry,
-                        hasSkillUp = outcome.hasSkillUp,
-                    )
-                    false
+        try {
+            list.process(
+                maxTimeMs = scanBudgetMs,
+                keyExtractor = { entry ->
+                    val title = getSkillListEntryTitle(entry.bitmap)
+                    if (title != null) skillTitleMap[entry.index] = title
+                    title
+                },
+                shouldRetryOverlap = { entry, rawKey ->
+                    val cleanRawKey = rawKey.takeUnless { it.startsWith("UNKNOWN_") }
+                    val canonical = cleanRawKey?.let { game.skillDatabase.checkSkillName(it, fuzzySearch = true) }
+                    if (rowTracker.shouldRetryOverlap(cleanRawKey, canonical)) {
+                        retriedOverlapIndices.add(entry.index)
+                        true
+                    } else {
+                        rowTracker.recordOverlapAnchor(canonical, cleanRawKey)
+                        false
+                    }
+                },
+                onFrameStart = { bitmap -> frameBitmap = bitmap },
+                onFrameEnd = { rowTracker.endFrame() },
+            ) { _, entry: ScrollListEntry ->
+                // Process each entry bitmap found by the ScrollList.
+                val cachedTitle: String? = skillTitleMap[entry.index]
+                val isOverlapRetry: Boolean = retriedOverlapIndices.remove(entry.index)
+                when (val outcome = onScrollListEntry(entry, cachedTitle, readEvolveRibbon = onEntry == null)) {
+                    is ScrollEntryOutcome.Decoded -> {
+                        rowTracker.record(
+                            cachedTitle = outcome.preUpgradeName,
+                            decodedName = outcome.entry.name,
+                            isObtained = outcome.entry.bIsObtained,
+                            rawKey = cachedTitle,
+                            isOverlapRetry = isOverlapRetry,
+                        )
+                        if (onEntry != null) onEntry.onEntryDetected(this, outcome.entry, outcome.point) else false
+                    }
+                    is ScrollEntryOutcome.IgnoredObtained -> {
+                        rowTracker.record(
+                            cachedTitle = outcome.canonicalTitle,
+                            decodedName = null,
+                            isObtained = true,
+                            rawKey = cachedTitle,
+                            isOverlapRetry = isOverlapRetry,
+                        )
+                        false
+                    }
+                    is ScrollEntryOutcome.Failed -> {
+                        rowTracker.record(
+                            cachedTitle = outcome.canonicalTitle,
+                            decodedName = null,
+                            isObtained = false,
+                            rawKey = cachedTitle,
+                            isOverlapRetry = isOverlapRetry,
+                            hasSkillUp = outcome.hasSkillUp,
+                        )
+                        false
+                    }
                 }
             }
+        } finally {
+            frameBitmap = null
         }
         rowTracker.endFrame()
         lastScanTermination = list.lastTermination
@@ -2372,35 +2439,57 @@ internal fun confirmAndExitSkillList(
     onUnsavedExitDialog: (Int) -> Unit = {},
     onRetry: (Int) -> Unit = {},
     onSucceeded: (Int) -> Unit = {},
+    isStopped: () -> Boolean = { false },
+    onServerCommitted: () -> Unit = {},
 ): Boolean {
     var purchasesCommittedOnEarlierAttempt = false
     for (attempt in 1..maxAttempts) {
+        if (isStopped()) return false
         if (!purchasesCommittedOnEarlierAttempt) {
             if (!clickConfirm()) {
                 onConfirmMissing(attempt)
                 waitAfterConfirm()
                 continue
             }
+            if (isStopped()) return false
             waitAfterConfirm()
+            if (isStopped()) return false
             val purchaseDialogs = drainDialogs()
-            if (purchaseDialogs.any { it == "skill_list_confirmation" || it == "skills_learned" }) {
+            if (purchaseDialogs.contains("skills_learned")) {
                 purchasesCommittedOnEarlierAttempt = true
+                onServerCommitted()
+            }
+            if (isStopped()) return false
+            if (!purchasesCommittedOnEarlierAttempt && !purchaseDialogs.contains("skill_list_confirmation")) {
+                onRetry(attempt)
+                continue
             }
         } else {
             drainDialogs()
+            if (isStopped()) return false
         }
 
-        clickBack()
+        if (isStopped()) return false
+        val backClicked = clickBack()
+        if (isStopped()) return false
+        if (!backClicked) {
+            onRetry(attempt)
+            continue
+        }
         waitAfterBack()
+        if (isStopped()) return false
         val postBackDialogs = drainDialogs()
+        if (isStopped()) return false
         if (postBackDialogs.contains("skill_list_confirm_exit")) {
             onUnsavedExitDialog(attempt)
             return false
         }
         waitSettle()
+        if (isStopped()) return false
 
         if (!isStillOnSkillList()) {
             waitSettle()
+            if (isStopped()) return false
             if (!isStillOnSkillList()) {
                 onSucceeded(attempt)
                 return true

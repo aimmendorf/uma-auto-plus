@@ -3,6 +3,7 @@ package com.steve1316.uma_android_automation.bot
 import com.steve1316.uma_android_automation.StartModule
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.File
@@ -157,6 +158,34 @@ class CrossSessionCareerEndCreditTest {
             beforeLoop.contains(expectedCall),
             "resuming PHASE_LAUNCHING must call migratePersistedLegacyCareerEndKeyForLaunchingResume before the queue loop",
         )
+    }
+
+    @Test
+    fun `credited key without creditedRun cannot be revoked or relabeled by a scoped run`() {
+        val unownedCredited =
+            parseCareerEndKey("""{"trainee":"King_Halo","scenario":"URA Finale","fans":180000,"atMs":${finishedCareer.atMs},"credited":true}""")!!
+        assertTrue(careerEndKeysMatchIdentity(unownedCredited, finishedCareer), "parsed key must match finishedCareer identity so the test exercises the ownership guard")
+        assertTrue(unownedCredited.credited)
+        assertNull(unownedCredited.creditedRun)
+        assertTrue(careerEndKeyAlreadyCredited(unownedCredited, currentRun = 1, resumedQueue = true))
+
+        // Neither scoped revocation nor scoped credit marking may claim ownership of a credited key with creditedRun == null.
+        assertNull(
+            clearCareerEndKeyCreditIfMatches(unownedCredited, expected = finishedCareer, expectedCreditedRun = 1),
+            "scoped revocation must refuse to clear a credited key that cannot prove expectedCreditedRun owned the credit",
+        )
+        assertNull(
+            markCareerEndKeyCreditedIfMatches(unownedCredited, expected = finishedCareer, creditedRun = 1),
+            "scoped credit marking must refuse to relabel an already-credited unowned key",
+        )
+
+        // Matching creditedRun still revokes and idempotently re-marks cleanly.
+        val ownedByRun2 = markCareerEndKeyCredited(finishedCareer, creditedRun = 2)!!
+        assertNull(clearCareerEndKeyCreditIfMatches(ownedByRun2, expected = finishedCareer, expectedCreditedRun = 1))
+        assertEquals(ownedByRun2, markCareerEndKeyCreditedIfMatches(ownedByRun2, expected = finishedCareer, creditedRun = 2))
+        val clearedByOwner = clearCareerEndKeyCreditIfMatches(ownedByRun2, expected = finishedCareer, expectedCreditedRun = 2)!!
+        assertFalse(clearedByOwner.credited)
+        assertNull(clearedByOwner.creditedRun)
     }
 
     private fun source(relative: String): String {

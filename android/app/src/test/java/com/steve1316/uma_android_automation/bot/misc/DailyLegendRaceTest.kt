@@ -72,6 +72,14 @@ private class FakeLegendGame(
     val spendingCancelTo: LegendScreen? = null,
     /** Whether a card tap opens its race list; false leaves the grid as it is. */
     val listOpens: Boolean = true,
+    /** Popup callback used when an unknown screen checks incidental popups. */
+    val onHandlePopup: () -> Boolean = { false },
+    /** Reports whether the last [onHandlePopup] call caught an unhandled dialog. */
+    val onPopupWasUnhandled: () -> Boolean = { false },
+    /** Simulates a visible modal dialog banner on UNKNOWN screens. */
+    val dialogBannerOnUnknown: Boolean = false,
+    /** Screen reached when Close is pressed on an UNKNOWN screen during cleanup. */
+    val unknownCloseTo: LegendScreen? = null,
 ) : LegendDevice {
     var screen: LegendScreen = HOME
     val taps = mutableListOf<LegendTarget>()
@@ -119,6 +127,7 @@ private class FakeLegendGame(
             screen == RACE_PREP && target == WATCH_RACE -> RACE_PLAYING
             screen == RACE_PLAYING && target == SKIP -> UNKNOWN.also { splash = true }
             screen == UNKNOWN && splash && target == TAP_PROMPT -> NEXT.also { splash = false }
+            screen == UNKNOWN && target == LegendTarget.CLOSE -> unknownCloseTo
             screen == SPENDING_DIALOG && target == CANCEL -> previous
             screen == RACE_DETAILS && target == CANCEL -> RACE_LIST
             screen == ITEMS_SELECTED && target == CANCEL -> RACE_LIST
@@ -148,7 +157,11 @@ private class FakeLegendGame(
 
     override fun viewResultsLocked(): Boolean? = viewResultsLocked
 
-    override fun handlePopup(): Boolean = false
+    override fun handlePopup(): Boolean = onHandlePopup()
+
+    override fun popupWasUnhandled(): Boolean = onPopupWasUnhandled()
+
+    override fun dialogBannerVisible(): Boolean = dialogBannerOnUnknown && screen() == UNKNOWN
 
     override fun pause(seconds: Double) {}
 }
@@ -384,5 +397,273 @@ class DailyLegendRaceTest {
         assertTrue(legend in 1 until extras, "the extras run only when the Legend step returned no interrupt")
         assertTrue(src.contains("return stop?.let { followUpStopResult(StartModule.queueStopReason) } ?: result"))
         assertTrue(src.indexOf("if (result !is TaskResult.Success) return result") < legend, "only after a successful mode")
+    }
+
+    @Test
+    fun `an unhandled dialog during the Legend Race follow-up returns false so cleanup closes it and reaches Home`() {
+        val unsafeClass = Class.forName("sun.misc.Unsafe")
+        val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+        val dummyGame =
+            unsafeClass
+                .getMethod("allocateInstance", Class::class.java)
+                .invoke(theUnsafe, com.steve1316.uma_android_automation.bot.Game::class.java) as com.steve1316.uma_android_automation.bot.Game
+
+        var popupCalls = 0
+        val throwingTask =
+            object : MiscTask(dummyGame) {
+                override fun process(): TaskResult? = null
+
+                override fun handleIncidentalPopups(): Boolean {
+                    popupCalls++
+                    throw IllegalStateException("Unhandled dialog: unknown_banner")
+                }
+            }
+
+        val game =
+            FakeLegendGame(
+                unknownAfter = CONFIRM,
+                unknownCloseTo = HOME,
+                onHandlePopup = throwingTask::handleLegendRacePopup,
+            )
+        val note = DailyLegendRace(game, DailyLegendRace.ANY_LEGEND).run()
+        assertTrue(note.startsWith("the line-up did not appear"), note)
+        assertTrue(popupCalls >= 1, "Legend cleanup must consult handleLegendRacePopup")
+        assertTrue(LegendTarget.CLOSE in game.taps, "Close cleanup must run after an unhandled popup")
+        assertFalse(ITEMS_RACE in game.taps, "no Race! tap after an unhandled popup")
+        assertEquals(HOME, game.screen, "cleanup must return cleanly to Home")
+
+        val interruptingTask =
+            object : MiscTask(dummyGame) {
+                override fun process(): TaskResult? = null
+
+                override fun handleIncidentalPopups(): Boolean = throw InterruptedException("User stop")
+            }
+        assertThrows(InterruptedException::class.java) { interruptingTask.handleLegendRacePopup() }
+
+        val miscSrc = repoFile("android/app/src/main/java/com/steve1316/uma_android_automation/bot/misc/MiscTask.kt").readText().replace("\r\n", "\n")
+        assertTrue(miscSrc.contains("GameLegendDevice.runFromSettings(game, ::handleLegendRacePopup)"))
+    }
+
+    @Test
+    fun `an unhandled dialog during Legend Race results does not blind-tap the splash prompt and exits cleanly to Home`() {
+        val unsafeClass = Class.forName("sun.misc.Unsafe")
+        val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+        val dummyGame =
+            unsafeClass
+                .getMethod("allocateInstance", Class::class.java)
+                .invoke(theUnsafe, com.steve1316.uma_android_automation.bot.Game::class.java) as com.steve1316.uma_android_automation.bot.Game
+
+        var popupCalls = 0
+        val throwingTask =
+            object : MiscTask(dummyGame) {
+                override fun process(): TaskResult? = null
+
+                override fun handleIncidentalPopups(): Boolean {
+                    popupCalls++
+                    throw IllegalStateException("Unhandled dialog: unknown_results_modal")
+                }
+            }
+
+        val game =
+            FakeLegendGame(
+                unknownAfter = VIEW_RESULTS,
+                unknownCloseTo = HOME,
+                onHandlePopup = throwingTask::handleLegendRacePopup,
+                onPopupWasUnhandled = { throwingTask.lastLegendPopupUnhandled },
+            )
+        DailyLegendRace(game, DailyLegendRace.ANY_LEGEND).run()
+        assertTrue(popupCalls >= 1, "results UNKNOWN screen must consult handleLegendRacePopup")
+        assertFalse(TAP_PROMPT in game.taps, "an unhandled dialog over Legend Race results must never receive blind TAP_PROMPT taps")
+        assertTrue(LegendTarget.CLOSE in game.taps, "safe cleanup must close the unhandled dialog")
+        assertEquals(HOME, game.screen, "cleanup must return cleanly to Home")
+
+        // Even without an exception, a visible modal dialog banner on UNKNOWN during results must never receive TAP_PROMPT.
+        val bannerGame =
+            FakeLegendGame(
+                unknownAfter = VIEW_RESULTS,
+                unknownCloseTo = HOME,
+                dialogBannerOnUnknown = true,
+            )
+        DailyLegendRace(bannerGame, DailyLegendRace.ANY_LEGEND).run()
+        assertFalse(TAP_PROMPT in bannerGame.taps, "a visible modal dialog banner on UNKNOWN during results must block blind TAP_PROMPT taps")
+    }
+
+    @Test
+    fun `a modal dialog banner over Legend Runner Selection hides RUNNER_SELECTION and blocks Confirm`() {
+        val covered =
+            legendScreenOf(
+                dialogScreen = { null },
+                dialogBannerVisible = true,
+            ) { it == com.steve1316.uma_android_automation.components.LabelLegendRunnerSelection }
+        assertEquals(UNKNOWN, covered, "an unlisted or unreadable modal banner over Runner Selection must read UNKNOWN instead of RUNNER_SELECTION")
+
+        val clear =
+            legendScreenOf(
+                dialogScreen = { null },
+                dialogBannerVisible = false,
+            ) { it == com.steve1316.uma_android_automation.components.LabelLegendRunnerSelection }
+        assertEquals(RUNNER_SELECTION, clear)
+
+        assertFalse(legendRunnerConfirmAllowed(runnerSelectionVisible = true, dialogBannerVisible = true))
+        assertFalse(legendRunnerConfirmAllowed(runnerSelectionVisible = false, dialogBannerVisible = false))
+        assertTrue(legendRunnerConfirmAllowed(runnerSelectionVisible = true, dialogBannerVisible = false))
+
+        val src = repoFile("android/app/src/main/java/com/steve1316/uma_android_automation/bot/misc/DailyLegendRace.kt").readText().replace("\r\n", "\n")
+        assertTrue(src.contains("LegendTarget.CONFIRM -> tapRunnerConfirm()"))
+        assertTrue(src.contains("legendRunnerConfirmAllowed("))
+    }
+
+    @Test
+    fun `Legend Race confirm, Items Selected, and splash taps bind foreground generation and guard coordinate fallback`() {
+        val src = repoFile("android/app/src/main/java/com/steve1316/uma_android_automation/bot/misc/DailyLegendRace.kt").readText().replace("\r\n", "\n")
+        val confirmFn = src.substringAfter("private fun tapRunnerConfirm(): Boolean {").substringBefore("private fun tapNext()")
+        assertTrue(confirmFn.contains("val captureGen = OwnUiForeground.generation()"), "tapRunnerConfirm must capture foreground generation before bitmap capture")
+        assertTrue(confirmFn.contains("expectedGeneration = captureGen"), "tapRunnerConfirm must pass captured foreground generation to ButtonConfirm.click")
+        assertTrue(confirmFn.contains("isStopped = ::isGestureAborted"), "tapRunnerConfirm must honor Stop/Skip via isGestureAborted")
+
+        val itemsFn = src.substringAfter("private fun tapItemsRace(): Boolean {").substringBefore("private fun tapPrompt()")
+        assertTrue(itemsFn.contains("val captureGen = OwnUiForeground.generation()"), "tapItemsRace must capture foreground generation before bitmap capture")
+        assertTrue(itemsFn.contains("CoordinateTap.tapTemplateOrCoordinateFallback("), "tapItemsRace must guard fallback via tapTemplateOrCoordinateFallback")
+        assertTrue(itemsFn.contains("expectedGeneration = captureGen"), "tapItemsRace template click must pass captured foreground generation")
+        assertTrue(itemsFn.contains("CoordinateTap.tapIfForegroundUnchanged("), "tapItemsRace coordinate fallback must use tapIfForegroundUnchanged")
+        assertTrue(itemsFn.contains("isStopped = ::isGestureAborted"), "tapItemsRace must honor Stop/Skip via isGestureAborted")
+        assertFalse(itemsFn.contains("CoordinateTap.tap("), "tapItemsRace must not call unguarded CoordinateTap.tap")
+
+        val promptFn = src.substringAfter("private fun tapPrompt(): Boolean {").substringBefore("override fun popupWasUnhandled()")
+        assertTrue(promptFn.contains("val captureGen = OwnUiForeground.generation()"), "tapPrompt must capture foreground generation before bitmap capture")
+        assertTrue(promptFn.contains("CoordinateTap.tapIfForegroundUnchanged("), "tapPrompt must dispatch via tapIfForegroundUnchanged")
+        assertTrue(promptFn.contains("isStopped = ::isGestureAborted"), "tapPrompt must honor Stop/Skip via isGestureAborted")
+        assertFalse(promptFn.contains("CoordinateTap.tap("), "tapPrompt must not call unguarded CoordinateTap.tap")
+    }
+
+    @Test
+    fun `a modal dialog banner over non-banner Legend Race screens resolves to UNKNOWN instead of leaking background screens`() {
+        val coveredComponents =
+            listOf(
+                com.steve1316.uma_android_automation.components.LabelDailyPrograms,
+                com.steve1316.uma_android_automation.components.LabelDailyLegendRacesHeader,
+                com.steve1316.uma_android_automation.components.LabelMainRewards,
+                com.steve1316.uma_android_automation.components.ButtonViewResults,
+                com.steve1316.uma_android_automation.components.ButtonSkip,
+                com.steve1316.uma_android_automation.components.ButtonNext,
+                com.steve1316.uma_android_automation.components.ButtonMenuBarRaceSelected,
+                com.steve1316.uma_android_automation.components.ButtonMenuBarHomeSelected,
+            )
+        for (component in coveredComponents) {
+            val covered =
+                legendScreenOf(
+                    dialogScreen = { null },
+                    dialogBannerVisible = true,
+                ) { it == component }
+            assertEquals(
+                UNKNOWN,
+                covered,
+                "a visible modal banner over ${component::class.simpleName} must resolve to UNKNOWN so popup recovery runs instead of tapping through the modal",
+            )
+        }
+
+        // Own banner-bearing modals (Items Selected including button fallback, Race Details, Race Results) still resolve when no unmapped/stacked dialog covers them.
+        assertEquals(ITEMS_SELECTED, legendScreenOf(dialogScreen = { null }, dialogBannerVisible = true, unmappedDialogVisible = false) { it == com.steve1316.uma_android_automation.components.LabelItemsSelected })
+        assertEquals(ITEMS_SELECTED, legendScreenOf(dialogScreen = { null }, dialogBannerVisible = true, unmappedDialogVisible = false) { it == com.steve1316.uma_android_automation.components.ButtonRaceExclamationShiftedUp })
+        assertEquals(RACE_DETAILS, legendScreenOf(dialogScreen = { null }, dialogBannerVisible = true, unmappedDialogVisible = false) { it == com.steve1316.uma_android_automation.components.LabelRaceDetails })
+        assertEquals(NEXT, legendScreenOf(dialogScreen = { null }, dialogBannerVisible = true, unmappedDialogVisible = false) { it == com.steve1316.uma_android_automation.components.LabelRaceResultsHeader })
+
+        // An unmapped dialog (e.g. Race Playback / Connection Error) or stacked dialog banners over own modals resolves to UNKNOWN.
+        assertTrue(isUnmappedLegendDialog(title = "Connection Error", mappedDialog = null, stackedBanners = false))
+        assertTrue(isUnmappedLegendDialog(title = null, mappedDialog = null, stackedBanners = true))
+        assertFalse(isUnmappedLegendDialog(title = com.steve1316.uma_android_automation.components.DialogItemsSelected.title, mappedDialog = null, stackedBanners = false))
+        assertFalse(isUnmappedLegendDialog(title = com.steve1316.uma_android_automation.components.DialogRaceDetails.title, mappedDialog = null, stackedBanners = false))
+        assertEquals(
+            UNKNOWN,
+            legendScreenOf(dialogScreen = { null }, dialogBannerVisible = true, unmappedDialogVisible = true) { it == com.steve1316.uma_android_automation.components.LabelItemsSelected },
+        )
+
+        val src = repoFile("android/app/src/main/java/com/steve1316/uma_android_automation/bot/misc/DailyLegendRace.kt").readText().replace("\r\n", "\n")
+        val rowFn = src.substringAfter("private fun tapTopRaceRow(): Boolean {").substringBefore("private fun tapItemsRace()")
+        assertTrue(rowFn.contains("DialogUtils.check(") && rowFn.contains("CoordinateTap.tapIfForegroundUnchanged("), "tapTopRaceRow must reject covering banners and guard foreground generation")
+        assertTrue(rowFn.contains("isStopped = ::isGestureAborted"), "tapTopRaceRow must honor Stop/Skip via isGestureAborted")
+        val gridFn = src.substringAfter("override fun tapGrid(point: Pair<Int, Int>) {").substringBefore("override fun viewResultsLocked()")
+        assertTrue(gridFn.contains("DialogUtils.check(") && gridFn.contains("CoordinateTap.tapIfForegroundUnchanged("), "tapGrid must reject covering banners and guard foreground generation")
+        assertTrue(gridFn.contains("isStopped = ::isGestureAborted"), "tapGrid must honor Stop/Skip via isGestureAborted")
+
+        val prevRunning = com.steve1316.automation_library.utils.BotService.isRunning
+        val prevStop = com.steve1316.uma_android_automation.StartModule.queueStopRequested
+        val prevSkip = com.steve1316.uma_android_automation.StartModule.queueSkipRequested
+        try {
+            com.steve1316.automation_library.utils.BotService.isRunning = true
+            com.steve1316.uma_android_automation.StartModule.queueStopRequested = false
+            com.steve1316.uma_android_automation.StartModule.queueSkipRequested = true
+            var dispatches = 0
+            assertFalse(
+                com.steve1316.uma_android_automation.bot.CoordinateTap.dispatchCoordinateTapIfForegroundUnchanged(
+                    captureGeneration = 1L,
+                    currentGeneration = { 1L },
+                    ownUiInFront = { false },
+                    isStopped = { com.steve1316.uma_android_automation.components.isGestureAborted() },
+                    dispatch = {
+                        dispatches++
+                        true
+                    },
+                ),
+                "isGestureAborted must refuse Legend row/grid coordinate taps when queueSkipRequested is set",
+            )
+            assertEquals(0, dispatches)
+        } finally {
+            com.steve1316.automation_library.utils.BotService.isRunning = prevRunning
+            com.steve1316.uma_android_automation.StartModule.queueStopRequested = prevStop
+            com.steve1316.uma_android_automation.StartModule.queueSkipRequested = prevSkip
+        }
+    }
+
+    @Test
+    fun `tapItemsRace refuses to spend a Legend ticket when stacked dialog banners cover Items Selected`() {
+        assertFalse(
+            legendItemsRaceAllowed(com.steve1316.uma_android_automation.components.DialogItemsSelected.title, stackedBanners = true),
+            "stacked banners over Items Selected must refuse Race! even if luminance picked the underlying banner",
+        )
+        assertFalse(legendItemsRaceAllowed(null, stackedBanners = false))
+        assertFalse(legendItemsRaceAllowed("Connection Error", stackedBanners = false))
+        assertTrue(legendItemsRaceAllowed(com.steve1316.uma_android_automation.components.DialogItemsSelected.title, stackedBanners = false))
+
+        val src = repoFile("android/app/src/main/java/com/steve1316/uma_android_automation/bot/misc/DailyLegendRace.kt").readText().replace("\r\n", "\n")
+        val itemsFn = src.substringAfter("private fun tapItemsRace(): Boolean {").substringBefore("private fun tapPrompt()")
+        assertTrue(
+            itemsFn.contains("DialogUtils.hasStackedDialogBanners(") && itemsFn.contains("legendItemsRaceAllowed("),
+            "tapItemsRace must check DialogUtils.hasStackedDialogBanners and legendItemsRaceAllowed on the fresh bitmap before tapping Race!",
+        )
+    }
+
+    @Test
+    fun `tapGrid and tapTopRaceRow reject a stale run generation via checkCurrentRun before capturing or tapping`() {
+        val unsafeClass = Class.forName("sun.misc.Unsafe")
+        val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+        val staleGame =
+            unsafeClass.getMethod("allocateInstance", Class::class.java)
+                .invoke(theUnsafe, com.steve1316.uma_android_automation.bot.Game::class.java)
+                as com.steve1316.uma_android_automation.bot.Game
+        val staleGen = com.steve1316.uma_android_automation.bot.GameGeneration.claim()
+        com.steve1316.uma_android_automation.bot.GameGeneration.claim()
+        com.steve1316.uma_android_automation.bot.Game::class.java
+            .getDeclaredField("runGeneration")
+            .apply { isAccessible = true }
+            .setInt(staleGame, staleGen)
+
+        val device = GameLegendDevice(staleGame) { false }
+
+        val gridErr =
+            org.junit.jupiter.api.Assertions.assertThrows(InterruptedException::class.java) {
+                device.tapGrid(540 to 960)
+            }
+        assertTrue(gridErr.message?.contains("replaced") == true, "expected stale-run InterruptedException, got: ${gridErr.message}")
+
+        val rowMethod = GameLegendDevice::class.java.getDeclaredMethod("tapTopRaceRow").apply { isAccessible = true }
+        val invErr =
+            org.junit.jupiter.api.Assertions.assertThrows(java.lang.reflect.InvocationTargetException::class.java) {
+                rowMethod.invoke(device)
+            }
+        assertTrue(
+            invErr.targetException is InterruptedException,
+            "tapTopRaceRow must throw InterruptedException on a stale run generation before touching capture/dispatch, got: ${invErr.targetException}",
+        )
     }
 }

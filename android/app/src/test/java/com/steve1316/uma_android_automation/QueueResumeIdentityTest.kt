@@ -105,11 +105,91 @@ class QueueResumeIdentityTest {
         @Test
         fun `every active save stamps the session's identity in one write, and the record reads it back`() {
             val save = body("fun saveQueueState(")
-            val write = save.indexOf("arrayOf(\"queueState\", \"queueIdentity\", queueIdentity)")
-            assertTrue(write in save.indexOf("if (active) {") until save.indexOf("arrayOf(\"queueState\", \"timestamp\""), "written inside the active branch")
+            val rows = body("private fun writeQueueStateRows(")
+            assertTrue(save.contains("writeQueueStateRows(db, active, currentRun, totalRuns, phase, completedRuns)"), "saveQueueState writes through writeQueueStateRows")
+            val write = rows.indexOf("writeQueueStateValueInDb(db, \"queueIdentity\", queueIdentity)")
+            assertTrue(write in rows.indexOf("if (active) {") until rows.indexOf("writeQueueStateValueInDb(db, \"timestamp\""), "written inside the active branch")
             assertEquals(1, Regex("\"queueIdentity\", queueIdentity").findAll(start).count(), "one writer")
             assertTrue(start.contains("val identity = raw[\"queueIdentity\"]?.takeIf { it.isNotEmpty() }"))
             assertTrue(start.contains("map.putString(\"identity\", saved.identity)"), "Home's banner gets the identity")
+        }
+
+        @Test
+        fun `saveQueueState commits atomically on success and rolls back all earlier writes when a mid-write exception occurs`() {
+            val committed = mutableMapOf("active" to "true", "currentRun" to "1", "phase" to "career")
+            var staged: MutableMap<String, String>? = null
+            var inTx = false
+            var markedSuccessful = false
+
+            fun beginTx() {
+                assertFalse(inTx, "nested transaction unexpected")
+                inTx = true
+                markedSuccessful = false
+                staged = committed.toMutableMap()
+            }
+
+            fun markSuccessful() {
+                assertTrue(inTx, "setTransactionSuccessful must run inside an active transaction")
+                markedSuccessful = true
+            }
+
+            fun endTx() {
+                assertTrue(inTx, "endTransaction must match beginTransaction")
+                if (markedSuccessful) {
+                    committed.clear()
+                    committed.putAll(requireNotNull(staged))
+                }
+                staged = null
+                inTx = false
+                markedSuccessful = false
+            }
+
+            // Mid-write failure rolls back all earlier rows and still ends the transaction cleanly.
+            var caught: IllegalStateException? = null
+            try {
+                StartModule.writeQueueStateInTransaction(::beginTx, ::markSuccessful, ::endTx) {
+                    requireNotNull(staged)["active"] = "false"
+                    requireNotNull(staged)["currentRun"] = "2"
+                    throw IllegalStateException("disk full mid-save")
+                }
+            } catch (e: IllegalStateException) {
+                caught = e
+            }
+            assertEquals("disk full mid-save", caught?.message)
+            assertFalse(inTx, "transaction must be closed in finally after a mid-write throw")
+            assertEquals(
+                mapOf("active" to "true", "currentRun" to "1", "phase" to "career"),
+                committed,
+                "mid-write failure must leave committed queueState untouched without torn writes",
+            )
+
+            // Successful write commits all rows atomically.
+            StartModule.writeQueueStateInTransaction(::beginTx, ::markSuccessful, ::endTx) {
+                requireNotNull(staged)["active"] = "true"
+                requireNotNull(staged)["currentRun"] = "2"
+                requireNotNull(staged)["phase"] = "launching"
+            }
+            assertFalse(inTx, "transaction must close after commit")
+            assertEquals(
+                mapOf("active" to "true", "currentRun" to "2", "phase" to "launching"),
+                committed,
+                "successful transaction must commit all queueState rows",
+            )
+
+            // Every queue-state write in saveQueueState sits inside writeQueueStateInTransaction.
+            val save = body("fun saveQueueState(")
+            val runTx = body("private inline fun runQueueStateTransaction(")
+            val rows = body("private fun writeQueueStateRows(")
+            val txCall = runTx.indexOf("writeQueueStateInTransaction(")
+            val txLambdaStart = runTx.indexOf(") {", txCall)
+            val blockCall = runTx.indexOf("block(db)")
+            assertTrue(txCall in 0 until blockCall && txLambdaStart in txCall until blockCall, "all transaction writes must run inside writeQueueStateInTransaction")
+            assertTrue(runTx.contains("beginTransaction = db::beginTransaction") && runTx.contains("setTransactionSuccessful = db::setTransactionSuccessful") && runTx.contains("endTransaction = db::endTransaction"))
+            assertTrue(save.contains("runQueueStateTransaction(context, \"save queue state\") { db ->"))
+            assertTrue(save.contains("writeQueueStateRows(db, active, currentRun, totalRuns, phase, completedRuns)"))
+            val firstWrite = rows.indexOf("writeQueueStateValueInDb(")
+            val lastWrite = rows.lastIndexOf("writeQueueStateValueInDb(")
+            assertTrue(firstWrite >= 0 && lastWrite > firstWrite)
         }
 
         @Test

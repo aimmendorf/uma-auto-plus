@@ -79,15 +79,16 @@ function traineeName(run: Record<string, unknown>): string {
     return CHARACTER_NAMES.find((name) => name.replace(/ /g, "_") === id) ?? id
 }
 
-function runLines(runs: unknown): string[] {
+function runLines(runs: unknown, lastRunNotFinished = false): string[] {
     if (!Array.isArray(runs)) return []
-    return runs.filter(isRecord).flatMap((run) => {
+    const valid = runs.filter(isRecord).filter((run) => count(run.run) > 0)
+    return valid.map((run, index) => {
         const n = count(run.run)
-        if (n === 0) return []
         const trainee = traineeName(run)
         const who = trainee.length > 0 && trainee.length <= 40 ? `${trainee}, ` : ""
-        const label = run.finishLost === true ? "Not finished" : runLabel(run.resultCode, run.outcome)
-        return [`Run ${n}: ${who}${label}${run.retried === true ? " after a retry" : ""}`]
+        const notFinished = run.finishLost === true || (lastRunNotFinished && index === valid.length - 1)
+        const label = notFinished ? "Not finished" : runLabel(run.resultCode, run.outcome)
+        return `Run ${n}: ${who}${label}${run.retried === true ? " after a retry" : ""}`
     })
 }
 
@@ -168,7 +169,7 @@ export function parseLastSession(payload: unknown): LastSessionView | null {
         reason: words ? (text.reason as string) : GENERIC_REASON,
         nextAction: words && typeof text.nextAction === "string" ? text.nextAction : null,
         progress: progressLine(report),
-        runs: runLines(wholeQueue(report, "runs")),
+        runs: runLines(wholeQueue(report, "runs"), report.finalizeStopKey === "CAREER_NOT_FINISHED" && Array.isArray(report.runs) && report.runs.length > 0),
         recoveries: recoveriesLine(wholeQueueRecoveries(report)),
         tpRestores: tp.line,
         caratsUsed: tp.carats,

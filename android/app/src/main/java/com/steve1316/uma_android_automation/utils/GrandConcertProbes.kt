@@ -119,21 +119,100 @@ object GrandConcertTheme {
     const val LESSON_SLOT_Y = 1690
 }
 
+private const val GC_TALL_CAPTURE_SCAN_MAX_OFFSET = 240
+private const val GC_TALL_CAPTURE_SCAN_STEP = 6
+
+private fun gcScaleX(x1080: Int, width: Int): Int =
+    (x1080 * width / 1080.0).toInt().coerceIn(0, (width - 1).coerceAtLeast(0))
+
+private fun gcClampedMeanRgb(
+    sampler: SparkPixelSampler,
+    cx: Int,
+    cy: Int,
+    width: Int,
+    height: Int,
+): Triple<Int, Int, Int> {
+    var rSum = 0
+    var gSum = 0
+    var bSum = 0
+    for (dy in -2..2) {
+        val py = (cy + dy).coerceIn(0, height - 1)
+        for (dx in -2..2) {
+            val px = (cx + dx).coerceIn(0, width - 1)
+            val argb = sampler.argb(px, py)
+            rSum += (argb ushr 16) and 0xFF
+            gSum += (argb ushr 8) and 0xFF
+            bSum += argb and 0xFF
+        }
+    }
+    return Triple(rSum / 25, gSum / 25, bSum / 25)
+}
+
+private fun grandConcertCareerMarkersAt(
+    sampler: SparkPixelSampler,
+    width: Int,
+    height: Int,
+    canonicalYOffset: Int,
+): Boolean {
+    val scale = width / 1080.0
+    fun yAt(y1080: Int): Int = ((y1080 + canonicalYOffset) * scale).toInt()
+    if (yAt(975) >= height) return false
+    val (tr, tg, tb) = gcClampedMeanRgb(sampler, gcScaleX(GrandConcertHypeGauge.TITLE_X, width), yAt(GrandConcertHypeGauge.TITLE_Y), width, height)
+    if (!(tb >= 220 && tr >= 170 && tb - tg >= 30 && tr - tg >= 10)) return false
+    val (hr, hg, hb) = gcClampedMeanRgb(sampler, gcScaleX(GrandConcertTrainingGeometry.PANEL_HEADER_X, width), yAt(GrandConcertTrainingGeometry.PANEL_HEADER_Y), width, height)
+    if (!(hr in 160..210 && hg in 130..180 && hb >= 225)) return false
+    val checks =
+        listOf<(Int, Int, Int) -> Boolean>(
+            { r, g, b -> b >= 210 && g in 150..210 && r <= 110 },
+            { r, g, b -> r >= 225 && g <= 120 && b in 80..140 },
+            { r, g, b -> r >= 225 && g in 105..165 && b in 160..220 },
+            { r, g, b -> r >= 220 && g in 160..215 && b in 90..150 },
+            { r, g, b -> r in 135..195 && g <= 150 && b >= 220 },
+        )
+    var ok = 0
+    for (i in 0..4) {
+        val (r, g, b) = gcClampedMeanRgb(sampler, gcScaleX(GrandConcertTrainingGeometry.PERF_TAB_X - 2, width), yAt(GrandConcertTrainingGeometry.PANEL_CHIP_YS[i]), width, height)
+        if (checks[i](r, g, b)) ok++
+    }
+    return ok >= 4
+}
+
 /**
  * True when two independent Grand-Concert-only main-screen markers are both present in the top
  * band: the Performance Points panel (lavender header plus at least four of the five Da/Pa/Vo/Vi/Co
  * colour chips in vertical order) and the Hype Level title band. Sits well above the bottom action
  * row and does not depend on the seasonal stat-row colour, so an animated chibi covering the Races
  * button during Summer Camp still proves Grand Concert without false-matching Trackblazer's pink
- * stat header or any non-GC screen.
+ * stat header or any non-GC screen. On tall captures whose stored cutout inset is stale, scans
+ * bounded top-band offsets requiring both markers at the same offset.
  */
 fun grandConcertCareerScreenMarkersPresent(
     screen: SparkPixelSampler,
     width: Int = 1080,
     height: Int = 1920,
-): Boolean =
-    grandConcertPerformancePanelPresent(screen, width, height) &&
+): Boolean {
+    if (width < 500 || height < 1000) return false
+    if (grandConcertPerformancePanelPresent(screen, width, height) &&
         grandConcertHypeGaugePresent(screen.onScreen(ScreenBand.TOP, width, height))
+    ) {
+        return true
+    }
+    val ref16x9Height = (width * 1920L / 1080L).toInt()
+    if (height > ref16x9Height) {
+        val maxCanonicalOffset = (((height - ref16x9Height) * 1080.0 / width).toInt()).coerceAtMost(GC_TALL_CAPTURE_SCAN_MAX_OFFSET)
+        var offset = 0
+        while (offset <= maxCanonicalOffset) {
+            if (grandConcertCareerMarkersAt(screen, width, height, canonicalYOffset = offset)) return true
+            offset += GC_TALL_CAPTURE_SCAN_STEP
+        }
+        if (maxCanonicalOffset % GC_TALL_CAPTURE_SCAN_STEP != 0 &&
+            grandConcertCareerMarkersAt(screen, width, height, canonicalYOffset = maxCanonicalOffset)
+        ) {
+            return true
+        }
+    }
+    return false
+}
 
 /** Observed state of the scenario / Lessons button on the career screen. All four states now
  * have a real launch-night capture (LOCKED on turn 1; UNLOCKED_SCHEDULED after a song was

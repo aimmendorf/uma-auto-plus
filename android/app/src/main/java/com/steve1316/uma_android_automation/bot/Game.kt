@@ -40,11 +40,11 @@ import com.steve1316.uma_android_automation.components.ButtonLog
 import com.steve1316.uma_android_automation.components.ButtonOk
 import com.steve1316.uma_android_automation.components.ButtonRaceListFullStats
 import com.steve1316.uma_android_automation.components.ButtonReset
-import com.steve1316.uma_android_automation.components.isGestureAborted
 import com.steve1316.uma_android_automation.components.ButtonRest
 import com.steve1316.uma_android_automation.components.ButtonSkillListFullStats
 import com.steve1316.uma_android_automation.components.ButtonTraining
 import com.steve1316.uma_android_automation.components.DialogUtils
+import com.steve1316.uma_android_automation.components.isGestureAborted
 import com.steve1316.uma_android_automation.components.IconRaceDayRibbon
 import com.steve1316.uma_android_automation.components.LabelConnecting
 import com.steve1316.uma_android_automation.components.LabelNowLoading
@@ -123,6 +123,11 @@ class Game(
     internal var careerStartedInRun: Boolean = careerInFlight || careerLaunched
         private set
 
+    /** True when a fresh career was launched before or during this run, even if navigation failed before career attachment. */
+    @Volatile
+    internal var careerLaunchedInRun: Boolean = careerLaunched
+        private set
+
     /** False when no navigation of this run picked its career's scenario (a resume, or a launch begun past Scenario Select); its scenario is checked at its first career screen. */
     var careerScenarioPicked: Boolean = careerScenarioPicked
         private set
@@ -192,6 +197,17 @@ class Game(
 
     companion object {
         private val TAG: String = "[${MainActivity.loggerTag}]Game"
+
+        internal inline fun applyLaunchCloseHandoff(
+            hasAcceptedLaunch: Boolean,
+            onAcceptedLaunch: () -> Unit,
+            onNewCareerLaunched: () -> Unit,
+        ) {
+            if (hasAcceptedLaunch) {
+                onAcceptedLaunch()
+            }
+            onNewCareerLaunched()
+        }
 
         /** Stops the run when the scenario setting names no mode this version plays, with the bot's own stop reason. */
         internal fun stopForUnknownScenario(scenario: String): Nothing {
@@ -368,6 +384,18 @@ class Game(
                 !navResult.careerLaunched &&
                 (navResult.reasonKey == "CAREER_NOT_FINISHED" || navResult.careerResumed)
 
+        /**
+         * True when attaching to an active career at [Game.start]'s career-attachment boundary
+         * should invoke [onNewCareerLaunched] to persist PHASE_CAREER if an earlier write did not
+         * land. Never fires on a pre-existing career-end screen or while unfinished-career refusal
+         * is still armed without a launched career.
+         */
+        internal fun shouldPersistPhaseOnCareerAttach(
+            careerLaunched: Boolean,
+            refuseUnfinishedPriorCareer: Boolean,
+            enteredOnCareerEndScreen: Boolean,
+        ): Boolean = !enteredOnCareerEndScreen && (careerLaunched || !refuseUnfinishedPriorCareer)
+
         internal fun allowsResumedAlarmClockPurchase(disableRaceRetries: Boolean, alarmClockPolicy: String): Boolean =
             !disableRaceRetries && Racing.alarmClockPurchaseAllowed(alarmClockPolicy, grade = null, lostGoalRace = false)
 
@@ -407,8 +435,15 @@ class Game(
             }
         }
 
-        internal fun backOutOfTrainingSelection(onTrainingSelection: () -> Boolean, pressBack: () -> Boolean, settle: () -> Unit, onTrainingMenu: () -> Boolean): Boolean {
-            if (!onTrainingSelection() || !pressBack()) return false
+        internal fun backOutOfTrainingSelection(
+            onTrainingSelection: () -> Boolean,
+            pressBack: () -> Boolean,
+            settle: () -> Unit,
+            onTrainingMenu: () -> Boolean,
+            isStopped: () -> Boolean = { false },
+        ): Boolean {
+            if (isStopped() || !onTrainingSelection() || isStopped() || !pressBack()) return false
+            if (isStopped()) return false
             settle()
             return onTrainingMenu()
         }
@@ -617,7 +652,7 @@ class Game(
         runGeneration = GameGeneration.claim()
     }
 
-    private fun checkCurrentRun() {
+    internal fun checkCurrentRun() {
         if (GameGeneration.isStale(runGeneration)) throw InterruptedException("This run was replaced by a newer one.")
     }
 
@@ -769,9 +804,9 @@ class Game(
     }
 
     /** Fixed-coordinate tap that keeps [tap]'s post-tap loading wait; [label] is tracing only, so there is no missing-asset error. See [CoordinateTap]. */
-    fun tapCoordinate(x: Double, y: Double, label: String, taps: Int = 1, ignoreWaiting: Boolean = false) {
+    fun tapCoordinate(x: Double, y: Double, label: String, taps: Int = 1, ignoreWaiting: Boolean = false): Boolean {
         val (jx, jy) = CoordinateTap.resolve(x, y, label)
-        tap(jx.toDouble(), jy.toDouble(), null, taps = taps, ignoreWaiting = ignoreWaiting)
+        return tap(jx.toDouble(), jy.toDouble(), null, taps = taps, ignoreWaiting = ignoreWaiting)
     }
 
     private var ownUiHoldNoted = false
@@ -827,7 +862,12 @@ class Game(
                 disableRaceRetries = SettingsHelper.getBooleanSetting("racing", "disableRaceRetries", false),
                 alarmClockPolicy = SettingsHelper.getStringSetting("racing", "alarmClockPolicy", "Never"),
             )
-        val dialogTitle = if (DialogUtils.check(imageUtils, sourceBitmap = bitmap)) DialogUtils.getTitle(imageUtils, bitmap, logOnMiss = false) else null
+        val dialogTitle =
+            if (DialogUtils.check(imageUtils, sourceBitmap = bitmap, customConfidence = DialogUtils.HOME_DIALOG_BANNER_CONFIDENCE)) {
+                DialogUtils.getTitle(imageUtils, bitmap, logOnMiss = false)
+            } else {
+                null
+            }
         val midCareerSkillList =
             ButtonSkillListFullStats.check(imageUtils, sourceBitmap = bitmap) &&
                 ButtonLog.check(imageUtils, sourceBitmap = bitmap)
@@ -845,14 +885,16 @@ class Game(
         )
     }
 
-    private fun pressResumeSettle(step: ResumeSettleStep): Boolean =
-        executeResumeSettlePress(
+    private fun pressResumeSettle(step: ResumeSettleStep): Boolean {
+        var resetTapStarted = false
+        return executeResumeSettlePress(
             step = step,
             isStopped = ::isGestureAborted,
-            clickCancel = { ButtonCancel.click(imageUtils) },
-            clickReset = { ButtonReset.click(imageUtils) },
+            clickCancel = { ButtonCancel.clickIfNotStopped(imageUtils, isStopped = ::isGestureAborted) },
+            clickReset = { ButtonReset.clickIfNotStopped(imageUtils, isStopped = ::isGestureAborted, onTapStarted = { resetTapStarted = true }) },
+            resetTapStarted = { resetTapStarted },
             waitAfterReset = { wait(0.5) },
-            clickBack = { ButtonBack.click(imageUtils) },
+            clickBack = { ButtonBack.clickIfNotStopped(imageUtils, isStopped = ::isGestureAborted) },
             confirmDiscardExit = {
                 var captureGen = 0L
                 confirmValidatedSkillListExit(
@@ -894,6 +936,7 @@ class Game(
             },
             onLog = { MessageLog.i(TAG, it) },
         )
+    }
 
     /**
      * Cancels or backs out of any restored turn-committing dialog or Training Selection screen
@@ -908,7 +951,15 @@ class Game(
             settle = { wait(1.0) },
             onTrainingMenu = ::isOnTrainingMenu,
             onTrainingSelection = ::isOnTrainingSelection,
-            backOutFromTrainingSelection = { backOutOfTrainingSelection(::isOnTrainingSelection, { ButtonBack.click(imageUtils) }, { wait(1.0) }, ::isOnTrainingMenu) },
+            backOutFromTrainingSelection = {
+                backOutOfTrainingSelection(
+                    ::isOnTrainingSelection,
+                    { ButtonBack.clickIfNotStopped(imageUtils, isStopped = ::isGestureAborted) },
+                    { wait(1.0) },
+                    ::isOnTrainingMenu,
+                    isStopped = ::isGestureAborted,
+                )
+            },
             onBackedOutOfTrainingSelection = {
                 MessageLog.i(TAG, "[INFO] Resumed career landed on the Training selection screen. Pressed Back to return to the training menu.")
             },
@@ -1417,7 +1468,7 @@ class Game(
                         )
                     val onTrainingSelection = !isMiscTask && isOnTrainingSelection()
                     if (onTrainingSelection) careerStartedInRun = true
-                    if (onTrainingSelection && backOutOfTrainingSelection(::isOnTrainingSelection, { ButtonBack.click(imageUtils) }, { wait(1.0) }, ::isOnTrainingMenu)) {
+                    if (onTrainingSelection && backOutOfTrainingSelection(::isOnTrainingSelection, { ButtonBack.clickIfNotStopped(imageUtils, isStopped = ::isGestureAborted) }, { wait(1.0) }, ::isOnTrainingMenu, isStopped = ::isGestureAborted)) {
                         MessageLog.i(TAG, "[INFO] Bot started on the Training selection screen. Pressed Back to return to the training menu.")
                     }
                     onTrainingSelection
@@ -1437,6 +1488,7 @@ class Game(
                     return if (unsettled.careerStarted) stopForUnsettledResumeDialog(unsettled.message) else unsettled
                 }
             }
+        var enteredOnCareerEndScreen = false
         if (!isMiscTask && !isOnTrainingMenu()) {
             val postSettleScreen = readResumeScreen()
             if (isMidCareerResumeScreen(postSettleScreen)) {
@@ -1452,6 +1504,7 @@ class Game(
                     onCareerConfirmedStop = ::stopForUnsettledResumeDialog,
                 )!!
             } else if (isOnCareerEndScreen()) {
+                enteredOnCareerEndScreen = true
                 // Started on a career-end screen: the campaign loop buys skills and finishes the bookkeeping; the navigator would press Complete Career with points unspent.
                 MessageLog.i(TAG, "[INFO] Bot started on a career-end screen. Skipping auto-navigation; the campaign will buy skills and finish the career.")
             } else {
@@ -1489,7 +1542,11 @@ class Game(
                         readNavCareerStarted = { navigator.careerStartTapped || navigator.careerResumed },
                         close = {
                             if (navigator.careerStartTapped && navigator.hasExportedCareerLaunch()) {
-                                onNewCareerLaunched()
+                                applyLaunchCloseHandoff(
+                                    hasAcceptedLaunch = navigator.hasAcceptedCareerLaunch(),
+                                    onAcceptedLaunch = { careerLaunchedInRun = true },
+                                    onNewCareerLaunched = { onNewCareerLaunched() },
+                                )
                             }
                             if (navigator.careerStartTapped || navigator.careerResumed) careerStartedInRun = true
                             navigator.close()
@@ -1532,16 +1589,13 @@ class Game(
                 }
                 if (navResult.careerLaunched) {
                     careerLaunched = true
+                    careerLaunchedInRun = true
                     onNewCareerLaunched()
                     // Game.task (Campaign) was built in Game's constructor before navigation ran,
                     // so Campaign.init saw careerLaunched == false. Clear any prior career's
-                    // end key, finale progress snapshot, and stall-restart budget on the real launch here.
-                    runCatching { StartModule.clearPersistedCareerEndKey(myContext) }
-                    runCatching { StartModule.setQueueStateValue(myContext, CAREER_PROGRESS_SETTING, "") }
-                    runCatching { Racing.resetStallRestartBudget(myContext) }
-                    runCatching { Racing.resetActiveRaceAttempt(myContext) }
+                    // end key, finale progress snapshot, race attempt, and stall-restart budget on the real launch here.
+                    StartModule.clearPriorCareerInFlightState(myContext)
                     (task as? Campaign)?.resetActiveRaceAttemptForFreshCareer()
-                    runCatching { Grandmasters.clearPendingSpecialRace(myContext) }
                     (task as? Grandmasters)?.resetSpecialRaceStateForFreshCareer()
                     (task as? GrandConcert)?.resetLessonVisitStateForFreshCareer()
                 }
@@ -1579,6 +1633,9 @@ class Game(
         }
         // CAREER ATTACHMENT: the first point proving a real career exists, and the ONLY place a spark reroll transaction is created. Arming earlier lets the cold-start navigation's pass through Home destroy it. Misc tasks never arm.
         if (!isMiscTask) {
+            if (shouldPersistPhaseOnCareerAttach(careerLaunched, refuseUnfinishedPriorCareer, enteredOnCareerEndScreen)) {
+                onNewCareerLaunched()
+            }
             careerStartedInRun = true
             val queueRun =
                 if (SettingsHelper.getBooleanSetting("runQueue", "enableRunQueue", true)) {

@@ -101,6 +101,25 @@ class PhoneLaunchStopsTest {
             assertTrue(stop.contains("StartModule.queueStopKey = \"GRAND_CONCERT_SCREEN_UNSUPPORTED\""))
             assertTrue(stop.contains("StartModule.queueStopRequested = true"))
             assertTrue(stop.contains("throw InterruptedException(reason)"))
+            assertFalse(
+                com.steve1316.uma_android_automation.bot.shouldRecordCareerEnd(
+                    com.steve1316.uma_android_automation.bot.TaskResultCode.TASK_RESULT_MANUALLY_STOPPED,
+                    "GRAND_CONCERT_SCREEN_UNSUPPORTED",
+                ),
+                "preserving an unsupported-screen Grand Concert career must not write a [CAREER_END] or INCOMPLETE record",
+            )
+            assertFalse(
+                com.steve1316.uma_android_automation.bot.shouldRecordCareerEnd(
+                    com.steve1316.uma_android_automation.bot.TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE,
+                    "GRAND_CONCERT_SCREEN_UNSUPPORTED",
+                ),
+            )
+            assertTrue(
+                com.steve1316.uma_android_automation.bot.shouldRecordCareerEnd(
+                    com.steve1316.uma_android_automation.bot.TaskResultCode.TASK_RESULT_COMPLETE,
+                    "GRAND_CONCERT_SCREEN_UNSUPPORTED",
+                ),
+            )
         }
 
         @Test
@@ -159,29 +178,6 @@ class PhoneLaunchStopsTest {
             assertTrue(
                 source("StartModule.kt").contains(
                     "queueHaltCareerInFlight = navigationLeftCareer(careerInSlot || navResult.careerResumed, navResult)",
-                ),
-            )
-        }
-
-        @Test
-        @DisplayName("halting on an unsupported Grand Concert screen suppresses career-end recording")
-        fun unsupportedGrandConcertScreenSuppressesCareerEnd() {
-            assertFalse(
-                com.steve1316.uma_android_automation.bot.shouldRecordCareerEnd(
-                    com.steve1316.uma_android_automation.bot.TaskResultCode.TASK_RESULT_MANUALLY_STOPPED,
-                    "GRAND_CONCERT_SCREEN_UNSUPPORTED",
-                ),
-            )
-            assertFalse(
-                com.steve1316.uma_android_automation.bot.shouldRecordCareerEnd(
-                    com.steve1316.uma_android_automation.bot.TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE,
-                    "GRAND_CONCERT_SCREEN_UNSUPPORTED",
-                ),
-            )
-            assertTrue(
-                com.steve1316.uma_android_automation.bot.shouldRecordCareerEnd(
-                    com.steve1316.uma_android_automation.bot.TaskResultCode.TASK_RESULT_COMPLETE,
-                    "GRAND_CONCERT_SCREEN_UNSUPPORTED",
                 ),
             )
         }

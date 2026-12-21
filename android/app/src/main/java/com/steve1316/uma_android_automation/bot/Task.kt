@@ -127,9 +127,18 @@ abstract class Task(game: Game) : DialogHandler(game) {
          * Result code for an interrupted run: a user Stop or queue skip wins, otherwise a lost connection is reported
          * as such.
          */
-        internal fun interruptResultCode(skipRequested: Boolean, stopRequested: Boolean, serviceRunning: Boolean, connectionLost: Boolean): TaskResultCode =
+        internal fun interruptResultCode(
+            skipRequested: Boolean,
+            stopRequested: Boolean,
+            serviceRunning: Boolean,
+            connectionLost: Boolean,
+            accessibilityHaltKey: String? = null,
+            gameRecoveryFailed: Boolean = false,
+        ): TaskResultCode =
             when {
                 stopRequested || !serviceRunning -> TaskResultCode.TASK_RESULT_MANUALLY_STOPPED
+                gameRecoveryFailed -> TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION
+                !accessibilityHaltKey.isNullOrEmpty() -> TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION
                 skipRequested -> TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE
                 connectionLost -> TaskResultCode.TASK_RESULT_CONNECTION_ERROR
                 else -> TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION
@@ -171,7 +180,9 @@ abstract class Task(game: Game) : DialogHandler(game) {
         return
     }
 
-    private val pendingRecoveryDialog = PendingRecoveryDialog()
+    override fun onDirectRecoveryDialogReconciled(dialogName: String) {
+        onRecoveryDialogCompletedTurn(dialogName)
+    }
 
     /**
      * Attempt to handle all active dialog boxes.
@@ -185,17 +196,24 @@ abstract class Task(game: Game) : DialogHandler(game) {
     fun tryHandleAllDialogs(
         timeoutMs: Int = 15000,
         onHandled: ((DialogInterface) -> Unit)? = null,
-    ): Boolean =
-        runHandleAllDialogsLoop(
-            timeoutMs = timeoutMs,
-            handleOne = { handleDialogs() },
-            consumeConfirmedRecoveryDialogName = ::consumeConfirmedRecoveryDialogName,
-            consumeCancelledRecoveryDialogName = ::consumeCancelledRecoveryDialogName,
-            isDialogBannerVisible = { DialogUtils.check(game.imageUtils) },
-            pendingState = pendingRecoveryDialog,
-            onHandled = onHandled,
-            onRecoveryDialogCompletedTurn = ::onRecoveryDialogCompletedTurn,
-        )
+    ): Boolean {
+        insideTryHandleAllDialogsLoop = true
+        return try {
+            runHandleAllDialogsLoop(
+                timeoutMs = timeoutMs,
+                handleOne = { handleDialogs() },
+                consumeConfirmedRecoveryDialogName = ::consumeConfirmedRecoveryDialogName,
+                consumeCancelledRecoveryDialogName = ::consumeCancelledRecoveryDialogName,
+                isDialogBannerVisible = { DialogUtils.check(game.imageUtils) },
+                pendingState = pendingRecoveryDialog,
+                onHandled = onHandled,
+                onBannerStillVisible = { game.wait(0.5) },
+                onRecoveryDialogCompletedTurn = ::onRecoveryDialogCompletedTurn,
+            )
+        } finally {
+            insideTryHandleAllDialogsLoop = false
+        }
+    }
 
     /**
      * Handle cleanup actions when the task's main loop finishes.
@@ -205,7 +223,8 @@ abstract class Task(game: Game) : DialogHandler(game) {
      * @param result The [TaskResult] that caused the task to end.
      */
     private fun handleTaskEnd(result: TaskResult) {
-        val logMessage = "${result.javaClass.simpleName} (${result.code}): ${result.message}"
+        val reasonKeySuffix = (result as? TaskResult.Error)?.reasonKey?.takeIf { it.isNotEmpty() }?.let { " [$it]" }.orEmpty()
+        val logMessage = "${result.javaClass.simpleName} (${result.code}$reasonKeySuffix): ${result.message}"
         game.notificationMessage = logMessage
         val discordMessage = "${this::class.simpleName}:: ${result.javaClass.simpleName} (${result.code}): ${result.message}"
         var diffChar: String
@@ -368,7 +387,9 @@ abstract class Task(game: Game) : DialogHandler(game) {
             }
         }
         val connectionLost = e is ConnectionLostException || game.connectionLostReason != null
-        return when (interruptResultCode(StartModule.queueSkipRequested, StartModule.queueStopRequested, BotService.isRunning, connectionLost)) {
+        val a11yHaltKey = StartModule.accessibilityHaltKey
+        val recoveryFailed = StartModule.gameRecoveryFailed
+        return when (interruptResultCode(StartModule.queueSkipRequested, StartModule.queueStopRequested, BotService.isRunning, connectionLost, a11yHaltKey, recoveryFailed)) {
             TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE ->
                 TaskResult.Success(
                     TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE,
@@ -387,12 +408,15 @@ abstract class Task(game: Game) : DialogHandler(game) {
                     game.connectionLostReason ?: e.message ?: "The game lost its connection to the server.",
                     careerStarted = game.careerStartedInRun,
                 )
-            else ->
+            else -> {
+                val haltKey = if (recoveryFailed) "GAME_UNRECOVERABLE" else a11yHaltKey.orEmpty()
                 TaskResult.Error(
                     TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION,
                     watchdogReason ?: e.message ?: "Bot was interrupted by an internal watchdog or safety-net, not by the user.",
+                    reasonKey = haltKey,
                     careerStarted = game.careerStartedInRun,
                 )
+            }
         }
     }
 }
@@ -414,6 +438,7 @@ internal fun runHandleAllDialogsLoop(
     isDialogBannerVisible: () -> Boolean = { false },
     pendingState: PendingRecoveryDialog = PendingRecoveryDialog(),
     onHandled: ((DialogInterface) -> Unit)? = null,
+    onBannerStillVisible: () -> Unit = {},
     onRecoveryDialogCompletedTurn: (String) -> Unit = {},
 ): Boolean {
     var bWasDialogHandled = false
@@ -442,9 +467,14 @@ internal fun runHandleAllDialogsLoop(
     }
 
     val pendingName = pendingState.name
-    if (dialogResult is DialogHandlerResult.NoDialogDetected && pendingName != null && !isDialogBannerVisible()) {
-        pendingState.name = null
-        onRecoveryDialogCompletedTurn(pendingName)
+    if (dialogResult is DialogHandlerResult.NoDialogDetected && pendingName != null) {
+        if (!isDialogBannerVisible()) {
+            pendingState.name = null
+            onRecoveryDialogCompletedTurn(pendingName)
+        } else {
+            onBannerStillVisible()
+            return true
+        }
     }
 
     return bWasDialogHandled

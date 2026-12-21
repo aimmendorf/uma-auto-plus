@@ -202,4 +202,70 @@ class FailureChanceFrameTest {
         }
         assertEquals(1, midSettleScreen.captures, "post-settle recapture must not run after stop")
     }
+
+    @Test
+    fun `stop during final failure-chance capture or tab switch throws and joinAnalysisWorkers joins workers while preserving interrupt`() {
+        // 1. Stop raised during the final settled capture throws InterruptedException instead of returning.
+        var stopped = false
+        var captureCount = 0
+        assertThrows(InterruptedException::class.java) {
+            captureSettledFailureChanceFrame(
+                capture = {
+                    captureCount++
+                    if (captureCount == 2) stopped = true
+                    captureCount
+                },
+                locate = { "loc" },
+                nowMs = { 0L },
+                pause = {},
+                settle = {},
+                isStopped = { stopped },
+            )
+        }
+        assertEquals(2, captureCount)
+
+        // 2. Stop raised during activeTab in switchTrainingTab throws before returning true.
+        var tabStopped = false
+        assertThrows(InterruptedException::class.java) {
+            switchTrainingTab(
+                target = StatName.SPEED,
+                activeTab = {
+                    tabStopped = true
+                    StatName.SPEED
+                },
+                targetHeaderShown = { true },
+                tap = { true },
+                nowMs = { 0L },
+                pause = {},
+                warn = {},
+                isStopped = { tabStopped },
+            )
+        }
+
+        // 3. joinAnalysisWorkers interrupts and joins workers and preserves the calling thread's interrupt status.
+        val started = java.util.concurrent.CountDownLatch(1)
+        val exited = java.util.concurrent.atomic.AtomicBoolean(false)
+        val worker =
+            Thread {
+                started.countDown()
+                try {
+                    Thread.sleep(5_000L)
+                } catch (_: InterruptedException) {
+                    // Expected on abort teardown.
+                } finally {
+                    exited.set(true)
+                }
+            }.apply { start() }
+        started.await(2, java.util.concurrent.TimeUnit.SECONDS)
+
+        Thread.currentThread().interrupt()
+        try {
+            Training.joinAnalysisWorkers(listOf(worker), interruptWorkers = true, timeoutPerWorkerMs = 2_000L)
+            assertTrue(Thread.interrupted(), "joinAnalysisWorkers must preserve the caller's interrupted status")
+            assertFalse(worker.isAlive, "aborted worker must be joined before analyzeTrainings unwinds")
+            assertTrue(exited.get())
+        } finally {
+            Thread.interrupted()
+        }
+    }
 }

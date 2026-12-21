@@ -69,6 +69,8 @@ import com.steve1316.uma_android_automation.components.ButtonUnityCupRaceFinal
 import com.steve1316.uma_android_automation.components.ButtonViewResults
 import com.steve1316.uma_android_automation.components.DialogInterface
 import com.steve1316.uma_android_automation.components.DialogUtils
+import com.steve1316.uma_android_automation.components.IconDialogScrollListBottomRight
+import com.steve1316.uma_android_automation.components.IconDialogScrollListTopLeft
 import com.steve1316.uma_android_automation.components.IconGoalRibbon
 import com.steve1316.uma_android_automation.components.IconInfirmaryEventHeader
 import com.steve1316.uma_android_automation.components.IconOneFreePerDayTooltip
@@ -423,6 +425,16 @@ internal inline fun closingOnStop(close: () -> Unit, action: () -> Unit) {
     }
 }
 
+/**
+ * Stop predicate for closing the Umamusume Details dialog after a bot-initiated trainee-mismatch
+ * stop: bypasses the bot's own stop flag (which carries [StartModule.queueStopReason] != null)
+ * while still aborting on a player Stop, service shutdown, or thread interrupt.
+ */
+internal fun isDetailsCloseAbortedByUserStop(): Boolean =
+    !BotService.isRunning ||
+        Thread.currentThread().isInterrupted ||
+        (StartModule.queueStopRequested && StartModule.queueStopReason == null)
+
 /** A trainee name without its leading "[Outfit]" title. */
 internal fun deOutfitTraineeName(name: String): String {
     val stripped = name.replace(Regex("^\\s*\\[[^\\]]*\\]\\s*"), "").trim()
@@ -468,31 +480,14 @@ internal fun recreationButtonsForScenario(scenario: String): List<ButtonInterfac
     }
 
 /**
- * The other scenario a career screen proves it plays, from the scenario buttons two fresh captures show: one scenario seen on both, and
- * [configured]'s own button on neither. Null means no other known scenario is proven.
- */
-internal fun foreignCareerScenario(configured: String, first: Set<String>, second: Set<String>): String? {
-    if (configured in first || configured in second) return null
-    return (first intersect second).singleOrNull()
-}
-
-/**
  * The scenarios whose own button shows on every career-screen turn, with its name for the player. Only these are proven wrong by a
  * missing button: Unity Cup's race button shows on race turns only, and URA Finale has none.
  */
 internal val STEADY_SCENARIO_BUTTONS: Map<String, String> =
     mapOf(
-        GrandConcertScenario.KEY to "Races button",
-        GrandmastersScenario.KEY to "Tree button",
+        GrandConcertScenario.KEY to "Races button or top markers",
+        GrandmastersScenario.KEY to "Tree button or top header",
     )
-
-/**
- * Resolves raw template hits into the scenarios actually proven by the frame.
- * Grandmasters shares the narrow 4-button Races layout with Grand Concert, so its Races button also
- * matches [ButtonRacesGrandConcert]; when the Grandmasters Tree button matches, Grand Concert is suppressed.
- */
-internal fun resolveDetectedCareerScenarios(matched: Set<String>): Set<String> =
-    if (GrandmastersScenario.KEY in matched) matched - GrandConcertScenario.KEY else matched
 
 /**
  * Resolves scenario-button matches plus the Grand Concert and Grandmasters top-band probes.
@@ -526,9 +521,6 @@ internal fun resolveDetectedCareerScenarios(
         detected
     }
 }
-
-/** A career [configured] cannot be matched to: its steady button, and every other scenario button, missing from both captures. */
-internal fun careerScenarioUnproven(configured: String, first: Set<String>, second: Set<String>): Boolean = configured in STEADY_SCENARIO_BUTTONS && first.isEmpty() && second.isEmpty()
 
 /** Unproven passes in a row whose career screen did not hold for the recheck before the check fails closed. */
 internal const val MAX_INCONCLUSIVE_SCENARIO_CHECKS = 3
@@ -653,6 +645,19 @@ internal fun provesScenario(configured: String, read: ScenarioScreenRead): Boole
     }
 
 /**
+ * True only when every core stat has a positive read so [Campaign.updateEstimatedRank] never feeds
+ * unread `-1` stats (clamped to 0 by `statScore`) into a 10x-low score estimate after a resume.
+ */
+internal fun hasCompleteStatsForRankEstimate(
+    hasUpdatedStats: Boolean,
+    speed: Int,
+    stamina: Int,
+    power: Int,
+    guts: Int,
+    wit: Int,
+): Boolean = hasUpdatedStats && speed > 0 && stamina > 0 && power > 0 && guts > 0 && wit > 0
+
+/**
  * Coordinates inconclusive re-entered scenario retries with [Campaign.process] so a deferred
  * [ReEnteredScenarioDecision.Retry] or [ReEnteredScenarioDecision.RetryHeaderCovered] returns
  * immediately before any event, race, or misc turn action can run on that tick.
@@ -722,6 +727,20 @@ internal sealed class ReEnteredScenarioDecision {
 
     data class StopForeign(val foreign: String) : ReEnteredScenarioDecision()
 }
+
+/**
+ * Whether a [ReEnteredScenarioDecision.Play] result should latch `bCareerScenarioChecked = true`.
+ * Unconfirmed plays that still saw a foreign scenario hit stay unlatched so the next main-screen
+ * pass re-checks once the ambiguous frame clears.
+ */
+internal fun shouldLatchCareerScenarioChecked(
+    decision: ReEnteredScenarioDecision,
+    configured: String,
+    first: ScenarioScreenRead,
+    second: ScenarioScreenRead,
+): Boolean =
+    decision is ReEnteredScenarioDecision.Play &&
+        (decision.confirmed || ((first.scenarios + second.scenarios) - configured).isEmpty())
 
 /**
  * True when Grand Concert matched only via the shared narrow Races button and both captures had a
@@ -922,6 +941,17 @@ internal fun preHookObservedDateChange(
 ): Boolean = observedAfter && (!observedBefore || dayAfter != dayBefore)
 
 /**
+ * True when [Campaign.onBeforeMainScreenUpdate] already obtained a fresh exact date read on this
+ * turn, so [Campaign.handleMainScreen] can skip a redundant follow-up `updateDate()` that could
+ * otherwise misread Finale turns (for example clobbering Turn 74 with an inexact 73).
+ */
+internal fun shouldSkipFollowUpDateRead(
+    preHookFresh: Boolean,
+    preHookDayExact: Boolean,
+    dayObserved: Boolean,
+): Boolean = preHookFresh && preHookDayExact && dayObserved
+
+/**
  * Keeps a fresh date read obtained during [Campaign.onBeforeMainScreenUpdate] intact when
  * [Campaign.handleMainScreen]'s follow-up date read on the same turn fails OCR, so Stop at Date
  * and Stop Before Finals are never skipped on that turn.
@@ -930,10 +960,14 @@ internal fun preserveFreshPreHookDateRead(
     date: GameDate,
     preHookFresh: Boolean,
     preHookDayExact: Boolean,
+    preHookDay: Int = date.day,
 ) {
-    if (preHookFresh && !date.lastUpdateSucceeded && date.dayObserved) {
+    if (!preHookFresh || !date.dayObserved) return
+    if (!date.lastUpdateSucceeded) {
         date.lastUpdateSucceeded = true
         date.lastUpdateDayExact = preHookDayExact
+    } else if (preHookDayExact && !date.lastUpdateDayExact) {
+        date.applyParsedDay(preHookDay, exact = true)
     }
 }
 
@@ -1014,15 +1048,27 @@ internal class InexactPreDebutStopBacktracker {
     }
 }
 
-/** Seeds the run's initial turn only after a real date read, backtracking across every prior turn that advanced before the first exact read. */
+/**
+ * Seeds the run's initial turn only after a real date read, backtracking across every prior turn
+ * that advanced before the first fresh read. When the first fresh read is an inexact Finale
+ * fallback (`!dayExact && currentDay > 72`), subtracts from [maxInexactFinaleDay] so a Turn 72+
+ * resume cannot backtrack across the Turn 72 boundary and stop falsely; if the upper bound is still
+ * >= 72, defers seeding until an exact read or enough prior turns prove the run started before 72.
+ */
 internal fun seedStopInitialTurn(
     initialTurn: Int,
     currentDay: Int,
     dayObserved: Boolean,
     inexactPreDebutTurnsObserved: Int = 0,
+    dayExact: Boolean = true,
+    maxInexactFinaleDay: Int = 75,
 ): Int {
     if (initialTurn != -1 || !dayObserved) return initialTurn
     if (inexactPreDebutTurnsObserved > 0) {
+        if (!dayExact && currentDay > 72) {
+            val upperStart = (maxInexactFinaleDay - inexactPreDebutTurnsObserved).coerceAtLeast(1)
+            return if (upperStart >= 72) initialTurn else upperStart
+        }
         return (currentDay - inexactPreDebutTurnsObserved).coerceAtLeast(1)
     }
     return currentDay
@@ -1189,13 +1235,17 @@ internal fun completeEventProgressDateOuting(
     dialogStillOpen: () -> Boolean,
     stillOnMainScreen: () -> Boolean,
     closeOpenDialog: () -> Boolean,
+    onCleanupFailed: () -> Unit = {},
 ): Boolean {
     val dialogOpen = dialogStillOpen()
     if (shouldCountEventProgressDateOuting(dialogStillOpen = { dialogOpen }, stillOnMainScreen = stillOnMainScreen)) {
         return true
     }
     if (dialogOpen) {
-        closeOpenDialog()
+        val closed = closeOpenDialog()
+        if (!closed || dialogStillOpen()) {
+            onCleanupFailed()
+        }
     }
     return false
 }
@@ -1217,6 +1267,27 @@ internal fun finalsStopNotificationMessage(currentDay: Int, exactTurnKnown: Bool
 
 /** The Skill List screen's green Confirm pill shares most of Next's template pixels; never match Next, NextRaceEnd, or Skip there so misc checks exit via Back instead. */
 internal fun shouldCheckMiscNextOnScreen(onSkillListScreen: Boolean): Boolean = !onSkillListScreen
+
+internal enum class CareerEndSkillScreenAction {
+    RUN_PLAN,
+    RETRY_CONFIRM,
+    CANCEL_AND_EXIT,
+}
+
+/**
+ * Chooses what the career-end skill screen handler should do on the next tick.
+ * When the plan already staged selections whose Confirm failed to verify, retries Confirm instead of
+ * running Reset and Back (which would discard the pending career-end purchases).
+ */
+internal fun planCareerEndSkillScreenAction(
+    alreadyHandled: Boolean,
+    lastCommitUnverified: Boolean,
+): CareerEndSkillScreenAction =
+    when {
+        !alreadyHandled -> CareerEndSkillScreenAction.RUN_PLAN
+        lastCommitUnverified -> CareerEndSkillScreenAction.RETRY_CONFIRM
+        else -> CareerEndSkillScreenAction.CANCEL_AND_EXIT
+    }
 
 /** Notification and log wording for Stop at Date: reports the actual stop turn, noting when it fired after passing the target turn or on an unreadable finale/pre-debut turn. */
 internal fun stopAtDateNotificationMessage(
@@ -1260,6 +1331,9 @@ abstract class Campaign(game: Game) : Task(game) {
 
     /** Stops the End-screen and Learn-screen handlers from running the careerComplete plan twice. */
     private var bCareerEndSkillsHandled: Boolean = false
+
+    /** True when the career-end skill plan staged selections whose Confirm commit did not verify. */
+    private var bCareerEndSkillsCommitUnverified: Boolean = false
 
     /** Set on a lost mandatory race the game will not let us retry, or at the career end when it came before the Finale season ([endedBeforeFinale]):
      * a goal race lost again after the last retry shows no Try Again, and fan / Result-Pts checkpoint misses are not observable at their trigger. */
@@ -1370,6 +1444,7 @@ abstract class Campaign(game: Game) : Task(game) {
 
     /** A frozen game that still shows the Main screen never moves the turn, so the Main screen frames of one turn are watched for a freeze. */
     private val sameTurn = SameTurnWatch()
+    private val blankTransitionWatch = BlankTransitionWatch()
 
     private var bMiscBackPressedThisTick: Boolean = false
 
@@ -1551,6 +1626,7 @@ abstract class Campaign(game: Game) : Task(game) {
                     is ReEnteredScenarioDecision.StopForeign -> stopOnForeignCareerScenario(decision.foreign)
                     is ReEnteredScenarioDecision.Play -> {
                         if (decision.confirmed) bCareerScenarioConfirmed = true
+                        bCareerScenarioChecked = shouldLatchCareerScenarioChecked(decision, game.scenario, first, second)
                         val seen = first.scenarios.ifEmpty { second.scenarios }.ifEmpty { setOf("no scenario button") }.joinToString()
                         MessageLog.i(TAG, "[CONFIG_DRIFT] Career screen of a career whose scenario this run did not pick shows $seen; playing it as ${game.scenario}.")
                         true
@@ -1580,7 +1656,7 @@ abstract class Campaign(game: Game) : Task(game) {
             RaceDayScenarioDecision.Confirm -> {
                 bCareerScenarioChecked = true
                 bCareerScenarioConfirmed = true
-                MessageLog.i(TAG, "[CONFIG_DRIFT] Race-day screen of a career whose scenario this run did not pick shows the ${game.scenario} button; playing it.")
+                MessageLog.i(TAG, "[CONFIG_DRIFT] Race-day screen of a career whose scenario this run did not pick matched ${game.scenario}; playing it.")
             }
             is RaceDayScenarioDecision.StopForeign -> stopOnForeignCareerScenario(decision.foreign)
             RaceDayScenarioDecision.LeaveUnconfirmed -> Unit
@@ -1642,6 +1718,26 @@ abstract class Campaign(game: Game) : Task(game) {
     internal fun resetActiveRaceAttemptForFreshCareer() {
         racing.clearActiveRaceAttempt()
     }
+
+    /** Hook for scenario subclasses to clear scenario-scoped race markers whenever an active race attempt finishes. */
+    internal open fun onActiveRaceAttemptCleared() {}
+
+    /** Hook for scenario subclasses to sample passive training-screen state once per turn during [Training.analyzeTrainings]. */
+    internal open fun onTrainingFacilityAnalyzed(
+        statName: StatName,
+        selectedIndex: Int,
+        sourceBitmap: Bitmap,
+    ) {}
+
+    /** Hook for scenario subclasses when [Training] commits a facility tap for the turn. */
+    internal open fun onTrainingExecuted(statName: StatName) {}
+
+    /** Hook for scenario subclasses to steer normal training-event option picks using carried scenario state. */
+    internal open fun selectScenarioEventOptionOverride(
+        eventTitle: String,
+        eventRewards: List<String>,
+        selectionWeights: List<Int>,
+    ): Int? = null
 
     /**
      * Restores persisted active race-attempt state when [Game.start] attaches to a resumed career
@@ -2678,7 +2774,7 @@ abstract class Campaign(game: Game) : Task(game) {
                 // Rotation backstop: the only trainee check on the resume path (no Trainee Select). Runs once per career regardless of deck validation.
                 if (!bRotationTraineeVerified) {
                     // A stop here must not leave the dialog up: the next Start cannot see the career-end screen behind it.
-                    closingOnStop({ result.dialog.close(game.imageUtils) }) { verifyRotationTrainee() }
+                    closingOnStop({ result.dialog.close(game.imageUtils, isStopped = ::isDetailsCloseAbortedByUserStop) }) { verifyRotationTrainee() }
                     bRotationTraineeVerified = true
                 }
 
@@ -2692,7 +2788,7 @@ abstract class Campaign(game: Game) : Task(game) {
                     bDeckValidationChecked = true
                 }
 
-                result.dialog.close(game.imageUtils)
+                result.dialog.close(game.imageUtils, isStopped = ::isDetailsCloseAbortedByUserStop)
             }
 
             "choose_recreation_partner" -> {
@@ -2700,8 +2796,9 @@ abstract class Campaign(game: Game) : Task(game) {
                 // a single Cancel exposes the outer popup on the next tryHandleAllDialogs() pass,
                 // where DialogHandler would tap the trainee outing and spend the turn.
                 MessageLog.i(TAG, "[RECREATION_DATE] Choose Recreation Partner dialog left open. Closing it.")
-                cancelPartnerDialog()
-                markRecoveryDialogCancelled("recreation")
+                if (cancelPartnerDialogConfirmed()) {
+                    markRecoveryDialogCancelled("recreation")
+                }
             }
 
             "continue_career" -> {
@@ -2727,7 +2824,9 @@ abstract class Campaign(game: Game) : Task(game) {
             }
 
             else -> {
-                Log.w(TAG, "[WARN] handleDialogs:: Unknown dialog \"${result.dialog.name}\" detected so it will not be handled.")
+                if (!isScenarioHandledDialog(result.dialog.name)) {
+                    Log.w(TAG, "[WARN] handleDialogs:: Unknown dialog \"${result.dialog.name}\" detected so it will not be handled.")
+                }
                 return DialogHandlerResult.Unhandled(result.dialog)
             }
         }
@@ -2735,6 +2834,9 @@ abstract class Campaign(game: Game) : Task(game) {
         game.wait(0.5)
         return DialogHandlerResult.Handled(result.dialog)
     }
+
+    /** Subclasses override this to silence base unknown-dialog warnings for dialogs they handle in [handleDialogs]. */
+    protected open fun isScenarioHandledDialog(name: String): Boolean = false
 
     /**
      * Performs campaign-specific checks for special screens or conditions.
@@ -2745,8 +2847,10 @@ abstract class Campaign(game: Game) : Task(game) {
         return false
     }
 
-    /** The default is the URA-style Learn button; Grand Concert's Complete Career screen overrides it and may run scenario steps that must precede
-     * the skill spend. */
+    /** Scenario-specific cleanup that must run at career end even when the `careerComplete` skill plan is off; returns true to re-check Complete Career before skills or Details. */
+    open fun prepareCareerEnd(): Boolean = false
+
+    /** The default is the URA-style Learn button; Grand Concert's Complete Career screen overrides it to use its own Skills button. */
     open fun openCareerEndSkillScreen() {
         ButtonCareerEndSkills.click(game.imageUtils)
     }
@@ -3423,7 +3527,23 @@ abstract class Campaign(game: Game) : Task(game) {
         }
 
         // Track initial turn number on first fresh observed turn so resuming on turn 72+ continues instead of re-stopping.
-        stopBeforeFinalsInitialTurnNumber = seedStopInitialTurn(stopBeforeFinalsInitialTurnNumber, date.day, date.dayObserved && dateReadFresh)
+        val priorInitialTurn = stopBeforeFinalsInitialTurnNumber
+        val observedPriorTurns = inexactPreDebutStopBacktracker.priorObservedTurns()
+        stopBeforeFinalsInitialTurnNumber =
+            seedStopInitialTurn(
+                stopBeforeFinalsInitialTurnNumber,
+                date.day,
+                date.dayObserved && dateReadFresh,
+                observedPriorTurns,
+                dayExact = date.lastUpdateDayExact,
+                maxInexactFinaleDay = if (GrandmastersScenario.matches(game.scenario)) 78 else 75,
+            )
+        if (priorInitialTurn == -1 && stopBeforeFinalsInitialTurnNumber != -1 && stopBeforeFinalsInitialTurnNumber < date.day) {
+            MessageLog.i(
+                TAG,
+                "[FINALS] Stop Before Finals inferred initial turn <= $stopBeforeFinalsInitialTurnNumber from $observedPriorTurns prior turn(s) observed before Turn ${date.day}.",
+            )
+        }
 
         if (date.day > 72 && stopBeforeFinalsInitialTurnNumber >= 72) {
             // If resumed on or past turn 72, skip the check to prevent re-checking on Finale turns.
@@ -3480,6 +3600,8 @@ abstract class Campaign(game: Game) : Task(game) {
                 date.day,
                 date.dayObserved && dateReadFresh,
                 observedPreDebutTurns,
+                dayExact = date.lastUpdateDayExact,
+                maxInexactFinaleDay = if (GrandmastersScenario.matches(game.scenario)) 78 else 75,
             )
         val inferredFromPreDebut =
             priorInitialTurn == -1 &&
@@ -3670,6 +3792,9 @@ abstract class Campaign(game: Game) : Task(game) {
     /** [balances] is what the training panel showed this turn; non-Grand Concert campaigns return null, which disarms the bias. */
     open fun grandConcertPointContext(balances: Map<PerformancePointType, Int?>?): GrandConcertPointContext? = null
 
+    /** This turn's Grandmasters fragment badges and free tree slots; null outside Grandmasters or when the read failed. */
+    open fun grandmastersFragmentContext(): GrandmastersFragmentContext? = null
+
     /** The committed goal-chain facts, loaded once; null when missing or malformed, which disables every reader (fan pressure reports UNKNOWN). */
     internal val goalChainFacts: GrandConcertFanFacts? by lazy { GrandConcertFanFacts.loadFromAssets(game.myContext) }
 
@@ -3820,25 +3945,30 @@ abstract class Campaign(game: Game) : Task(game) {
                     }
                 },
                 rest = {
-                    val button =
-                        when {
-                            ButtonRest.click(game.imageUtils, sourceBitmap = bitmap) -> "rest"
-                            ButtonRestAndRecreation.click(game.imageUtils, sourceBitmap = bitmap) -> "Summer rest"
-                            else -> null
-                        }
-                    if (button == null) {
-                        MessageLog.w(TAG, "[WARN] recoverEnergy:: No Rest button found.")
-                        // Nothing was tapped, so a move proven now is the outing's event.
-                        via = "outing event"
+                    if (DialogUtils.check(game.imageUtils, sourceBitmap = bitmap)) {
+                        MessageLog.w(TAG, "[WARN] recoverEnergy:: Dialog is still open after recreation attempt; skipping fallback Rest.")
                         false
                     } else {
-                        via = button
-                        ButtonOk.click(game.imageUtils, region = game.imageUtils.regionMiddle)
-                        // Another OK tap for the possibility of a scheduled race warning popup.
-                        game.wait(game.dialogWaitDelay)
-                        ButtonOk.click(game.imageUtils, region = game.imageUtils.regionMiddle)
-                        game.waitForLoading()
-                        true
+                        val button =
+                            when {
+                                ButtonRest.click(game.imageUtils, sourceBitmap = bitmap) -> "rest"
+                                ButtonRestAndRecreation.click(game.imageUtils, sourceBitmap = bitmap) -> "Summer rest"
+                                else -> null
+                            }
+                        if (button == null) {
+                            MessageLog.w(TAG, "[WARN] recoverEnergy:: No Rest button found.")
+                            // Nothing was tapped, so a move proven now is the outing's event.
+                            via = "outing event"
+                            false
+                        } else {
+                            via = button
+                            ButtonOk.click(game.imageUtils, region = game.imageUtils.regionMiddle)
+                            // Another OK tap for the possibility of a scheduled race warning popup.
+                            game.wait(game.dialogWaitDelay)
+                            ButtonOk.click(game.imageUtils, region = game.imageUtils.regionMiddle)
+                            game.waitForLoading()
+                            true
+                        }
                     }
                 },
                 raceDay = { IconRaceDayRibbon.check(game.imageUtils) },
@@ -3869,10 +3999,16 @@ abstract class Campaign(game: Game) : Task(game) {
     internal fun clearUnmovedEnergyRecoveries() = unmovedEnergyRecoveries.clear()
 
     override fun onRecoveryDialogCompletedTurn(dialogName: String) {
+        forcedTargetMood = null
         invalidateDateAfterTurnAdvance()
         careerStateLatch.armForNewTurn()
         unmovedEnergyRecoveries.clear()
         MessageLog.i(TAG, "[DIALOG] Reconciled turn advance after recovery dialog \"$dialogName\" completed.")
+    }
+
+    /** Called when [checkInjury] actually consumed the turn via an accepted Infirmary visit. */
+    protected open fun onInfirmaryVisitCompletedTurn() {
+        return
     }
 
     /** Reads the date into a scratch object so the turn-start date-change check still sees the change. */
@@ -3964,7 +4100,10 @@ abstract class Campaign(game: Game) : Task(game) {
                         sourceBitmap
                     }
                 val clicked =
-                    if (recreationButtons.none { it.click(game.imageUtils, sourceBitmap = recreationBitmap) }) {
+                    if (dateAvailable && DialogUtils.check(game.imageUtils, sourceBitmap = recreationBitmap)) {
+                        MessageLog.w(TAG, "[MOOD] Dialog is still open after recreation date attempt; skipping fallback recreation.")
+                        false
+                    } else if (recreationButtons.none { it.click(game.imageUtils, sourceBitmap = recreationBitmap) }) {
                         ButtonRestAndRecreation.click(game.imageUtils, sourceBitmap = recreationBitmap)
                     } else {
                         true
@@ -4084,6 +4223,17 @@ abstract class Campaign(game: Game) : Task(game) {
      *
      * @return Always false, so a caller can return it directly as the "did not start an outing" result.
      */
+    private fun cancelPartnerDialogConfirmed(): Boolean =
+        cancelPartnerDialogConfirmed(
+            clickCancel = { ButtonCancel.click(game.imageUtils, tries = 3) },
+            waitAfterCancel = {
+                game.waitForLoading()
+                game.wait(game.dialogWaitDelay)
+            },
+            isOuterRecreationOpen = { LabelRecreationUmamusume.check(game.imageUtils, tries = 3) },
+            isPartnerPickerOpen = { DialogUtils.getDialog(game.imageUtils)?.name == "choose_recreation_partner" },
+        )
+
     private fun cancelPartnerDialog(): Boolean =
         dismissPartnerDialog(
             clickCancel = { ButtonCancel.click(game.imageUtils, tries = 3) },
@@ -4173,7 +4323,26 @@ abstract class Campaign(game: Game) : Task(game) {
                             MessageLog.i(TAG, "[RECREATION_DATE] Group event progress read as $completed/$total.")
                         }
 
-                        if (DatingSchedule.shouldHoldFinalOuting(recreationOutingsStarted, recreationTotalOutingsKnown, allowFinalOuting)) {
+                        if (isGroupDateChainComplete(recreationOutingsStarted, recreationTotalOutingsKnown)) {
+                            MessageLog.i(
+                                TAG,
+                                "[RECREATION_DATE] Group date chain is already complete ($recreationOutingsStarted/$recreationTotalOutingsKnown). Marking completed.",
+                            )
+                            recreationDateCompleted = true
+                            recreationChainComplete = true
+                            if (recoverMoodIfCompleted) {
+                                completeFallbackTraineeRecreation(
+                                    clickTraineeRow = { LabelRecreationUmamusume.click(game.imageUtils) },
+                                    waitForLoading = { game.waitForLoading() },
+                                    traineeRowStillOpen = { LabelRecreationUmamusume.check(game.imageUtils) },
+                                    clickCancel = { cancelPartnerDialog() },
+                                    dialogStillOpen = { DialogUtils.check(game.imageUtils) },
+                                    stillOnMainScreen = { checkMainScreen() },
+                                )
+                            } else {
+                                cancelPartnerDialog()
+                            }
+                        } else if (DatingSchedule.shouldHoldFinalOuting(recreationOutingsStarted, recreationTotalOutingsKnown, allowFinalOuting)) {
                             // The next outing would complete the chain and trigger Pure Passion. This is not the Pure Passion turn, so back out and leave the final for that turn.
                             MessageLog.i(TAG, "[RECREATION_DATE] Next outing is the final one. Holding it for the Pure Passion turn. Backing out.")
                             cancelPartnerDialog()
@@ -4185,6 +4354,8 @@ abstract class Campaign(game: Game) : Task(game) {
                                     game,
                                     fallbackComponent = ButtonEventProgressChevron,
                                     bForceComponentDetection = true,
+                                    listTopLeftComponent = IconDialogScrollListTopLeft,
+                                    listBottomRightComponent = IconDialogScrollListBottomRight,
                                     onEntry = { _, entry ->
                                         MessageLog.i(TAG, "[INFO] Found entry: $entry at ${entry.bbox.cx}, ${entry.bbox.cy}")
                                         val startedPartnerDate =
@@ -4221,10 +4392,20 @@ abstract class Campaign(game: Game) : Task(game) {
                     }
                 } else if (LabelEventProgress.click(game.imageUtils)) {
                     // Legacy support cards or situations where the dialog doesn't apply.
+                    val closeCheckWait = maxOf(game.dialogWaitDelay, 0.5)
+                    game.wait(closeCheckWait)
                     game.waitForLoading()
-                    // A completed Pal row keeps its "Event Progress" pill but ignores taps; verify the popup closed before declaring success, or the campaign
-                    // loops on the open popup.
-                    if (LabelRecreationUmamusume.check(game.imageUtils)) {
+                    // A completed Pal row keeps its "Event Progress" pill but ignores taps; poll for the close transition before declaring it completed,
+                    // or a modal still fading into the outing scene latches recreationDateCompleted and stops scheduled outings for the rest of the career.
+                    if (
+                        !awaitEventProgressPopupClosed(
+                            isPopupStillOpen = { LabelRecreationUmamusume.check(game.imageUtils) },
+                            waitSettle = {
+                                game.wait(closeCheckWait)
+                                game.waitForLoading()
+                            },
+                        )
+                    ) {
                         MessageLog.w(
                             TAG,
                             "[RECREATION_DATE] Popup still open after tapping Event Progress - the date row is not selectable. Treating the date as completed.",
@@ -4249,12 +4430,15 @@ abstract class Campaign(game: Game) : Task(game) {
                             dialogStillOpen = { DialogUtils.check(game.imageUtils) },
                             stillOnMainScreen = { checkMainScreen() },
                             closeOpenDialog = {
-                                cancelPartnerDialog()
-                                if (DialogUtils.check(game.imageUtils)) {
+                                val cancelled = cancelPartnerDialogConfirmed()
+                                if (!cancelled && DialogUtils.check(game.imageUtils)) {
                                     ButtonClose.click(game.imageUtils)
                                     game.waitForLoading()
                                 }
-                                true
+                                !DialogUtils.check(game.imageUtils)
+                            },
+                            onCleanupFailed = {
+                                MessageLog.w(TAG, "[RECREATION_DATE] Dialog remained open after Event Progress cleanup.")
                             },
                         )
                     ) {
@@ -4592,6 +4776,7 @@ abstract class Campaign(game: Game) : Task(game) {
             return true
         } else if (shouldCheckMiscNextOnScreen(onSkillListScreen) && ButtonNextRaceEnd.click(game.imageUtils, sourceBitmap = sourceBitmap)) {
             MessageLog.i(TAG, "[MISC] Ended a leftover race.")
+            runCatching { racing.clearActiveRaceAttempt() }
             // Clicking this button triggers connection to server.
             game.waitForLoading()
             return true
@@ -4628,6 +4813,9 @@ abstract class Campaign(game: Game) : Task(game) {
             )
             game.wait(1.0)
             return true
+        } else if (onSkillListScreen && (skillPlan.skillPlans["careerComplete"]?.bIsEnabled == true) && careerEndScreenChecker.checkCareerCompleteSkillListScreen(sourceBitmap)) {
+            // Career-end Skill List with an enabled plan is handled by Campaign.process(); never raw-Back out and risk discarding selections.
+            return false
         } else if (ButtonBack.click(game.imageUtils, sourceBitmap = sourceBitmap)) {
             bMiscBackPressedThisTick = true
             // The frame is from before this press, so it shows the presses so far; each tick sends exactly one.
@@ -4739,12 +4927,18 @@ abstract class Campaign(game: Game) : Task(game) {
         if (!bHasCheckedDateThisTurn) {
             val preHookFresh = bPreHookDateReadFresh
             val preHookDayExact = date.lastUpdateDayExact
+            val preHookDay = date.day
             bPreHookDateReadFresh = false
             val preHookChanged = pendingPreUpdateDateChange
             pendingPreUpdateDateChange = false
-            val dateChanged = updateDate()
+            val dateChanged =
+                if (shouldSkipFollowUpDateRead(preHookFresh, preHookDayExact, date.dayObserved)) {
+                    false
+                } else {
+                    updateDate()
+                }
+            preserveFreshPreHookDateRead(date, preHookFresh, preHookDayExact, preHookDay)
             if (watchSameTurn(sourceBitmap)) return true
-            preserveFreshPreHookDateRead(date, preHookFresh, preHookDayExact)
             val effectiveDateChanged = dateChanged || preHookChanged
             val newTurn = effectiveDateChanged || !trainee.bHasUpdatedStats
             racing.encounteredRacingPopup = racingPopupTurn.armedAfterDateRead(newTurn, racing.encounteredRacingPopup)
@@ -4894,9 +5088,20 @@ abstract class Campaign(game: Game) : Task(game) {
         ProgressNotification.refresh()
     }
 
-    /** Mirrors the UmaTools calculator (an approximation of the game's unpublished formula), so it is labeled "Est." wherever shown. */
+        /** Mirrors the UmaTools calculator (an approximation of the game's unpublished formula), so it is labeled "Est." wherever shown. */
     fun updateEstimatedRank() {
-        if (!trainee.bHasUpdatedStats) return
+        if (!hasCompleteStatsForRankEstimate(
+                trainee.bHasUpdatedStats,
+                trainee.stats.speed,
+                trainee.stats.stamina,
+                trainee.stats.power,
+                trainee.stats.guts,
+                trainee.stats.wit,
+            )
+        ) {
+            trainee.estimatedRank = null
+            return
+        }
         val aptitudes =
             RankAptitudes(
                 sprint = trainee.trackDistanceAptitudes[TrackDistance.SPRINT]?.name ?: "G",
@@ -5459,6 +5664,7 @@ abstract class Campaign(game: Game) : Task(game) {
             // CareerState is rearmed only when the visit used the turn, so a forced tap on a disabled pill cannot yield a duplicate same-turn snapshot.
             bHasCheckedDateThisTurn = false
             careerStateLatch.armForNewTurnIf(bInfirmaryVisitUsedTurn)
+            if (bInfirmaryVisitUsedTurn) onInfirmaryVisitCompletedTurn()
             return choose(MainScreenAction.NONE, "injury handled; re-evaluating next tick")
         }
 
@@ -5656,8 +5862,17 @@ abstract class Campaign(game: Game) : Task(game) {
         StartModule.lastCareerEndSeq++
         if (outcome != "INCOMPLETE") ProgressTracker.noteProgress(ProgressEvent.CAREER_END)
         val quality = classifyCareerQuality(outcome, totalFinaleRaces, totalFinaleWins)
-        // The deck this career's launch read, claimed by launch id only: a resumed or restarted career records "not observed".
-        val launchDeck = LaunchDeckObservation.forCareer(LaunchTransactionGate.active?.id)
+        // The deck this career's launch read: claimed by launch id on the live launch, or restored for a resumed
+        // career when trainee, scenario, and age match the last launch that clicked Start Career.
+        val launchDeck =
+            LaunchDeckObservation.forCareer(LaunchTransactionGate.active?.id)
+                ?: restoreLaunchDeckForResumedCareer(
+                    careerResumed = careerResumed,
+                    raw = StartModule.queueStateValue(game.myContext, LAUNCH_DECK_OBSERVATION_SETTING),
+                    trainee = resolvedName,
+                    scenario = scenarioToken,
+                    nowMs = nowMs,
+                )
         val skillPts = reportedSkillPoints(trainee.skillPoints, trainee.skillPointsReads)
 
         // A restart or a lost Finish re-enters an end screen already recorded: the hand-off above still runs for the sparks, the records do not.
@@ -5670,6 +5885,7 @@ abstract class Campaign(game: Game) : Task(game) {
             StartModule.lastCareerEndKey = recordedKey
             if (completed) {
                 runCatching { StartModule.setQueueStateValue(game.myContext, CAREER_PROGRESS_SETTING, "") }
+                runCatching { StartModule.setQueueStateValue(game.myContext, LAUNCH_DECK_OBSERVATION_SETTING, "") }
                 runCatching { Racing.resetStallRestartBudget(game.myContext) }
                 runCatching { Racing.resetActiveRaceAttempt(game.myContext) }
                 runCatching { com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.clearPersistedLessonVisitState(game.myContext) }
@@ -5723,9 +5939,8 @@ abstract class Campaign(game: Game) : Task(game) {
             scenarioCareerEndRecord(careerEndFp, resolvedName, scenarioToken, outcome)?.let { OutcomeCorpus.append(game.myContext, it) }
         }.onFailure { MessageLog.w(TAG, "[OUTCOME] Failed to append the scenario career-end record: $it") }
         val writtenKey = if (completed && trainee.fans > 0) CareerEndKey(resolvedName, scenarioToken, trainee.fans, nowMs) else null
-        val keyPersisted =
-            if (completed && trainee.fans > 0) StartModule.setQueueStateValue(game.myContext, CAREER_END_KEY_SETTING, careerEndKeyValue(writtenKey!!)) else false
-        StartModule.lastCareerEndKey = if (keyPersisted) writtenKey else null
+        if (completed && trainee.fans > 0) StartModule.setQueueStateValue(game.myContext, CAREER_END_KEY_SETTING, careerEndKeyValue(writtenKey!!))
+        StartModule.lastCareerEndKey = writtenKey
         if (completed) {
             runCatching { StartModule.setQueueStateValue(game.myContext, CAREER_PROGRESS_SETTING, "") }
             runCatching { Racing.resetStallRestartBudget(game.myContext) }
@@ -5913,6 +6128,10 @@ abstract class Campaign(game: Game) : Task(game) {
                 }
             } else if (checkEndScreen()) {
                 resetRaceScreenAbortGuards()
+                if (prepareCareerEnd()) {
+                    game.wait(1.0)
+                    return null
+                }
                 // Stop when the bot has reached the screen where it details the overall result of the run.
                 if (!bCareerEndSkillsHandled && (skillPlan.skillPlans["careerComplete"]?.bIsEnabled ?: false)) {
                     // Open the Learn screen, then hand off: the next tick runs the plan once the screen is present (an inline buy after a fixed 1s wait failed when
@@ -6133,30 +6352,52 @@ abstract class Campaign(game: Game) : Task(game) {
                 )
             } else if (checkCareerEndSkillListScreen()) {
                 resetRaceScreenAbortGuards()
-                if (!bCareerEndSkillsHandled) {
-                    // Started directly on the career-end Learn screen: buy per the plan; the End screen branch above does the final bookkeeping on a later tick.
-                    MessageLog.i(TAG, "[INFO] Bot is on the career-end skill purchase screen. Running the careerComplete skill plan...")
-                    bCareerEndSkillsHandled = true
-                    if (!handleSkillListScreen(trigger = SkillCheckTrigger.CAREER_COMPLETE)) {
-                        MessageLog.w(TAG, "[WARN] process:: careerComplete skill plan failed on the career-end skill purchase screen.")
+                when (planCareerEndSkillScreenAction(bCareerEndSkillsHandled, bCareerEndSkillsCommitUnverified)) {
+                    CareerEndSkillScreenAction.RUN_PLAN -> {
+                        // Started directly on the career-end Learn screen: buy per the plan; the End screen branch above does the final bookkeeping on a later tick.
+                        MessageLog.i(TAG, "[INFO] Bot is on the career-end skill purchase screen. Running the careerComplete skill plan...")
+                        bCareerEndSkillsHandled = true
+                        if (!handleSkillListScreen(trigger = SkillCheckTrigger.CAREER_COMPLETE)) {
+                            MessageLog.w(TAG, "[WARN] process:: careerComplete skill plan failed on the career-end skill purchase screen.")
+                        }
+                        bCareerEndSkillsCommitUnverified = skillPlan.lastSpendOutcome == SkillSpendOutcome.COMMIT_UNVERIFIED
                     }
-                } else {
-                    // The plan already ran but the bot is STILL on the Learn screen (confirmAndExit reported success without leaving), which used to livelock on
-                    // the misc back-press for 10+ minutes. Confirm is wrong here: with nothing selected it is a no-op whose "success" starved the Back fallback.
-                    // cancelAndExit resets any stray selection, presses Back and drains the "unused skill points - exit anyway?" dialog.
-                    careerEndExitAttempts++
-                    if (careerEndExitAttempts >= maxCareerEndExitAttempts) {
-                        game.imageUtils.saveBitmap(filename = "career_end_exit_stuck", fullRes = true)
-                        throw InterruptedException(
-                            "Bot could not exit the career-end skill screen after $maxCareerEndExitAttempts attempts. Stopping. " +
-                                "A screenshot was saved to the temp folder as career_end_exit_stuck.",
+                    CareerEndSkillScreenAction.RETRY_CONFIRM -> {
+                        careerEndExitAttempts++
+                        if (careerEndExitAttempts >= maxCareerEndExitAttempts) {
+                            game.imageUtils.saveBitmap(filename = "career_end_exit_stuck", fullRes = true)
+                            throw InterruptedException(
+                                "Bot could not confirm the pending career-end skill purchases after $maxCareerEndExitAttempts attempts. Stopping. " +
+                                    "A screenshot was saved to the temp folder as career_end_exit_stuck.",
+                            )
+                        }
+                        MessageLog.w(
+                            TAG,
+                            "[WARN] process:: Career-end skill purchases were not confirmed yet (attempt $careerEndExitAttempts/$maxCareerEndExitAttempts). Retrying Confirm instead of discarding selections...",
                         )
+                        val confirmed = careerEndScreenChecker.confirmAndExit()
+                        if (confirmed || careerEndScreenChecker.lastConfirmCommittedOnServer) {
+                            skillPlan.commitStagedPurchasesOnRetry(true)
+                            bCareerEndSkillsCommitUnverified = false
+                        }
                     }
-                    MessageLog.w(
-                        TAG,
-                        "[WARN] process:: Still on the career-end skill screen after the plan ran (exit attempt $careerEndExitAttempts/$maxCareerEndExitAttempts). Resetting and backing out...",
-                    )
-                    careerEndScreenChecker.cancelAndExit()
+                    CareerEndSkillScreenAction.CANCEL_AND_EXIT -> {
+                        // The plan already ran without uncommitted selections, but the bot is STILL on the Learn screen.
+                        // cancelAndExit resets any stray selection, presses Back and drains the "unused skill points - exit anyway?" dialog.
+                        careerEndExitAttempts++
+                        if (careerEndExitAttempts >= maxCareerEndExitAttempts) {
+                            game.imageUtils.saveBitmap(filename = "career_end_exit_stuck", fullRes = true)
+                            throw InterruptedException(
+                                "Bot could not exit the career-end skill screen after $maxCareerEndExitAttempts attempts. Stopping. " +
+                                    "A screenshot was saved to the temp folder as career_end_exit_stuck.",
+                            )
+                        }
+                        MessageLog.w(
+                            TAG,
+                            "[WARN] process:: Still on the career-end skill screen after the plan ran (exit attempt $careerEndExitAttempts/$maxCareerEndExitAttempts). Resetting and backing out...",
+                        )
+                        careerEndScreenChecker.cancelAndExit()
+                    }
                 }
             } else if (checkCampaignSpecificConditions()) {
                 MessageLog.i(TAG, "[INFO] Campaign-specific checks complete.")
@@ -6449,6 +6690,7 @@ abstract class Campaign(game: Game) : Task(game) {
             return
         }
         if (count == 1) {
+            blankTransitionWatch.reset()
             // First unrecognized tick: clear a notification shade that may be covering the top-region anchors.
             dismissNotificationShade("unknown screen")
         }
@@ -6537,23 +6779,32 @@ abstract class Campaign(game: Game) : Task(game) {
                     requestAccessibilityHalt(haltKey)
                     throw InterruptedException(reason)
                 }
-                MessageLog.w(TAG, "[RECOVERY] Lobby re-entry failed (${result.failureReason}); falling through to the standard recovery ladder.")
+                MessageLog.w(TAG, "[RECOVERY] Lobby re-entry failed (${result.failureReason.ifBlank { "fresh career launch refused" }}); falling through to the standard recovery ladder.")
             }
         }
+
+        // A blank white/black or uniform striped loading wipe that holds unchanged across ticks is a stalled transition,
+        // not a dead gesture dispatcher: reopen early instead of wasting two Accessibility Service rebinds.
+        val blankTransitionStuck =
+            careerScreenObservedThisTask &&
+                !OwnUiForeground.resumed &&
+                blankTransitionWatch.record(game.frozenFrameGridOf(game.imageUtils.getSourceBitmap()), System.currentTimeMillis())
 
         // MuMu can leave the Accessibility Service "enabled" while gesture dispatch silently dies, so the string check passes and blind taps no-op,
         // wedging even a recognizable screen to the stop cap. Past a normal transition, force a hard off->on rebind. Falls through to the stop if it
         // cannot help (e.g. WRITE_SECURE_SETTINGS missing).
         if (count in gestureRebindThresholds) {
-            if (count == gestureRebindThresholds.min()) unknownScreenRebinds.start()
-            if (StartModule.secureSettingsGrant) {
-                MessageLog.w(
-                    TAG,
-                    "[WARN] recoverFromUnknownScreen:: Stuck for $count cycles - forcing an Accessibility Service rebind in case gesture dispatch died silently.",
-                )
-                unknownScreenRebinds.record(game.forceRebindAccessibilityService())
-            } else if (count == gestureRebindThresholds.min()) {
-                stopIfTapsStopped("an unrecognized screen")
+            if (!blankTransitionStuck) {
+                if (count == gestureRebindThresholds.min()) unknownScreenRebinds.start()
+                if (StartModule.secureSettingsGrant) {
+                    MessageLog.w(
+                        TAG,
+                        "[WARN] recoverFromUnknownScreen:: Stuck for $count cycles - forcing an Accessibility Service rebind in case gesture dispatch died silently.",
+                    )
+                    unknownScreenRebinds.record(game.forceRebindAccessibilityService())
+                } else if (count == gestureRebindThresholds.min()) {
+                    stopIfTapsStopped("an unrecognized screen")
+                }
             }
         }
 
@@ -6561,16 +6812,22 @@ abstract class Campaign(game: Game) : Task(game) {
         // progress (careerScreenObservedThisTask) so a bot parked at the lobby never relaunches, bounded by [maxGameRestartAttempts].
         // Each attempt resets the unknown-screen budget so a cold boot has time to land; the career resumes via Continue Career.
         // The reopen acts before anything is logged.
-        if (shouldRelaunchGame(count, gameRestartThreshold, gameRestartAttemptsThisEpisode, maxGameRestartAttempts, careerScreenObservedThisTask)) {
+        if (shouldRelaunchGame(count, gameRestartThreshold, gameRestartAttemptsThisEpisode, maxGameRestartAttempts, careerScreenObservedThisTask, earlyBlankTransition = blankTransitionStuck)) {
             unknownScreenRebinds.closeLast()
+            blankTransitionWatch.reset()
             gameRestartAttemptsThisEpisode++
             val reopen = game.reopenGame(gameRestartAttemptsThisEpisode)
             if (reopen != GameReopen.NOT_DISPATCHED) {
                 invalidateDateReadState()
+                val detail =
+                    if (blankTransitionStuck) {
+                        "Stuck on an unchanged blank or striped transition screen for $count cycles; skipping gesture rebinds and reopening the game"
+                    } else {
+                        "Stuck for $count cycles and gesture rebinds did not help - reopening the game"
+                    }
                 MessageLog.w(
                     TAG,
-                    "[RECOVERY] Stuck for $count cycles and gesture rebinds did not help - reopening the game " +
-                        "(attempt $gameRestartAttemptsThisEpisode/$maxGameRestartAttempts): ${reopenOutcomeWords(reopen)}.",
+                    "[RECOVERY] $detail (attempt $gameRestartAttemptsThisEpisode/$maxGameRestartAttempts): ${reopenOutcomeWords(reopen)}.",
                 )
                 // Fresh window for the reopened game: the lobby re-entry branch resumes the career. If the game did not come back,
                 // the counter climbs to the threshold again and the next attempt fires.
@@ -6645,6 +6902,7 @@ abstract class Campaign(game: Game) : Task(game) {
         }
         if (ButtonNextRaceEnd.click(game.imageUtils)) {
             MessageLog.i(TAG, "[INFO] recoverFromUnknownScreen:: Advanced a race-result screen via its Next button.")
+            runCatching { racing.clearActiveRaceAttempt() }
             game.wait(1.0)
             return
         }

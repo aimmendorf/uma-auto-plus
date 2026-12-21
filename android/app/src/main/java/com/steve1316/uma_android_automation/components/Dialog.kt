@@ -206,43 +206,130 @@ object DialogUtils {
         return readTitle(imageUtils, bitmap, logOnMiss) ?: titleFromPixels(bitmap)
     }
 
-    private fun readTitle(imageUtils: CustomImageUtils, bitmap: Bitmap, logOnMiss: Boolean): String? {
-        var templateBitmap: Bitmap? = null
-        var titleLocation: Point? = null
+    internal data class DialogBannerMatch(
+        val location: Point,
+        val templateWidth: Int,
+        val templateHeight: Int,
+    )
+
+    /**
+     * Groups dialog title-banner hits into vertical row clusters so repeated horizontal hits on one
+     * banner stay one dialog while stacked modals at distinct Y coordinates form separate clusters.
+     */
+    internal fun clusterBannerRows(
+        matches: List<DialogBannerMatch>,
+        rowTolerancePx: Double = 60.0,
+    ): List<List<DialogBannerMatch>> {
+        if (matches.isEmpty()) return emptyList()
+        val sorted = matches.sortedBy { it.location.y }
+        val clusters = mutableListOf<MutableList<DialogBannerMatch>>()
+        for (match in sorted) {
+            val last = clusters.lastOrNull()
+            if (last != null && kotlin.math.abs(match.location.y - last.first().location.y) <= rowTolerancePx) {
+                last += match
+            } else {
+                clusters += mutableListOf(match)
+            }
+        }
+        return clusters
+    }
+
+    /**
+     * Picks the active dialog banner from vertical [clusters]. When [rejectStacked] is true and
+     * multiple vertical banner rows are visible, returns null so callers such as Multi-Race confirm
+     * refuse to act on a stacked modal. Otherwise selects the brightest cluster so an undimmed
+     * foreground modal beats a dimmed background dialog under brightness-invariant template matching.
+     */
+    internal fun resolveBannerClustersForTitleRead(
+        clusters: List<List<DialogBannerMatch>>,
+        rejectStacked: Boolean,
+        screenWidth: Int = 1080,
+        meanLuminanceAt: (DialogBannerMatch) -> Double,
+    ): DialogBannerMatch? {
+        if (clusters.isEmpty()) return null
+        if (rejectStacked && clusters.size > 1) return null
+        val reps =
+            clusters.map { cluster ->
+                cluster.minBy { match ->
+                    val x = match.location.x - (match.templateWidth / 2.0)
+                    minOf(x, screenWidth - x).coerceAtLeast(0.0)
+                }
+            }
+        if (reps.size == 1) return reps.first()
+        return reps.maxByOrNull { meanLuminanceAt(it) }
+    }
+
+    private fun meanBannerLuminance(bitmap: Bitmap, match: DialogBannerMatch): Double {
+        val halfW = (match.templateWidth / 2).coerceAtLeast(1)
+        val halfH = (match.templateHeight / 2).coerceAtLeast(1)
+        val left = (match.location.x.toInt() - halfW).coerceIn(0, (bitmap.width - 1).coerceAtLeast(0))
+        val top = (match.location.y.toInt() - halfH).coerceIn(0, (bitmap.height - 1).coerceAtLeast(0))
+        val right = (match.location.x.toInt() + halfW).coerceIn(left, (bitmap.width - 1).coerceAtLeast(0))
+        val bottom = (match.location.y.toInt() + halfH).coerceIn(top, (bitmap.height - 1).coerceAtLeast(0))
+        var sum = 0.0
+        var count = 0
+        for (py in top..bottom step 4) {
+            for (px in left..right step 4) {
+                val argb = bitmap.getPixel(px, py)
+                val r = (argb shr 16) and 0xFF
+                val g = (argb shr 8) and 0xFF
+                val b = argb and 0xFF
+                sum += 0.299 * r + 0.587 * g + 0.114 * b
+                count++
+            }
+        }
+        return if (count > 0) sum / count else 0.0
+    }
+
+    private fun collectGradientBannerClusters(imageUtils: CustomImageUtils, bitmap: Bitmap): List<List<DialogBannerMatch>> {
+        val matches = mutableListOf<DialogBannerMatch>()
         for (template in titleGradientTemplates) {
-            // Find the location of the title gradient in the given bitmap.
-            titleLocation =
+            if (template == "components/label/trophy_won") continue
+            val hits = imageUtils.findAllWithBitmap(template, sourceBitmap = bitmap, region = Region.topHalf)
+            if (hits.isEmpty()) continue
+            val templateBitmap = imageUtils.getTemplateBitmap(template.substringAfterLast('/'), "images/" + template.substringBeforeLast('/')) ?: continue
+            val (w, h) =
+                try {
+                    templateBitmap.width to templateBitmap.height
+                } finally {
+                    if (!templateBitmap.isRecycled) {
+                        templateBitmap.recycle()
+                    }
+                }
+            for (hit in hits) {
+                matches += DialogBannerMatch(hit, w, h)
+            }
+        }
+        val rowTolerancePx = (bitmap.height * 0.032).coerceAtLeast(36.0)
+        return clusterBannerRows(matches, rowTolerancePx = rowTolerancePx)
+    }
+
+    /** True when two or more vertically separated dialog title banners are visible simultaneously (stacked modals). */
+    internal fun hasStackedDialogBanners(imageUtils: CustomImageUtils, bitmap: Bitmap): Boolean =
+        collectGradientBannerClusters(imageUtils, bitmap).size > 1
+
+    private fun readTitle(imageUtils: CustomImageUtils, bitmap: Bitmap, logOnMiss: Boolean): String? {
+        val clusters = collectGradientBannerClusters(imageUtils, bitmap)
+        val banner =
+            resolveBannerClustersForTitleRead(clusters, rejectStacked = false, screenWidth = bitmap.width) {
+                meanBannerLuminance(bitmap, it)
+            }
+        if (banner == null) {
+            // The trophy banner anchor names its dialog outright: the "TROPHY WON!" WordArt
+            // defeats OCR (reads empty, tripping the empty-text bail below), so the popup
+            // can never be identified through the text pipeline.
+            val trophyHit =
                 imageUtils.findImageWithBitmap(
-                    template,
+                    "components/label/trophy_won",
                     sourceBitmap = bitmap,
                     suppressError = true,
                 )
-            if (titleLocation != null) {
-                // The trophy banner anchor names its dialog outright: the "TROPHY WON!" WordArt
-                // defeats OCR (reads empty, tripping the empty-text bail below), so the popup
-                // can never be identified through the text pipeline.
-                if (template == "components/label/trophy_won") {
-                    return DialogTrophyWon.title
-                }
-                // Retrieve the template bitmap to calculate the bounding box.
-                templateBitmap = imageUtils.getTemplateBitmap(template.substringAfterLast('/'), "images/" + template.substringBeforeLast('/'))
-                break
-            }
-        }
-
-        // Return null if the title location could not be determined.
-        if (titleLocation == null) {
-            return null
-        }
-
-        // Return null if we failed to find the template bitmap for calculations.
-        if (templateBitmap == null) {
-            return null
+            return if (trophyHit != null) DialogTrophyWon.title else null
         }
 
         // Calculate the top-left coordinates and the bounding box of the title.
-        val x = titleLocation.x - (templateBitmap.width / 2.0)
-        val y = titleLocation.y - (templateBitmap.height / 2.0)
+        val x = banner.location.x - (banner.templateWidth / 2.0)
+        val y = banner.location.y - (banner.templateHeight / 2.0)
 
         // The title bar's gradient pattern repeats, so a template match can land anywhere along
         // the bar rather than strictly at its left edge. The bar is horizontally centered, so
@@ -256,7 +343,7 @@ object DialogUtils {
                 imageUtils.relX(leftEdgeX, 0),
                 imageUtils.relY(y, 0),
                 imageUtils.relWidth((CanonicalScreen.width - (leftEdgeX * 2)).toInt()),
-                imageUtils.relHeight(templateBitmap.height),
+                imageUtils.relHeight(banner.templateHeight),
             )
 
         // Perform OCR on the identified title region.
@@ -274,24 +361,27 @@ object DialogUtils {
                 debugName = "dialogTitle",
             )
 
-        // Low-contrast banners blank out under thresholding: the green "Umamusume Details" header
-        // renders at ~222 gray, below the 230 ocrThreshold, so THRESH_BINARY blacks the whole region
-        // and OCR returns "" — wedging the bot in the "no known screen" fallback. On an empty read,
-        // retry without thresholding so the engine reads the grayscale banner directly.
+        // Low-contrast banners blank out or fragment under thresholding (for example reading "" or
+        // garbled "A R" on a ~222-gray banner below the 230 ocrThreshold). Retry without
+        // thresholding on an empty or unmatched read so the engine reads the grayscale banner directly.
+        fun readTitleWithoutThreshold(): String =
+            imageUtils.performOCROnRegion(
+                bitmap,
+                bbox.x,
+                bbox.y,
+                bbox.w,
+                bbox.h,
+                useThreshold = false,
+                useGrayscale = true,
+                scale = 1.0,
+                ocrEngine = "mlkit",
+                debugName = "dialogTitleNoThreshold",
+            )
+
+        var retriedWithoutThreshold = false
         if (text == "") {
-            text =
-                imageUtils.performOCROnRegion(
-                    bitmap,
-                    bbox.x,
-                    bbox.y,
-                    bbox.w,
-                    bbox.h,
-                    useThreshold = false,
-                    useGrayscale = true,
-                    scale = 1.0,
-                    ocrEngine = "mlkit",
-                    debugName = "dialogTitleNoThreshold",
-                )
+            text = readTitleWithoutThreshold()
+            retriedWithoutThreshold = true
         }
 
         if (text == "") {
@@ -300,6 +390,15 @@ object DialogUtils {
 
         // Perform fuzzy matching against known dialog titles.
         val match: String? = matchDialogTitle(text)
+        if (match != null) {
+            return match
+        }
+        if (!retriedWithoutThreshold) {
+            val fallbackMatch = resolveDialogTitleFallback(text, ::readTitleWithoutThreshold)
+            if (fallbackMatch != null) {
+                return fallbackMatch
+            }
+        }
 
         // Attempt to find known titles with different fonts if detection fails.
         if (match == null) {
@@ -332,6 +431,81 @@ object DialogUtils {
         return match
     }
 
+    /**
+     * Retries title matching on an unthresholded grayscale read when the thresholded pass returned
+     * unmatched noise (e.g. "A R"). Returns the matched canonical dialog title, or null if the
+     * unthresholded read is also blank or unmatched.
+     */
+    internal fun resolveDialogTitleFallback(
+        thresholdedText: String,
+        readUnthresholded: () -> String,
+        matchTitle: (String) -> String? = ::matchDialogTitle,
+    ): String? {
+        if (thresholdedText.isNotEmpty() && matchTitle(thresholdedText) != null) {
+            return matchTitle(thresholdedText)
+        }
+        val fallback = readUnthresholded()
+        if (fallback.isEmpty()) return null
+        return matchTitle(fallback)
+    }
+
+    /**
+     * Reads raw OCR candidates from the topmost visible dialog title banner without restricting
+     * matches to [DialogObjects.items]. Returns an empty list when no banner is found or OCR
+     * produces no text, or [DialogTrophyWon.title] when the trophy header anchor matches.
+     */
+    internal fun readDialogBannerTexts(imageUtils: CustomImageUtils, bitmap: Bitmap): List<String> {
+        val clusters = collectGradientBannerClusters(imageUtils, bitmap)
+        if (clusters.isEmpty()) {
+            val trophyHit = imageUtils.findImageWithBitmap("components/label/trophy_won", sourceBitmap = bitmap, suppressError = true)
+            return if (trophyHit != null) listOf(DialogTrophyWon.title) else emptyList()
+        }
+        val banner =
+            resolveBannerClustersForTitleRead(clusters, rejectStacked = true, screenWidth = bitmap.width) {
+                meanBannerLuminance(bitmap, it)
+            } ?: return emptyList()
+        val x = banner.location.x - (banner.templateWidth / 2.0)
+        val y = banner.location.y - (banner.templateHeight / 2.0)
+        val leftEdgeX = minOf(x, CanonicalScreen.width - x)
+        val bbox =
+            BoundingBox(
+                imageUtils.relX(leftEdgeX, 0),
+                imageUtils.relY(y, 0),
+                imageUtils.relWidth((CanonicalScreen.width - (leftEdgeX * 2)).toInt()),
+                imageUtils.relHeight(banner.templateHeight),
+            )
+        val results = mutableListOf<String>()
+        val thresholded =
+            imageUtils.performOCROnRegion(
+                bitmap,
+                bbox.x,
+                bbox.y,
+                bbox.w,
+                bbox.h,
+                useThreshold = true,
+                useGrayscale = true,
+                scale = 1.0,
+                ocrEngine = "mlkit",
+                debugName = "dialogTitle",
+            ).trim()
+        if (thresholded.isNotEmpty()) results += thresholded
+        val raw =
+            imageUtils.performOCROnRegion(
+                bitmap,
+                bbox.x,
+                bbox.y,
+                bbox.w,
+                bbox.h,
+                useThreshold = false,
+                useGrayscale = true,
+                scale = 1.0,
+                ocrEngine = "mlkit",
+                debugName = "dialogTitleNoThreshold",
+            ).trim()
+        if (raw.isNotEmpty() && raw !in results) results += raw
+        return results
+    }
+
     /** The known dialog title [text] reads as, or null. */
     internal fun matchDialogTitle(text: String): String? {
         val match = TextUtils.matchStringInList(text, DialogObjects.items.map { it.title }) ?: return null
@@ -339,6 +513,12 @@ object DialogUtils {
         if (match == DialogEventHome.title) return TextUtils.matchStringInList(text, listOf(match), threshold = 0.95)
         // The Daily Races "Race Results" screen scores 0.88 against Race Details and was closed as that dialog.
         if (match == DialogRaceDetails.title) return TextUtils.matchStringInList(text, listOf(match), threshold = 0.95)
+        // Truncated multi-word OCR of "Final Confirmation" or "Age Confirmation" (or a merged prefix) must not match
+        // "Confirmation", while single-token OCR variants within 1 character of the title still resolve.
+        if (match == DialogSkillListConfirmation.title) {
+            val trimmed = text.trim()
+            return if (!trimmed.any { it.isWhitespace() } && kotlin.math.abs(trimmed.length - match.length) <= 1) match else null
+        }
         return match
     }
 
@@ -460,11 +640,18 @@ interface DialogInterface {
      * @param tries The number of attempts when searching for the button.
      * @return True if the close button was found and clicked.
      */
-    fun close(imageUtils: CustomImageUtils, tries: Int = 1): Boolean {
+    fun close(imageUtils: CustomImageUtils, tries: Int = 1): Boolean =
+        close(imageUtils = imageUtils, tries = tries, isStopped = ::isStopOrInterruptRequested)
+
+    fun close(
+        imageUtils: CustomImageUtils,
+        tries: Int = 1,
+        isStopped: () -> Boolean,
+    ): Boolean {
         if (closeButton == null) {
-            return buttons.getOrNull(0)?.click(imageUtils = imageUtils, tries = tries) ?: false
+            return buttons.getOrNull(0)?.click(imageUtils = imageUtils, tries = tries, isStopped = isStopped) ?: false
         }
-        return closeButton?.click(imageUtils = imageUtils, tries = tries) ?: false
+        return closeButton?.click(imageUtils = imageUtils, tries = tries, isStopped = isStopped) ?: false
     }
 
     /**
@@ -801,12 +988,12 @@ object DialogCareerComplete : DialogInterface {
     // This dialog is unique in that there are two versions of it.
     // The dialog's close button can be one of two different buttons:
     // "To Home" and "Close"
-    override fun close(imageUtils: CustomImageUtils, tries: Int): Boolean {
-        if (ButtonToHome.click(imageUtils = imageUtils, tries = tries)) {
+    override fun close(imageUtils: CustomImageUtils, tries: Int, isStopped: () -> Boolean): Boolean {
+        if (ButtonToHome.click(imageUtils = imageUtils, tries = tries, isStopped = isStopped)) {
             return true
         }
 
-        return ButtonClose.click(imageUtils = imageUtils, tries = tries)
+        return ButtonClose.click(imageUtils = imageUtils, tries = tries, isStopped = isStopped)
     }
 }
 
@@ -1345,12 +1532,12 @@ object DialogNotices : DialogInterface {
         )
 
     // The dialog uses the wide list-dialog Close that the standard template does not match.
-    override fun close(imageUtils: CustomImageUtils, tries: Int): Boolean {
-        if (ButtonCloseWide.click(imageUtils = imageUtils, tries = tries)) {
+    override fun close(imageUtils: CustomImageUtils, tries: Int, isStopped: () -> Boolean): Boolean {
+        if (ButtonCloseWide.click(imageUtils = imageUtils, tries = tries, isStopped = isStopped)) {
             return true
         }
 
-        return ButtonClose.click(imageUtils = imageUtils, tries = tries)
+        return ButtonClose.click(imageUtils = imageUtils, tries = tries, isStopped = isStopped)
     }
 }
 

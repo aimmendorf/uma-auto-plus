@@ -287,10 +287,10 @@ class CareerEndRecordOnceTest {
             assertTrue(ledgerLine.contains("StartModule.lastCareerEndAlreadyRecorded = true"))
             assertTrue(ledgerLine.contains("StartModule.lastCareerEndKey = null"))
             assertTrue(ledgerLine.contains("StartModule.lastCareerEndKey = recordedKey"))
-            assertTrue(ledgerLine.contains("StartModule.lastCareerEndKey = if (keyPersisted) writtenKey else null"))
+            assertTrue(ledgerLine.contains("StartModule.lastCareerEndKey = writtenKey"))
             val startSrc = source("StartModule.kt")
             assertTrue(startSrc.contains("markPersistedCareerEndCredited(context, i, currentRunCareerEndKey)"))
-            assertTrue(startSrc.contains("clearPersistedCareerEndCredit(context, currentRunCareerEndKey, run)"))
+            assertTrue(startSrc.contains("revokeCareerEndCreditAndSaveQueueState("))
 
             // Fresh career launch clears the prior career's dedup key at every launch boundary so a
             // newly launched career that later retries mid-career (careerLaunched = false) with the
@@ -304,12 +304,21 @@ class CareerEndRecordOnceTest {
             )
             assertTrue(
                 gameSrc.substringAfter("if (navResult.careerLaunched) {").substringBefore("}")
-                    .contains("StartModule.clearPersistedCareerEndKey(myContext)"),
-                "Game.start must clear careerEndKey when startup nav launches a fresh career",
+                    .contains("StartModule.clearPriorCareerInFlightState(myContext)"),
+                "Game.start must clear all persisted prior-career state when startup nav launches a fresh career",
             )
             assertTrue(
-                startSrc.contains("nextRunCareerLaunched = navResult.success && navResult.careerLaunched\n                                if (nextRunCareerLaunched) runCatching { clearPersistedCareerEndKey(context) }"),
-                "between-run launch must clear careerEndKey before the new career begins",
+                startSrc.contains("nextRunCareerLaunched = navResult.success && navResult.careerLaunched\n                                if (nextRunCareerLaunched || coldStartFailureLaunchedNewCareer(navResult)) clearPriorCareerInFlightState(context)"),
+                "between-run launch must clear all persisted prior-career state when a new career starts",
+            )
+            val clearHelper = startSrc.substringAfter("internal fun clearPriorCareerInFlightState(context: Context) {").substringBefore("\n        }")
+            assertTrue(
+                clearHelper.contains("clearPersistedCareerEndKey(context)") &&
+                    clearHelper.contains("CAREER_PROGRESS_SETTING") &&
+                    clearHelper.contains("Racing.resetStallRestartBudget(context)") &&
+                    clearHelper.contains("Racing.resetActiveRaceAttempt(context)") &&
+                    clearHelper.contains("Grandmasters.clearPendingSpecialRace(context)"),
+                "clearPriorCareerInFlightState must clear every persisted per-career row",
             )
             val duplicateReturnBlock = ledgerLine.substringAfter("if (careerEndAlreadyRecorded(").substringBefore("return \"[CAREER_END] Already recorded")
             assertTrue(
@@ -372,7 +381,7 @@ class CareerEndRecordOnceTest {
             assertTrue(resolverBody.contains("duplicateCareerEndInterruptResult(stopRequested, skipRequested, queueStopReason)"), "Stop/Skip in duplicate window must be handled inside resolver")
             assertTrue(resolverBody.contains("applyRotationForRun(rotation, runIndex, reuseLastLaunchSetup)"), "rotation slot must be reapplied before launching replacement career")
             assertTrue(resolverBody.contains("reapplyLiveRotationSlot(runIndex)"), "live rotation slot must be reapplied before replacement runSingleGame")
-            assertTrue(resolverBody.contains("attachCareerEndSparks(ledger, runIndex - 1, seqAfterInitialDuplicate)"), "sparks must attach after duplicate finalize navigation")
+            assertTrue(resolverBody.contains("attachCareerEndSparks(ledger, owner, seqAfterInitialDuplicate)"), "sparks must attach to credited owner after duplicate finalize navigation")
             assertTrue(resolverBody.contains("val leftCareer = navigationLeftCareer(careerExpected = true, navResult)"), "failed duplicate finalize must report in-flight truth via navigationLeftCareer")
             assertTrue(resolverBody.contains("reasonScreen = \"CAREER_COMPLETE_DIALOG\""), "second-duplicate error must report reasonScreen")
             assertTrue(loopSrc.contains("dupExitKind == DuplicateExitKind.MISSING_SNAPSHOT"), "missing snapshot in resolver halts as NEXT_SNAPSHOT_MISSING")
@@ -467,8 +476,7 @@ class CareerEndRecordOnceTest {
             val gameSrc = source("bot/Game.kt")
             val launchBranch = gameSrc.substringAfter("if (navResult.careerLaunched) {").substringBefore("\n                }\n")
             assertTrue(launchBranch.contains("careerLaunched = true"))
-            assertTrue(launchBranch.contains("StartModule.setQueueStateValue(myContext, CAREER_PROGRESS_SETTING, \"\")"))
-            assertTrue(launchBranch.contains("Racing.resetStallRestartBudget(myContext)"))
+            assertTrue(launchBranch.contains("StartModule.clearPriorCareerInFlightState(myContext)"))
 
             // Simulated restart after an incomplete same-trainee career followed by a Game.start launch:
             // clearing CAREER_PROGRESS_SETTING on launch prevents stale counts from restoring after a restart.

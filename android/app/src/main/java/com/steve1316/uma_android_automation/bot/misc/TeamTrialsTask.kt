@@ -5,28 +5,31 @@ import com.steve1316.automation_library.utils.MessageLog
 import com.steve1316.automation_library.utils.SettingsHelper
 import com.steve1316.uma_android_automation.bot.CoordinateTap
 import com.steve1316.uma_android_automation.bot.Game
+import com.steve1316.uma_android_automation.bot.OwnUiForeground
 import com.steve1316.uma_android_automation.bot.TaskResult
 import com.steve1316.uma_android_automation.bot.TaskResultCode
 import com.steve1316.uma_android_automation.components.ButtonCancel
 import com.steve1316.uma_android_automation.components.ButtonClose
-import com.steve1316.uma_android_automation.components.ButtonConfirm
 import com.steve1316.uma_android_automation.components.ButtonMenuBarHomeSelected
 import com.steve1316.uma_android_automation.components.ButtonMenuBarRaceSelected
 import com.steve1316.uma_android_automation.components.ButtonNext
 import com.steve1316.uma_android_automation.components.ButtonNextWithImage
 import com.steve1316.uma_android_automation.components.ButtonNo
-import com.steve1316.uma_android_automation.components.ButtonOk
 import com.steve1316.uma_android_automation.components.ButtonRaceExclamationShiftedUp
 import com.steve1316.uma_android_automation.components.ButtonRestore
 import com.steve1316.uma_android_automation.components.ButtonSeeAllRaceResults
 import com.steve1316.uma_android_automation.components.ButtonSkip
 import com.steve1316.uma_android_automation.components.ButtonTeamRace
 import com.steve1316.uma_android_automation.components.ButtonTeamTrials
+import com.steve1316.uma_android_automation.components.ComponentInterface
+import com.steve1316.uma_android_automation.components.DialogItemsSelected
+import com.steve1316.uma_android_automation.components.DialogUtils
 import com.steve1316.uma_android_automation.components.LabelDailySale
 import com.steve1316.uma_android_automation.components.LabelItemsSelected
 import com.steve1316.uma_android_automation.components.LabelTeamTrials
 import com.steve1316.uma_android_automation.components.LabelWithEveryWin
 import com.steve1316.uma_android_automation.components.Region
+import com.steve1316.uma_android_automation.components.isGestureAborted
 import com.steve1316.uma_android_automation.utils.ScreenBand
 import com.steve1316.uma_android_automation.utils.SparkPixelSampler
 import com.steve1316.uma_android_automation.utils.TeamTrialsGeometry
@@ -104,7 +107,69 @@ class TeamTrialsTask(game: Game) : MiscTask(game) {
         }
     }
 
+    enum class ItemsSelectedAction {
+        TAP_RACE,
+        HANDLE_OTHER_DIALOG,
+        WAIT,
+    }
+
+    enum class PostMatchAction(val waitSeconds: Double) {
+        CANCEL(2.0),
+        CLOSE(2.0),
+        NEXT_WITH_IMAGE(2.5),
+        NEXT(2.0),
+        WAIT(2.0),
+    }
+
     companion object {
+        /**
+         * Refuses an "Items Selected" title read when stacked dialog banners are present (for example
+         * when a dimmer covering modal lets the underlying Items Selected banner win luminance), while
+         * still passing through an identified covering dialog title so the dialog handler can act on it.
+         */
+        internal fun teamTrialsItemsDialogTitle(topDialogTitle: String?, stackedBanners: Boolean): String? =
+            if (stackedBanners && topDialogTitle == DialogItemsSelected.title) null else topDialogTitle
+
+        /** Only commits Race! on Items Selected when the fresh frame's top dialog title is still Items Selected. */
+        internal fun itemsSelectedAction(topDialogTitle: String?): ItemsSelectedAction =
+            when {
+                topDialogTitle == DialogItemsSelected.title -> ItemsSelectedAction.TAP_RACE
+                topDialogTitle != null -> ItemsSelectedAction.HANDLE_OTHER_DIALOG
+                else -> ItemsSelectedAction.WAIT
+            }
+
+        internal fun runItemsSelectedStep(
+            topDialogTitle: String?,
+            tapRace: () -> Boolean,
+            handleOtherDialog: () -> Boolean,
+            onCommitted: () -> Unit,
+        ): ItemsSelectedAction {
+            val action = itemsSelectedAction(topDialogTitle)
+            when (action) {
+                ItemsSelectedAction.TAP_RACE -> {
+                    if (tapRace()) onCommitted()
+                }
+                ItemsSelectedAction.HANDLE_OTHER_DIALOG -> handleOtherDialog()
+                ItemsSelectedAction.WAIT -> Unit
+            }
+            return action
+        }
+
+        internal fun resolvePostMatchAction(
+            isVisible: (ComponentInterface) -> Boolean = { false },
+            tryClick: (ComponentInterface) -> Boolean,
+        ): PostMatchAction {
+            if (isVisible(ButtonCancel)) return if (tryClick(ButtonCancel)) PostMatchAction.CANCEL else PostMatchAction.WAIT
+            if (isVisible(ButtonClose)) return if (tryClick(ButtonClose)) PostMatchAction.CLOSE else PostMatchAction.WAIT
+            return when {
+                tryClick(ButtonCancel) -> PostMatchAction.CANCEL
+                tryClick(ButtonClose) -> PostMatchAction.CLOSE
+                tryClick(ButtonNextWithImage) -> PostMatchAction.NEXT_WITH_IMAGE
+                tryClick(ButtonNext) -> PostMatchAction.NEXT
+                else -> PostMatchAction.WAIT
+            }
+        }
+
         /** These are named states, not dismissed by the shared handler; every other frame, UNKNOWN included, is offered to it first. */
         internal fun ownDialog(state: TeamTrialsScreenState): Boolean =
             state == TeamTrialsScreenState.ITEMS_SELECTED_POPUP ||
@@ -201,7 +266,7 @@ class TeamTrialsTask(game: Game) : MiscTask(game) {
             }
 
             TeamTrialsScreenState.ITEMS_SELECTED_POPUP -> {
-                handleItemsSelected(sourceBitmap)
+                handleItemsSelected()
                 null
             }
 
@@ -455,19 +520,101 @@ class TeamTrialsTask(game: Game) : MiscTask(game) {
         }
     }
 
-    /** No item is picked. Race! by its template, else at its place; ButtonRaceConfirm would match the Next behind the popup. */
-    private fun handleItemsSelected(bitmap: Bitmap) {
-        MessageLog.v(TAG, "[STATE] handleItemsSelected:: skipping item picker, clicking Race!.")
-        if (!ButtonRaceExclamationShiftedUp.click(game.imageUtils)) {
-            val y = gameY(TeamTrialsGeometry.ITEMS_RACE_Y.toDouble(), ScreenBand.DIALOG, bitmap.width, bitmap.height)
-            CoordinateTap.tap(game.gestureUtils, TeamTrialsGeometry.ITEMS_RACE_X.toDouble(), y, "items_selected_race_confirm")
+    internal interface TeamTrialsItemsDevice {
+        fun captureFreshFrame(): Any?
+
+        fun readTopDialogTitle(frame: Any?): String?
+
+        fun tapRace(frame: Any?): Boolean
+
+        fun handleOtherDialog(): Boolean
+
+        fun waitSeconds(seconds: Double)
+    }
+
+    private fun defaultItemsDevice(): TeamTrialsItemsDevice =
+        object : TeamTrialsItemsDevice {
+            override fun captureFreshFrame(): Any {
+                val captureGen = OwnUiForeground.generation()
+                return Pair(game.imageUtils.getSourceBitmap(), captureGen)
+            }
+
+            override fun readTopDialogTitle(frame: Any?): String? {
+                val (freshBitmap, _) = frame as Pair<*, *>
+                val stackedBanners = DialogUtils.hasStackedDialogBanners(game.imageUtils, freshBitmap as Bitmap)
+                val title = DialogUtils.getTitle(game.imageUtils, freshBitmap as Bitmap, logOnMiss = false)
+                return teamTrialsItemsDialogTitle(title, stackedBanners)
+            }
+
+            override fun tapRace(frame: Any?): Boolean {
+                val (rawBitmap, rawGen) = frame as Pair<*, *>
+                val freshBitmap = rawBitmap as Bitmap
+                val captureGen = rawGen as Long
+                MessageLog.v(TAG, "[STATE] handleItemsSelected:: skipping item picker, clicking Race!.")
+                return CoordinateTap.tapTemplateOrCoordinateFallback(
+                    captureGeneration = captureGen,
+                    findTemplatePoint = { ButtonRaceExclamationShiftedUp.findImageWithBitmap(game.imageUtils, sourceBitmap = freshBitmap) },
+                    tapTemplatePoint = { ButtonRaceExclamationShiftedUp.click(game.imageUtils, sourceBitmap = freshBitmap, expectedGeneration = captureGen, isStopped = ::isGestureAborted) },
+                    fallbackCoordinateTap = {
+                        val y = gameY(TeamTrialsGeometry.ITEMS_RACE_Y.toDouble(), ScreenBand.DIALOG, freshBitmap.width, freshBitmap.height)
+                        CoordinateTap.tapIfForegroundUnchanged(
+                            game.gestureUtils,
+                            TeamTrialsGeometry.ITEMS_RACE_X.toDouble(),
+                            y,
+                            "items_selected_race_confirm",
+                            captureGeneration = captureGen,
+                            isStopped = ::isGestureAborted,
+                        ) != null
+                    },
+                    isStopped = ::isGestureAborted,
+                )
+            }
+
+            override fun handleOtherDialog(): Boolean = handleIncidentalPopups()
+
+            override fun waitSeconds(seconds: Double) {
+                game.wait(seconds)
+            }
         }
-        if (!matchInProgress) {
-            matchInProgress = true
-            matchesCompleted += 1
-            MessageLog.i(TAG, "[TEAM_TRIALS] Match $matchesCompleted committed (1 RP).")
+
+    /** No item is picked. Only taps Race! when the fresh frame's top dialog title is still Items Selected. */
+    internal fun handleItemsSelected(device: TeamTrialsItemsDevice = defaultItemsDevice()) {
+        val freshFrame = device.captureFreshFrame()
+        val topDialogTitle = device.readTopDialogTitle(freshFrame)
+        var raceDispatched = false
+        val action =
+            runItemsSelectedStep(
+                topDialogTitle = topDialogTitle,
+                tapRace = {
+                    device.tapRace(freshFrame).also { raceDispatched = it }
+                },
+                handleOtherDialog = {
+                    MessageLog.w(TAG, "[WARN] handleItemsSelected:: top dialog is \"$topDialogTitle\", not Items Selected; routing to dialog handler.")
+                    device.handleOtherDialog()
+                },
+                onCommitted = {
+                    if (!matchInProgress) {
+                        matchInProgress = true
+                        matchesCompleted += 1
+                        MessageLog.i(TAG, "[TEAM_TRIALS] Match $matchesCompleted committed (1 RP).")
+                    }
+                },
+            )
+        when (action) {
+            ItemsSelectedAction.TAP_RACE ->
+                if (raceDispatched) {
+                    device.waitSeconds(3.0)
+                } else {
+                    MessageLog.w(TAG, "[WARN] handleItemsSelected:: Race! tap did not dispatch; waiting before retry.")
+                    device.waitSeconds(1.5)
+                }
+            ItemsSelectedAction.HANDLE_OTHER_DIALOG -> Unit
+            ItemsSelectedAction.WAIT -> {
+                recordNoTapWait()
+                MessageLog.w(TAG, "[WARN] handleItemsSelected:: top dialog title unreadable on fresh frame; waiting instead of tapping Race!.")
+                device.waitSeconds(1.5)
+            }
         }
-        game.wait(3.0)
     }
 
     /** RP is never restored, with items or Carats. */
@@ -511,46 +658,21 @@ class TeamTrialsTask(game: Game) : MiscTask(game) {
 
     /** Post-match tail: RACE FINISHED Next, rewards Next, WINNINGS Next, then the chibi Next (not Race Again) to TT home. */
     private fun handlePostMatchResults() {
-        if (ButtonCancel.check(game.imageUtils, region = Region.bottomHalf)) {
-            MessageLog.v(TAG, "[STATE] handlePostMatchResults:: dismissing popup via Cancel.")
-            ButtonCancel.click(game.imageUtils, region = Region.bottomHalf)
-            game.wait(2.0)
-            return
+        val captureGen = OwnUiForeground.generation()
+        val freshBitmap = game.imageUtils.getSourceBitmap()
+        val action =
+            resolvePostMatchAction(
+                isVisible = { it.check(game.imageUtils, sourceBitmap = freshBitmap, region = Region.bottomHalf) },
+                tryClick = { it.click(game.imageUtils, sourceBitmap = freshBitmap, region = Region.bottomHalf, expectedGeneration = captureGen) },
+            )
+        when (action) {
+            PostMatchAction.CANCEL -> MessageLog.v(TAG, "[STATE] handlePostMatchResults:: dismissing popup via Cancel.")
+            PostMatchAction.CLOSE -> MessageLog.v(TAG, "[STATE] handlePostMatchResults:: dismissing popup via Close.")
+            PostMatchAction.NEXT_WITH_IMAGE -> MessageLog.v(TAG, "[STATE] handlePostMatchResults:: clicked chibi Next.")
+            PostMatchAction.NEXT -> MessageLog.v(TAG, "[STATE] handlePostMatchResults:: clicked generic Next.")
+            PostMatchAction.WAIT -> MessageLog.w(TAG, "[WARN] handlePostMatchResults:: no advance button found; waiting.")
         }
-
-        if (ButtonClose.check(game.imageUtils, region = Region.bottomHalf)) {
-            MessageLog.v(TAG, "[STATE] handlePostMatchResults:: dismissing popup via Close.")
-            ButtonClose.click(game.imageUtils, region = Region.bottomHalf)
-            game.wait(2.0)
-            return
-        }
-
-        if (ButtonNextWithImage.click(game.imageUtils, region = Region.bottomHalf)) {
-            MessageLog.v(TAG, "[STATE] handlePostMatchResults:: clicked chibi Next.")
-            game.wait(2.5)
-            return
-        }
-
-        if (ButtonNext.click(game.imageUtils, region = Region.bottomHalf)) {
-            MessageLog.v(TAG, "[STATE] handlePostMatchResults:: clicked generic Next.")
-            game.wait(2.0)
-            return
-        }
-
-        if (ButtonOk.click(game.imageUtils, region = Region.bottomHalf)) {
-            MessageLog.v(TAG, "[STATE] handlePostMatchResults:: clicked OK.")
-            game.wait(2.0)
-            return
-        }
-
-        if (ButtonConfirm.click(game.imageUtils, region = Region.bottomHalf)) {
-            MessageLog.v(TAG, "[STATE] handlePostMatchResults:: clicked Confirm.")
-            game.wait(2.0)
-            return
-        }
-
-        MessageLog.w(TAG, "[WARN] handlePostMatchResults:: no advance button found; waiting.")
-        game.wait(2.0)
+        game.wait(action.waitSeconds)
     }
 
     /** The weekly high score banner advances to the results on a tap, as its "TAP" prompt asks. */

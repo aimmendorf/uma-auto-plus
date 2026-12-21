@@ -159,6 +159,7 @@ internal class BetweenRunRecovery(
                 LaunchScreenState.SKILL_EVOLUTION_CUT_IN,
                 LaunchScreenState.SPARKS_SCREEN,
                 LaunchScreenState.CONFIRM_REROLL_DIALOG,
+                LaunchScreenState.SPARKS_REROLL_TP_PROMPT,
                 LaunchScreenState.SPARKS_REROLLED_RESULT,
                 LaunchScreenState.SPARK_SELECTION_INTRO,
                 LaunchScreenState.SPARK_SELECTION_PAGER,

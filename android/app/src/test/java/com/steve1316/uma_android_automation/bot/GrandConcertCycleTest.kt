@@ -595,6 +595,7 @@ class GrandConcertCycleTest {
         val now = 1_700_000_000_000L
         val encoded = GrandConcert.encodeLessonVisitState(visits = 5, lastNoBuyVisitDay = 16, savedAtMs = now, trainee = "Oguri Cap")
 
+        // Resuming on turn 16 restores visits=5 and lastNoBuyVisitDay=16, blocking a duplicate turn-16 visit.
         val restoredTurn16 =
             GrandConcert.restoreLessonVisitStateForResume(
                 raw = encoded,
@@ -616,6 +617,7 @@ class GrandConcertCycleTest {
             ),
             "turn 16 must not open Lessons a second time after Stop/Start",
         )
+        // Advancing to turn 17 opens visit 6/120 rather than restarting at 1/120.
         assertTrue(
             GrandConcert.shouldOpenLessonShopForDate(
                 dayObserved = true,
@@ -627,18 +629,57 @@ class GrandConcertCycleTest {
             ),
         )
 
-        assertEquals(null, GrandConcert.restoreLessonVisitStateForResume(encoded, freshCareer = true, currentTrainee = "Oguri Cap", observedDay = 16, nowMs = now + 10_000L))
-        assertEquals(null, GrandConcert.restoreLessonVisitStateForResume(encoded, freshCareer = false, currentTrainee = "Gold Ship", observedDay = 16, nowMs = now + 10_000L))
-        assertEquals(null, GrandConcert.restoreLessonVisitStateForResume(encoded, freshCareer = false, currentTrainee = "Oguri Cap", observedDay = 13, nowMs = now + 10_000L))
-        assertEquals(null, GrandConcert.restoreLessonVisitStateForResume(encoded, freshCareer = false, currentTrainee = "Oguri Cap", observedDay = 16, nowMs = now + GrandConcert.LESSON_VISIT_STATE_MAX_AGE_MS + 1L))
-        val afterPurchaseTurn50 = GrandConcert.encodeLessonVisitState(visits = 12, lastNoBuyVisitDay = -1, savedAtMs = now, trainee = "Oguri Cap", lastVisitDay = 50)
-        assertEquals(null, GrandConcert.restoreLessonVisitStateForResume(afterPurchaseTurn50, freshCareer = false, currentTrainee = "Oguri Cap", observedDay = 13, nowMs = now + 10_000L))
+        // Fresh launched career, different trainee, backward manual career turn, or expired state must not restore.
+        assertEquals(
+            null,
+            GrandConcert.restoreLessonVisitStateForResume(encoded, freshCareer = true, currentTrainee = "Oguri Cap", observedDay = 16, nowMs = now + 10_000L),
+        )
+        assertEquals(
+            null,
+            GrandConcert.restoreLessonVisitStateForResume(encoded, freshCareer = false, currentTrainee = "Gold Ship", observedDay = 16, nowMs = now + 10_000L),
+        )
+        assertEquals(
+            null,
+            GrandConcert.restoreLessonVisitStateForResume(encoded, freshCareer = false, currentTrainee = "Oguri Cap", observedDay = 13, nowMs = now + 10_000L),
+        )
+        assertEquals(
+            null,
+            GrandConcert.restoreLessonVisitStateForResume(
+                encoded,
+                freshCareer = false,
+                currentTrainee = "Oguri Cap",
+                observedDay = 16,
+                nowMs = now + GrandConcert.LESSON_VISIT_STATE_MAX_AGE_MS + 1L,
+            ),
+        )
+        // Backward-turn clearing still fires after a lesson purchase cleared lastNoBuyVisitDay to -1.
+        val afterPurchaseTurn50 =
+            GrandConcert.encodeLessonVisitState(
+                visits = 12,
+                lastNoBuyVisitDay = -1,
+                savedAtMs = now,
+                trainee = "Oguri Cap",
+                lastVisitDay = 50,
+            )
+        assertEquals(
+            null,
+            GrandConcert.restoreLessonVisitStateForResume(
+                raw = afterPurchaseTurn50,
+                freshCareer = false,
+                currentTrainee = "Oguri Cap",
+                observedDay = 13,
+                nowMs = now + 10_000L,
+            ),
+            "backward turn after a purchase must drop persisted state instead of inheriting visit count",
+        )
+        // Pre-restore lobby re-entry clears only lastNoBuyVisitDay while keeping visits, lastVisitDay, and trainee.
         val lobbyUpdated = GrandConcert.clearNoBuyDayInPersistedLessonVisitState(encoded, nowMs = now + 5_000L)
         val parsedLobby = GrandConcert.parseLessonVisitState(lobbyUpdated, nowMs = now + 5_000L)
         assertEquals(5, parsedLobby?.visits)
         assertEquals(-1, parsedLobby?.lastNoBuyVisitDay)
         assertEquals(16, parsedLobby?.lastVisitDay)
         assertEquals("Oguri Cap", parsedLobby?.trainee)
+        // Deferred trainee mismatch re-validation fires once trainee.name is populated later in the turn.
         assertTrue(GrandConcert.shouldClearRestoredLessonVisitForTrainee("Oguri Cap", "Gold Ship"))
         assertFalse(GrandConcert.shouldClearRestoredLessonVisitForTrainee("Oguri Cap", "oguri cap"))
         assertFalse(GrandConcert.shouldClearRestoredLessonVisitForTrainee("Oguri Cap", ""))
@@ -651,7 +692,7 @@ class GrandConcertCycleTest {
         assertTrue(method(gcSrc, "override fun onAfterTurnStartUpdates(").contains("validateRestoredLessonVisitTrainee()"))
         assertTrue(method(gcSrc, "override fun onCareerReenteredFromLobby(").contains("clearNoBuyDayInPersistedLessonVisitState("))
         val startModuleSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/StartModule.kt")
-        assertTrue(method(startModuleSrc, "internal fun clearPersistedCareerEndKey(").contains("GrandConcert.clearPersistedLessonVisitState(context)"))
+        assertTrue(method(startModuleSrc, "internal fun clearPriorCareerInFlightState(").contains("GrandConcert.clearPersistedLessonVisitState(context)"))
         val gameSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Game.kt")
         assertTrue(gameSrc.contains("(task as? GrandConcert)?.resetLessonVisitStateForFreshCareer()"))
         val campaignSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt")
@@ -694,9 +735,40 @@ class GrandConcertCycleTest {
         val campaignSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt")
         val handleMain = method(campaignSrc, "open fun handleMainScreen(")
         assertTrue(handleMain.contains("bPreHookDateReadFresh = false"))
-        assertTrue(handleMain.contains("preserveFreshPreHookDateRead(date, preHookFresh, preHookDayExact)"))
+        assertTrue(handleMain.contains("preserveFreshPreHookDateRead(date, preHookFresh, preHookDayExact, preHookDay)"))
         val gcSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/GrandConcert.kt")
         assertTrue(method(gcSrc, "override fun onBeforeMainScreenUpdate(").contains("bPreHookDateReadFresh = true"))
+    }
+
+    @Test
+    fun `exact pre-hook date read skips redundant follow-up updateDate and preserves pre-hook date before watchSameTurn`() {
+        assertTrue(com.steve1316.uma_android_automation.bot.shouldSkipFollowUpDateRead(preHookFresh = true, preHookDayExact = true, dayObserved = true))
+        assertFalse(com.steve1316.uma_android_automation.bot.shouldSkipFollowUpDateRead(preHookFresh = true, preHookDayExact = false, dayObserved = true))
+        assertFalse(com.steve1316.uma_android_automation.bot.shouldSkipFollowUpDateRead(preHookFresh = false, preHookDayExact = true, dayObserved = true))
+        assertFalse(com.steve1316.uma_android_automation.bot.shouldSkipFollowUpDateRead(preHookFresh = true, preHookDayExact = true, dayObserved = false))
+
+        // Turn 74 pre-hook exact read followed by a Lessons visit keeps lastLessonVisitDay = 74 when the
+        // redundant follow-up read is skipped instead of letting a flaky inexact 73 clear the guard.
+        val cycle = GrandConcertCycle()
+        val date =
+            com.steve1316.uma_android_automation.types.GameDate(
+                com.steve1316.uma_android_automation.types.DateYear.SENIOR,
+                com.steve1316.uma_android_automation.types.DateMonth.DECEMBER,
+                com.steve1316.uma_android_automation.types.DatePhase.LATE,
+            )
+        assertTrue(date.applyParsedDay(74, exact = true))
+        cycle.noteDateRead()
+        val visitedDay = 74
+        assertEquals(74, cycle.noBuyMarkAfterDateRead(visitedDay, date.day))
+        assertEquals(73, cycle.noBuyMarkAfterDateRead(visitedDay, 73), "a flaky inexact 73 read would have clamped Turn 74's visit guard down to 73")
+        assertTrue(com.steve1316.uma_android_automation.bot.shouldSkipFollowUpDateRead(true, date.lastUpdateDayExact, date.dayObserved))
+
+        val campaignSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt")
+        val handleMain = method(campaignSrc, "open fun handleMainScreen(")
+        val preserveIdx = handleMain.indexOf("preserveFreshPreHookDateRead(date, preHookFresh, preHookDayExact, preHookDay)")
+        val watchIdx = handleMain.indexOf("if (watchSameTurn(sourceBitmap)) return true")
+        assertTrue(preserveIdx in 1 until watchIdx, "pre-hook date freshness must be restored before watchSameTurn can return early")
+        assertTrue(handleMain.contains("shouldSkipFollowUpDateRead(preHookFresh, preHookDayExact, date.dayObserved)"))
     }
 
     @Test
@@ -1775,6 +1847,464 @@ class GrandConcertCycleTest {
             ),
         )
         assertEquals(0, unexpectedClose)
+    }
+
+    @Test
+    fun `exact pre-debut read followed by inexact read preserves turn instead of resetting to turn 1 and pre-hook exact read survives same-turn inexact read`() {
+        // 1. Fresh career: exact Turn 6 then same-turn inexact read stays on Turn 6 with no bogus date-change re-init.
+        val tracker = GrandConcertPreDebutTracker(freshCareer = true)
+        val date = com.steve1316.uma_android_automation.types.GameDate(day = 1)
+        assertTrue(date.applyParsedDay(tracker.resolveParsedDay(6, exact = true), exact = true))
+        assertEquals(6, date.day)
+        val sameTurnResolved = tracker.resolveParsedDay(12, exact = false)
+        assertEquals(6, sameTurnResolved, "same-turn inexact read after exact Turn 6 must stay at Turn 6, not reset to Turn 1")
+        val sameTurnSuperChanged = date.applyParsedDay(sameTurnResolved, exact = false)
+        assertFalse(tracker.onDateRead(date, prevDay = 6, prevObserved = true, superChanged = sameTurnSuperChanged))
+
+        // 2. Exact Turn 6 -> step advance -> inexact read advances to Turn 7 (never Turn 1).
+        val tracker2 = GrandConcertPreDebutTracker(freshCareer = true)
+        val date2 = com.steve1316.uma_android_automation.types.GameDate(day = 1)
+        assertTrue(date2.applyParsedDay(tracker2.resolveParsedDay(6, exact = true), exact = true))
+        tracker2.noteStepAdvanced()
+        val nextResolved = tracker2.resolveParsedDay(12, exact = false)
+        assertEquals(7, nextResolved, "inexact read after exact Turn 6 + 1 step must advance to Turn 7")
+        val nextSuperChanged = date2.applyParsedDay(nextResolved, exact = false)
+        assertTrue(tracker2.onDateRead(date2, prevDay = 6, prevObserved = true, superChanged = nextSuperChanged))
+        assertTrue(tracker2.isFreshTrackedTurn())
+
+        // 3. Exact post-debut Turn 13 followed by transient inexact Pre-Debut read must not reset to Turn 1 or claim fresh tracked pre-debut.
+        val tracker3 = GrandConcertPreDebutTracker(freshCareer = true)
+        assertEquals(13, tracker3.resolveParsedDay(13, exact = true))
+        val glitchResolved = tracker3.resolveParsedDay(12, exact = false)
+        assertEquals(12, glitchResolved)
+        assertFalse(tracker3.isFreshTrackedTurn(), "post-debut inexact Pre-Debut glitch must not re-arm fresh pre-debut Turn 1 tracking")
+
+        // 4. Same-turn preserveFreshPreHookDateRead restores exact Turn 12 (bIsPreDebut=false) when follow-up read is inexact.
+        val preHookDate = com.steve1316.uma_android_automation.types.GameDate(day = 1)
+        assertTrue(preHookDate.applyParsedDay(12, exact = true))
+        assertFalse(preHookDate.bIsPreDebut)
+        preHookDate.applyParsedDay(12, exact = false)
+        assertFalse(preHookDate.lastUpdateDayExact)
+        assertTrue(preHookDate.bIsPreDebut)
+        com.steve1316.uma_android_automation.bot.preserveFreshPreHookDateRead(preHookDate, preHookFresh = true, preHookDayExact = true)
+        assertTrue(preHookDate.lastUpdateSucceeded)
+        assertTrue(preHookDate.lastUpdateDayExact, "preserveFreshPreHookDateRead must keep pre-hook exact flag over a same-turn inexact read")
+        assertFalse(preHookDate.bIsPreDebut, "preserveFreshPreHookDateRead must restore exact Debut Day state")
+
+        // 5. Same-turn preserveFreshPreHookDateRead restores exact Finale Turn 74 when follow-up read falls back to inexact 73.
+        val finaleDate = com.steve1316.uma_android_automation.types.GameDate(day = 1)
+        assertTrue(finaleDate.applyParsedDay(74, exact = true))
+        val preHookFinaleDay = finaleDate.day
+        finaleDate.applyParsedDay(73, exact = false)
+        assertEquals(73, finaleDate.day)
+        assertFalse(finaleDate.lastUpdateDayExact)
+        com.steve1316.uma_android_automation.bot.preserveFreshPreHookDateRead(finaleDate, preHookFresh = true, preHookDayExact = true, preHookDay = preHookFinaleDay)
+        assertEquals(74, finaleDate.day)
+        assertTrue(finaleDate.lastUpdateDayExact)
+    }
+
+    @Test
+    fun `Grand Concert checks configured turn stops before opening Lessons shop so a stop turn spends zero Performance Points`() {
+        // Behavioral check 1: Turn 72 with Stop Before Finals raises stop before openShop runs.
+        var shopOpened = 0
+        var stoppedBeforeFinals = false
+        try {
+            com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.gateLessonShopWithTurnStops(
+                dateReadFresh = true,
+                checkTurnStops = { fresh ->
+                    if (com.steve1316.uma_android_automation.bot.shouldStopBeforeFinals(72, initialTurn = 1, dateReadFresh = fresh)) {
+                        throw InterruptedException("stop before finals")
+                    }
+                },
+                openShop = { shopOpened++ },
+            )
+        } catch (_: InterruptedException) {
+            stoppedBeforeFinals = true
+        }
+        assertTrue(stoppedBeforeFinals, "Turn 72 Stop Before Finals must stop before opening Lessons")
+        assertEquals(0, shopOpened, "Lessons must not open on a Stop Before Finals turn")
+
+        // Behavioral check 2: Turn 25 with Stop at Date raises stop before openShop runs.
+        var stoppedAtDate = false
+        try {
+            com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.gateLessonShopWithTurnStops(
+                dateReadFresh = true,
+                checkTurnStops = { fresh ->
+                    if (com.steve1316.uma_android_automation.bot.shouldStopAtDate(25, targetDay = 25, initialTurn = 1, dateReadFresh = fresh)) {
+                        throw InterruptedException("stop at date")
+                    }
+                },
+                openShop = { shopOpened++ },
+            )
+        } catch (_: InterruptedException) {
+            stoppedAtDate = true
+        }
+        assertTrue(stoppedAtDate, "Turn 25 Stop at Date must stop before opening Lessons")
+        assertEquals(0, shopOpened, "Lessons must not open on a Stop at Date turn")
+
+        // Behavioral check 3: Resumed career starting ON Turn 25 (initialTurn = 25) does not stop and opens Lessons normally.
+        com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.gateLessonShopWithTurnStops(
+            dateReadFresh = true,
+            checkTurnStops = { fresh ->
+                if (com.steve1316.uma_android_automation.bot.shouldStopAtDate(25, targetDay = 25, initialTurn = 25, dateReadFresh = fresh)) {
+                    throw InterruptedException("unexpected stop on resumed turn")
+                }
+            },
+            openShop = { shopOpened++ },
+        )
+        assertEquals(1, shopOpened, "resumed turn matching Stop at Date target must still open Lessons")
+
+        val gcSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/GrandConcert.kt")
+        val hook = method(gcSrc, "override fun onBeforeMainScreenUpdate()")
+        val gateIdx = hook.indexOf("shouldOpenLessonShopForDate(")
+        val stopIdx = hook.indexOf("checkConfiguredTurnStops(dateReadFresh = date.lastUpdateSucceeded)")
+        val incIdx = hook.indexOf("lessonVisitsThisRun++")
+        val tapIdx = hook.indexOf("\"gc_open_lessons\"")
+        assertTrue(
+            gateIdx in 0 until stopIdx && stopIdx < incIdx && incIdx < tapIdx,
+            "onBeforeMainScreenUpdate must run checkConfiguredTurnStops after shouldOpenLessonShopForDate and before incrementing visits or opening Lessons",
+        )
+    }
+
+    @Test
+    fun `unopened Grand Concert lesson shop rolls back visit count and day without tapping Back on Main screen`() {
+        assertEquals(
+            com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.LessonShopVisitOutcome.ROLLBACK_NOT_OPENED,
+            com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.classifyLessonShopOpenResult(
+                tapDispatched = false,
+                listOpened = false,
+                stillOnMainScreen = true,
+            ),
+            "rejected tap must roll back visit count and day without tapping exitLessonShop",
+        )
+        assertEquals(
+            com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.LessonShopVisitOutcome.ROLLBACK_NOT_OPENED,
+            com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.classifyLessonShopOpenResult(
+                tapDispatched = true,
+                listOpened = false,
+                stillOnMainScreen = true,
+            ),
+            "swallowed tap still on Main screen must roll back so the turn stays eligible",
+        )
+        assertEquals(
+            com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.LessonShopVisitOutcome.EXIT_UNREADABLE,
+            com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.classifyLessonShopOpenResult(
+                tapDispatched = true,
+                listOpened = false,
+                stillOnMainScreen = false,
+            ),
+            "unreadable open shop away from Main screen must keep the visit marked and exit",
+        )
+        assertEquals(
+            com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.LessonShopVisitOutcome.SPEND_AND_EXIT,
+            com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.classifyLessonShopOpenResult(
+                tapDispatched = true,
+                listOpened = true,
+                stillOnMainScreen = false,
+            ),
+            "opened lesson list must run spend and exit",
+        )
+
+        val gameSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Game.kt")
+        assertTrue(
+            gameSrc.contains("fun tapCoordinate(x: Double, y: Double, label: String, taps: Int = 1, ignoreWaiting: Boolean = false): Boolean"),
+            "Game.tapCoordinate must return Boolean so callers can roll back on rejected tap dispatch",
+        )
+        val gcSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/GrandConcert.kt")
+        val hook = method(gcSrc, "override fun onBeforeMainScreenUpdate()")
+        assertTrue(hook.contains("val tapped =") && hook.contains("gc_open_lessons"), "onBeforeMainScreenUpdate must inspect the gc_open_lessons tap result")
+        assertTrue(hook.contains("classifyLessonShopOpenResult("), "onBeforeMainScreenUpdate must classify tap/list/Main-screen state before counting the visit")
+        assertTrue(hook.contains("lessonVisitsThisRun = prevVisits") && hook.contains("lastLessonVisitDay = prevLessonVisitDay"), "unopened shop must roll back visit count and lastLessonVisitDay")
+    }
+
+    @Test
+    fun `pre-dispatch interrupt rolls back Grand Concert lesson visit and late-opening shop exits instead of rolling back`() {
+        // 1. Pre-dispatch interrupt (dispatchTap throws before returning): rolls back persisted visit state and rethrows.
+        var rollbacks = 0
+        var afterCalls = 0
+        var caughtPre = false
+        try {
+            com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.runLessonShopTapWithPreDispatchRollback(
+                dispatchTap = { throw InterruptedException("stopped before dispatch") },
+                afterDispatch = { afterCalls++ },
+                rollback = { rollbacks++ },
+            )
+        } catch (_: InterruptedException) {
+            caughtPre = true
+        }
+        assertTrue(caughtPre)
+        assertEquals(1, rollbacks, "pre-dispatch interrupt must roll back the pre-persisted visit")
+        assertEquals(0, afterCalls)
+
+        // 2. Post-dispatch interrupt (afterDispatch throws after tap returned true): keeps persisted visit intact.
+        var caughtPost = false
+        try {
+            com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.runLessonShopTapWithPreDispatchRollback(
+                dispatchTap = { true },
+                afterDispatch = {
+                    afterCalls++
+                    throw InterruptedException("stopped during post-tap wait")
+                },
+                rollback = { rollbacks++ },
+            )
+        } catch (_: InterruptedException) {
+            caughtPost = true
+        }
+        assertTrue(caughtPost)
+        assertEquals(1, rollbacks, "post-dispatch interrupt must not roll back a tap that already landed")
+        assertEquals(1, afterCalls)
+
+        // 3. Dispatch returned false: does not run afterDispatch and returns false for caller rollback.
+        assertFalse(
+            com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.runLessonShopTapWithPreDispatchRollback(
+                dispatchTap = { false },
+                afterDispatch = { afterCalls++ },
+                rollback = { rollbacks++ },
+            ),
+        )
+        assertEquals(1, afterCalls)
+        assertEquals(1, rollbacks)
+
+        // 3. Late-opening shop recheck: Main gone after brief wait -> true (exit instead of rolling back); still Main -> false.
+        var waits = 0
+        assertTrue(
+            com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.confirmLateLessonShopOpen(
+                waitBeforeRecheck = { waits++ },
+                isMainScreen = { false },
+            ),
+        )
+        assertEquals(1, waits)
+        assertFalse(
+            com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.confirmLateLessonShopOpen(
+                waitBeforeRecheck = { waits++ },
+                isMainScreen = { true },
+            ),
+        )
+        assertEquals(2, waits)
+
+        val gcSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/GrandConcert.kt")
+        val hook = method(gcSrc, "override fun onBeforeMainScreenUpdate()")
+        assertTrue(
+            hook.contains("runLessonShopTapWithPreDispatchRollback("),
+            "onBeforeMainScreenUpdate must roll back pre-persisted visit state if interrupted before tap dispatch",
+        )
+        assertTrue(
+            hook.contains("confirmLateLessonShopOpen("),
+            "ROLLBACK_NOT_OPENED after a dispatched tap must recheck once so a late-opening shop is closed instead of left open",
+        )
+    }
+
+    @Test
+    fun `late-opening lesson shop recheck requires Lesson list presence instead of treating any non-Main frame as open`() {
+        var waits = 0
+        assertFalse(
+            com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.confirmLateLessonShopOpen(
+                waitBeforeRecheck = { waits++ },
+                isMainScreen = { false },
+                isLessonListPresent = { false },
+            ),
+            "transient dialog or template miss with no Lesson list must roll back instead of tapping Lesson Back",
+        )
+        assertEquals(1, waits)
+        assertTrue(
+            com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.confirmLateLessonShopOpen(
+                waitBeforeRecheck = { waits++ },
+                isMainScreen = { false },
+                isLessonListPresent = { true },
+            ),
+            "Main gone with Lesson list positively present proves the shop opened late",
+        )
+        assertEquals(2, waits)
+
+        val gcSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/GrandConcert.kt")
+        val hook = method(gcSrc, "override fun onBeforeMainScreenUpdate()")
+        assertTrue(
+            hook.contains("isLessonListPresent = { isGrandConcertLessonListPresent() }"),
+            "onBeforeMainScreenUpdate must verify Lesson list presence before treating a late open as successful",
+        )
+    }
+
+    @Test
+    fun `inexact Finale date read after a Turn 74 lesson visit does not clamp visit marks down to 73 or reopen Lessons on Turn 74`() {
+        val cycle = GrandConcertCycle()
+        var lastNoBuy = 74
+        var lastVisited = 74
+
+        // Inexact Finale read (day=73, exact=false) after a failed training/race on Turn 74 must NOT clamp marks down to 73.
+        assertFalse(
+            com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.shouldClampLessonVisitMarks(
+                dateReadFresh = true,
+                dateDayExact = false,
+            ),
+            "inexact Finale read must not clamp a recorded Turn 74 visit down to 73",
+        )
+        assertFalse(
+            com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.shouldClampLessonVisitMarks(
+                dateReadFresh = false,
+                dateDayExact = true,
+            ),
+            "failed date read must not clamp recorded visit marks",
+        )
+        if (com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.shouldClampLessonVisitMarks(true, false)) {
+            lastNoBuy = cycle.noBuyMarkAfterDateRead(lastNoBuy, 73)
+            lastVisited = cycle.noBuyMarkAfterDateRead(lastVisited, 73)
+        }
+        assertEquals(74, lastNoBuy)
+        assertEquals(74, lastVisited)
+
+        // Subsequent exact Turn 74 read sees visit already recorded and refuses a second visit on Turn 74.
+        assertFalse(
+            com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.shouldOpenLessonShopForDate(
+                dayObserved = true,
+                dayExact = true,
+                dateReadFresh = true,
+                visitDay = 74,
+                lastNoBuyVisitDay = lastNoBuy,
+                visitsThisRun = 1,
+                lastVisitedDay = lastVisited,
+            ),
+            "second exact Turn 74 read must not reopen the Lessons shop",
+        )
+
+        // A genuine exact earlier turn read still clamps normally.
+        assertTrue(
+            com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.shouldClampLessonVisitMarks(
+                dateReadFresh = true,
+                dateDayExact = true,
+            ),
+        )
+        assertEquals(35, cycle.noBuyMarkAfterDateRead(36, 35))
+
+        val gcSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/GrandConcert.kt")
+        val updateDate = method(gcSrc, "override fun updateDate(")
+        assertTrue(
+            updateDate.contains("if (shouldClampLessonVisitMarks(date.lastUpdateSucceeded, date.lastUpdateDayExact)) {"),
+            "updateDate must gate noBuyMarkAfterDateRead clamps on shouldClampLessonVisitMarks",
+        )
+    }
+
+    @Test
+    fun `Stop Before Finals backtracks across earlier unreadable turns when first fresh read lands on turn 72 or later`() {
+        // Behavioral check: started on Turn 71 (date unreadable, 1 turn advance observed), first fresh read on Turn 72 -> seeds 71 < 72 and stops.
+        val backtracker = com.steve1316.uma_android_automation.bot.InexactPreDebutStopBacktracker()
+        backtracker.noteTurnAdvanced()
+        val seededFrom71 =
+            com.steve1316.uma_android_automation.bot.seedStopInitialTurn(
+                initialTurn = -1,
+                currentDay = 72,
+                dayObserved = true,
+                inexactPreDebutTurnsObserved = backtracker.priorObservedTurns(),
+            )
+        assertEquals(71, seededFrom71)
+        assertTrue(com.steve1316.uma_android_automation.bot.shouldStopBeforeFinals(72, seededFrom71, dateReadFresh = true))
+
+        // Started on Turn 72 (0 prior advances) -> seeds 72 and does not stop.
+        val seededFrom72 =
+            com.steve1316.uma_android_automation.bot.seedStopInitialTurn(
+                initialTurn = -1,
+                currentDay = 72,
+                dayObserved = true,
+                inexactPreDebutTurnsObserved = 0,
+            )
+        assertEquals(72, seededFrom72)
+        assertFalse(com.steve1316.uma_android_automation.bot.shouldStopBeforeFinals(72, seededFrom72, dateReadFresh = true))
+
+        // Started on Turn 72 with 1 unread turn advance, first fresh read on Turn 73 -> seeds 72 >= 72 and does not stop.
+        val seededFrom72At73 =
+            com.steve1316.uma_android_automation.bot.seedStopInitialTurn(
+                initialTurn = -1,
+                currentDay = 73,
+                dayObserved = true,
+                inexactPreDebutTurnsObserved = 1,
+            )
+        assertEquals(72, seededFrom72At73)
+        assertFalse(com.steve1316.uma_android_automation.bot.shouldStopBeforeFinals(73, seededFrom72At73, dateReadFresh = true))
+
+        // Production wiring: checkFinalsStop passes inexactPreDebutStopBacktracker.priorObservedTurns() without resetting it ahead of checkStopAtDate.
+        val campaignSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt")
+        val finalsFn = method(campaignSrc, "open fun checkFinalsStop(")
+        assertTrue(
+            finalsFn.contains("inexactPreDebutStopBacktracker.priorObservedTurns()"),
+            "checkFinalsStop must seed initial turn using priorObservedTurns() from inexactPreDebutStopBacktracker",
+        )
+        assertFalse(
+            finalsFn.contains("inexactPreDebutStopBacktracker.reset()"),
+            "checkFinalsStop runs before checkStopAtDate and must leave reset() to checkStopAtDate",
+        )
+    }
+
+    @Test
+    fun `Stop Before Finals does not trigger falsely when backtracking across an inexact Finale fallback after a Turn 72 resume`() {
+        // Resumed on Turn 72 with 2 failed reads, then inexact Finale fallback (day=73, exact=false) on a 75-turn scenario:
+        // upper bound 75 - 2 = 73 >= 72, so seeding defers (-1) and Stop Before Finals does NOT trigger falsely.
+        val deferred =
+            com.steve1316.uma_android_automation.bot.seedStopInitialTurn(
+                initialTurn = -1,
+                currentDay = 73,
+                dayObserved = true,
+                inexactPreDebutTurnsObserved = 2,
+                dayExact = false,
+                maxInexactFinaleDay = 75,
+            )
+        assertEquals(-1, deferred, "inexact Finale read with 2 prior turns must not claim a start before Turn 72")
+        assertFalse(com.steve1316.uma_android_automation.bot.shouldStopBeforeFinals(73, deferred, dateReadFresh = true))
+
+        // 4 prior turns before an inexact Finale read on a 75-turn scenario proves start <= 71 < 72, so Stop Before Finals still fires.
+        val provenPreFinals =
+            com.steve1316.uma_android_automation.bot.seedStopInitialTurn(
+                initialTurn = -1,
+                currentDay = 73,
+                dayObserved = true,
+                inexactPreDebutTurnsObserved = 4,
+                dayExact = false,
+                maxInexactFinaleDay = 75,
+            )
+        assertEquals(71, provenPreFinals)
+        assertTrue(com.steve1316.uma_android_automation.bot.shouldStopBeforeFinals(73, provenPreFinals, dateReadFresh = true))
+
+        // Grandmasters Finale (78 turns): 5 prior turns still allows Turn 72+ resume (78 - 5 = 73 >= 72), while 7 proves <= 71.
+        assertEquals(
+            -1,
+            com.steve1316.uma_android_automation.bot.seedStopInitialTurn(
+                initialTurn = -1,
+                currentDay = 73,
+                dayObserved = true,
+                inexactPreDebutTurnsObserved = 5,
+                dayExact = false,
+                maxInexactFinaleDay = 78,
+            ),
+        )
+        assertEquals(
+            71,
+            com.steve1316.uma_android_automation.bot.seedStopInitialTurn(
+                initialTurn = -1,
+                currentDay = 73,
+                dayObserved = true,
+                inexactPreDebutTurnsObserved = 7,
+                dayExact = false,
+                maxInexactFinaleDay = 78,
+            ),
+        )
+
+        // Exact Turn 73 read after 2 prior turns still proves Turn 71 and triggers Stop Before Finals.
+        assertEquals(
+            71,
+            com.steve1316.uma_android_automation.bot.seedStopInitialTurn(
+                initialTurn = -1,
+                currentDay = 73,
+                dayObserved = true,
+                inexactPreDebutTurnsObserved = 2,
+                dayExact = true,
+                maxInexactFinaleDay = 75,
+            ),
+        )
+
+        val campaignSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt")
+        val finalsFn = method(campaignSrc, "open fun checkFinalsStop(")
+        assertTrue(
+            finalsFn.contains("dayExact = date.lastUpdateDayExact"),
+            "checkFinalsStop must pass date.lastUpdateDayExact into seedStopInitialTurn so inexact Finale reads use the Finale upper bound",
+        )
     }
 
     /** One declaration: up to the blank line that follows it. */

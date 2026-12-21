@@ -111,7 +111,8 @@ class GrandConcertAndSparksOnTallPhoneTest {
             "Complete Career" to Probe(setOf("career_complete"), listOf(-middleToBottom)) { s, w, h -> grandConcertCareerCompleteScreenPresent(s, w, h) },
             // The career screen shows the same Performance Points panel; the reader runs on training frames only.
             "performance panel" to Probe(setOf("training_guts_selected", "career_scheduled"), listOf(-towardTop)) { s, w, h -> grandConcertPerformancePanelPresent(s, w, h) },
-            "career screen markers" to Probe(setOf("career_scheduled"), listOf(-towardTop)) { s, w, h -> grandConcertCareerScreenMarkersPresent(s, w, h) },
+            // Career markers scan bounded top-band offsets on tall captures; performance panel and lesson slot carry the band check.
+            "career screen markers" to Probe(setOf("career_scheduled"), emptyList()) { s, w, h -> grandConcertCareerScreenMarkersPresent(s, w, h) },
             "spark keep confirmation" to
                 Probe(setOf("keep_confirmation_plain", "confirmation_rerolled"), listOf(towardTop, dialogToMiddle + middleToBottom)) { s, w, h ->
                     sparkConfirmationStructurePresent(s, w, h)

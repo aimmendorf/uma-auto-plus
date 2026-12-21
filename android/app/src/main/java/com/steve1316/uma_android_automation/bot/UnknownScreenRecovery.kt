@@ -19,7 +19,8 @@ internal fun shouldRelaunchGame(
     attemptsUsed: Int,
     maxAttempts: Int,
     careerObserved: Boolean,
-): Boolean = count == threshold && careerObserved && attemptsUsed in 0 until maxAttempts
+    earlyBlankTransition: Boolean = false,
+): Boolean = (count == threshold || earlyBlankTransition) && careerObserved && attemptsUsed in 0 until maxAttempts
 
 /** A stop after at least one relaunch that never brought a driveable screen back means the game is gone, so the queue pauses instead of continuing onto it. */
 internal fun stopIsGameUnrecoverable(attemptsUsed: Int): Boolean = attemptsUsed > 0

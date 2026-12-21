@@ -17,6 +17,8 @@ interface SkillPlanSettingsConfig {
     enableBuyInheritedUniqueSkills: boolean
     /** Whether to buy negative skills. */
     enableBuyNegativeSkills: boolean
+    /** Whether to buy gold skills marked "Ready to evolve!" before other skills so they can evolve at career end. */
+    buyReadyToEvolve: boolean
     /** The serialized skill plan data. */
     plan: string
 }
@@ -420,6 +422,10 @@ export interface Settings {
         // original set recoverable by hand. OFF by default - it spends TP; supervise it until
         // the selection has been watched live.
         enableSparkReroll: boolean
+        // Evolve skills in the post-career Skill Evolution dialog when the bot finalizes a career.
+        // When off, selects "Don't evolve" for every skill instead. Runs that stop at the career end
+        // screen still leave the evolution choice to the player.
+        evolveSkillsOnCompletion: boolean
         // Tick "Include Guests" on the Confirm Auto-Select legacy dialog so Auto-Select may borrow a
         // guest (rental) parent. Borrowing a guest costs in-game monies. OFF by default -> Auto-Select
         // uses only OWNED umas (free), which suits farming your own spark parents. New players with weak
@@ -581,6 +587,7 @@ export const defaultSettings: Settings = {
                     strategy: "optimize_skills",
                     enableBuyInheritedUniqueSkills: true,
                     enableBuyNegativeSkills: false,
+                    buyReadyToEvolve: true,
                     plan: "",
                 }
                 return acc
@@ -931,6 +938,7 @@ export const defaultSettings: Settings = {
         allowCaratsForTpRestore: true,
         enableEventBoost: false,
         enableSparkReroll: false,
+        evolveSkillsOnCompletion: true,
         enableLegacyIncludeGuests: false,
         enableLineageCapture: false,
         enableTraineeRotation: false,

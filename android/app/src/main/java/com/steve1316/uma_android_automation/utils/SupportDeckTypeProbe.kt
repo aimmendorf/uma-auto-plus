@@ -353,15 +353,29 @@ object SupportDeckTypeProbe {
         return classifyCardSlotAt(sampler, width, height, slotIndex, if (matched) offsetY1080 else null)
     }
 
+    /** Result of [readDeckWithReason]: either a verified [PixelDeckTypeRead] or the specific reason it failed closed. */
+    data class DeckTypeReadResult(
+        val read: PixelDeckTypeRead?,
+        val failureReason: String?,
+    )
+
+    private val LEGEND_LABELS = arrayOf("spd", "sta", "pwr", "grt", "wit", "frd", "grp")
+
+    private fun formatActiveLegend(activeLegend: BooleanArray): String =
+        LEGEND_LABELS.indices.filter { activeLegend[it] }.joinToString(",") { LEGEND_LABELS[it] }.ifEmpty { "none" }
+
     /**
      * Reads the active legend and all 6 card slots on a verified 6-slot Support Formation screen,
-     * cross-checking all 7 types against the legend row. Returns null on non-formation screens or
-     * whenever any slot count contradicts its active/muted legend icon.
+     * cross-checking all 7 types against the legend row. Returns a specific [DeckTypeReadResult.failureReason]
+     * whenever the screen fails the chrome gate, legend read, or slot-to-legend cross-check.
      */
-    fun readDeck(sampler: SparkPixelSampler, width: Int, height: Int): PixelDeckTypeRead? {
+    fun readDeckWithReason(sampler: SparkPixelSampler, width: Int, height: Int): DeckTypeReadResult {
         val (matched, offsetY1080) = resolveFormationOffsetY1080(sampler, width, height)
-        if (!matched) return null
-        val activeLegend = readActiveLegendAt(sampler, width, height, offsetY1080) ?: return null
+        if (!matched) {
+            return DeckTypeReadResult(null, "chrome gate failed (not 6-slot Support Formation)")
+        }
+        val activeLegend = readActiveLegendAt(sampler, width, height, offsetY1080)
+            ?: return DeckTypeReadResult(null, "no active type legend icons read")
         var speed = 0
         var stamina = 0
         var powerOrFriend = 0
@@ -385,11 +399,17 @@ object SupportDeckTypeProbe {
         val groupActive = activeLegend[LEGEND_GROUP_INDEX]
 
         // Cross-check non-ambiguous types against their legend icons; any disagreement fails closed.
-        if ((speed > 0) != activeLegend[0]) return null
-        if ((stamina > 0) != activeLegend[1]) return null
-        if ((guts > 0) != activeLegend[3]) return null
-        if ((wit > 0) != activeLegend[4]) return null
-        if ((group > 0) != groupActive) return null
+        if ((speed > 0) != activeLegend[0] ||
+            (stamina > 0) != activeLegend[1] ||
+            (guts > 0) != activeLegend[3] ||
+            (wit > 0) != activeLegend[4] ||
+            (group > 0) != groupActive
+        ) {
+            return DeckTypeReadResult(
+                null,
+                "slot badges disagreed with legend (spd=$speed sta=$stamina pf=$powerOrFriend grt=$guts wit=$wit grp=$group; legend=${formatActiveLegend(activeLegend)})",
+            )
+        }
 
         val powerOrFriendOk =
             when {
@@ -397,11 +417,21 @@ object SupportDeckTypeProbe {
                 powerActive && friendActive -> powerOrFriend >= 2
                 else -> powerOrFriend >= 1
             }
-        if (!powerOrFriendOk) return null
+        if (!powerOrFriendOk) {
+            return DeckTypeReadResult(
+                null,
+                "power/friend badges ($powerOrFriend) disagreed with legend (pwr=$powerActive frd=$friendActive)",
+            )
+        }
 
         val totalCards = speed + stamina + powerOrFriend + guts + wit + group
         val activeTypesCount = activeLegend.count { it }
-        if (totalCards !in 1..6 || totalCards < activeTypesCount) return null
+        if (totalCards !in 1..6 || totalCards < activeTypesCount) {
+            return DeckTypeReadResult(
+                null,
+                "classified card count out of range (total=$totalCards activeTypes=$activeTypesCount)",
+            )
+        }
 
         val power: Int? =
             when {
@@ -411,13 +441,25 @@ object SupportDeckTypeProbe {
             }
         val partial = arrayOf<Int?>(speed, stamina, power, guts, wit)
         val exact = if (power != null) intArrayOf(speed, stamina, power, guts, wit) else null
-        return PixelDeckTypeRead(
-            activeLegend = activeLegend,
-            partialCounts = partial,
-            powerOrFriendCount = powerOrFriend,
-            exactCounts = exact,
+        return DeckTypeReadResult(
+            read =
+                PixelDeckTypeRead(
+                    activeLegend = activeLegend,
+                    partialCounts = partial,
+                    powerOrFriendCount = powerOrFriend,
+                    exactCounts = exact,
+                ),
+            failureReason = null,
         )
     }
+
+    /**
+     * Reads the active legend and all 6 card slots on a verified 6-slot Support Formation screen,
+     * cross-checking all 7 types against the legend row. Returns null on non-formation screens or
+     * whenever any slot count contradicts its active/muted legend icon.
+     */
+    fun readDeck(sampler: SparkPixelSampler, width: Int, height: Int): PixelDeckTypeRead? =
+        readDeckWithReason(sampler, width, height).read
 
     /**
      * Resolves final 5-stat counts from [pixelRead] and an optional exact OCR read [ocrCounts].

@@ -168,18 +168,18 @@
     "S"
   ],
   "counts": {
-    "factorGroups": 417,
+    "factorGroups": 421,
     "factorsByFamily": {
       "stat": 5,
       "aptitude": 10,
       "race": 34,
-      "skill": 242,
+      "skill": 244,
       "scenario": 5,
       "bonus": 3,
-      "unique": 118
+      "unique": 120
     },
-    "traineeCards": 120,
-    "traineeBaseRows": 381,
+    "traineeCards": 122,
+    "traineeBaseRows": 387,
     "trainingEffectRows": 90
   },
   "careerTurns": [
@@ -11595,6 +11595,47 @@
       ]
     },
     {
+      "groupId": 20254,
+      "factorType": 4,
+      "family": "white",
+      "subfamily": "skill",
+      "canonicalName": "Creeping Pressure",
+      "maxRarity": 3,
+      "factorIds": [
+        2025401,
+        2025402,
+        2025403
+      ],
+      "effectGroupIds": [
+        41,
+        42,
+        43
+      ],
+      "effects": [
+        {
+          "targetType": 41,
+          "kind": "SKILL",
+          "stat": null,
+          "aptitude": null,
+          "levels": 5,
+          "value1": [
+            202542,
+            202542,
+            202542,
+            202542,
+            202542
+          ],
+          "value2": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ]
+        }
+      ]
+    },
+    {
       "groupId": 20255,
       "factorType": 4,
       "family": "white",
@@ -11624,6 +11665,47 @@
             202552,
             202552,
             202552
+          ],
+          "value2": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ]
+        }
+      ]
+    },
+    {
+      "groupId": 20256,
+      "factorType": 4,
+      "family": "white",
+      "subfamily": "skill",
+      "canonicalName": "Locked On",
+      "maxRarity": 3,
+      "factorIds": [
+        2025601,
+        2025602,
+        2025603
+      ],
+      "effectGroupIds": [
+        41,
+        42,
+        43
+      ],
+      "effects": [
+        {
+          "targetType": 41,
+          "kind": "SKILL",
+          "stat": null,
+          "aptitude": null,
+          "levels": 5,
+          "value1": [
+            202562,
+            202562,
+            202562,
+            202562,
+            202562
           ],
           "value2": [
             1,
@@ -22815,6 +22897,160 @@
       ]
     },
     {
+      "groupId": 108301,
+      "factorType": 3,
+      "family": "unique",
+      "subfamily": "unique",
+      "canonicalName": "Mission: Triumph",
+      "maxRarity": 3,
+      "factorIds": [
+        10830101,
+        10830102,
+        10830103
+      ],
+      "effectGroupIds": [
+        31,
+        32,
+        33
+      ],
+      "effects": [
+        {
+          "targetType": 41,
+          "kind": "SKILL",
+          "stat": null,
+          "aptitude": null,
+          "levels": 4,
+          "value1": [
+            900831,
+            900831,
+            900831,
+            900831
+          ],
+          "value2": [
+            1,
+            2,
+            2,
+            3
+          ]
+        },
+        {
+          "targetType": 62,
+          "kind": "MAX_STAT",
+          "stat": "Stamina",
+          "aptitude": null,
+          "levels": 4,
+          "value1": [
+            2,
+            3,
+            4,
+            4
+          ],
+          "value2": [
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "targetType": 63,
+          "kind": "MAX_STAT",
+          "stat": "Power",
+          "aptitude": null,
+          "levels": 4,
+          "value1": [
+            1,
+            1,
+            1,
+            2
+          ],
+          "value2": [
+            0,
+            0,
+            0,
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "groupId": 108501,
+      "factorType": 3,
+      "family": "unique",
+      "subfamily": "unique",
+      "canonicalName": "Ever Supreme",
+      "maxRarity": 3,
+      "factorIds": [
+        10850101,
+        10850102,
+        10850103
+      ],
+      "effectGroupIds": [
+        31,
+        32,
+        33
+      ],
+      "effects": [
+        {
+          "targetType": 41,
+          "kind": "SKILL",
+          "stat": null,
+          "aptitude": null,
+          "levels": 4,
+          "value1": [
+            900851,
+            900851,
+            900851,
+            900851
+          ],
+          "value2": [
+            1,
+            2,
+            2,
+            3
+          ]
+        },
+        {
+          "targetType": 63,
+          "kind": "MAX_STAT",
+          "stat": "Power",
+          "aptitude": null,
+          "levels": 4,
+          "value1": [
+            2,
+            3,
+            4,
+            4
+          ],
+          "value2": [
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "targetType": 65,
+          "kind": "MAX_STAT",
+          "stat": "Wit",
+          "aptitude": null,
+          "levels": 4,
+          "value1": [
+            1,
+            1,
+            1,
+            2
+          ],
+          "value2": [
+            0,
+            0,
+            0,
+            0
+          ]
+        }
+      ]
+    },
+    {
       "groupId": 108701,
       "factorType": 3,
       "family": "unique",
@@ -24852,6 +25088,36 @@
         "wit": 10
       },
       "runningStyle": 2
+    },
+    {
+      "cardId": 108301,
+      "charaId": 1083,
+      "character": "Symboli Kris S",
+      "outfit": "[Onyx Soldier]",
+      "defaultRarity": 3,
+      "growth": {
+        "speed": 0,
+        "stamina": 15,
+        "power": 15,
+        "guts": 0,
+        "wit": 0
+      },
+      "runningStyle": 3
+    },
+    {
+      "cardId": 108501,
+      "charaId": 1085,
+      "character": "Daiichi Ruby",
+      "outfit": "[Opulent Gem]",
+      "defaultRarity": 3,
+      "growth": {
+        "speed": 0,
+        "stamina": 0,
+        "power": 20,
+        "guts": 0,
+        "wit": 10
+      },
+      "runningStyle": 3
     },
     {
       "cardId": 108701,
@@ -33430,6 +33696,144 @@
         "pace": "A",
         "late": "C",
         "end": "G"
+      }
+    },
+    {
+      "cardId": 108301,
+      "starLevel": 3,
+      "startStats": {
+        "Speed": 85,
+        "Stamina": 95,
+        "Power": 102,
+        "Guts": 84,
+        "Wit": 84
+      },
+      "aptitudes": {
+        "sprint": "G",
+        "mile": "E",
+        "medium": "A",
+        "long": "A",
+        "turf": "A",
+        "dirt": "G",
+        "front": "G",
+        "pace": "A",
+        "late": "A",
+        "end": "D"
+      }
+    },
+    {
+      "cardId": 108301,
+      "starLevel": 4,
+      "startStats": {
+        "Speed": 94,
+        "Stamina": 106,
+        "Power": 114,
+        "Guts": 93,
+        "Wit": 93
+      },
+      "aptitudes": {
+        "sprint": "G",
+        "mile": "E",
+        "medium": "A",
+        "long": "A",
+        "turf": "A",
+        "dirt": "G",
+        "front": "G",
+        "pace": "A",
+        "late": "A",
+        "end": "D"
+      }
+    },
+    {
+      "cardId": 108301,
+      "starLevel": 5,
+      "startStats": {
+        "Speed": 104,
+        "Stamina": 117,
+        "Power": 125,
+        "Guts": 102,
+        "Wit": 102
+      },
+      "aptitudes": {
+        "sprint": "G",
+        "mile": "E",
+        "medium": "A",
+        "long": "A",
+        "turf": "A",
+        "dirt": "G",
+        "front": "G",
+        "pace": "A",
+        "late": "A",
+        "end": "D"
+      }
+    },
+    {
+      "cardId": 108501,
+      "starLevel": 3,
+      "startStats": {
+        "Speed": 99,
+        "Stamina": 67,
+        "Power": 108,
+        "Guts": 83,
+        "Wit": 93
+      },
+      "aptitudes": {
+        "sprint": "A",
+        "mile": "A",
+        "medium": "C",
+        "long": "G",
+        "turf": "A",
+        "dirt": "G",
+        "front": "E",
+        "pace": "B",
+        "late": "A",
+        "end": "A"
+      }
+    },
+    {
+      "cardId": 108501,
+      "starLevel": 4,
+      "startStats": {
+        "Speed": 110,
+        "Stamina": 75,
+        "Power": 120,
+        "Guts": 92,
+        "Wit": 103
+      },
+      "aptitudes": {
+        "sprint": "A",
+        "mile": "A",
+        "medium": "C",
+        "long": "G",
+        "turf": "A",
+        "dirt": "G",
+        "front": "E",
+        "pace": "B",
+        "late": "A",
+        "end": "A"
+      }
+    },
+    {
+      "cardId": 108501,
+      "starLevel": 5,
+      "startStats": {
+        "Speed": 121,
+        "Stamina": 82,
+        "Power": 132,
+        "Guts": 101,
+        "Wit": 114
+      },
+      "aptitudes": {
+        "sprint": "A",
+        "mile": "A",
+        "medium": "C",
+        "long": "G",
+        "turf": "A",
+        "dirt": "G",
+        "front": "E",
+        "pace": "B",
+        "late": "A",
+        "end": "A"
       }
     },
     {

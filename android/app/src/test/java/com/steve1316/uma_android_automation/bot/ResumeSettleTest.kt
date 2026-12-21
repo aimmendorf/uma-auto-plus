@@ -605,6 +605,60 @@ class ResumeSettleTest {
             assertEquals(1, logs.size)
             assertTrue(logs.single().contains("Pressed Reset, but Back was not pressed."))
         }
+
+        @Test
+        fun `executeResumeSettlePress logs Reset without Back when Stop interrupts during Reset tap dispatch`() {
+            val step = ResumeSettleStep(ResumeSettleAction.RESET_AND_BACK, "the mid-career Skill List")
+
+            // 1. Stop interrupts inside Reset tap dispatch (after onTapStarted fired) -> Back does not run and Reset-without-Back is logged.
+            var backCalls = 0
+            val interruptedLogs = mutableListOf<String>()
+            var tapStarted = false
+            org.junit.jupiter.api.Assertions.assertThrows(InterruptedException::class.java) {
+                executeResumeSettlePress(
+                    step = step,
+                    isStopped = { false },
+                    clickCancel = { true },
+                    clickReset = {
+                        tapStarted = true
+                        throw InterruptedException("stop during Reset tap")
+                    },
+                    resetTapStarted = { tapStarted },
+                    waitAfterReset = {},
+                    clickBack = {
+                        backCalls++
+                        true
+                    },
+                    confirmDiscardExit = { true },
+                    onLog = { interruptedLogs += it },
+                )
+            }
+            assertEquals(0, backCalls)
+            assertEquals(1, interruptedLogs.size)
+            assertTrue(interruptedLogs.single().contains("Pressed Reset, but Back was not pressed."))
+
+            // 2. Stop interrupts BEFORE Reset tap dispatch (e.g. during lookup or foreground wait) -> no false Reset log.
+            val preTapLogs = mutableListOf<String>()
+            tapStarted = false
+            org.junit.jupiter.api.Assertions.assertThrows(InterruptedException::class.java) {
+                executeResumeSettlePress(
+                    step = step,
+                    isStopped = { false },
+                    clickCancel = { true },
+                    clickReset = { throw InterruptedException("stop before Reset tap") },
+                    resetTapStarted = { tapStarted },
+                    waitAfterReset = {},
+                    clickBack = {
+                        backCalls++
+                        true
+                    },
+                    confirmDiscardExit = { true },
+                    onLog = { preTapLogs += it },
+                )
+            }
+            assertEquals(0, backCalls)
+            assertTrue(preTapLogs.isEmpty(), "interrupted before Reset tap dispatch must not claim Reset was pressed")
+        }
     }
 
     @Nested
@@ -684,6 +738,49 @@ class ResumeSettleTest {
         }
 
         @Test
+        fun `career-end Umamusume Details card and Skill Evolution dialog never abort resume as unsettled lesson confirmations`() {
+            // Real Grand Concert career-end "Umamusume Details" card: green header + sky blue at the pill sample, Close-only (no Cancel).
+            val detailsSampler = sampler("/fixtures/resumesettle/umamusume_details_top.png")
+            assertTrue(grandConcertLessonConfirmationPresent(detailsSampler), "probe matches the green header + sky-blue backdrop on Umamusume Details")
+            val detailsTitled = ResumeScreen(dialogTitle = "Umamusume Details", grandConcertDialog = true, cancel = false)
+            val detailsUnread = ResumeScreen(dialogTitle = null, grandConcertDialog = true, cancel = false)
+            assertNull(step(detailsTitled))
+            assertNull(step(detailsUnread))
+            assertEquals(false, hasUnsettledResumeCommitDialog(detailsTitled), "Close-only Umamusume Details card must be handed to navigation, not aborted")
+            assertEquals(false, hasUnsettledResumeCommitDialog(detailsUnread), "Umamusume Details with unread title and no Cancel must not abort")
+
+            // Two-skill Skill Evolution dialog also fools the lesson pill probe; its own title keeps it out of lesson cancel/abort.
+            for (name in listOf("skill_evolution_two_top", "skill_evolution_two_scrolled")) {
+                val evoSampler = sampler("/fixtures/postcareer/$name.png")
+                assertTrue(grandConcertLessonConfirmationPresent(evoSampler), "$name matches the lesson pill probe")
+                val evoWithCancel = ResumeScreen(dialogTitle = "Skill Evolution", grandConcertDialog = true, cancel = true)
+                val evoNoCancel = ResumeScreen(dialogTitle = "Skill Evolution", grandConcertDialog = true, cancel = false)
+                assertNull(step(evoWithCancel), "$name with Skill Evolution title must not be cancelled as a lesson confirmation")
+                assertEquals(false, hasUnsettledResumeCommitDialog(evoWithCancel), "$name with Skill Evolution title must not abort")
+                assertEquals(false, hasUnsettledResumeCommitDialog(evoNoCancel), "$name without Cancel must not abort")
+            }
+
+            // Real Grand Concert lesson confirmations keep aborting even when Cancel misses template detection, as long as their title is read.
+            for ((fixture, title) in listOf(
+                "learn_confirm_technique" to "Confirmation",
+                "schedule_confirm_technique" to "Schedule Race",
+                "schedule_confirm_song" to "Schedule Race",
+            )) {
+                val withTitleNoCancel = facts(gc(fixture), cancel = false, title = title)
+                assertTrue(withTitleNoCancel.grandConcertDialog, fixture)
+                assertTrue(
+                    hasUnsettledResumeCommitDialog(withTitleNoCancel),
+                    "$fixture ($title) with missed Cancel must still abort before navigation can confirm it",
+                )
+                val unreadTitleWithCancel = facts(gc(fixture), cancel = true, title = null)
+                assertTrue(
+                    hasUnsettledResumeCommitDialog(unreadTitleWithCancel),
+                    "$fixture with unread title and visible Cancel must still abort if Cancel fails to dismiss it",
+                )
+            }
+        }
+
+        @Test
         fun `mid-career evidence rejects unread Options and standalone Race Details while accepting Purchase Alarm Clock and lesson confirmations`() {
             for (name in listOf("options_skip_settings_top", "options_career_scenario_top", "options_career_scenario_on_top")) {
                 val unreadOptions = facts("/fixtures/resumesettle/$name.png", cancel = true, title = null)
@@ -737,14 +834,15 @@ class ResumeSettleTest {
 
         @Test
         fun `the settle presses only Cancel, Back, Reset, or gated Skill List exit OK`() {
-            val press = game.substringAfter("private fun pressResumeSettle(step: ResumeSettleStep): Boolean =").substringBefore("\n    /**")
+            val press = game.substringAfter("private fun pressResumeSettle(step: ResumeSettleStep): Boolean").substringBefore("\n    /**")
             assertTrue(press.contains("executeResumeSettlePress("), "pressResumeSettle must delegate to executeResumeSettlePress with stop checks")
             assertTrue(press.contains("isStopped = ::isGestureAborted"))
-            assertEquals(3, Regex("""\.click\(""").findAll(press).count())
+            assertEquals(3, Regex("""\.clickIfNotStopped\(""").findAll(press).count())
             assertEquals(1, Regex("""\.clickValidated\(""").findAll(press).count())
-            assertTrue(press.contains("clickCancel = { ButtonCancel.click(imageUtils) }"))
-            assertTrue(press.contains("clickReset = { ButtonReset.click(imageUtils) }"))
-            assertTrue(press.contains("clickBack = { ButtonBack.click(imageUtils) }"))
+            assertTrue(press.contains("clickCancel = { ButtonCancel.clickIfNotStopped(imageUtils, isStopped = ::isGestureAborted) }"))
+            assertTrue(press.contains("clickReset = { ButtonReset.clickIfNotStopped(imageUtils, isStopped = ::isGestureAborted, onTapStarted = { resetTapStarted = true }) }"))
+            assertTrue(press.contains("resetTapStarted = { resetTapStarted }"))
+            assertTrue(press.contains("clickBack = { ButtonBack.clickIfNotStopped(imageUtils, isStopped = ::isGestureAborted) }"))
             assertTrue(press.contains("confirmValidatedSkillListExit(") && press.contains("ButtonOk.clickValidated("))
             assertFalse(press.contains("ButtonOk.click(imageUtils)"))
             assertFalse(press.contains("ButtonConfirm.click(") || press.contains("ButtonLearn.click("))
@@ -808,17 +906,94 @@ class ResumeSettleTest {
         }
 
         @Test
-        fun `post-resume navigation and lobby recovery settle restored confirmations before the campaign runs`() {
-            val afterNav = game.substringAfter("MessageLog.i(TAG, \"[INFO] Auto-navigation complete. Bot is now on the training menu.\")")
+        fun `unsettled turn-committing dialog aborts Game start before navigation can hand it to DialogHandler`() {
+            for (title in TURN_COMMIT_DIALOG_TITLES) {
+                assertTrue(
+                    hasUnsettledResumeCommitDialog(ResumeScreen(dialogTitle = title, cancel = true)),
+                    "$title still showing with Cancel after settle must abort before navigation",
+                )
+                assertTrue(
+                    hasUnsettledResumeCommitDialog(ResumeScreen(dialogTitle = title, cancel = false)),
+                    "$title still showing when Cancel missed template detection must also abort before navigation",
+                )
+            }
+            assertTrue(hasUnsettledResumeCommitDialog(ResumeScreen(dialogTitle = "Purchase Alarm Clock", cancel = true, allowAlarmClockPurchase = false)))
+            assertEquals(false, hasUnsettledResumeCommitDialog(ResumeScreen(dialogTitle = "Purchase Alarm Clock", cancel = true, allowAlarmClockPurchase = true)))
+            assertTrue(hasUnsettledResumeCommitDialog(ResumeScreen(dialogTitle = "Confirmation", learn = true, cancel = false)))
+            assertEquals(false, hasUnsettledResumeCommitDialog(ResumeScreen(dialogTitle = "Confirmation", learn = false, cancel = true)))
+            assertTrue(hasUnsettledResumeCommitDialog(ResumeScreen(dialogTitle = "Confirmation", grandConcertDialog = true, cancel = false)))
+            assertTrue(hasUnsettledResumeCommitDialog(ResumeScreen(dialogTitle = "Schedule", grandConcertDialog = true, cancel = false)))
+            assertTrue(hasUnsettledResumeCommitDialog(ResumeScreen(dialogTitle = "Schedule Race", grandConcertDialog = true, cancel = false)))
+            assertTrue(hasUnsettledResumeCommitDialog(ResumeScreen(grandConcertDialog = true, cancel = true)))
+            assertEquals(false, hasUnsettledResumeCommitDialog(ResumeScreen(grandConcertDialog = true, cancel = false)))
+            assertEquals(false, hasUnsettledResumeCommitDialog(ResumeScreen(dialogTitle = "Options", grandConcertDialog = true, cancel = true)))
+            assertEquals(null, resumeSettleStep(ResumeScreen(dialogTitle = "Umamusume Details", grandConcertDialog = true, cancel = true)))
+            assertEquals(false, hasUnsettledResumeCommitDialog(ResumeScreen(dialogTitle = "Umamusume Details", grandConcertDialog = true, cancel = true)))
+            assertEquals(false, hasUnsettledResumeCommitDialog(ResumeScreen(dialogTitle = "Continue Career", cancel = true)))
+            assertEquals(false, hasUnsettledResumeCommitDialog(ResumeScreen(raceList = true, back = true)))
+
+            val read = game.substringAfter("private fun readResumeScreen(): ResumeScreen {").substringBefore("\n    }\n")
+            assertTrue(
+                read.contains("DialogUtils.check(imageUtils, sourceBitmap = bitmap, customConfidence = DialogUtils.HOME_DIALOG_BANNER_CONFIDENCE)"),
+                "readResumeScreen must use HOME_DIALOG_BANNER_CONFIDENCE (0.8) to match isOnTrainingMenu",
+            )
+            val start = game.substring(game.indexOf("fun start(): TaskResult"))
+            val settle = start.indexOf("runStartupResumeSettle(")
+            val unsettledGuard = start.indexOf("if (hasUnsettledResumeCommitDialog(postSettleScreen)) {")
+            val nav = start.indexOf("navigator.navigate(")
+            assertTrue(unsettledGuard in (settle + 1) until nav, "unsettled commit-dialog guard must run after settleResumedCareer and before navigator.navigate")
+            val guardBlock = start.substring(unsettledGuard, start.indexOf("} else if (isOnCareerEndScreen()) {", unsettledGuard))
+            assertTrue(guardBlock.contains("return unsettledStartupResumeResult(") && guardBlock.contains("onCareerConfirmedStop = ::stopForUnsettledResumeDialog"))
+            val stopHelper = game.substringAfter("private fun stopForUnsettledResumeDialog(message: String): TaskResult.Success {").substringBefore("\n    }\n")
+            assertTrue(stopHelper.contains("StartModule.queueStopKey = \"RESUME_DIALOG_UNSETTLED\""))
+            assertTrue(stopHelper.contains("StartModule.queueStopReason = message"))
+            assertTrue(stopHelper.contains("StartModule.queueStopRequested = true"))
+            assertTrue(stopHelper.contains("return TaskResult.Success(TaskResultCode.TASK_RESULT_MANUALLY_STOPPED, message)"))
+
+            // After navigator Resume or live lobby recovery returns careerResumed, or after a direct
+            // in-career Continue Career dialog clicks Resume, a settle+unsettled check must run before
+            // campaign dialog handling can confirm a restored Rest/Infirmary/Race/Recreation/Learn prompt.
+            val afterNav = start.substring(start.indexOf("if (navResult.careerLaunched)"))
             val taskStartIdx = afterNav.indexOf("val taskResult: TaskResult = task.start(")
             assertTrue(
                 afterNav.substring(0, taskStartIdx).contains("if (navResult.careerResumed)") &&
-                    afterNav.substring(0, taskStartIdx).contains("settleResumedCareerAndCheckUnsettled()"),
-                "Game.start must run settleResumedCareerAndCheckUnsettled() after navResult.careerResumed before task.start()",
+                    afterNav.substring(0, taskStartIdx).contains("settleResumedCareerAndCheckUnsettled()?.let { return stopForUnsettledResumeDialog(it.message) }"),
+                "Game.start must stop cleanly with RESUME_DIALOG_UNSETTLED if post-Resume settle leaves a dialog open",
             )
             val campaignSrc = source("bot/Campaign.kt")
-            assertTrue(campaignSrc.contains("game.settleResumedCareerAndCheckUnsettled()"))
+            val continueCareerBranch =
+                campaignSrc
+                    .substringAfter("\"continue_career\" -> {")
+                    .substringBefore("else -> {")
+            assertTrue(
+                continueCareerBranch.contains("settleResumedCareerOrHalt()"),
+                "direct in-career Continue Career handling must settle restored dialogs before DialogHandler can confirm them",
+            )
+            val lobbySuccess =
+                campaignSrc
+                    .substringAfter("val result = navigator.navigate(reuseLastLaunchSetup = true, resumeInProgressCareer = true)")
+                    .substringBefore("if (result.reasonKey == \"CAREER_SLOT_EMPTY_MID_RUN\")")
+            assertTrue(
+                lobbySuccess.contains("settleResumedCareerOrHalt()"),
+                "live lobby recovery must run settleResumedCareerOrHalt() after Resume succeeds",
+            )
+            val settleOrHalt = campaignSrc.substringAfter("private fun settleResumedCareerOrHalt() {").substringBefore("\n    }\n")
+            assertTrue(settleOrHalt.contains("game.settleResumedCareerAndCheckUnsettled()"))
+            assertTrue(settleOrHalt.contains("StartModule.queueStopKey = \"RESUME_DIALOG_UNSETTLED\""))
+            assertTrue(settleOrHalt.contains("StartModule.queueStopRequested = true"))
+            assertFalse(
+                shouldRecordCareerEnd(TaskResultCode.TASK_RESULT_MANUALLY_STOPPED, "RESUME_DIALOG_UNSETTLED"),
+                "halting on an unsettled resume dialog must not record a [CAREER_END] or INCOMPLETE outcome",
+            )
+            assertFalse(
+                shouldRecordCareerEnd(TaskResultCode.TASK_RESULT_SKIPPED_BY_QUEUE, "RESUME_DIALOG_UNSETTLED"),
+            )
+            assertTrue(
+                shouldRecordCareerEnd(TaskResultCode.TASK_RESULT_COMPLETE, "RESUME_DIALOG_UNSETTLED"),
+            )
 
+            // Behavioral coverage of runPostResumeSettle (the post-Resume confirmation settle + unsettled guard):
+            // 1) A restored confirmation (Race Details over Race List) after Resume cancels and backs out cleanly to the training menu.
             val postResumeScreens =
                 mutableListOf<ResumeScreen?>(
                     ResumeScreen(dialogTitle = "Race Details", raceList = true, cancel = true, back = true),
@@ -842,6 +1017,33 @@ class ResumeSettleTest {
             assertNull(settledErr)
             assertEquals(listOf(ResumeSettleAction.CANCEL, ResumeSettleAction.BACK), postResumeActions)
 
+            // 2) Landing on Training selection after Resume backs out to the training menu.
+            var onSelection = true
+            var backedOutLogged = false
+            val selectionErr =
+                runPostResumeSettle(
+                    readScreen = { ResumeScreen(back = true) },
+                    press = { true },
+                    settle = {},
+                    onTrainingMenu = { !onSelection },
+                    onTrainingSelection = { onSelection },
+                    backOutFromTrainingSelection = {
+                        Game.backOutOfTrainingSelection(
+                            onTrainingSelection = { onSelection },
+                            pressBack = {
+                                onSelection = false
+                                true
+                            },
+                            settle = {},
+                            onTrainingMenu = { !onSelection },
+                        )
+                    },
+                    onBackedOutOfTrainingSelection = { backedOutLogged = true },
+                )
+            assertNull(selectionErr)
+            assertTrue(backedOutLogged)
+
+            // 3) An unsettled Rest confirmation after Resume returns a fatal RESUME_DIALOG_UNSETTLED error with careerStarted = true.
             val stuckPostResume =
                 runPostResumeSettle(
                     readScreen = { ResumeScreen(dialogTitle = "Rest", cancel = true) },
@@ -855,38 +1057,24 @@ class ResumeSettleTest {
             assertEquals("RESUME_DIALOG_UNSETTLED", stuckPostResume?.reasonKey)
             assertEquals(true, stuckPostResume?.careerStarted)
             assertFalse(
-                shouldRecordCareerEnd(TaskResultCode.TASK_RESULT_MANUALLY_STOPPED, "RESUME_DIALOG_UNSETTLED"),
-                "RESUME_DIALOG_UNSETTLED must not record an INCOMPLETE career end",
+                com.steve1316.uma_android_automation.StartModule.stopEndedRunLaunch(
+                    TaskResult.Success(TaskResultCode.TASK_RESULT_MANUALLY_STOPPED, stuckPostResume!!.message),
+                    careerInFlight = false,
+                ),
+                "controlled bot stop for RESUME_DIALOG_UNSETTLED must preserve the in-flight career on run 1",
             )
-            assertFalse(
-                com.steve1316.uma_android_automation.StartModule.isPreCareerLaunchStop(true, stuckPostResume!!),
-                "a post-resume unsettled error carries careerStarted=true and must not attach as a pre-career launch stop",
+            assertTrue(
+                com.steve1316.uma_android_automation.StartModule.keepsResumeRecordAfterStop(
+                    queueStopRequested = true,
+                    botStopReason = stuckPostResume.message,
+                    lastCareerFinished = false,
+                    stopLeftCareer = true,
+                    launchStopped = false,
+                ),
+                "controlled bot stop for RESUME_DIALOG_UNSETTLED must keep the saved queue state",
             )
-            assertEquals(
-                Triple(2, 1, 1),
-                com.steve1316.uma_android_automation.StartModule.queueHaltCounts(queueHaltRun = 2, completedRuns = 1, totalRuns = 3),
-                "queueHaltCounts must report completedRuns as doneRuns instead of counting the halted run as finished",
-            )
 
-            // Direct continue_career dialog in Campaign settles restored dialogs too.
-            val continueCareerBranch = campaignSrc.substringAfter("\"continue_career\" -> {").substringBefore("else -> {")
-            assertTrue(continueCareerBranch.contains("settleResumedCareerOrHalt()"))
-            val lobbySuccess = campaignSrc.substringAfter("if (result.success && !result.careerLaunched) {").substringBefore("if (result.reasonKey == \"CAREER_SLOT_EMPTY_MID_RUN\")")
-            assertTrue(lobbySuccess.contains("settleResumedCareerOrHalt()"))
-            assertTrue(campaignSrc.contains("StartModule.queueStopKey = \"RESUME_DIALOG_UNSETTLED\""))
-            assertTrue(game.contains("settleResumedCareerAndCheckUnsettled()?.let { return stopForUnsettledResumeDialog(it.message) }"))
-
-            // Close-only Umamusume Details card never aborts resume.
-            assertEquals(false, hasUnsettledResumeCommitDialog(ResumeScreen(dialogTitle = "Umamusume Details", grandConcertDialog = true, cancel = false)))
-
-            // Direct startup settles before navigation and stops if a turn-committing confirmation stayed open.
-            val start = game.substring(game.indexOf("fun start(): TaskResult"))
-            val settle = start.indexOf("runStartupResumeSettle(")
-            val unsettledGuard = start.indexOf("if (hasUnsettledResumeCommitDialog(postSettleScreen)) {")
-            val nav = start.indexOf("navigator.navigate(")
-            assertTrue(unsettledGuard in (settle + 1) until nav, "unsettled commit-dialog guard must run after settleResumedCareer and before navigator.navigate")
-
-            // A pending queue Skip during settle never replaces an unsettled turn-committing confirmation
+            // 4) A pending queue Skip during settle never replaces an unsettled turn-committing confirmation
             // with SKIPPED_BY_QUEUE; it returns RESUME_DIALOG_UNSETTLED so the queue halts with the career intact.
             val skipDuringSettle =
                 runPostResumeSettle(
@@ -901,12 +1089,17 @@ class ResumeSettleTest {
                 )
             assertEquals("RESUME_DIALOG_UNSETTLED", skipDuringSettle?.reasonKey)
             assertEquals(true, skipDuringSettle?.careerStarted)
-            assertTrue(com.steve1316.uma_android_automation.StartModule.isResumeHaltResult(skipDuringSettle!!, stopKey = null))
+            assertTrue(
+                com.steve1316.uma_android_automation.StartModule.isResumeHaltResult(skipDuringSettle!!, stopKey = null),
+                "a fatal RESUME_DIALOG_UNSETTLED error must be recognized as a resume halt even before queueStopRequested is set",
+            )
             assertEquals(
                 TaskResultCode.TASK_RESULT_MANUALLY_STOPPED,
                 com.steve1316.uma_android_automation.StartModule.resultForStoppedRun(skipDuringSettle, skipDuringSettle.message).code,
+                "promoting a resume-halt error to a queue stop must produce MANUALLY_STOPPED, not SKIPPED_BY_QUEUE",
             )
 
+            // A genuine Stop during settle still propagates InterruptedException instead of pretending it was a skip.
             var stopPropagated = false
             try {
                 runPostResumeSettle(
@@ -925,10 +1118,20 @@ class ResumeSettleTest {
             assertTrue(stopPropagated, "a real Stop during settle must still unwind via InterruptedException")
 
             val startModuleSrc = source("StartModule.kt")
-            assertTrue(startModuleSrc.contains("if (isResumeHaltResult(result, queueStopKey) && !queueStopRequested)"))
-            assertTrue(game.contains("skipRequested = { StartModule.queueSkipRequested }"))
-            val preNavBlock = start.substringBefore("if (!isMiscTask && !isOnTrainingMenu()) {")
-            assertTrue(preNavBlock.contains("unsettledResumeErrorOnSkipInterrupt("))
+            assertTrue(
+                startModuleSrc.contains("if (isResumeHaltResult(result, queueStopKey) && !queueStopRequested)"),
+                "StartModule queue loop must promote fatal resume-halt results above pending queueSkipRequested",
+            )
+            assertTrue(
+                source("bot/Game.kt").contains("skipRequested = { StartModule.queueSkipRequested }"),
+                "Game.settleResumedCareerAndCheckUnsettled must wire skipRequested so Skip cannot bypass an open commit dialog",
+            )
+            val gameStart = source("bot/Game.kt").substringAfter("fun start(): TaskResult")
+            val preNavBlock = gameStart.substringBefore("if (!isMiscTask && !isOnTrainingMenu()) {")
+            assertTrue(
+                preNavBlock.contains("unsettledResumeErrorOnSkipInterrupt("),
+                "direct startup settle in Game.start() must also guard Skip interrupts when a commit dialog stays open",
+            )
         }
 
         @Test
@@ -1377,6 +1580,62 @@ class ResumeSettleTest {
                 nav.substringAfter("private fun confirmSkillListExitDialogIfPresent()").substringBefore("private fun handlePostRunResults()").contains("ButtonOk.clickValidated("),
                 "navigator Skill List exit OK must use clickValidated",
             )
+        }
+
+        @Test
+        fun `DialogHandler returns Unhandled on failed skill list exit confirmation and visible unreadable banner is not NO_DIALOG`() {
+            // Visible banner with unreadable title or mismatched controls must return FAILED_OR_STOPPED, never NO_DIALOG.
+            var okClicks = 0
+            val unreadableBanner =
+                confirmValidatedSkillListExitResult(
+                    isStopped = { false },
+                    capture = { "frame" },
+                    inspect = { SkillListExitDialogRead(bannerVisible = true, dialogTitle = null, hasOk = true, hasCancel = true) },
+                    clickOk = {
+                        okClicks++
+                        true
+                    },
+                    ownUiInFront = { false },
+                    waitForGame = { false },
+                )
+            assertEquals(SkillListExitConfirmResult.FAILED_OR_STOPPED, unreadableBanner)
+            assertEquals(0, okClicks)
+
+            val swappedDialog =
+                confirmValidatedSkillListExitResult(
+                    isStopped = { false },
+                    capture = { "frame" },
+                    inspect = { SkillListExitDialogRead(bannerVisible = true, dialogTitle = "Purchase Alarm Clock", hasOk = true, hasCancel = true) },
+                    clickOk = {
+                        okClicks++
+                        true
+                    },
+                    ownUiInFront = { false },
+                    waitForGame = { false },
+                )
+            assertEquals(SkillListExitConfirmResult.FAILED_OR_STOPPED, swappedDialog)
+            assertEquals(0, okClicks)
+
+            // Only when no banner is visible at all does confirmValidatedSkillListExitResult report NO_DIALOG.
+            val noBanner =
+                confirmValidatedSkillListExitResult(
+                    isStopped = { false },
+                    capture = { "frame" },
+                    inspect = { SkillListExitDialogRead(bannerVisible = false, dialogTitle = null, hasOk = false, hasCancel = false) },
+                    clickOk = {
+                        okClicks++
+                        true
+                    },
+                    ownUiInFront = { false },
+                    waitForGame = { false },
+                )
+            assertEquals(SkillListExitConfirmResult.NO_DIALOG, noBanner)
+
+            // Verify DialogHandler checks the confirmValidatedSkillListExit Boolean and returns Unhandled on failure.
+            val dialogHandler = source("bot/DialogHandler.kt")
+            val exitBranch = dialogHandler.substringAfter("\"skill_list_confirm_exit\" -> {").substringBefore("\"skills_learned\" -> {")
+            assertTrue(exitBranch.contains("val confirmed ="), "DialogHandler must capture confirmValidatedSkillListExit result")
+            assertTrue(exitBranch.contains("if (!confirmed) {\n                    return DialogHandlerResult.Unhandled(dialog)\n                }"))
         }
 
         @Test
@@ -1964,6 +2223,109 @@ class ResumeSettleTest {
         }
 
         @Test
+        fun `purchase_daily_race_ticket closes without spending and misc tasks refuse campaign dialogs and propagate unhandled popups`() {
+            val unsafeClass = Class.forName("sun.misc.Unsafe")
+            val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+            val allocate = unsafeClass.getMethod("allocateInstance", Class::class.java)
+            val dummyImageUtils =
+                allocate.invoke(theUnsafe, com.steve1316.uma_android_automation.utils.CustomImageUtils::class.java)
+                    as com.steve1316.uma_android_automation.utils.CustomImageUtils
+
+            val game = allocate.invoke(theUnsafe, Game::class.java) as Game
+            val miscTask = allocate.invoke(theUnsafe, com.steve1316.uma_android_automation.bot.misc.TeamTrialsTask::class.java) as com.steve1316.uma_android_automation.bot.misc.MiscTask
+            Game::class.java.getDeclaredField("imageUtils").apply {
+                isAccessible = true
+                set(game, dummyImageUtils)
+            }
+            Game::class.java.getDeclaredField("task").apply {
+                isAccessible = true
+                set(game, miscTask)
+            }
+            val handler = DialogHandler(game)
+
+            // 1. purchase_daily_race_ticket closes via Cancel and never presses OK.
+            var ticketOkCalls = 0
+            var ticketCloseCalls = 0
+            val fakeTicketDialog =
+                object : com.steve1316.uma_android_automation.components.DialogInterface {
+                    override val name: String = "purchase_daily_race_ticket"
+                    override val title: String = "Purchase Daily Race Ticket"
+                    override val buttons: List<com.steve1316.uma_android_automation.components.BaseComponentInterface> = emptyList()
+                    override val closeButton: com.steve1316.uma_android_automation.components.BaseComponentInterface? = null
+                    override val okButton: com.steve1316.uma_android_automation.components.BaseComponentInterface? = null
+
+                    override fun ok(imageUtils: com.steve1316.uma_android_automation.utils.CustomImageUtils, tries: Int): Boolean {
+                        ticketOkCalls++
+                        return true
+                    }
+
+                    override fun close(imageUtils: com.steve1316.uma_android_automation.utils.CustomImageUtils, tries: Int): Boolean {
+                        ticketCloseCalls++
+                        return true
+                    }
+                }
+            val ticketResult = handler.handleDialogs(dialog = fakeTicketDialog)
+            assertTrue(ticketResult is DialogHandlerResult.Handled, "purchase_daily_race_ticket must close and return Handled")
+            assertEquals(0, ticketOkCalls, "purchase_daily_race_ticket must never tap OK")
+            assertEquals(1, ticketCloseCalls, "purchase_daily_race_ticket must close via Cancel")
+
+            // 2. race_details under a misc task refuses to click Race! and returns Unhandled.
+            var raceDetailsOkCalls = 0
+            val fakeRaceDetails =
+                object : com.steve1316.uma_android_automation.components.DialogInterface {
+                    override val name: String = "race_details"
+                    override val title: String = "Race Details"
+                    override val buttons: List<com.steve1316.uma_android_automation.components.BaseComponentInterface> = emptyList()
+                    override val closeButton: com.steve1316.uma_android_automation.components.BaseComponentInterface? = null
+                    override val okButton: com.steve1316.uma_android_automation.components.BaseComponentInterface? = null
+
+                    override fun ok(imageUtils: com.steve1316.uma_android_automation.utils.CustomImageUtils, tries: Int): Boolean {
+                        raceDetailsOkCalls++
+                        return true
+                    }
+                }
+            val raceDetailsResult = handler.handleDialogs(dialog = fakeRaceDetails)
+            assertTrue(raceDetailsResult is DialogHandlerResult.Unhandled, "non-Campaign race_details must return Unhandled")
+            assertEquals(0, raceDetailsOkCalls, "non-Campaign race_details must never click Race!")
+
+            // 3. skill_list_confirm_exit under a misc task refuses to enter confirmValidatedSkillListExit and returns Unhandled.
+            val exitResult =
+                try {
+                    handler.handleDialogs(dialog = com.steve1316.uma_android_automation.components.DialogSkillListConfirmExit)
+                } catch (_: Throwable) {
+                    null
+                }
+            assertTrue(exitResult is DialogHandlerResult.Unhandled, "non-Campaign skill_list_confirm_exit must return Unhandled without capturing or tapping OK")
+
+            // 4. Unhandled dialog inside runHandleAllDialogsLoop raises IllegalStateException, and MiscTask.handleIncidentalPopups does not swallow it.
+            var caughtUnhandled = false
+            try {
+                runHandleAllDialogsLoop(
+                    timeoutMs = 5000,
+                    handleOne = { handler.handleDialogs(dialog = fakeRaceDetails) },
+                    consumeConfirmedRecoveryDialogName = { null },
+                    consumeCancelledRecoveryDialogName = { null },
+                    isDialogBannerVisible = { true },
+                    pendingState = PendingRecoveryDialog(),
+                    onHandled = null,
+                    onBannerStillVisible = {},
+                    onRecoveryDialogCompletedTurn = {},
+                )
+            } catch (_: IllegalStateException) {
+                caughtUnhandled = true
+            }
+            assertTrue(caughtUnhandled, "runHandleAllDialogsLoop must throw IllegalStateException on Unhandled dialog")
+
+            val miscSrc = source("bot/misc/MiscTask.kt")
+            val incidental = miscSrc.substringAfter("protected open fun handleIncidentalPopups(): Boolean {").substringBefore("\n    protected fun trackProgress(")
+            assertFalse(
+                incidental.contains("catch (e: IllegalStateException)"),
+                "MiscTask.handleIncidentalPopups must propagate IllegalStateException to Task.start instead of returning false and falling through",
+            )
+            assertTrue(incidental.contains("return tryHandleAllDialogs(timeoutMs = 5000)"))
+        }
+
+        @Test
         fun `career-end skill list under a dialog banner is kept out of CAREER_END_SKILL_SCREEN so the dialog handler runs`() {
             assertFalse(
                 CareerLaunchNavigator.isVerifiedSkillListHandlerFrame(
@@ -1986,6 +2348,284 @@ class ResumeSettleTest {
                 dialogCheckIdx in 0 until logCheckIdx && logCheckIdx < careerEndIdx,
                 "DialogUtils.check must gate both MID_CAREER_SKILL_SCREEN and CAREER_END_SKILL_SCREEN so a covering dialog falls through instead of looping Continue",
             )
+        }
+
+        @Test
+        fun `foreground change during Reset aborts skill-list exit and resume settle before pressing Back`() {
+            var gen = 5L
+            var navBackCalls = 0
+            val navExited =
+                CareerLaunchNavigator.executeSkillListExit(
+                    isStopped = { false },
+                    clickReset = {
+                        gen++
+                        false
+                    },
+                    waitAfterReset = {},
+                    clickBack = {
+                        navBackCalls++
+                        true
+                    },
+                    waitAfterBack = {},
+                    confirmExitDialog = { SkillListExitConfirmResult.NO_DIALOG },
+                    waitAfterConfirm = {},
+                    foregroundGeneration = { gen },
+                )
+            assertFalse(navExited, "executeSkillListExit must abort when foreground changed during Reset")
+            assertEquals(0, navBackCalls, "Back must never be tapped after a foreground-aborted Reset")
+
+            var settleGen = 9L
+            var settleBackCalls = 0
+            val settleStep = ResumeSettleStep(ResumeSettleAction.RESET_AND_BACK, "Skill List")
+            val settlePressed =
+                executeResumeSettlePress(
+                    step = settleStep,
+                    isStopped = { false },
+                    clickCancel = { false },
+                    clickReset = {
+                        settleGen++
+                        false
+                    },
+                    waitAfterReset = {},
+                    clickBack = {
+                        settleBackCalls++
+                        true
+                    },
+                    confirmDiscardExit = { false },
+                    foregroundGeneration = { settleGen },
+                )
+            assertFalse(settlePressed, "executeResumeSettlePress must abort when foreground changed during Reset")
+            assertEquals(0, settleBackCalls, "Back must never be tapped in resume settle after a foreground-aborted Reset")
+        }
+
+        @Test
+        fun `handleMidCareerSkillScreen verifies Full Stats, no dialog banner, and ButtonLog before exiting`() {
+            val navSrc = source("CareerLaunchNavigator.kt")
+            val midCareer =
+                navSrc
+                    .substringAfter("private fun handleMidCareerSkillScreen(): TransitionResult =")
+                    .substringBefore("private fun confirmSkillListExitDialogIfPresent()")
+            val verifyIdx = midCareer.indexOf("isVerifiedSkillListHandlerFrame(")
+            val logCheckIdx = midCareer.indexOf("&& ButtonLog.check(iu, sourceBitmap = bitmap)")
+            val bailIdx = midCareer.indexOf("if (!stillMidCareerSkillList) {")
+            val continueIdx = midCareer.indexOf("TransitionResult.Continue", bailIdx)
+            val exitIdx = midCareer.indexOf("executeSkillListExit(")
+            assertTrue(
+                verifyIdx in 0 until logCheckIdx &&
+                    logCheckIdx < bailIdx &&
+                    bailIdx < continueIdx &&
+                    continueIdx < exitIdx,
+                "handleMidCareerSkillScreen must verify Full Stats, no dialog banner, and ButtonLog and return Continue before executeSkillListExit",
+            )
+            assertTrue(midCareer.contains("hasFullStats = ButtonSkillListFullStats.check(iu, sourceBitmap = bitmap)"))
+            assertTrue(midCareer.contains("hasDialogBanner = DialogUtils.check(iu, sourceBitmap = bitmap)"))
+        }
+
+        @Test
+        fun `misc tasks refuse every campaign-only accepting dialog without tapping OK or Close`() {
+            val unsafeClass = Class.forName("sun.misc.Unsafe")
+            val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+            val alloc = unsafeClass.getMethod("allocateInstance", Class::class.java)
+            val taskField = Game::class.java.getDeclaredField("task").apply { isAccessible = true }
+            val imageUtilsField = Game::class.java.getDeclaredField("imageUtils").apply { isAccessible = true }
+
+            val campaignOnlyDialogs =
+                listOf(
+                    "concert_skip_confirmation",
+                    "infirmary",
+                    "no_retries",
+                    "overwrite",
+                    "quick_mode_settings",
+                    "race_details",
+                    "race_playback",
+                    "race_recommendations",
+                    "recreation",
+                    "rest",
+                    "rest_and_recreation",
+                    "skill_list_confirmation",
+                    "skill_list_confirm_exit",
+                )
+
+            val dummyImageUtils =
+                alloc.invoke(
+                    theUnsafe,
+                    com.steve1316.uma_android_automation.utils.CustomImageUtils::class.java,
+                ) as com.steve1316.uma_android_automation.utils.CustomImageUtils
+
+            for (taskClass in listOf(
+                com.steve1316.uma_android_automation.bot.misc.TeamTrialsTask::class.java,
+                com.steve1316.uma_android_automation.bot.misc.DailyRaceTask::class.java,
+            )) {
+                val game = alloc.invoke(theUnsafe, Game::class.java) as Game
+                val miscTask = alloc.invoke(theUnsafe, taskClass) as Task
+                taskField.set(game, miscTask)
+                imageUtilsField.set(game, dummyImageUtils)
+                val handler = DialogHandler(game)
+
+                for (dialogName in campaignOnlyDialogs) {
+                    var okCalls = 0
+                    var closeCalls = 0
+                    val fakeDialog =
+                        object : com.steve1316.uma_android_automation.components.DialogInterface {
+                            override val name: String = dialogName
+                            override val title: String = dialogName
+                            override val buttons: List<com.steve1316.uma_android_automation.components.BaseComponentInterface> = emptyList()
+                            override val closeButton: com.steve1316.uma_android_automation.components.BaseComponentInterface? = null
+                            override val okButton: com.steve1316.uma_android_automation.components.BaseComponentInterface? = null
+
+                            override fun ok(imageUtils: com.steve1316.uma_android_automation.utils.CustomImageUtils, tries: Int): Boolean {
+                                okCalls++
+                                return true
+                            }
+
+                            override fun close(imageUtils: com.steve1316.uma_android_automation.utils.CustomImageUtils, tries: Int): Boolean {
+                                closeCalls++
+                                return true
+                            }
+                        }
+
+                    val result = handler.handleDialogs(dialog = fakeDialog)
+                    assertTrue(
+                        result is DialogHandlerResult.Unhandled,
+                        "${taskClass.simpleName}: $dialogName must return Unhandled instead of $result",
+                    )
+                    assertEquals(0, okCalls, "${taskClass.simpleName}: $dialogName must never press OK")
+                    assertEquals(0, closeCalls, "${taskClass.simpleName}: $dialogName must never press Close")
+
+                    val deferred = handler.handleDialogs(dialog = fakeDialog, args = mapOf("bShouldDefer" to true))
+                    assertTrue(
+                        deferred is DialogHandlerResult.Deferred,
+                        "${taskClass.simpleName}: bShouldDefer must still take precedence for $dialogName",
+                    )
+                }
+            }
+        }
+
+        @Test
+        fun `failed ticket or non-campaign alarm clock close returns Unhandled so dialog loop bails instead of spinning`() {
+            val unsafeClass = Class.forName("sun.misc.Unsafe")
+            val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+            val alloc = unsafeClass.getMethod("allocateInstance", Class::class.java)
+            val taskField = Game::class.java.getDeclaredField("task").apply { isAccessible = true }
+            val imageUtilsField = Game::class.java.getDeclaredField("imageUtils").apply { isAccessible = true }
+
+            val game = alloc.invoke(theUnsafe, Game::class.java) as Game
+            val miscTask = alloc.invoke(theUnsafe, com.steve1316.uma_android_automation.bot.misc.TeamTrialsTask::class.java) as Task
+            val dummyImageUtils =
+                alloc.invoke(
+                    theUnsafe,
+                    com.steve1316.uma_android_automation.utils.CustomImageUtils::class.java,
+                ) as com.steve1316.uma_android_automation.utils.CustomImageUtils
+            taskField.set(game, miscTask)
+            imageUtilsField.set(game, dummyImageUtils)
+            val handler = DialogHandler(game)
+
+            for (dialogName in listOf("purchase_daily_race_ticket", "purchase_alarm_clock")) {
+                var okCalls = 0
+                var closeCalls = 0
+                val stuckDialog =
+                    object : com.steve1316.uma_android_automation.components.DialogInterface {
+                        override val name: String = dialogName
+                        override val title: String = dialogName
+                        override val buttons: List<com.steve1316.uma_android_automation.components.BaseComponentInterface> = emptyList()
+                        override val closeButton: com.steve1316.uma_android_automation.components.BaseComponentInterface? = null
+                        override val okButton: com.steve1316.uma_android_automation.components.BaseComponentInterface? = null
+
+                        override fun ok(imageUtils: com.steve1316.uma_android_automation.utils.CustomImageUtils, tries: Int): Boolean {
+                            okCalls++
+                            return true
+                        }
+
+                        override fun close(imageUtils: com.steve1316.uma_android_automation.utils.CustomImageUtils, tries: Int): Boolean {
+                            closeCalls++
+                            return false
+                        }
+                    }
+
+                val single = handler.handleDialogs(dialog = stuckDialog)
+                assertTrue(single is DialogHandlerResult.Unhandled, "$dialogName must return Unhandled when close() returns false")
+                assertEquals(0, okCalls, "$dialogName must never tap OK")
+                assertEquals(1, closeCalls)
+
+                closeCalls = 0
+                var loopThrows = false
+                try {
+                    runHandleAllDialogsLoop(
+                        timeoutMs = 5000,
+                        handleOne = { handler.handleDialogs(dialog = stuckDialog) },
+                        consumeConfirmedRecoveryDialogName = { null },
+                        consumeCancelledRecoveryDialogName = { null },
+                        isDialogBannerVisible = { true },
+                        pendingState = PendingRecoveryDialog(),
+                        onHandled = null,
+                        onBannerStillVisible = {},
+                        onRecoveryDialogCompletedTurn = {},
+                    )
+                } catch (_: IllegalStateException) {
+                    loopThrows = true
+                }
+                assertTrue(loopThrows, "$dialogName with failing close() must bail out via IllegalStateException instead of spinning")
+                assertEquals(1, closeCalls, "$dialogName loop must stop on the first failed close instead of spinning until timeout")
+            }
+        }
+
+        @Test
+        fun `failed Career Alarm Clock decline returns Unhandled without marking retry policy skipped`() {
+            val fakeAlarmDialog =
+                object : com.steve1316.uma_android_automation.components.DialogInterface {
+                    override val name: String = "purchase_alarm_clock"
+                    override val title: String = "Purchase Alarm Clock"
+                    override val buttons: List<com.steve1316.uma_android_automation.components.BaseComponentInterface> = emptyList()
+                    override val closeButton: com.steve1316.uma_android_automation.components.BaseComponentInterface? = null
+                    override val okButton: com.steve1316.uma_android_automation.components.BaseComponentInterface? = null
+                }
+            var markedSkipped = 0
+            var closeCalls = 0
+            var loopThrows = false
+            try {
+                runHandleAllDialogsLoop(
+                    timeoutMs = 5000,
+                    handleOne = {
+                        DialogHandler.declineCampaignAlarmClock(
+                            dialog = fakeAlarmDialog,
+                            closeDialog = {
+                                closeCalls++
+                                false
+                            },
+                            markSkipped = { markedSkipped++ },
+                        )
+                    },
+                    consumeConfirmedRecoveryDialogName = { null },
+                    consumeCancelledRecoveryDialogName = { null },
+                    isDialogBannerVisible = { true },
+                    pendingState = PendingRecoveryDialog(),
+                    onHandled = null,
+                    onBannerStillVisible = {},
+                    onRecoveryDialogCompletedTurn = {},
+                )
+            } catch (_: IllegalStateException) {
+                loopThrows = true
+            }
+            assertTrue(loopThrows, "failed Career Alarm Clock close must bail out of dialog loop via IllegalStateException")
+            assertEquals(1, closeCalls, "must stop after the first failed close")
+            assertEquals(0, markedSkipped, "failed Career Alarm Clock close must not mark alarmClockPolicySkipped")
+
+            val okResult =
+                DialogHandler.declineCampaignAlarmClock(
+                    dialog = fakeAlarmDialog,
+                    closeDialog = {
+                        closeCalls++
+                        true
+                    },
+                    markSkipped = { markedSkipped++ },
+                )
+            assertTrue(okResult is DialogHandlerResult.Handled)
+            assertEquals(2, closeCalls)
+            assertEquals(1, markedSkipped, "successful Career Alarm Clock close must mark alarmClockPolicySkipped")
+
+            val dhSrc = source("bot/DialogHandler.kt")
+            val alarmBranch = dhSrc.substringAfter("\"purchase_alarm_clock\" -> {").substringBefore("\"purchase_daily_race_ticket\" -> {")
+            assertTrue(alarmBranch.contains("declineCampaignAlarmClock("), "Career Alarm Clock decline must route through declineCampaignAlarmClock")
         }
 
         private fun source(relative: String): String = File(kotlinRoot(), relative).readText().replace("\r\n", "\n")

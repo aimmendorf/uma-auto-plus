@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import com.steve1316.automation_library.utils.MessageLog
 import com.steve1316.uma_android_automation.CareerLaunchNavigator
 import com.steve1316.uma_android_automation.MainActivity
+import com.steve1316.uma_android_automation.NavigationResult
 import com.steve1316.uma_android_automation.StartModule
 import com.steve1316.uma_android_automation.bot.FrozenFrameTracker
 import com.steve1316.uma_android_automation.bot.Game
@@ -11,9 +12,12 @@ import com.steve1316.uma_android_automation.bot.GameReopen
 import com.steve1316.uma_android_automation.bot.Task
 import com.steve1316.uma_android_automation.bot.TaskResult
 import com.steve1316.uma_android_automation.bot.TaskResultCode
+import com.steve1316.uma_android_automation.bot.dismissResearchGaugeUpPopup
 import com.steve1316.uma_android_automation.bot.dismissUmaOutingPopup
 import com.steve1316.uma_android_automation.bot.miscFrozenGameReopens
 import com.steve1316.uma_android_automation.bot.reopenOutcomeWords
+import com.steve1316.uma_android_automation.bot.requestAccessibilityHalt
+import com.steve1316.uma_android_automation.reportableNavigationScreen
 import com.steve1316.uma_android_automation.components.ButtonCancel
 import com.steve1316.uma_android_automation.components.ButtonMenuBarHomeUnselected
 import com.steve1316.uma_android_automation.components.ButtonMenuBarRaceUnselected
@@ -60,13 +64,20 @@ abstract class MiscTask(game: Game) : Task(game) {
 
     private var actedIterations: Long = 0
 
+    private var lastIterationWaited: Boolean = false
+
+    /** Marks a WAIT iteration as no-tap so the next capture does not credit it toward frozen-game detection. */
+    protected fun recordNoTapWait() {
+        lastIterationWaited = true
+    }
+
     /** After a mode finished on Home: the Daily Legend Race, then Missions, Presents and the Club item request, each when turned on. */
     override fun start(maxRuntimeMinutes: Int): TaskResult {
         val result = super.start(maxRuntimeMinutes)
         if (result !is TaskResult.Success) return result
         if (!shouldRunFollowUps(result)) return result
         val stop =
-            runFollowUp("[LEGEND_RACE]") { GameLegendDevice.runFromSettings(game, ::handleIncidentalPopups) }
+            runFollowUp("[LEGEND_RACE]") { GameLegendDevice.runFromSettings(game, ::handleLegendRacePopup) }
                 ?: runFollowUp("[DAILY_EXTRAS]") { GameExtrasDevice.runFromSettings(game)?.let { "${it.joinToString("; ")}." } }
         return stop?.let { followUpStopResult(StartModule.queueStopReason) } ?: result
     }
@@ -84,19 +95,33 @@ abstract class MiscTask(game: Game) : Task(game) {
         return null
     }
 
+    @Volatile
+    internal var lastLegendPopupUnhandled: Boolean = false
+
+    /** Popup callback for the post-run Daily Legend Race follow-up: keeps its Close/Cancel/Back cleanup running when an unhandled dialog throws. */
+    internal fun handleLegendRacePopup(): Boolean {
+        lastLegendPopupUnhandled = false
+        return try {
+            handleIncidentalPopups()
+        } catch (e: IllegalStateException) {
+            lastLegendPopupUnhandled = true
+            MessageLog.w(TAG, "[LEGEND_RACE] Unhandled popup during follow-up: ${e.message}")
+            false
+        }
+    }
+
     /** Dismisses incidental popups (login bonus, gift, announcement) that can interrupt any misc flow; subclasses may override. */
     protected open fun handleIncidentalPopups(): Boolean {
         if (dismissUmaOutingPopup(game.imageUtils, game.imageUtils.getSourceBitmap())) {
             game.wait(1.5)
             return true
         }
-        return try {
-            tryHandleAllDialogs(timeoutMs = 5000)
-        } catch (e: IllegalStateException) {
-            // Misc tasks log an unhandled dialog and continue; they do not abort like Campaign.
-            MessageLog.w(TAG, "[WARN] handleIncidentalPopups:: Unhandled dialog: ${e.message}")
-            false
+        if (dismissResearchGaugeUpPopup(game.imageUtils, game.imageUtils.getSourceBitmap())) {
+            game.wait(1.5)
+            return true
         }
+        // Let unhandled dialogs propagate to Task.start() from in-loop callers; the post-run Legend Race follow-up catches them in handleLegendRacePopup().
+        return tryHandleAllDialogs(timeoutMs = 5000)
     }
 
     protected fun trackProgress(stateName: String, isUnknown: Boolean) {
@@ -126,7 +151,11 @@ abstract class MiscTask(game: Game) : Task(game) {
         }
 
         if (consecutiveUnknowns > MAX_CONSECUTIVE_UNKNOWNS) {
-            if (recoverFrozenGame()) return null
+            when (val recovery = recoverFrozenGame()) {
+                is FrozenGameRecovery.Recovered -> return null
+                is FrozenGameRecovery.Failed -> return recovery.error
+                FrozenGameRecovery.NotTriggered -> Unit
+            }
             val msg =
                 "Safety bailout: $MAX_CONSECUTIVE_UNKNOWNS consecutive UNKNOWN screen detections. " +
                     "Game UI may have changed or the bot is on an unexpected screen."
@@ -135,7 +164,11 @@ abstract class MiscTask(game: Game) : Task(game) {
         }
 
         if (iterationsWithoutProgress > MAX_STUCK_ITERATIONS) {
-            if (recoverFrozenGame()) return null
+            when (val recovery = recoverFrozenGame()) {
+                is FrozenGameRecovery.Recovered -> return null
+                is FrozenGameRecovery.Failed -> return recovery.error
+                FrozenGameRecovery.NotTriggered -> Unit
+            }
             val msg =
                 "Safety bailout: stuck in state $lastKnownStateName for $MAX_STUCK_ITERATIONS " +
                     "consecutive iterations without progress."
@@ -146,32 +179,44 @@ abstract class MiscTask(game: Game) : Task(game) {
         return null
     }
 
+    private sealed interface FrozenGameRecovery {
+        data object NotTriggered : FrozenGameRecovery
+
+        data object Recovered : FrozenGameRecovery
+
+        data class Failed(val error: TaskResult.Error) : FrozenGameRecovery
+    }
+
     /**
      * One restart per run for a game that stopped drawing, then Home through the between-run navigator, which knows the
-     * title screen and the login popups; these modes then start over from Home. False leaves the bailout as it was.
+     * title screen and the login popups; these modes then start over from Home. Preserves post-restart navigation
+     * failure attribution (reasonKey, reasonScreen, and accessibility halt keys) instead of falling through to a generic bailout.
      */
-    private fun recoverFrozenGame(): Boolean {
+    private fun recoverFrozenGame(): FrozenGameRecovery {
         // A restart only brings the forced update prompt back.
         if (DialogUtils.gameUpdatePromptShown(game.imageUtils)) DialogUtils.stopForGameUpdate()
         // The rails run before this iteration's capture; one fresh frame shows whether the last tap moved the screen.
         frames.record(game.frozenFrameGridOf(game.imageUtils.getSourceBitmap()), actedIterations, System.currentTimeMillis())
         val frozen = frames.frozen(System.currentTimeMillis())
-        if (!miscFrozenGameReopens(frozen, { game.otherAppInFront() }, { game.ownInputReachesScreen() }, frozenGameReopens)) return false
+        if (!miscFrozenGameReopens(frozen, { game.otherAppInFront() }, { game.ownInputReachesScreen() }, frozenGameReopens)) {
+            return FrozenGameRecovery.NotTriggered
+        }
         frozenGameReopens++
         val reopen = game.reopenGame(attempt = 2)
         MessageLog.w(TAG, "[RECOVERY] The game stopped responding on a screen the bot knows (its own taps still reach the screen): ${reopenOutcomeWords(reopen)}.")
-        if (reopen == GameReopen.NOT_DISPATCHED) return false
+        if (reopen == GameReopen.NOT_DISPATCHED) return FrozenGameRecovery.Failed(miscFrozenReopenNotDispatchedResult())
         val home = CareerLaunchNavigator(game.myContext).use { it.navigate(reuseLastLaunchSetup = true, finalizeToHome = true, previousCareerComplete = false) }
         if (!StartModule.finalFinalizeReachedHome(home.success, home.lastDetectedState)) {
             MessageLog.w(TAG, "[RECOVERY] The restarted game did not reach Home (state=${home.lastDetectedState}, ${home.failureReason}); stopping this run.")
-            return false
+            return FrozenGameRecovery.Failed(miscFrozenRecoveryFailureResult(home))
         }
         MessageLog.i(TAG, "[RECOVERY] Back on Home after the restart; starting this mode over from Home.")
         consecutiveUnknowns = 0
         iterationsWithoutProgress = 0
         lastKnownStateName = ""
         frames.reset()
-        return true
+        lastIterationWaited = false
+        return FrozenGameRecovery.Recovered
     }
 
     /** Home to the Race tab through the bottom nav. */
@@ -205,12 +250,41 @@ abstract class MiscTask(game: Game) : Task(game) {
         }
     }
 
+    internal fun recordActedForCapture(): Long {
+        // A recognised state's handler taps; an UNKNOWN or no-tap WAIT iteration does not.
+        if (lastKnownStateName.isNotEmpty() && consecutiveUnknowns == 0 && !lastIterationWaited) actedIterations++
+        lastIterationWaited = false
+        return actedIterations
+    }
+
     /** One bitmap shared across the template checks of an iteration, as Campaign.checkMainScreen does. */
     protected fun captureSourceBitmap(): Bitmap =
         game.imageUtils.getSourceBitmap().also {
-            // A recognised state's handler taps; an UNKNOWN iteration only waits. A handler whose button is missing taps
-            // nothing, so this can overcount; the probe still has to show the bot's taps arriving.
-            if (lastKnownStateName.isNotEmpty() && consecutiveUnknowns == 0) actedIterations++
+            recordActedForCapture()
             frames.record(game.frozenFrameGridOf(it), actedIterations, System.currentTimeMillis())
         }
+}
+
+internal fun miscFrozenReopenNotDispatchedResult(): TaskResult.Error {
+    StartModule.gameRecoveryFailed = true
+    return TaskResult.Error(
+        code = TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION,
+        message = "The frozen game could not be reopened.",
+        reasonKey = "GAME_UNRECOVERABLE",
+    )
+}
+
+internal fun miscFrozenRecoveryFailureResult(home: NavigationResult): TaskResult.Error {
+    val key = home.reasonKey.ifEmpty { "GAME_UNRECOVERABLE" }
+    if (StartModule.isAccessibilityHaltReasonKey(key)) {
+        requestAccessibilityHalt(key)
+    } else if (home.lastDetectedState != "STOPPED" && home.failureReason != CareerLaunchNavigator.STOPPED_DURING_NAVIGATION) {
+        StartModule.gameRecoveryFailed = true
+    }
+    return TaskResult.Error(
+        code = TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION,
+        message = "The restarted game did not reach Home (state=${home.lastDetectedState}): ${home.failureReason}",
+        reasonKey = key,
+        reasonScreen = reportableNavigationScreen(home.lastDetectedState),
+    )
 }

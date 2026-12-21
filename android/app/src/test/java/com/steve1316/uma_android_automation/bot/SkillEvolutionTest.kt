@@ -918,6 +918,65 @@ class SkillEvolutionTest {
             assertTrue(selected.blocks[0].selected, "Selected radio circle to the left of the card must still read true")
             assertTrue(selected.dontEvolveRows[0].blockAlreadySelected)
         }
+
+        @Test
+        fun `evolveSkills false selects Don't evolve across pages without tapping evolution options`() {
+            val device =
+                FakeSkillEvolutionDevice(
+                    pages =
+                        mutableListOf(
+                            mutableListOf(FakeSkillEvolutionDevice.FakeBlock("Glittering Star", optionY = 500.0, dontEvolveY = 720.0)),
+                            mutableListOf(FakeSkillEvolutionDevice.FakeBlock("Lightning Step", optionY = 520.0, dontEvolveY = 740.0)),
+                        ),
+                    hasFollowUpConfirm = true,
+                )
+            val logs = mutableListOf<String>()
+            val outcome = SkillEvolutionRunner.resolve(device, evolveSkills = false) { logs += it }
+            assertEquals(SkillEvolutionOutcome.Confirmed, outcome)
+            assertEquals(listOf(720.0, 740.0), device.taps.map { it.second })
+            assertTrue(device.taps.all { it.third == "skill_evolution_dont_evolve" }, "Must tap only Don't evolve: ${device.taps}")
+            assertEquals(1, device.scrollDowns)
+            assertEquals(1, device.confirmTaps)
+            assertEquals(1, device.followUpTaps)
+            assertTrue(logs.any { it.contains("Evolve Skills On Completion is off") }, logs.toString())
+            assertTrue(logs.none { it.contains("(fallback)") }, logs.toString())
+        }
+
+        @Test
+        fun `Don't evolve template matches supply rows missed by OCR and deduplicate against OCR hits`() {
+            val img = requireNotNull(javaClass.getResourceAsStream("/fixtures/postcareer/skill_evolution_two_scrolled.png")).use { FixturePng.read(it) }
+            val sampler = SparkPixelSampler { x, y -> img.getRGB(x, y) }
+            // Omit OCR for the first "Don't evolve" row (y=710) and include OCR for the second (y=1526);
+            // pass template centers for both plus an out-of-viewport point above listTopY.
+            val ocr =
+                listOf(
+                    EvolutionOcrBlock(430, 475, 290, "Very Important Positioning"),
+                    EvolutionOcrBlock(1245, 1290, 290, "Speedy Santa"),
+                    EvolutionOcrBlock(1506, 1546, 180, "Don't evolve"),
+                )
+            val templatePoints =
+                listOf(
+                    287.0 to 120.0,
+                    287.0 to 710.0,
+                    287.0 to 1528.0,
+                )
+            val analysis =
+                analyzeSkillEvolutionFrameDetailed(
+                    sampler,
+                    img.width,
+                    img.height,
+                    ocr,
+                    listTopY = 260,
+                    listBottomY = 1555,
+                    dontEvolveTemplatePoints = templatePoints,
+                )
+            assertEquals(2, analysis.dontEvolveRows.size, "Expected 1 template-supplied + 1 deduplicated OCR row: ${analysis.dontEvolveRows}")
+            assertTrue(abs(analysis.dontEvolveRows[0].tapY - 710.0) <= 5.0)
+            assertTrue(analysis.dontEvolveRows[0].tapX in 85.0..140.0, "Template tapX should land in radio column: ${analysis.dontEvolveRows[0].tapX}")
+            assertTrue(analysis.dontEvolveRows[0].selected, "Template-supplied row at y=710 must read the green selected radio dot")
+            assertTrue(abs(analysis.dontEvolveRows[1].tapY - 1526.0) <= 5.0)
+            assertFalse(analysis.dontEvolveRows[1].selected)
+        }
     }
 
     @Test
@@ -945,6 +1004,9 @@ class SkillEvolutionTest {
         assertTrue(src.contains("LaunchScreenState.SKILL_EVOLUTION_CUT_IN -> handleSkillEvolutionCutIn()"))
         val handler = src.substringAfter("private fun handleSkillEvolutionDialog()").substringBefore("private fun isTrainingSelection(")
         assertTrue(handler.contains("CoordinateTap.tap(gestureUtils, x, y, label)"))
+        assertTrue(handler.contains("SettingsHelper.getBooleanSetting(\"runQueue\", \"evolveSkillsOnCompletion\", true)"))
+        assertTrue(handler.contains("LabelSkillDontEvolve.findAll(iu, sourceBitmap = bitmap)"))
+        assertTrue(handler.contains("SkillEvolutionRunner.resolve(device, evolveSkills = evolveSkills)"))
         val cutInHandler = src.substringAfter("private fun handleSkillEvolutionCutIn()").substringBefore("private fun isTrainingSelection(")
         assertTrue(cutInHandler.contains("postEvolutionCutInStep(isSkillEvolutionCutIn(bitmap))"))
         assertTrue(cutInHandler.contains("CoordinateTap.tap("))

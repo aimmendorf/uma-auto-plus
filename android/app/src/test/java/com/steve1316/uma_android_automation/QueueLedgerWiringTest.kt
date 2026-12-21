@@ -55,8 +55,8 @@ class QueueLedgerWiringTest {
         @Test
         fun `each queueHaltReason assignment records its ending right beside it`() {
             val sites = Regex("queueHaltReason = (?!null\\b)").findAll(session).map { it.range.first }.toList()
-            // Twenty-one: the original sixteen plus three duplicate-resolver pending-run halts, one career-to-misc finalize halt, and one in-flight career error halt.
-            assertEquals(21, sites.size, "the halt sites")
+            // Twenty-three: the original sixteen plus three duplicate-resolver pending-run halts, one career-to-misc finalize halt, one in-flight career error halt, one queue-state write failure halt, and one actionable recovery halt.
+            assertEquals(23, sites.size, "the halt sites")
             val ends =
                 sites.map { site ->
                     val block = session.substring(site, session.indexOf('\n', session.indexOf('\n', site) + 1))
@@ -106,12 +106,13 @@ class QueueLedgerWiringTest {
             val reasons =
                 setOf(
                     "ledger.reasonKey = \"CAREER_NOT_FINISHED\"",
-                    "ledger.reasonKey = accessibilityKey",
+                    "ledger.reasonKey = errorHaltPlan.reasonKey",
                     "ledger.reasonKey = \"GAME_LOADING_STALLED\"",
                     "ledger.reasonKey = inFlightCareerErrorReasonKey(runError)",
+                    "ledger.reasonKey = \"QUEUE_STATE_WRITE_FAILED\"",
                 )
             val sites = Regex(Regex.escape("ledger.haltEnd = SessionEnd.RUN_HALTED")).findAll(session).toList()
-            assertEquals(5, sites.size, "all five RUN_HALTED sites")
+            assertEquals(7, sites.size, "all seven RUN_HALTED sites")
             val observed =
                 sites.map { site ->
                     val next = session.substring(site.range.last).lineSequence().drop(1).first().trim()
@@ -209,7 +210,7 @@ class QueueLedgerWiringTest {
             val classify = writer.indexOf("classifySessionEnd(facts)")
             val store = writer.indexOf("ledger.report(verdict, System.currentTimeMillis()).also { QueueLedger.finishSession(context, it) }")
             assertTrue(classify in 0 until store)
-            assertTrue(writer.contains("queueStateActive = loadQueueState(context) != null"))
+            assertTrue(writer.contains("queueStateActive = resolveQueueStateActive(ledger) { loadQueueState(context, throwOnError = true) != null }"))
             assertTrue(writer.contains("stopByBot = queueStopReason != null"))
             assertTrue(writer.contains("if (verdict.end == SessionEnd.STOPPED_BY_BOT) ledger.reasonKey = queueStopKey.orEmpty()"))
         }
@@ -359,7 +360,7 @@ class QueueLedgerWiringTest {
         @Test
         fun `the launching phase refreshes the open record too`() {
             val launching = after("saveQueueState(context, active = true, currentRun = i, totalRuns = totalRuns, phase = PHASE_LAUNCHING, completedRuns = completedRuns)")
-            val next = launching.lineSequence().drop(1).take(4).joinToString("\n")
+            val next = launching.lineSequence().drop(1).take(5).joinToString("\n")
             assertTrue(next.contains("ledger.phase = StartModule.PHASE_LAUNCHING") && next.contains("QueueLedger.refreshOpenSession("), next)
         }
     }

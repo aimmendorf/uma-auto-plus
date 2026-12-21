@@ -447,7 +447,7 @@ class ComponentClickProductionPathTest {
         assertFalse(confirmNav.contains("ButtonOk.click("))
 
         val game = mainSource("bot/Game.kt")
-        val settlePress = methodBody(game, "    private fun pressResumeSettle(step: ResumeSettleStep): Boolean =")
+        val settlePress = methodBody(game, "    private fun pressResumeSettle(step: ResumeSettleStep): Boolean {")
         assertTrue(settlePress.contains("confirmValidatedSkillListExit("))
         assertTrue(settlePress.contains("ButtonOk.clickValidated("))
         assertTrue(settlePress.contains("sourceBitmap = validatedBitmap"))
@@ -514,7 +514,7 @@ class ComponentClickProductionPathTest {
         assertTrue(handleBody.contains("finalizeTrainingExecution("))
         assertTrue(handleBody.contains("execute = { executeTraining(trainingSelected) }"))
         assertTrue(handleBody.contains("if (executionOutcome.turnAdvanced)"))
-        assertTrue(handleBody.contains("executeTrainingClick("))
+        assertTrue(handleBody.contains("executeTrainingWithWarningDismissal("))
         assertTrue(handleBody.contains("clickButton = { forcedFinaleWitButton(game.scenario).click(game.imageUtils, taps = 3) }"))
     }
 
@@ -648,14 +648,14 @@ class ComponentClickProductionPathTest {
         assertTrue(postRunBody.contains("handlePostRunOrCareerEndSkillList("))
 
         val game = mainSource("bot/Game.kt")
-        val pressBody = methodBody(game, "    private fun pressResumeSettle(step: ResumeSettleStep): Boolean =")
+        val pressBody = methodBody(game, "    private fun pressResumeSettle(step: ResumeSettleStep): Boolean {")
         assertTrue(pressBody.contains("executeResumeSettlePress("))
         assertTrue(pressBody.contains("isStopped = ::isGestureAborted"))
 
         val skillList = mainSource("types/SkillList.kt")
         val cancelBody = methodBody(skillList, "    fun cancelAndExit(): Boolean {")
         assertTrue(cancelBody.contains("cancelAndExitSkillList("))
-        assertTrue(cancelBody.contains("isStopped = { !BotService.isRunning || StartModule.queueStopRequested }"))
+        assertTrue(cancelBody.contains("isStopped = ::isGestureAborted"))
     }
 
     @Test
@@ -752,5 +752,236 @@ class ComponentClickProductionPathTest {
         assertTrue(postRunSkillBody.contains("return careerNotFinished("))
         val postRunBody = methodBody(navigator, "    private fun handlePostRunResults(): TransitionResult {")
         assertTrue(postRunBody.contains("handlePostRunOrCareerEndSkillList("))
+    }
+
+    @Test
+    fun `shared race controls stay off on cold starts and stop or skip raised during lookup aborts component gestures`() {
+        // 1. Cold start on Daily Race / Team Trials through Game.start() or single-run must not allow shared race controls.
+        assertFalse(
+            CareerLaunchNavigator.shouldAllowSharedRaceControls(
+                careerInFlight = false,
+                resumingInProgressCareer = false,
+                liveGameAttached = false,
+                careerResumed = false,
+                careerLaunchInitiated = false,
+                followsFinishedCareer = false,
+                newCareerLaunched = false,
+            ),
+            "fresh cold-start navigator must not classify shared Daily Race / Team Trials controls as active career",
+        )
+        // Resumed or in-flight career allows shared race controls so paddock/lineup handoff still works.
+        assertTrue(
+            CareerLaunchNavigator.shouldAllowSharedRaceControls(
+                careerInFlight = true,
+                resumingInProgressCareer = false,
+                liveGameAttached = false,
+                careerResumed = false,
+                careerLaunchInitiated = false,
+                followsFinishedCareer = false,
+                newCareerLaunched = false,
+            ),
+        )
+        // After a finished career (before newCareerLaunched), shared race controls stay off.
+        assertFalse(
+            CareerLaunchNavigator.shouldAllowSharedRaceControls(
+                careerInFlight = true,
+                resumingInProgressCareer = false,
+                liveGameAttached = false,
+                careerResumed = false,
+                careerLaunchInitiated = true,
+                followsFinishedCareer = true,
+                newCareerLaunched = false,
+            ),
+        )
+
+        // 2. Stop or Skip raised during template lookup produces zero gesture in dispatchStopCheckedComponentClick.
+        var stopped = false
+        var tapped = false
+        val abortedDuringLookup =
+            dispatchStopCheckedComponentClick(
+                isStopped = { stopped },
+                findPoint = {
+                    stopped = true
+                    Point(540.0, 960.0)
+                },
+                performTap = {
+                    tapped = true
+                    true
+                },
+            )
+        assertFalse(abortedDuringLookup)
+        assertFalse(tapped, "stop or skip raised during lookup must never dispatch a gesture")
+
+        // 3. backOutOfTrainingSelection aborts without tapping Back when stopped before or during detection.
+        var backTapped = false
+        var trainingStopped = false
+        val backedOut =
+            com.steve1316.uma_android_automation.bot.Game.backOutOfTrainingSelection(
+                onTrainingSelection = {
+                    trainingStopped = true
+                    true
+                },
+                pressBack = {
+                    backTapped = true
+                    true
+                },
+                settle = {},
+                onTrainingMenu = { true },
+                isStopped = { trainingStopped },
+            )
+        assertFalse(backedOut)
+        assertFalse(backTapped, "stop raised during training-selection check must suppress Back tap")
+
+        // 4. Verify production wiring in CareerLaunchNavigator and Game.
+        val navSrc = mainSource("CareerLaunchNavigator.kt")
+        assertTrue(navSrc.contains("allowSharedRaceControls: Boolean = false"))
+        assertTrue(navSrc.contains("allowSharedRaceControls = allowSharedRaceControlsNow()"))
+        val gameSrc = mainSource("bot/Game.kt")
+        assertTrue(gameSrc.contains("ButtonCancel.clickIfNotStopped(imageUtils, isStopped = ::isGestureAborted)"))
+        assertTrue(gameSrc.contains("ButtonReset.clickIfNotStopped(imageUtils, isStopped = ::isGestureAborted, onTapStarted = { resetTapStarted = true })"))
+        assertTrue(gameSrc.contains("ButtonBack.clickIfNotStopped(imageUtils, isStopped = ::isGestureAborted)"))
+    }
+
+    @Test
+    fun `foreground generation change after capture rejects both plain click and coordinate fallback tap`() {
+        val imageUtils = allocate(CustomImageUtils::class.java)
+        val bitmap = allocate(Bitmap::class.java)
+        var tapCount = 0
+        val button =
+            object : ComponentInterface {
+                override val template: Template = Template("components/next")
+
+                override fun find(imageUtils: CustomImageUtils, region: IntArray?, tries: Int, confidence: Double?): Pair<Point?, Bitmap> =
+                    Pair(Point(540.0, 1720.0), bitmap)
+
+                override fun findImageWithBitmap(imageUtils: CustomImageUtils, sourceBitmap: Bitmap, region: IntArray?, confidence: Double?): Point? =
+                    Point(540.0, 1720.0)
+
+                override fun tapDispatched(x: Double, y: Double, imageName: String?, taps: Int): Boolean {
+                    tapCount++
+                    return true
+                }
+            }
+
+        val prevOwnUi = OwnUiForeground.resumed
+        try {
+            OwnUiForeground.resumed = false
+            val captureGen = OwnUiForeground.generation()
+            // Foreground flickers between capture and click/fallback.
+            OwnUiForeground.resumed = true
+            OwnUiForeground.resumed = false
+            assertFalse(
+                button.click(imageUtils, sourceBitmap = bitmap, expectedGeneration = captureGen),
+                "plain click with expectedGeneration must abort when foreground flickered after capture",
+            )
+            assertEquals(0, tapCount)
+            assertFalse(
+                com.steve1316.uma_android_automation.bot.CoordinateTap.shouldAllowCoordinateFallback(captureGen),
+                "coordinate fallback must be refused when foreground generation changed since capture",
+            )
+            val freshGen = OwnUiForeground.generation()
+            assertTrue(
+                com.steve1316.uma_android_automation.bot.CoordinateTap.shouldAllowCoordinateFallback(freshGen),
+                "coordinate fallback stays allowed when foreground is unchanged",
+            )
+            assertTrue(button.click(imageUtils, sourceBitmap = bitmap, expectedGeneration = freshGen))
+            assertEquals(1, tapCount)
+
+            val navSrc = mainSource("CareerLaunchNavigator.kt")
+            assertTrue(navSrc.contains("ButtonNext.click(iu, sourceBitmap = bitmap, expectedGeneration = captureGen)"))
+            assertTrue(navSrc.contains("CoordinateTap.tapIfForegroundUnchanged("))
+            assertTrue(navSrc.contains("\"nav_event_rewards_summary_advance\",\n                    captureGeneration = captureGen"))
+            assertTrue(navSrc.contains("\"umamusume_details_close\",\n                        captureGeneration = captureGen"))
+            assertTrue(navSrc.contains("\"tp_plus_one\",\n                captureGeneration = quantityGen"))
+        } finally {
+            OwnUiForeground.resumed = prevOwnUi
+        }
+    }
+
+    @Test
+    fun `BaseComponentInterface tap returns false without dispatching after an OwnUiForeground hold`() {
+        var dispatched = 0
+        val component =
+            object : ComponentInterface {
+                override val template: Template = Template("components/next")
+
+                override fun tapDispatched(x: Double, y: Double, imageName: String?, taps: Int): Boolean {
+                    dispatched++
+                    return true
+                }
+            }
+        val prevOwnUi = OwnUiForeground.resumed
+        val prevRunning = com.steve1316.automation_library.utils.BotService.isRunning
+        val prevStop = com.steve1316.uma_android_automation.StartModule.queueStopRequested
+        try {
+            com.steve1316.automation_library.utils.BotService.isRunning = true
+            com.steve1316.uma_android_automation.StartModule.queueStopRequested = false
+            OwnUiForeground.resumed = true
+            val releaser =
+                Thread {
+                    Thread.sleep(60)
+                    OwnUiForeground.resumed = false
+                }
+            releaser.start()
+            val result = component.tap(540.0, 960.0)
+            releaser.join(2000)
+            assertFalse(result, "tap() must return false when OwnUiForeground.waitForGame() held for our own UI")
+            assertEquals(0, dispatched, "tap() must never dispatch a gesture after an own-UI foreground hold")
+
+            val normalResult = component.tap(540.0, 960.0)
+            assertTrue(normalResult, "tap() dispatches normally when game is in front")
+            assertEquals(1, dispatched)
+        } finally {
+            OwnUiForeground.resumed = prevOwnUi
+            com.steve1316.automation_library.utils.BotService.isRunning = prevRunning
+            com.steve1316.uma_android_automation.StartModule.queueStopRequested = prevStop
+        }
+    }
+
+    @Test
+    fun `dispatchComponentClick aborts tap when Stop or interrupt is active`() {
+        val prevStop = com.steve1316.uma_android_automation.StartModule.queueStopRequested
+        try {
+            com.steve1316.uma_android_automation.StartModule.queueStopRequested = true
+            var tapped = 0
+            var afterCalled = 0
+            val result =
+                dispatchComponentClick(
+                    point = Point(540.0, 960.0),
+                    performTap = {
+                        tapped++
+                        true
+                    },
+                    afterTap = { afterCalled++ },
+                    startGeneration = 1L,
+                    currentGeneration = { 1L },
+                    ownUiInFront = { false },
+                    waitForGame = { false },
+                )
+            assertFalse(result, "dispatchComponentClick must abort when queueStopRequested is set")
+            assertEquals(0, tapped, "stopped click must never invoke performTap")
+            assertEquals(0, afterCalled)
+
+            // Custom isStopped predicate (e.g. isGestureAborted with queueSkipRequested) also aborts before performTap.
+            com.steve1316.uma_android_automation.StartModule.queueStopRequested = false
+            assertFalse(
+                dispatchComponentClick(
+                    point = Point(540.0, 960.0),
+                    performTap = {
+                        tapped++
+                        true
+                    },
+                    afterTap = { afterCalled++ },
+                    startGeneration = 1L,
+                    currentGeneration = { 1L },
+                    ownUiInFront = { false },
+                    waitForGame = { false },
+                    isStopped = { true },
+                ),
+            )
+            assertEquals(0, tapped)
+        } finally {
+            com.steve1316.uma_android_automation.StartModule.queueStopRequested = prevStop
+        }
     }
 }

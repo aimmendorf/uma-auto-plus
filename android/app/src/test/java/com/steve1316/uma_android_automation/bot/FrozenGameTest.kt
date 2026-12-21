@@ -280,8 +280,9 @@ class FrozenGameTest {
 
             val misc = source("bot/misc/MiscTask.kt")
             val rails = misc.substring(misc.indexOf("protected fun checkSafetyRails()"), misc.indexOf("private fun recoverFrozenGame()"))
-            assertEquals(2, rails.split("if (recoverFrozenGame()) return null").size - 1, "both the UNKNOWN and the stuck bailout")
-            assertTrue(rails.indexOf("MAX_ITERATIONS_SAFETY) {") < rails.indexOf("if (recoverFrozenGame())"), "the iteration cap never restarts")
+            assertEquals(2, rails.split("when (val recovery = recoverFrozenGame())").size - 1, "both the UNKNOWN and the stuck bailout")
+            assertEquals(2, rails.split("is FrozenGameRecovery.Failed -> return recovery.error").size - 1, "both bailouts preserve post-restart navigation attribution")
+            assertTrue(rails.indexOf("MAX_ITERATIONS_SAFETY) {") < rails.indexOf("when (val recovery = recoverFrozenGame())"), "the iteration cap never restarts")
             val recover = misc.substring(misc.indexOf("private fun recoverFrozenGame()"))
             assertTrue(recover.indexOf("game.reopenGame(attempt = 2)") < recover.indexOf("MessageLog.w(TAG, \"[RECOVERY]"), "the reopen acts before anything is logged")
             assertTrue(recover.contains("navigate(reuseLastLaunchSetup = true, finalizeToHome = true, previousCareerComplete = false)"))
@@ -565,7 +566,11 @@ class FrozenGameTest {
         fun `the Main screen read and the energy stop reach the reopen before anything is logged, and never hold the gesture service`() {
             val campaign = source("bot/Campaign.kt")
             // Fed right after the date read; one watch per Campaign, so a new run (a resume) starts empty.
-            assertTrue(campaign.contains("val dateChanged = updateDate()\n            if (watchSameTurn(sourceBitmap)) return true\n"))
+            assertTrue(
+                campaign.contains(
+                    "preserveFreshPreHookDateRead(date, preHookFresh, preHookDayExact, preHookDay)\n            if (watchSameTurn(sourceBitmap)) return true\n",
+                ),
+            )
             assertTrue(campaign.contains("    private val sameTurn = SameTurnWatch()\n"))
 
             val watch = campaign.substring(campaign.indexOf("private fun watchSameTurn("), campaign.indexOf("private fun sameTurnProbe("))
