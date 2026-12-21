@@ -747,6 +747,101 @@ class BetweenRunDialogsTest {
         }
 
         @Test
+        fun `loading screen during Home detection or lookup is never accepted as usable Home and waits instead of halting`() {
+            // 1. Live Now Loading frame captured after tapping Home tab from an event page matches LabelNowLoading in bottomHalf.
+            val loadingImg =
+                requireNotNull(javaClass.getResourceAsStream("/fixtures/titlescreen/queue_start_now_loading_bottom.png")) {
+                    "missing fixture titlescreen/queue_start_now_loading_bottom.png"
+                }.use { FixturePng.read(it) }
+            assertEquals(1080, loadingImg.width)
+            assertEquals(960, loadingImg.height)
+            val nowLoadingTmpl =
+                repoFile("android/app/src/main/assets/images/components/label/now_loading.png").inputStream().use {
+                    FixturePng.read(it)
+                }
+            fun toGray(img: FixturePng): DoubleArray =
+                DoubleArray(img.width * img.height) { idx ->
+                    val argb = img.getRGB(idx % img.width, idx / img.width)
+                    0.114 * ((argb shr 16) and 0xFF) + 0.587 * ((argb shr 8) and 0xFF) + 0.299 * (argb and 0xFF)
+                }
+            val lg = toGray(loadingImg)
+            val tg = toGray(nowLoadingTmpl)
+            val tMean = tg.average()
+            val tc = DoubleArray(tg.size) { tg[it] - tMean }
+            val tNorm = kotlin.math.sqrt(tc.sumOf { it * it })
+            val n = tg.size.toDouble()
+            // Measure template match around the bottom-right Now Loading label (x=620..680, y=850..900).
+            var best = -1.0
+            for (oy in 850..900) {
+                for (ox in 620..680) {
+                    var sum = 0.0
+                    var sq = 0.0
+                    var cross = 0.0
+                    for (ty in 0 until nowLoadingTmpl.height) {
+                        val row = (oy + ty) * loadingImg.width + ox
+                        val trow = ty * nowLoadingTmpl.width
+                        for (tx in 0 until nowLoadingTmpl.width) {
+                            val p = lg[row + tx]
+                            sum += p
+                            sq += p * p
+                            cross += p * tc[trow + tx]
+                        }
+                    }
+                    val variance = sq - sum * sum / n
+                    if (variance > 1e-9) {
+                        val score = cross / (kotlin.math.sqrt(variance) * tNorm)
+                        if (score > best) best = score
+                    }
+                }
+            }
+            assertTrue(best >= 0.90, "LabelNowLoading must match queue_start_now_loading_bottom.png (got $best)")
+
+            // 2. isUsableHomeScreen must reject any frame where a loading screen is showing.
+            assertFalse(
+                CareerLaunchNavigator.isUsableHomeScreen(
+                    careerButtonMatched = true,
+                    dialogBannerUp = false,
+                    titleScreenShown = false,
+                    umaOutingBannerShown = false,
+                    loadingScreenShown = true,
+                ),
+                "a Now Loading / Connecting screen must not classify as usable HOME_SCREEN",
+            )
+
+            // 3. Production wiring: both Home detections in detectScreenState and the fresh-frame guard in handleHomeScreen
+            // reject loading frames and return Continue instead of running CAREER detectors and halting.
+            val detectHomeGuard =
+                detect
+                    .substringAfter("ButtonCareerHome.check(iu, sourceBitmap = bitmap) &&")
+                    .substringBefore("return LaunchScreenState.HOME_SCREEN")
+            assertTrue(
+                detectHomeGuard.contains("loadingScreenShown = gameLoading(bitmap)"),
+                "detectScreenState ButtonCareerHome must pass gameLoading(bitmap) to isUsableHomeScreen",
+            )
+            assertTrue(
+                detect.contains(
+                    "ButtonMenuBarHomeSelected.check(iu, sourceBitmap = bitmap) &&\n" +
+                        "            !hasDialogBannerForHomeGuard(bitmap) &&\n" +
+                        "            !isTitleScreen(bitmap) &&\n" +
+                        "            !gameLoading(bitmap)",
+                ),
+                "detectScreenState ButtonMenuBarHomeSelected must reject frames where gameLoading(bitmap) is true",
+            )
+            val homeHandler = body(navigator, "private fun handleHomeScreen(")
+            val guardIdx = homeHandler.indexOf("isUsableHomeScreen(")
+            val clickIdx = homeHandler.indexOf("ButtonCareerHome.click(")
+            val handleHomeGuard = homeHandler.substring(guardIdx, clickIdx)
+            assertTrue(
+                handleHomeGuard.contains("loadingScreenShown = loading"),
+                "handleHomeScreen must pass live loading state to isUsableHomeScreen before trying CAREER detectors",
+            )
+            assertTrue(
+                homeHandler.substring(0, guardIdx).contains("val loading = gameLoading(bitmap)"),
+                "handleHomeScreen must evaluate gameLoading(bitmap) before isUsableHomeScreen",
+            )
+        }
+
+        @Test
         fun `the handler presses only the step's taps and stops on a failure`() {
             val handler = body(navigator, "private fun handleBetweenRunDialog(")
             assertEquals(emptyList<String>(), Regex("[\\w.]+\\.click\\([^)]*\\)").findAll(handler).map { it.value }.toList())
@@ -891,7 +986,7 @@ class BetweenRunDialogsTest {
             assertEquals(1, Regex("return LaunchScreenState\\.GAME_LOADING").findAll(pillBlock).count())
             // A pill without the label still reaches the tap-to-continue return, with nothing else in between.
             assertTrue(pillBlock.contains("MessageLog.i(TAG, \"[NAV] Skip pill -> TAP_TO_CONTINUE, not the launch Quick Mode screen: \$reason.\")"))
-            assertEquals(2, Regex("gameLoading\\(bitmap\\)").findAll(detect).count(), "the pill block and the unknown-frame fallback, nowhere else")
+            assertEquals(4, Regex("gameLoading\\(bitmap\\)").findAll(detect).count(), "the pill block, the two Home checks, and the unknown-frame fallback, nowhere else")
             assertTrue(detect.indexOf("isTrainingSelection(bitmap)") < pill, "the Training selection screen is still recognised first")
         }
 

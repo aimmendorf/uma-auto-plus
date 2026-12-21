@@ -1284,7 +1284,9 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             dialogBannerUp: Boolean,
             titleScreenShown: Boolean,
             umaOutingBannerShown: Boolean,
-        ): Boolean = careerButtonMatched && !dialogBannerUp && !titleScreenShown && !umaOutingBannerShown
+            loadingScreenShown: Boolean = false,
+        ): Boolean =
+            careerButtonMatched && !dialogBannerUp && !titleScreenShown && !umaOutingBannerShown && !loadingScreenShown
 
         /**
          * Whether the current frame is the launch Final Confirmation screen. The Start Career
@@ -3367,6 +3369,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 dialogBannerUp = hasDialogBannerForHomeGuard(bitmap),
                 titleScreenShown = isTitleScreen(bitmap),
                 umaOutingBannerShown = LabelUmaOutingBanner.check(iu, sourceBitmap = bitmap),
+                loadingScreenShown = gameLoading(bitmap),
             )
         ) {
             return LaunchScreenState.HOME_SCREEN
@@ -3827,7 +3830,8 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         // with the CAREER button obscured by decorative banners.
         if (ButtonMenuBarHomeSelected.check(iu, sourceBitmap = bitmap) &&
             !hasDialogBannerForHomeGuard(bitmap) &&
-            !isTitleScreen(bitmap)
+            !isTitleScreen(bitmap) &&
+            !gameLoading(bitmap)
         ) {
             return LaunchScreenState.HOME_SCREEN
         }
@@ -7560,14 +7564,21 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         }
         MessageLog.i(TAG, "[NAV] On home screen. Attempting to click CAREER button (multi-detector)...")
         val bitmap = iu.getSourceBitmap()
+        val loading = gameLoading(bitmap)
         if (!isUsableHomeScreen(
                 careerButtonMatched = true,
                 dialogBannerUp = hasDialogBannerForHomeGuard(bitmap),
                 titleScreenShown = isTitleScreen(bitmap),
                 umaOutingBannerShown = LabelUmaOutingBanner.check(iu, sourceBitmap = bitmap),
+                loadingScreenShown = loading,
             )
         ) {
-            MessageLog.i(TAG, "[NAV] [HOME] Dialog, title screen, or outing overlay appeared over Home; re-detecting before tapping CAREER.")
+            if (loading) {
+                MessageLog.i(TAG, "[NAV] [HOME] Loading screen shown while checking Home; waiting before tapping CAREER.")
+                waitSafe(1.0)
+            } else {
+                MessageLog.i(TAG, "[NAV] [HOME] Dialog, title screen, or outing overlay appeared over Home; re-detecting before tapping CAREER.")
+            }
             return TransitionResult.Continue
         }
         if (refusesUnfinishedCareerNow() && homeShowsCareerInProgress()) {
