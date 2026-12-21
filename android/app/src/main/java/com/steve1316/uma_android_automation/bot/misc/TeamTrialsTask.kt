@@ -610,6 +610,7 @@ class TeamTrialsTask(game: Game) : MiscTask(game) {
                 }
             ItemsSelectedAction.HANDLE_OTHER_DIALOG -> Unit
             ItemsSelectedAction.WAIT -> {
+                recordNoTapWait()
                 MessageLog.w(TAG, "[WARN] handleItemsSelected:: top dialog title unreadable on fresh frame; waiting instead of tapping Race!.")
                 device.waitSeconds(1.5)
             }

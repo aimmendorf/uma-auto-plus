@@ -784,6 +784,7 @@ class DailyRaceTask(game: Game) : MiscTask(game) {
                 seam.waitSeconds(1.5)
             }
             MultiRacePopupAction.WAIT -> {
+                recordNoTapWait()
                 MessageLog.v(TAG, "[STATE] handleMultiRacePopup:: waiting (committed=$raceSequenceCommitted, visible=$popupStillVisible).")
                 seam.waitSeconds(1.5)
             }

@@ -63,6 +63,13 @@ abstract class MiscTask(game: Game) : Task(game) {
 
     private var actedIterations: Long = 0
 
+    private var lastIterationWaited: Boolean = false
+
+    /** Marks a WAIT iteration as no-tap so the next capture does not credit it toward frozen-game detection. */
+    protected fun recordNoTapWait() {
+        lastIterationWaited = true
+    }
+
     /** After a mode finished on Home: the Daily Legend Race, then Missions, Presents and the Club item request, each when turned on. */
     override fun start(maxRuntimeMinutes: Int): TaskResult {
         val result = super.start(maxRuntimeMinutes)
@@ -203,6 +210,7 @@ abstract class MiscTask(game: Game) : Task(game) {
         iterationsWithoutProgress = 0
         lastKnownStateName = ""
         frames.reset()
+        lastIterationWaited = false
         return FrozenGameRecovery.Recovered
     }
 
@@ -237,12 +245,17 @@ abstract class MiscTask(game: Game) : Task(game) {
         }
     }
 
+    internal fun recordActedForCapture(): Long {
+        // A recognised state's handler taps; an UNKNOWN or no-tap WAIT iteration does not.
+        if (lastKnownStateName.isNotEmpty() && consecutiveUnknowns == 0 && !lastIterationWaited) actedIterations++
+        lastIterationWaited = false
+        return actedIterations
+    }
+
     /** One bitmap shared across the template checks of an iteration, as Campaign.checkMainScreen does. */
     protected fun captureSourceBitmap(): Bitmap =
         game.imageUtils.getSourceBitmap().also {
-            // A recognised state's handler taps; an UNKNOWN iteration only waits. A handler whose button is missing taps
-            // nothing, so this can overcount; the probe still has to show the bot's taps arriving.
-            if (lastKnownStateName.isNotEmpty() && consecutiveUnknowns == 0) actedIterations++
+            recordActedForCapture()
             frames.record(game.frozenFrameGridOf(it), actedIterations, System.currentTimeMillis())
         }
 }

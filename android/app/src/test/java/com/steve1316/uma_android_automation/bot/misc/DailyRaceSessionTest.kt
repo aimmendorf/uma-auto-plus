@@ -524,4 +524,134 @@ class DailyRaceSessionTest {
             com.steve1316.uma_android_automation.StartModule.queueSkipRequested = prevSkip
         }
     }
+
+    @Test
+    fun `sixteen WAIT iterations on a static popup do not report frozen while tapped unchanged iterations still do`() {
+        fun <T : MiscTask> allocateMisc(clazz: Class<T>): T {
+            val unsafeClass = Class.forName("sun.misc.Unsafe")
+            val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+            @Suppress("UNCHECKED_CAST")
+            val task = unsafeClass.getMethod("allocateInstance", Class::class.java).invoke(theUnsafe, clazz) as T
+            MiscTask::class.java.getDeclaredField("TAG").apply { isAccessible = true }.set(task, "[TEST]${clazz.simpleName}")
+            MiscTask::class.java.getDeclaredField("lastKnownStateName").apply { isAccessible = true }.set(task, "")
+            MiscTask::class.java.getDeclaredField("frames").apply { isAccessible = true }.set(task, com.steve1316.uma_android_automation.bot.FrozenFrameTracker())
+            return task
+        }
+
+        fun trackState(task: MiscTask, stateName: String) {
+            MiscTask::class.java.getDeclaredMethod("trackProgress", String::class.java, Boolean::class.javaPrimitiveType).apply {
+                isAccessible = true
+            }.invoke(task, stateName, false)
+        }
+
+        fun trackerOf(task: MiscTask): com.steve1316.uma_android_automation.bot.FrozenFrameTracker =
+            MiscTask::class.java.getDeclaredField("frames").apply { isAccessible = true }.get(task) as com.steve1316.uma_android_automation.bot.FrozenFrameTracker
+
+        val prevGrid = IntArray(com.steve1316.uma_android_automation.bot.HOME_GRID_W * com.steve1316.uma_android_automation.bot.HOME_GRID_H) { 50 }
+        val staticPopupGrid = IntArray(com.steve1316.uma_android_automation.bot.HOME_GRID_W * com.steve1316.uma_android_automation.bot.HOME_GRID_H) { 120 }
+
+        // 1. DailyRaceTask: entering Multi-Race popup from a tapping state, then 17 consecutive WAIT iterations on one unchanged frame.
+        val drTask = allocateMisc(DailyRaceTask::class.java)
+        DailyRaceTask::class.java.getDeclaredField("ticketsHeld").apply { isAccessible = true }.set(drTask, 3)
+        DailyRaceTask::class.java.getDeclaredField("multiRaceVerified").apply { isAccessible = true }.setBoolean(drTask, true)
+        val drWaitSeam =
+            object : DailyRaceTask.DailyRaceCommitSeam<String> {
+                override fun captureFreshFrame(): String = "static-popup"
+                override fun hasRunnerSelectionHeader(frame: String): Boolean = false
+                override fun hasDialogBanner(frame: String): Boolean = false
+                override fun clickRunnerConfirm(frame: String): Boolean = false
+                override fun clickBack(): Boolean = false
+                override fun goHome() {}
+                override fun readStackedDialogTitle(frame: String): String? = null
+                override fun readBannerTexts(frame: String): List<String> = emptyList()
+                override fun hasMultiRaceLabel(frame: String): Boolean = true
+                override fun handleStackedDialogs(): Boolean = false
+                override fun clickPopupCancel(): Boolean = false
+                override fun dispatchMultiRaceConfirm(frame: String): Boolean = false
+                override fun waitSeconds(seconds: Double) {}
+            }
+        val drFrames = trackerOf(drTask)
+        var t = 1_000L
+        drFrames.record(prevGrid, drTask.recordActedForCapture(), t)
+        trackState(drTask, "RACE_DETAILS")
+        repeat(17) {
+            t += 3_000L
+            drFrames.record(staticPopupGrid, drTask.recordActedForCapture(), t)
+            trackState(drTask, "MULTI_RACE_POPUP")
+            drTask.handleMultiRacePopupWith(drWaitSeam)
+        }
+        t += 3_000L
+        drFrames.record(staticPopupGrid, drTask.recordActedForCapture(), t)
+        org.junit.jupiter.api.Assertions.assertFalse(
+            drFrames.frozen(t),
+            "17 DailyRace Multi-Race WAIT iterations on one static frame must never report frozen",
+        )
+        org.junit.jupiter.api.Assertions.assertFalse(
+            com.steve1316.uma_android_automation.bot.miscFrozenGameReopens(
+                drFrames.frozen(t),
+                { false },
+                { com.steve1316.uma_android_automation.utils.OwnInputProbeResult.ARRIVED },
+                reopensUsed = 0,
+            ),
+        )
+
+        // 2. TeamTrialsTask: entering Items Selected popup from a tapping state, then 17 consecutive WAIT iterations on one unchanged frame.
+        val ttTask = allocateMisc(TeamTrialsTask::class.java)
+        val ttWaitDevice =
+            object : TeamTrialsTask.TeamTrialsItemsDevice {
+                override fun captureFreshFrame(): Any = "static-items"
+                override fun readTopDialogTitle(frame: Any?): String? = null
+                override fun tapRace(frame: Any?): Boolean = false
+                override fun handleOtherDialog(): Boolean = false
+                override fun waitSeconds(seconds: Double) {}
+            }
+        val ttFrames = trackerOf(ttTask)
+        t = 1_000L
+        ttFrames.record(prevGrid, ttTask.recordActedForCapture(), t)
+        trackState(ttTask, "TEAM_PREVIEW")
+        repeat(17) {
+            t += 3_000L
+            ttFrames.record(staticPopupGrid, ttTask.recordActedForCapture(), t)
+            trackState(ttTask, "ITEMS_SELECTED_POPUP")
+            ttTask.handleItemsSelected(ttWaitDevice)
+        }
+        t += 3_000L
+        ttFrames.record(staticPopupGrid, ttTask.recordActedForCapture(), t)
+        org.junit.jupiter.api.Assertions.assertFalse(
+            ttFrames.frozen(t),
+            "17 TeamTrials Items Selected WAIT iterations on one static frame must never report frozen",
+        )
+
+        // 3. Control: a real tapped-and-unchanged sequence still reports frozen and allows reopen.
+        val tappedTask = allocateMisc(TeamTrialsTask::class.java)
+        val ttTapDevice =
+            object : TeamTrialsTask.TeamTrialsItemsDevice {
+                override fun captureFreshFrame(): Any = "frozen-items"
+                override fun readTopDialogTitle(frame: Any?): String? = "Items Selected"
+                override fun tapRace(frame: Any?): Boolean = true
+                override fun handleOtherDialog(): Boolean = false
+                override fun waitSeconds(seconds: Double) {}
+            }
+        val tappedFrames = trackerOf(tappedTask)
+        t = 1_000L
+        tappedFrames.record(prevGrid, tappedTask.recordActedForCapture(), t)
+        trackState(tappedTask, "TEAM_PREVIEW")
+        repeat(17) {
+            t += 3_000L
+            tappedFrames.record(staticPopupGrid, tappedTask.recordActedForCapture(), t)
+            trackState(tappedTask, "ITEMS_SELECTED_POPUP")
+            tappedTask.handleItemsSelected(ttTapDevice)
+        }
+        t += 3_000L
+        tappedFrames.record(staticPopupGrid, tappedTask.recordActedForCapture(), t)
+        assertTrue(tappedFrames.frozen(t), "real tapped-and-unchanged iterations must still report frozen")
+        assertTrue(
+            com.steve1316.uma_android_automation.bot.miscFrozenGameReopens(
+                tappedFrames.frozen(t),
+                { false },
+                { com.steve1316.uma_android_automation.utils.OwnInputProbeResult.ARRIVED },
+                reopensUsed = 0,
+            ),
+        )
+    }
 }
