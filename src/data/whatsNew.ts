@@ -10,6 +10,15 @@ export const RELEASE_NOTES_BASE_URL = "https://github.com/lhceist41/uma-auto-plu
  * no dialog. To announce a new release, add its entry here.
  */
 export const whatsNewEntries: Record<string, WhatsNewEntry> = {
+    "1.10.3": {
+        highlights: [
+            "Fixed: the Agnes Tachyon event's \"Research Gauge UP!\" popup is closed with Next in Daily Races, Team Trials and the Daily Legend Race, so Daily Races no longer stop on it.",
+            "New: skill plans buy gold skills marked \"Ready to evolve!\" first, and a new Evolve Skills On Completion setting (on by default) lets you turn career-end evolution off.",
+            "New: presets for Daiichi Ruby and Symboli Kris S in all five scenarios, 600 presets in all.",
+            "Fixed: Daily Races, Team Trials and the Daily Legend Race check those dialogs on a fresh screen before tapping and wait when another dialog covers it.",
+            "Fixed: Grandmasters picks the fragment colour in \"A Change of Pace with the Goddesses\" to fit its tree, absorbs Wisdom during summer camp, and tells empty Fragments slots from unreadable ones.",
+        ],
+    },
     "1.10.2": {
         highlights: [
             "Fixed: when the bot resumes a career at Start, it backs out of a restored dialog or the mid-career Skill List instead of committing the turn or looping, and Stop now always wins over skipping to the next queued career.",

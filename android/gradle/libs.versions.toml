@@ -7,8 +7,8 @@ app-minSdk = "24"
 # Keep below 34: from 34, Android 14+ throws at Start because the foundation library's
 # MediaProjectionService creates its VirtualDisplay before registering a MediaProjection callback.
 app-targetSdk = "33"
-app-versionCode = "1102"
-app-versionName = "1.10.2"
+app-versionCode = "1103"
+app-versionName = "1.10.3"
 app-jvm-toolchain = "17"
 
 androidGradleBuildTools = "8.13.0"

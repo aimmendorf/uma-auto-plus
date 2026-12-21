@@ -10,6 +10,29 @@ New releases start with a one-line summary, then list what you need to do, what 
 
 ## [Unreleased]
 
+## [1.10.3] - 2026-12-21
+
+A hotfix for the Agnes Tachyon event, whose "Research Gauge UP!" popup stopped Daily Races on 1.10.2, with presets for Daiichi Ruby and Symboli Kris S, skill plans that give priority to skills ready to evolve, and steadier Daily Races, Team Trials, Grand Concert and Grandmasters.
+
+### New
+
+- **Skills:** skill plans now give priority to gold skills marked "Ready to evolve!" (Buy Skills That Are Ready to Evolve in each plan, on by default), and Run Queue Settings adds Evolve Skills On Completion (on by default) to choose whether finished runs evolve skills or pick "Don't evolve" at career end. Runs that stop at the career end screen still leave evolution to you.
+
+### Fixed
+
+- **Events:** the Agnes Tachyon event's "Research Gauge UP!" popup is now closed with Next in Daily Races, Team Trials and the Daily Legend Race, plus a rewards dialog if one follows, so Daily Races no longer stop on it.
+- **Daily modes:** Daily Races, Team Trials and the Daily Legend Race check on a fresh screen that Multi-Race, Items Selected and Runner Selection are really the dialog showing before they tap, and wait instead of tapping when another dialog covers it.
+- **Grand Concert:** at career end the bot now spends leftover performance points on Lessons even when the career-end skill plan is off, retries a missed read, and closes a Lesson list that opens late.
+- **Grandmasters:** in "A Change of Pace with the Goddesses" the bot now picks the fragment colour that fits the Fragments tree it is building, and it also absorbs Wisdom during summer camp. It tells an empty Fragments slot from one it cannot read, counts no slot as free while Wisdom Ready shows, and keeps the slots counted as filled through the turn it absorbs Divine Wisdom. From Year 2 on, a training with an x2 fragment badge gets a small tie-breaker bonus while two or more tree slots are free.
+- **Stop before Finals:** after a resume shortly before Turn 72, the bot now counts the turns it played before it could read the date, so it still stops before the Finals.
+- **Run Queue:** a cut-off read that keeps part of the first word of the Final Confirmation or Age Confirmation title is no longer taken for a plain Confirmation dialog.
+- **Dialogs:** the bot leaves the game's "Do not show again" box unticked on the Rest, Recreation and Infirmary dialogs, so the game's own confirmation setting stays as you set it.
+
+### Presets and game data
+
+- **New presets:** Daiichi Ruby and Symboli Kris S each get a preset for all five scenarios, which makes 600 presets across 120 trainee cards.
+- **Game data:** both trainees, their skills and goals, and 11 new skills.
+
 ## [1.10.2] - 2026-12-19
 
 A hotfix that makes resumed careers, Stop at Date, skill buying and Grand Concert more reliable, stops the bot from buying an Alarm Clock when it should not, fixes Auto-Select in Legacy Select on phones that draw text slightly smaller, reads the support deck label more strictly, and adds a VirusTotal scan of every release's APKs.
@@ -891,7 +914,8 @@ A reliability and content release. The bot survives long queues on MuMu, handles
 [1.3.2]: https://github.com/lhceist41/uma-auto-plus/releases/tag/v1.3.2
 [1.3.1]: https://github.com/lhceist41/uma-auto-plus/releases/tag/v1.3.1
 [1.3.0]: https://github.com/lhceist41/uma-auto-plus/releases/tag/v1.3.0
-[Unreleased]: https://github.com/lhceist41/uma-auto-plus/compare/v1.10.2...main
+[Unreleased]: https://github.com/lhceist41/uma-auto-plus/compare/v1.10.3...main
+[1.10.3]: https://github.com/lhceist41/uma-auto-plus/compare/v1.10.2...v1.10.3
 [1.10.2]: https://github.com/lhceist41/uma-auto-plus/compare/v1.10.1...v1.10.2
 [1.10.1]: https://github.com/lhceist41/uma-auto-plus/compare/v1.10.0...v1.10.1
 [1.10.0]: https://github.com/lhceist41/uma-auto-plus/compare/v1.9.1...v1.10.0

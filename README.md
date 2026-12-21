@@ -20,7 +20,7 @@ If UMA Auto+ saves you time, a star on GitHub helps other players find it.
 - Grandmasters support, new in 1.10, plays from the first turn to the final race, with Wisdom absorbs, the Growth Race, WBC and SWBC.
 - Decides every turn instead of following a script: for training it weighs stat gains toward the build's targets, failure risk, rainbows and support bonds, and it rests or recovers mood when energy or mood call for it; for races the grade, fans, surface, distance and the trainee's race prediction; for skills their value for the points; for events every option's rewards. The decision engine is steve1316's, with UMA Auto+'s own skill plan, race prediction reading and scenario play on top.
 - Starts the next career itself (trainee, deck, borrowed card), queues 2 to 20 careers and can rotate trainees between runs.
-- 590 built-in presets: every trainee card has a build for each scenario, and applying one sets its scenario too.
+- 600 built-in presets: every trainee card has a build for each scenario, and applying one sets its scenario too.
 - Keeps going overnight: restarts a wedged game and rides out the daily reset and lost connections.
 - Does your dailies too if you want them: Daily Races, Team Trials, Missions and Presents, the Club item request and the Daily Sales.
 - Optional live dashboard to watch the queue from your PC's browser.

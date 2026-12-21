@@ -1,15 +1,13 @@
 <AppUpdater>
   <update>
-    <latestVersion>1.10.2</latestVersion>
+    <latestVersion>1.10.3</latestVersion>
     <url>https://github.com/lhceist41/uma-auto-plus/releases/latest</url>
     <releaseNotes>
-v1.10.2 - Reliability hotfix
+v1.10.3 - Event popup hotfix
 
-- Fixed: when the bot resumes a career at Start, it backs out of a restored dialog or the mid-career Skill List instead of committing the turn or looping, and Stop now always wins over skipping to the next queued career.
-- Fixed: Grand Concert reads the exact date before it opens Lessons, opens Lessons at most once per turn, and is only assumed when the screen really shows it.
-- Fixed: the bot never buys an Alarm Clock between queued careers or in non-career runs.
-- Fixed: the support deck label is read more strictly before a career starts.
-- New: release APKs are now scanned on VirusTotal.
+- Fixed: the Agnes Tachyon event's "Research Gauge UP!" popup is closed with Next in Daily Races, Team Trials and the Daily Legend Race, so Daily Races no longer stop on it.
+- New: skill plans buy skills marked "Ready to evolve!" first, and a new setting can turn career-end evolution off.
+- New: presets for Daiichi Ruby and Symboli Kris S, 600 in all.
 
     </releaseNotes>
   </update>
