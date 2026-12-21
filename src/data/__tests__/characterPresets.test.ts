@@ -1450,6 +1450,247 @@ describe("Mr. C.B. presets", () => {
     })
 })
 
+describe("Daiichi Ruby presets", () => {
+    const name = "Daiichi Ruby"
+    const planKeys = ["skillPointCheck", "preFinals", "careerComplete"] as const
+    const planIds = (p: (typeof characterPresets)[number], planKey: (typeof planKeys)[number]) =>
+        String((p.settings.skills!.plans as any)[planKey].plan)
+            .split(",")
+            .filter(Boolean)
+            .map(Number)
+    const skillList = (Array.isArray(skills) ? skills : Object.values(skills)) as { id: number; condition?: string; icon_id?: number }[]
+    const skillById = new Map(skillList.map((s) => [s.id, s]))
+    const objective = (objectives as Record<string, any>)[name]
+    const all = characterPresets.filter((p) => p.name === name)
+    const pipeline = all.filter((p) => p.scenario !== "Grand Concert" && p.scenario !== "Grandmasters")
+    const ura = all.find((p) => p.scenario === "URA Finale")!
+    // Card 108501 from master data (available_skill_set): Lv1 kit and Potential skills (Lv2 Late Surger Corners ○, Lv3 Vying for the Throne, Lv4 Hesitant Front Runners, Lv5 Lightning Surge).
+    const ownSkills = [202542, 202402, 200502]
+    const plannedGated = [202541, 202401, 201392, 200851]
+
+    it("ships one preset per scenario, including Grand Concert and Grandmasters twins", () => {
+        expect(all.map((p) => p.scenario).sort()).toEqual(["Grand Concert", "Grandmasters", "Trackblazer", "URA Finale", "Unity Cup"])
+    })
+
+    it("selects the right card and renders research-graded with her outfit title", () => {
+        for (const p of all) expect(p.traineeName).toBeUndefined()
+        expect(deriveInGameName(name)).toBe(name)
+        expect(deriveExcludeOutfits(name)).toEqual([])
+        expect(presetCharacter(name)).toBe(name)
+        expect(presetOutfit(name)).toBe("Opulent Gem")
+        expect((outfitData as Record<string, any>)[name].outfits.map((o: any) => o.title)).toEqual(["Opulent Gem"])
+        for (const p of all) expect(presetValidation(p.name, p.scenario)).toBe("research")
+    })
+
+    it("still has the goal chain the presets were built against", () => {
+        expect(objective.mandatoryRaces.map((m: any) => m.turn)).toEqual([29, 31, 34, 41, 54, 59, 66, 70])
+        expect(objective.fanGoals).toBeUndefined()
+    })
+
+    it("carries one turf / Mile / Late Surger identity, fences off Medium and Long, and declares the racing-plan trio", () => {
+        for (const p of all) {
+            expect(p.settings.skills!.preferredTrackSurface).toBe("turf")
+            expect(p.settings.skills!.preferredTrackDistance).toBe("mile")
+            expect(p.settings.skills!.preferredRunningStyle).toBe("late_surger")
+            expect(p.settings.racing!.preferredTerrain).toBe("Turf")
+            expect(p.settings.racing!.preferredDistances).toEqual(["Mile", "Short"])
+            expect(p.settings.racing!.originalRaceStrategy).toBe("Late")
+            expect(p.settings.training!.preferredDistanceOverride).toBe("Mile")
+            expect(p.settings.general!.enablePopupCheck).toBe(false)
+            expect(p.settings.general!.scenario).toBe(p.scenario)
+            expect(p.settings.trainingEvent!.characterEventOverrides).toEqual({})
+            expect(p.settings.racing!.enableRacingPlan).toBeDefined()
+            expect(p.settings.racing!.enableMandatoryRacingPlan).toBeDefined()
+            expect(p.settings.racing!.racingPlan).toBeDefined()
+        }
+    })
+
+    it("plans her own kit and Late Surger skills only, Potential skills after every other gold, with the required strategies", () => {
+        const isGold = (id: number) => (skillById.get(id)?.icon_id ?? 0) % 10 === 2
+        for (const p of pipeline) {
+            expect(p.settings.skills!.plans!.skillPointCheck!.strategy).toBe("optimize_skills")
+            expect(p.settings.skills!.plans!.preFinals!.strategy).toBe("optimize_skills")
+            expect(p.settings.skills!.plans!.careerComplete!.strategy).toBe("optimize_knapsack")
+            for (const planKey of planKeys) {
+                const ids = planIds(p, planKey)
+                expect(new Set(ids).size).toBe(ids.length)
+                for (const id of ids) expect(skillById.has(id)).toBe(true)
+                for (const id of GREEN_CHAIN_POTENTIAL_GOLDS) expect(ids).not.toContain(id)
+                for (const id of [...ownSkills, ...plannedGated]) expect(ids).toContain(id)
+                const firstGated = Math.min(...plannedGated.map((id) => ids.indexOf(id)))
+                expect(ids.slice(firstGated).filter((id) => !plannedGated.includes(id) && isGold(id))).toEqual([])
+                const offStyle = ids.filter((id) => (/running_style==(\d)/.exec(skillById.get(id)?.condition ?? "")?.[1] ?? "3") !== "3")
+                expect(offStyle).toEqual([])
+            }
+        }
+    })
+
+    it("runs a curated Turf Mile G1 agenda on URA that clears every entry gate, and smart racing elsewhere", () => {
+        const planned: { raceName: string; date: string; priority: number; turnNumber: number }[] = JSON.parse(ura.settings.racing!.racingPlan as string)
+        const entry = (r: { raceName: string; date: string }) => (races as Record<string, any>)[`${r.raceName} (${r.date})`]
+        expect(ura.settings.racing!.enableMandatoryRacingPlan).toBe(true)
+        const blocked = [12, ...objective.mandatoryRaces.map((m: any) => m.turn)]
+        for (const r of planned) {
+            expect(entry(r).turnNumber).toBe(r.turnNumber)
+            expect(entry(r).terrain).toBe("Turf")
+            expect(["Sprint", "Mile"]).toContain(entry(r).distanceType)
+            for (const turn of [r.turnNumber - 1, r.turnNumber, r.turnNumber + 1]) expect(blocked).not.toContain(turn)
+        }
+        const fansBefore = (turn: number) =>
+            planned.filter((r) => r.turnNumber < turn).reduce((sum, r) => sum + entry(r).fans, 0) +
+            objective.mandatoryRaces.filter((m: any) => m.turn < turn).reduce((sum: number, m: any) => sum + m.options[0].fans, 0)
+        for (const goal of objective.mandatoryRaces) expect(fansBefore(goal.turn)).toBeGreaterThanOrEqual(goal.options[0].fansNeeded)
+        const byTurn = [...planned].sort((a, b) => a.turnNumber - b.turnNumber)
+        expect(planned.map((r) => r.priority)).toEqual(byTurn.map((_, i) => i + 1))
+        expect(planned).toEqual(byTurn)
+        for (const p of all.filter((x) => x.scenario !== "URA Finale")) {
+            expect(p.settings.racing!.enableRacingPlan).toBe(false)
+            expect(p.settings.racing!.racingPlan).toBe("")
+        }
+    })
+
+    it("varies stat priorities/targets by scenario and keeps Trackblazer settings in Trackblazer only", () => {
+        const unity = all.find((p) => p.scenario === "Unity Cup")!
+        const tb = all.find((p) => p.scenario === "Trackblazer")!
+        expect(ura.settings.training!.statPrioritization).toEqual(["Speed", "Power", "Wit", "Stamina", "Guts"])
+        expect(unity.settings.training!.statPrioritization).toEqual(["Speed", "Wit", "Power", "Stamina", "Guts"])
+        expect((tb.settings.trainingStatTarget as any).trainingMileStatTarget_powerStatTarget).toBeGreaterThan(
+            (ura.settings.trainingStatTarget as any).trainingMileStatTarget_powerStatTarget,
+        )
+        for (const p of pipeline) {
+            if (p.scenario !== "Trackblazer") expect(p.settings.scenarioOverrides).toBeUndefined()
+            else expect(p.settings.scenarioOverrides).toBeDefined()
+        }
+        expect((all.find((p) => p.scenario === "Grand Concert")!.settings.trainingStatTarget as any).trainingMileStatTarget_speedStatTarget).toBe(1600)
+    })
+
+    it("carries no recommended badge and no avoid cautions across scenarios", () => {
+        expect(trainerAdvisories[name].recommended).toEqual([])
+        for (const scenario of ["URA Finale", "Unity Cup", "Trackblazer", "Grand Concert", "Grandmasters"]) expect(avoidAdvisoryFor(name, scenario)).toBeNull()
+    })
+})
+
+describe("Symboli Kris S presets", () => {
+    const name = "Symboli Kris S"
+    const planKeys = ["skillPointCheck", "preFinals", "careerComplete"] as const
+    const planIds = (p: (typeof characterPresets)[number], planKey: (typeof planKeys)[number]) =>
+        String((p.settings.skills!.plans as any)[planKey].plan)
+            .split(",")
+            .filter(Boolean)
+            .map(Number)
+    const skillList = (Array.isArray(skills) ? skills : Object.values(skills)) as { id: number; condition?: string; icon_id?: number }[]
+    const skillById = new Map(skillList.map((s) => [s.id, s]))
+    const objective = (objectives as Record<string, any>)[name]
+    const all = characterPresets.filter((p) => p.name === name)
+    const pipeline = all.filter((p) => p.scenario !== "Grand Concert" && p.scenario !== "Grandmasters")
+    const ura = all.find((p) => p.scenario === "URA Finale")!
+    // Card 108301 from master data (available_skill_set): Lv1 kit and Potential skills (Lv2 Be Still, Lv3 Claw Forward, Lv4 Position Pilfer, Lv5 Sure Shot).
+    const ownSkills = [200042, 202422, 202562]
+    const plannedGated = [202421, 202561, 201692, 200592]
+    const fanGoal = { turn: 26, targetFans: 5000 }
+
+    it("ships one preset per scenario, including Grand Concert and Grandmasters twins", () => {
+        expect(all.map((p) => p.scenario).sort()).toEqual(["Grand Concert", "Grandmasters", "Trackblazer", "URA Finale", "Unity Cup"])
+    })
+
+    it("selects the right card and renders research-graded with her outfit title", () => {
+        for (const p of all) expect(p.traineeName).toBeUndefined()
+        expect(deriveInGameName(name)).toBe(name)
+        expect(deriveExcludeOutfits(name)).toEqual([])
+        expect(presetCharacter(name)).toBe(name)
+        expect(presetOutfit(name)).toBe("Onyx Soldier")
+        expect((outfitData as Record<string, any>)[name].outfits.map((o: any) => o.title)).toEqual(["Onyx Soldier"])
+        for (const p of all) expect(presetValidation(p.name, p.scenario)).toBe("research")
+    })
+
+    it("still has the goal chain and route fan goal the presets were built against", () => {
+        expect(objective.mandatoryRaces.map((m: any) => m.turn)).toEqual([32, 34, 44, 48, 60, 68, 70, 72])
+        expect(objective.fanGoals.map((g: any) => ({ turn: g.turn, targetFans: g.targetFans }))).toEqual([fanGoal])
+        expect((gcFanRuntime as any).characters[name].fanGoals).toEqual([fanGoal])
+    })
+
+    it("carries one turf / Medium / Late Surger identity, fences off Sprint and Mile, and declares the racing-plan trio", () => {
+        for (const p of all) {
+            expect(p.settings.skills!.preferredTrackSurface).toBe("turf")
+            expect(p.settings.skills!.preferredTrackDistance).toBe("medium")
+            expect(p.settings.skills!.preferredRunningStyle).toBe("late_surger")
+            expect(p.settings.racing!.preferredTerrain).toBe("Turf")
+            expect(p.settings.racing!.preferredDistances).toEqual(["Medium", "Long"])
+            expect(p.settings.racing!.originalRaceStrategy).toBe("Late")
+            expect(p.settings.training!.preferredDistanceOverride).toBe("Medium")
+            expect(p.settings.general!.enablePopupCheck).toBe(false)
+            expect(p.settings.general!.scenario).toBe(p.scenario)
+            expect(p.settings.trainingEvent!.characterEventOverrides).toEqual({})
+            expect(p.settings.racing!.enableRacingPlan).toBeDefined()
+            expect(p.settings.racing!.enableMandatoryRacingPlan).toBeDefined()
+            expect(p.settings.racing!.racingPlan).toBeDefined()
+        }
+    })
+
+    it("plans her own kit and Late Surger skills only, Potential skills after every other gold, with the required strategies", () => {
+        const isGold = (id: number) => (skillById.get(id)?.icon_id ?? 0) % 10 === 2
+        for (const p of pipeline) {
+            expect(p.settings.skills!.plans!.skillPointCheck!.strategy).toBe("optimize_skills")
+            expect(p.settings.skills!.plans!.preFinals!.strategy).toBe("optimize_skills")
+            expect(p.settings.skills!.plans!.careerComplete!.strategy).toBe("optimize_knapsack")
+            for (const planKey of planKeys) {
+                const ids = planIds(p, planKey)
+                expect(new Set(ids).size).toBe(ids.length)
+                for (const id of ids) expect(skillById.has(id)).toBe(true)
+                for (const id of GREEN_CHAIN_POTENTIAL_GOLDS) expect(ids).not.toContain(id)
+                for (const id of [...ownSkills, ...plannedGated]) expect(ids).toContain(id)
+                const firstGated = Math.min(...plannedGated.map((id) => ids.indexOf(id)))
+                expect(ids.slice(firstGated).filter((id) => !plannedGated.includes(id) && isGold(id))).toEqual([])
+                const offStyle = ids.filter((id) => (/running_style==(\d)/.exec(skillById.get(id)?.condition ?? "")?.[1] ?? "3") !== "3")
+                expect(offStyle).toEqual([])
+            }
+        }
+    })
+
+    it("runs a curated Turf Medium G1 agenda on URA that clears the t26 fan goal and every entry gate, and smart racing elsewhere", () => {
+        const planned: { raceName: string; date: string; priority: number; turnNumber: number }[] = JSON.parse(ura.settings.racing!.racingPlan as string)
+        const entry = (r: { raceName: string; date: string }) => (races as Record<string, any>)[`${r.raceName} (${r.date})`]
+        expect(ura.settings.racing!.enableMandatoryRacingPlan).toBe(true)
+        const blocked = [12, ...objective.mandatoryRaces.map((m: any) => m.turn)]
+        for (const r of planned) {
+            expect(entry(r).turnNumber).toBe(r.turnNumber)
+            expect(entry(r).terrain).toBe("Turf")
+            expect(["Medium", "Long"]).toContain(entry(r).distanceType)
+            for (const turn of [r.turnNumber - 1, r.turnNumber, r.turnNumber + 1]) expect(blocked).not.toContain(turn)
+        }
+        const fansBefore = (turn: number) =>
+            planned.filter((r) => r.turnNumber < turn).reduce((sum, r) => sum + entry(r).fans, 0) +
+            objective.mandatoryRaces.filter((m: any) => m.turn < turn).reduce((sum: number, m: any) => sum + m.options[0].fans, 0)
+        expect(fansBefore(fanGoal.turn)).toBeGreaterThanOrEqual(fanGoal.targetFans)
+        for (const goal of objective.mandatoryRaces) expect(fansBefore(goal.turn)).toBeGreaterThanOrEqual(goal.options[0].fansNeeded)
+        const byTurn = [...planned].sort((a, b) => a.turnNumber - b.turnNumber)
+        expect(planned.map((r) => r.priority)).toEqual(byTurn.map((_, i) => i + 1))
+        expect(planned).toEqual(byTurn)
+        for (const p of all.filter((x) => x.scenario !== "URA Finale")) {
+            expect(p.settings.racing!.enableRacingPlan).toBe(false)
+            expect(p.settings.racing!.racingPlan).toBe("")
+        }
+    })
+
+    it("varies stat priorities by scenario and keeps Trackblazer settings in Trackblazer only", () => {
+        const unity = all.find((p) => p.scenario === "Unity Cup")!
+        const tb = all.find((p) => p.scenario === "Trackblazer")!
+        expect(ura.settings.training!.statPrioritization).toEqual(["Speed", "Stamina", "Power", "Wit", "Guts"])
+        expect(unity.settings.training!.statPrioritization).toEqual(["Speed", "Power", "Stamina", "Wit", "Guts"])
+        expect(tb.settings.training!.statPrioritization).toEqual(["Speed", "Stamina", "Wit", "Power", "Guts"])
+        for (const p of pipeline) {
+            if (p.scenario !== "Trackblazer") expect(p.settings.scenarioOverrides).toBeUndefined()
+            else expect(p.settings.scenarioOverrides).toBeDefined()
+        }
+        expect((all.find((p) => p.scenario === "Grand Concert")!.settings.trainingStatTarget as any).trainingMediumStatTarget_speedStatTarget).toBe(1600)
+    })
+
+    it("carries no recommended badge and no avoid cautions across scenarios", () => {
+        expect(trainerAdvisories[name].recommended).toEqual([])
+        for (const scenario of ["URA Finale", "Unity Cup", "Trackblazer", "Grand Concert", "Grandmasters"]) expect(avoidAdvisoryFor(name, scenario)).toBeNull()
+    })
+})
+
 describe("Twin Turbo presets", () => {
     const name = "Twin Turbo"
     const planKeys = ["skillPointCheck", "preFinals", "careerComplete"] as const
@@ -1574,6 +1815,247 @@ describe("Twin Turbo presets", () => {
     it("carries no recommended badge and no avoid cautions across scenarios", () => {
         expect(trainerAdvisories[name].recommended).toEqual([])
         for (const scenario of ["URA Finale", "Unity Cup", "Trackblazer", "Grand Concert"]) expect(avoidAdvisoryFor(name, scenario)).toBeNull()
+    })
+})
+
+describe("Daiichi Ruby presets", () => {
+    const name = "Daiichi Ruby"
+    const planKeys = ["skillPointCheck", "preFinals", "careerComplete"] as const
+    const planIds = (p: (typeof characterPresets)[number], planKey: (typeof planKeys)[number]) =>
+        String((p.settings.skills!.plans as any)[planKey].plan)
+            .split(",")
+            .filter(Boolean)
+            .map(Number)
+    const skillList = (Array.isArray(skills) ? skills : Object.values(skills)) as { id: number; condition?: string; icon_id?: number }[]
+    const skillById = new Map(skillList.map((s) => [s.id, s]))
+    const objective = (objectives as Record<string, any>)[name]
+    const all = characterPresets.filter((p) => p.name === name)
+    const pipeline = all.filter((p) => p.scenario !== "Grand Concert" && p.scenario !== "Grandmasters")
+    const ura = all.find((p) => p.scenario === "URA Finale")!
+    // Card 108501 from master data (available_skill_set): Lv1 kit and Potential skills (Lv2 Late Surger Corners ○, Lv3 Vying for the Throne, Lv4 Hesitant Front Runners, Lv5 Lightning Surge).
+    const ownSkills = [202542, 202402, 200502]
+    const plannedGated = [202541, 202401, 201392, 200851]
+
+    it("ships one preset per scenario, including Grand Concert and Grandmasters twins", () => {
+        expect(all.map((p) => p.scenario).sort()).toEqual(["Grand Concert", "Grandmasters", "Trackblazer", "URA Finale", "Unity Cup"])
+    })
+
+    it("selects the right card and renders research-graded with her outfit title", () => {
+        for (const p of all) expect(p.traineeName).toBeUndefined()
+        expect(deriveInGameName(name)).toBe(name)
+        expect(deriveExcludeOutfits(name)).toEqual([])
+        expect(presetCharacter(name)).toBe(name)
+        expect(presetOutfit(name)).toBe("Opulent Gem")
+        expect((outfitData as Record<string, any>)[name].outfits.map((o: any) => o.title)).toEqual(["Opulent Gem"])
+        for (const p of all) expect(presetValidation(p.name, p.scenario)).toBe("research")
+    })
+
+    it("still has the goal chain the presets were built against", () => {
+        expect(objective.mandatoryRaces.map((m: any) => m.turn)).toEqual([29, 31, 34, 41, 54, 59, 66, 70])
+        expect(objective.fanGoals).toBeUndefined()
+    })
+
+    it("carries one turf / Mile / Late Surger identity, fences off Medium and Long, and declares the racing-plan trio", () => {
+        for (const p of all) {
+            expect(p.settings.skills!.preferredTrackSurface).toBe("turf")
+            expect(p.settings.skills!.preferredTrackDistance).toBe("mile")
+            expect(p.settings.skills!.preferredRunningStyle).toBe("late_surger")
+            expect(p.settings.racing!.preferredTerrain).toBe("Turf")
+            expect(p.settings.racing!.preferredDistances).toEqual(["Mile", "Short"])
+            expect(p.settings.racing!.originalRaceStrategy).toBe("Late")
+            expect(p.settings.training!.preferredDistanceOverride).toBe("Mile")
+            expect(p.settings.general!.enablePopupCheck).toBe(false)
+            expect(p.settings.general!.scenario).toBe(p.scenario)
+            expect(p.settings.trainingEvent!.characterEventOverrides).toEqual({})
+            expect(p.settings.racing!.enableRacingPlan).toBeDefined()
+            expect(p.settings.racing!.enableMandatoryRacingPlan).toBeDefined()
+            expect(p.settings.racing!.racingPlan).toBeDefined()
+        }
+    })
+
+    it("plans her own kit and Late Surger skills only, Potential skills after every other gold, with the required strategies", () => {
+        const isGold = (id: number) => (skillById.get(id)?.icon_id ?? 0) % 10 === 2
+        for (const p of pipeline) {
+            expect(p.settings.skills!.plans!.skillPointCheck!.strategy).toBe("optimize_skills")
+            expect(p.settings.skills!.plans!.preFinals!.strategy).toBe("optimize_skills")
+            expect(p.settings.skills!.plans!.careerComplete!.strategy).toBe("optimize_knapsack")
+            for (const planKey of planKeys) {
+                const ids = planIds(p, planKey)
+                expect(new Set(ids).size).toBe(ids.length)
+                for (const id of ids) expect(skillById.has(id)).toBe(true)
+                for (const id of GREEN_CHAIN_POTENTIAL_GOLDS) expect(ids).not.toContain(id)
+                for (const id of [...ownSkills, ...plannedGated]) expect(ids).toContain(id)
+                const firstGated = Math.min(...plannedGated.map((id) => ids.indexOf(id)))
+                expect(ids.slice(firstGated).filter((id) => !plannedGated.includes(id) && isGold(id))).toEqual([])
+                const offStyle = ids.filter((id) => (/running_style==(\d)/.exec(skillById.get(id)?.condition ?? "")?.[1] ?? "3") !== "3")
+                expect(offStyle).toEqual([])
+            }
+        }
+    })
+
+    it("runs a curated Turf Mile G1 agenda on URA that clears every entry gate, and smart racing elsewhere", () => {
+        const planned: { raceName: string; date: string; priority: number; turnNumber: number }[] = JSON.parse(ura.settings.racing!.racingPlan as string)
+        const entry = (r: { raceName: string; date: string }) => (races as Record<string, any>)[`${r.raceName} (${r.date})`]
+        expect(ura.settings.racing!.enableMandatoryRacingPlan).toBe(true)
+        const blocked = [12, ...objective.mandatoryRaces.map((m: any) => m.turn)]
+        for (const r of planned) {
+            expect(entry(r).turnNumber).toBe(r.turnNumber)
+            expect(entry(r).terrain).toBe("Turf")
+            expect(["Sprint", "Mile"]).toContain(entry(r).distanceType)
+            for (const turn of [r.turnNumber - 1, r.turnNumber, r.turnNumber + 1]) expect(blocked).not.toContain(turn)
+        }
+        const fansBefore = (turn: number) =>
+            planned.filter((r) => r.turnNumber < turn).reduce((sum, r) => sum + entry(r).fans, 0) +
+            objective.mandatoryRaces.filter((m: any) => m.turn < turn).reduce((sum: number, m: any) => sum + m.options[0].fans, 0)
+        for (const goal of objective.mandatoryRaces) expect(fansBefore(goal.turn)).toBeGreaterThanOrEqual(goal.options[0].fansNeeded)
+        const byTurn = [...planned].sort((a, b) => a.turnNumber - b.turnNumber)
+        expect(planned.map((r) => r.priority)).toEqual(byTurn.map((_, i) => i + 1))
+        expect(planned).toEqual(byTurn)
+        for (const p of all.filter((x) => x.scenario !== "URA Finale")) {
+            expect(p.settings.racing!.enableRacingPlan).toBe(false)
+            expect(p.settings.racing!.racingPlan).toBe("")
+        }
+    })
+
+    it("varies stat priorities/targets by scenario and keeps Trackblazer settings in Trackblazer only", () => {
+        const unity = all.find((p) => p.scenario === "Unity Cup")!
+        const tb = all.find((p) => p.scenario === "Trackblazer")!
+        expect(ura.settings.training!.statPrioritization).toEqual(["Speed", "Power", "Wit", "Stamina", "Guts"])
+        expect(unity.settings.training!.statPrioritization).toEqual(["Speed", "Wit", "Power", "Stamina", "Guts"])
+        expect((tb.settings.trainingStatTarget as any).trainingMileStatTarget_powerStatTarget).toBeGreaterThan(
+            (ura.settings.trainingStatTarget as any).trainingMileStatTarget_powerStatTarget,
+        )
+        for (const p of pipeline) {
+            if (p.scenario !== "Trackblazer") expect(p.settings.scenarioOverrides).toBeUndefined()
+            else expect(p.settings.scenarioOverrides).toBeDefined()
+        }
+        expect((all.find((p) => p.scenario === "Grand Concert")!.settings.trainingStatTarget as any).trainingMileStatTarget_speedStatTarget).toBe(1600)
+    })
+
+    it("carries no recommended badge and no avoid cautions across scenarios", () => {
+        expect(trainerAdvisories[name].recommended).toEqual([])
+        for (const scenario of ["URA Finale", "Unity Cup", "Trackblazer", "Grand Concert", "Grandmasters"]) expect(avoidAdvisoryFor(name, scenario)).toBeNull()
+    })
+})
+
+describe("Symboli Kris S presets", () => {
+    const name = "Symboli Kris S"
+    const planKeys = ["skillPointCheck", "preFinals", "careerComplete"] as const
+    const planIds = (p: (typeof characterPresets)[number], planKey: (typeof planKeys)[number]) =>
+        String((p.settings.skills!.plans as any)[planKey].plan)
+            .split(",")
+            .filter(Boolean)
+            .map(Number)
+    const skillList = (Array.isArray(skills) ? skills : Object.values(skills)) as { id: number; condition?: string; icon_id?: number }[]
+    const skillById = new Map(skillList.map((s) => [s.id, s]))
+    const objective = (objectives as Record<string, any>)[name]
+    const all = characterPresets.filter((p) => p.name === name)
+    const pipeline = all.filter((p) => p.scenario !== "Grand Concert" && p.scenario !== "Grandmasters")
+    const ura = all.find((p) => p.scenario === "URA Finale")!
+    // Card 108301 from master data (available_skill_set): Lv1 kit and Potential skills (Lv2 Be Still, Lv3 Claw Forward, Lv4 Position Pilfer, Lv5 Sure Shot).
+    const ownSkills = [200042, 202422, 202562]
+    const plannedGated = [202421, 202561, 201692, 200592]
+    const fanGoal = { turn: 26, targetFans: 5000 }
+
+    it("ships one preset per scenario, including Grand Concert and Grandmasters twins", () => {
+        expect(all.map((p) => p.scenario).sort()).toEqual(["Grand Concert", "Grandmasters", "Trackblazer", "URA Finale", "Unity Cup"])
+    })
+
+    it("selects the right card and renders research-graded with her outfit title", () => {
+        for (const p of all) expect(p.traineeName).toBeUndefined()
+        expect(deriveInGameName(name)).toBe(name)
+        expect(deriveExcludeOutfits(name)).toEqual([])
+        expect(presetCharacter(name)).toBe(name)
+        expect(presetOutfit(name)).toBe("Onyx Soldier")
+        expect((outfitData as Record<string, any>)[name].outfits.map((o: any) => o.title)).toEqual(["Onyx Soldier"])
+        for (const p of all) expect(presetValidation(p.name, p.scenario)).toBe("research")
+    })
+
+    it("still has the goal chain and route fan goal the presets were built against", () => {
+        expect(objective.mandatoryRaces.map((m: any) => m.turn)).toEqual([32, 34, 44, 48, 60, 68, 70, 72])
+        expect(objective.fanGoals.map((g: any) => ({ turn: g.turn, targetFans: g.targetFans }))).toEqual([fanGoal])
+        expect((gcFanRuntime as any).characters[name].fanGoals).toEqual([fanGoal])
+    })
+
+    it("carries one turf / Medium / Late Surger identity, fences off Sprint and Mile, and declares the racing-plan trio", () => {
+        for (const p of all) {
+            expect(p.settings.skills!.preferredTrackSurface).toBe("turf")
+            expect(p.settings.skills!.preferredTrackDistance).toBe("medium")
+            expect(p.settings.skills!.preferredRunningStyle).toBe("late_surger")
+            expect(p.settings.racing!.preferredTerrain).toBe("Turf")
+            expect(p.settings.racing!.preferredDistances).toEqual(["Medium", "Long"])
+            expect(p.settings.racing!.originalRaceStrategy).toBe("Late")
+            expect(p.settings.training!.preferredDistanceOverride).toBe("Medium")
+            expect(p.settings.general!.enablePopupCheck).toBe(false)
+            expect(p.settings.general!.scenario).toBe(p.scenario)
+            expect(p.settings.trainingEvent!.characterEventOverrides).toEqual({})
+            expect(p.settings.racing!.enableRacingPlan).toBeDefined()
+            expect(p.settings.racing!.enableMandatoryRacingPlan).toBeDefined()
+            expect(p.settings.racing!.racingPlan).toBeDefined()
+        }
+    })
+
+    it("plans her own kit and Late Surger skills only, Potential skills after every other gold, with the required strategies", () => {
+        const isGold = (id: number) => (skillById.get(id)?.icon_id ?? 0) % 10 === 2
+        for (const p of pipeline) {
+            expect(p.settings.skills!.plans!.skillPointCheck!.strategy).toBe("optimize_skills")
+            expect(p.settings.skills!.plans!.preFinals!.strategy).toBe("optimize_skills")
+            expect(p.settings.skills!.plans!.careerComplete!.strategy).toBe("optimize_knapsack")
+            for (const planKey of planKeys) {
+                const ids = planIds(p, planKey)
+                expect(new Set(ids).size).toBe(ids.length)
+                for (const id of ids) expect(skillById.has(id)).toBe(true)
+                for (const id of GREEN_CHAIN_POTENTIAL_GOLDS) expect(ids).not.toContain(id)
+                for (const id of [...ownSkills, ...plannedGated]) expect(ids).toContain(id)
+                const firstGated = Math.min(...plannedGated.map((id) => ids.indexOf(id)))
+                expect(ids.slice(firstGated).filter((id) => !plannedGated.includes(id) && isGold(id))).toEqual([])
+                const offStyle = ids.filter((id) => (/running_style==(\d)/.exec(skillById.get(id)?.condition ?? "")?.[1] ?? "3") !== "3")
+                expect(offStyle).toEqual([])
+            }
+        }
+    })
+
+    it("runs a curated Turf Medium G1 agenda on URA that clears the t26 fan goal and every entry gate, and smart racing elsewhere", () => {
+        const planned: { raceName: string; date: string; priority: number; turnNumber: number }[] = JSON.parse(ura.settings.racing!.racingPlan as string)
+        const entry = (r: { raceName: string; date: string }) => (races as Record<string, any>)[`${r.raceName} (${r.date})`]
+        expect(ura.settings.racing!.enableMandatoryRacingPlan).toBe(true)
+        const blocked = [12, ...objective.mandatoryRaces.map((m: any) => m.turn)]
+        for (const r of planned) {
+            expect(entry(r).turnNumber).toBe(r.turnNumber)
+            expect(entry(r).terrain).toBe("Turf")
+            expect(["Medium", "Long"]).toContain(entry(r).distanceType)
+            for (const turn of [r.turnNumber - 1, r.turnNumber, r.turnNumber + 1]) expect(blocked).not.toContain(turn)
+        }
+        const fansBefore = (turn: number) =>
+            planned.filter((r) => r.turnNumber < turn).reduce((sum, r) => sum + entry(r).fans, 0) +
+            objective.mandatoryRaces.filter((m: any) => m.turn < turn).reduce((sum: number, m: any) => sum + m.options[0].fans, 0)
+        expect(fansBefore(fanGoal.turn)).toBeGreaterThanOrEqual(fanGoal.targetFans)
+        for (const goal of objective.mandatoryRaces) expect(fansBefore(goal.turn)).toBeGreaterThanOrEqual(goal.options[0].fansNeeded)
+        const byTurn = [...planned].sort((a, b) => a.turnNumber - b.turnNumber)
+        expect(planned.map((r) => r.priority)).toEqual(byTurn.map((_, i) => i + 1))
+        expect(planned).toEqual(byTurn)
+        for (const p of all.filter((x) => x.scenario !== "URA Finale")) {
+            expect(p.settings.racing!.enableRacingPlan).toBe(false)
+            expect(p.settings.racing!.racingPlan).toBe("")
+        }
+    })
+
+    it("varies stat priorities by scenario and keeps Trackblazer settings in Trackblazer only", () => {
+        const unity = all.find((p) => p.scenario === "Unity Cup")!
+        const tb = all.find((p) => p.scenario === "Trackblazer")!
+        expect(ura.settings.training!.statPrioritization).toEqual(["Speed", "Stamina", "Power", "Wit", "Guts"])
+        expect(unity.settings.training!.statPrioritization).toEqual(["Speed", "Power", "Stamina", "Wit", "Guts"])
+        expect(tb.settings.training!.statPrioritization).toEqual(["Speed", "Stamina", "Wit", "Power", "Guts"])
+        for (const p of pipeline) {
+            if (p.scenario !== "Trackblazer") expect(p.settings.scenarioOverrides).toBeUndefined()
+            else expect(p.settings.scenarioOverrides).toBeDefined()
+        }
+        expect((all.find((p) => p.scenario === "Grand Concert")!.settings.trainingStatTarget as any).trainingMediumStatTarget_speedStatTarget).toBe(1600)
+    })
+
+    it("carries no recommended badge and no avoid cautions across scenarios", () => {
+        expect(trainerAdvisories[name].recommended).toEqual([])
+        for (const scenario of ["URA Finale", "Unity Cup", "Trackblazer", "Grand Concert", "Grandmasters"]) expect(avoidAdvisoryFor(name, scenario)).toBeNull()
     })
 })
 
@@ -2032,6 +2514,7 @@ describe("Grand Concert derived presets", () => {
         "Fuji Kiseki",
         "Fuji Kiseki (Succès Étoilé)",
         "Daitaku Helios",
+        "Daiichi Ruby",
         "Shinko Windy",
         "Gold City (Autumn Cosmos)",
         "Gold City (Authentic / 1928)",
@@ -2076,6 +2559,7 @@ describe("Grand Concert derived presets", () => {
         "Special Week (Ruler of Japan)",
         "Special Week (Hopp'n♪Happy Heart)",
         "Sweep Tosho",
+        "Symboli Kris S",
         "Symboli Rudolf (Emperor's Path)",
         "Symboli Rudolf (Archer by Moonlight)",
         "T.M. Opera O (New Year, Same Radiance!)",
@@ -2130,9 +2614,9 @@ describe("Grand Concert derived presets", () => {
         // The docs used to be checked with `grep -c '^        scenario: "'`, which no longer works:
         // derived twins are not literals, and grandConcertFrom's own return adds a matching line.
         // This assertion is the authoritative count now. Update the docs whenever it changes.
-        expect(characterPresets.length).toBe(590)
-        expect(characterPresets.filter((p) => p.scenario === "Grand Concert")).toHaveLength(118)
-        expect(characterPresets.filter((p) => p.scenario === "Grandmasters")).toHaveLength(118)
+        expect(characterPresets.length).toBe(600)
+        expect(characterPresets.filter((p) => p.scenario === "Grand Concert")).toHaveLength(120)
+        expect(characterPresets.filter((p) => p.scenario === "Grandmasters")).toHaveLength(120)
         expect(new Set(characterPresets.map((p) => `${p.name}|${p.scenario}`)).size).toBe(characterPresets.length)
     })
 
@@ -2958,8 +3442,8 @@ describe("Grandmasters derived presets and weak-distance overrides", () => {
     const uraNames = characterPresets.filter((p) => p.scenario === "URA Finale").map((p) => p.name)
     const gm = (name: string) => gmPresets.find((p) => p.name === name)!
 
-    it("ships one Grandmasters preset for every URA Finale build (118 twins)", () => {
-        expect(gmPresets).toHaveLength(118)
+    it("ships one Grandmasters preset for every URA Finale build (120 twins)", () => {
+        expect(gmPresets).toHaveLength(120)
         expect(gmPresets.map((p) => p.name).sort()).toEqual([...uraNames].sort())
         for (const p of gmPresets) {
             expect(p.settings.general?.scenario).toBe("Grandmasters")
