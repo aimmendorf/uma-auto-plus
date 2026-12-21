@@ -1186,6 +1186,69 @@ class QueueStopResumeTest {
         }
 
         @Test
+        fun `loopTopStopSavesCareerPhase preserves PHASE_LAUNCHING when next career has not launched yet`() {
+            // Unlaunched PHASE_LAUNCHING resume after a credited prior run must NOT overwrite PHASE_LAUNCHING with PHASE_CAREER.
+            assertFalse(
+                StartModule.loopTopStopSavesCareerPhase(
+                    careerAlreadyInSlot = true,
+                    runIndex = 2,
+                    startFromRun = 2,
+                    resumedFromLaunchingRun = 1,
+                    nextRunCareerLaunched = false,
+                ),
+            )
+            // Once the next run's career has actually launched, saving PHASE_CAREER is safe and required.
+            assertTrue(
+                StartModule.loopTopStopSavesCareerPhase(
+                    careerAlreadyInSlot = true,
+                    runIndex = 2,
+                    startFromRun = 2,
+                    resumedFromLaunchingRun = 1,
+                    nextRunCareerLaunched = true,
+                ),
+            )
+            // Plain PHASE_CAREER resume (resumedFromLaunchingRun == null) owns the career in the slot and saves PHASE_CAREER.
+            assertTrue(
+                StartModule.loopTopStopSavesCareerPhase(
+                    careerAlreadyInSlot = true,
+                    runIndex = 2,
+                    startFromRun = 2,
+                    resumedFromLaunchingRun = null,
+                    nextRunCareerLaunched = false,
+                ),
+            )
+            // Cold-start run 1 after Start Career tap owns the slot and saves PHASE_CAREER.
+            assertTrue(
+                StartModule.loopTopStopSavesCareerPhase(
+                    careerAlreadyInSlot = true,
+                    runIndex = 1,
+                    startFromRun = 1,
+                    resumedFromLaunchingRun = null,
+                    nextRunCareerLaunched = true,
+                ),
+            )
+            // Later loop iterations or empty slots never trigger the startFromRun save.
+            assertFalse(
+                StartModule.loopTopStopSavesCareerPhase(
+                    careerAlreadyInSlot = true,
+                    runIndex = 3,
+                    startFromRun = 2,
+                    resumedFromLaunchingRun = null,
+                    nextRunCareerLaunched = true,
+                ),
+            )
+            assertFalse(
+                StartModule.loopTopStopSavesCareerPhase(
+                    careerAlreadyInSlot = false,
+                    runIndex = 2,
+                    startFromRun = 2,
+                    resumedFromLaunchingRun = null,
+                    nextRunCareerLaunched = true,
+                ),
+            )
+        }
+
+        @Test
         fun `Game start passes careerLaunched into its second navigator so in-career Skip pills are not misread`() {
             assertTrue(Game.navigatorCareerInFlight(careerInFlight = false, careerLaunched = true, onTrainingSelection = false))
             assertTrue(Game.navigatorCareerInFlight(careerInFlight = true, careerLaunched = false, onTrainingSelection = false))
@@ -1248,8 +1311,9 @@ class QueueStopResumeTest {
             )
             val loopTop = start.substringAfter("for (i in startFromRun..totalRuns) {").substringBefore("queueSkipRequested = false")
             assertTrue(
-                loopTop.contains("} else if (enableRunQueue && !loopIsMiscQueue && careerAlreadyInSlot && i == startFromRun) {"),
-                "non-Stop cold-start failure after Start Career tap must persist startFromRun PHASE_CAREER at loop top for both fresh and resumed queues",
+                loopTop.contains("loopTopStopSavesCareerPhase(careerAlreadyInSlot, i, startFromRun, resumedFromLaunchingRun, nextRunCareerLaunched)") &&
+                    loopTop.contains("} else if (enableRunQueue && !loopIsMiscQueue && savesCareerPhase) {"),
+                "loop-top stop branches must gate startFromRun PHASE_CAREER persistence through loopTopStopSavesCareerPhase",
             )
             // Transient SQLite failure in resolveQueueStateActive returns false for that call WITHOUT poisoning
             // ledger.observedQueueStateActive so a subsequent healthy read recovers true.

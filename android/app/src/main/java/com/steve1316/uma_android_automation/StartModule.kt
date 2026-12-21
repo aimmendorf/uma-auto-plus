@@ -920,6 +920,19 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
         ): Boolean = enableRunQueue && !isMiscQueue && stopByPlayer && (runIndex > 1 || careerAlreadyInSlot)
 
         /**
+         * True when a loop-top stop on [runIndex] owns the career in the slot and should persist PHASE_CAREER.
+         * An unlaunched PHASE_LAUNCHING resume must keep its saved PHASE_LAUNCHING record so the next Start
+         * still runs the unfinished-prior-career revocation guard.
+         */
+        fun loopTopStopSavesCareerPhase(
+            careerAlreadyInSlot: Boolean,
+            runIndex: Int,
+            startFromRun: Int,
+            resumedFromLaunchingRun: Int?,
+            nextRunCareerLaunched: Boolean,
+        ): Boolean = careerAlreadyInSlot && runIndex == startFromRun && (resumedFromLaunchingRun == null || nextRunCareerLaunched)
+
+        /**
          * True when a failed or stopped cold-start navigation left a career occupying the game's
          * single slot (an existing resumed career, or a new career after Start Career was tapped
          * without a pre-career launch refusal or TP-short bounce).
@@ -4410,13 +4423,15 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                                 startFromRun,
                                 coldStartConfirmedCareer,
                             )
+                        val savesCareerPhase =
+                            loopTopStopSavesCareerPhase(careerAlreadyInSlot, i, startFromRun, resumedFromLaunchingRun, nextRunCareerLaunched)
                         if (loopTopStopKeepsResumeRecord(enableRunQueue, loopIsMiscQueue, i, careerAlreadyInSlot, playerStop)) {
                             queueStopRequested = true
-                            if (careerAlreadyInSlot && i == startFromRun) {
+                            if (savesCareerPhase) {
                                 saveQueueState(context, active = true, currentRun = i, totalRuns = totalRuns, phase = PHASE_CAREER, completedRuns = completedRuns)
                             }
                             runLaunchStopped = true
-                        } else if (enableRunQueue && !loopIsMiscQueue && careerAlreadyInSlot && i == startFromRun) {
+                        } else if (enableRunQueue && !loopIsMiscQueue && savesCareerPhase) {
                             saveQueueState(context, active = true, currentRun = i, totalRuns = totalRuns, phase = PHASE_CAREER, completedRuns = completedRuns)
                         }
                         MessageLog.i(TAG, "[QUEUE] Queue stop requested before run $i. Exiting queue.")
