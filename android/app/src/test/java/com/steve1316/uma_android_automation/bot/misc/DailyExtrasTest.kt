@@ -841,21 +841,39 @@ class DailyExtrasTest {
     }
 
     @Test
-    fun `the Queen Elizabeth II Cup sash read without its second I still names that sash`() {
+    fun `the Queen Elizabeth II Cup sash read with OCR roman numeral variants still names that sash`() {
         val sash = "Queen Elizabeth II Cup Winner's Sash"
-        assertEquals(sash, itemNameFromTitle("Queen Elizabeth I Cup Winner's Sash"))
-        assertEquals(sash, itemNameFromTitle("Queen Elizabeth I Cup Winners Sash"))
-        assertEquals(sash, itemNameFromTitle(sash))
-        assertTrue(matchItemName("Queen Elizabeth I Cup Winner's Sash", sash))
-        assertFalse(matchItemName("Queen Elizabeth I Cup Winner's Sash", "Japan Cup Winner's Sash"))
+        val variants =
+            listOf(
+                "Queen Elizabeth I Cup Winner's Sash",
+                "Queen Elizabeth I Cup Winners Sash",
+                "Queen Elizabeth Il Cup Winner's Sash",
+                "Queen Elizabeth IIl Cup Winner's Sash",
+                "Queen Elizabeth I1 Cup Winner's Sash",
+                "Queen Elizabeth Il Cup Winne's Sash",
+                sash,
+            )
+        for (read in variants) {
+            assertEquals(sash, itemNameFromTitle(read), read)
+            assertTrue(matchItemName(read, sash), read)
+            assertFalse(matchItemName(read, "Japan Cup Winner's Sash"), "$read must not match Japan Cup")
+        }
         assertNull(itemNameFromTitle("Queen Elizabeth Cup Winner's Sash"))
-        assertNull(itemNameFromTitle("Queen Elizabeth III Cup Winner's Sash"))
+        assertNull(itemNameFromTitle("Queen Elizabeth IIII Cup Winner's Sash"))
+        assertNull(itemNameFromTitle("Queen Elizabeth IV Cup Winner's Sash"))
     }
 
     @Test
     fun `no read of a catalog name, with an OCR alias or lost leading letters, is shared by two catalog names`() {
         val names = ClubRequestItems.SHOES + ClubRequestItems.SASHES
-        val reads = names + "Queen Elizabeth I Cup Winner's Sash"
+        val reads =
+            names +
+                listOf(
+                    "Queen Elizabeth I Cup Winner's Sash",
+                    "Queen Elizabeth Il Cup Winner's Sash",
+                    "Queen Elizabeth IIl Cup Winner's Sash",
+                    "Queen Elizabeth I1 Cup Winner's Sash",
+                )
         for (read in reads) {
             for (lost in 0..2) {
                 val matches = names.filter { matchItemName(read.drop(lost), it) }
