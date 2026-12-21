@@ -9,6 +9,7 @@ import com.steve1316.uma_android_automation.bot.Game
 import com.steve1316.uma_android_automation.bot.OwnUiForeground
 import com.steve1316.uma_android_automation.bot.TaskResult
 import com.steve1316.uma_android_automation.bot.TaskResultCode
+import com.steve1316.uma_android_automation.bot.dismissResearchGaugeUpPopup
 import com.steve1316.uma_android_automation.bot.dismissUmaOutingPopup
 import com.steve1316.uma_android_automation.components.ButtonBack
 import com.steve1316.uma_android_automation.components.ButtonCancel
@@ -300,6 +301,12 @@ class DailyRaceTask(game: Game) : MiscTask(game) {
     private val sessionOver: Boolean
         get() = raceSequenceCommitted || finishReason != null
 
+    internal fun tryDismissUnknownResearchGaugeUpPopup(dismiss: () -> Boolean): Boolean {
+        if (!dismiss()) return false
+        consecutiveUnknowns = 0
+        return true
+    }
+
     override fun process(): TaskResult? {
         checkSafetyRails()?.let { return it }
 
@@ -308,6 +315,13 @@ class DailyRaceTask(game: Game) : MiscTask(game) {
         trackProgress(currentState.name, currentState == DailyRaceScreenState.UNKNOWN)
 
         MessageLog.v(TAG, "[STATE] iter=$iterationsCompleted state=$currentState committed=$raceSequenceCommitted")
+
+        if (currentState == DailyRaceScreenState.UNKNOWN &&
+            tryDismissUnknownResearchGaugeUpPopup { dismissResearchGaugeUpPopup(game.imageUtils, sourceBitmap) }
+        ) {
+            game.wait(1.5)
+            return null
+        }
 
         // These are named states below; the shared handler would tap Race! on Race Details without the Multi-Race check.
         val ownDialog =

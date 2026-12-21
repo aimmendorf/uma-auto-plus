@@ -287,6 +287,10 @@ open class DialogHandler(val game: Game) {
                 dialog.close(game.imageUtils)
             }
 
+            "rewards_collected", "all_rewards_earned" -> {
+                dialog.close(game.imageUtils)
+            }
+
             "session_error", "session_verification_error" -> {
                 stopForSessionError(dialog)
             }
