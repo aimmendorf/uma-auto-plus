@@ -2454,10 +2454,11 @@ describe("skill plans resolve against the skill database", () => {
         expect(unresolved).toEqual([])
     })
 
-    it("keeps the Global Pressure (201212), not a same-named skill Global does not have", () => {
+    it("keeps the Global Pressure (201212) distinct from Creeping Pressure (202542)", () => {
         const pressure = skillList.filter((s) => s.name_en === "Pressure")
         expect(pressure.map((s) => s.id)).toEqual([201212])
-        expect(knownIds.has(202542)).toBe(false)
+        const creepingPressure = skillList.find((s) => s.id === 202542)
+        expect(creepingPressure?.name_en).toBe("Creeping Pressure")
     })
 
     it("plans no skill for a distance the preset neither builds for nor meets in its goal chain", () => {

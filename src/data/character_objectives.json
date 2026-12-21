@@ -1147,6 +1147,123 @@
             }
         ]
     },
+    "Daiichi Ruby": {
+        "name": "Daiichi Ruby",
+        "mandatoryRaces": [
+            {
+                "turn": 29,
+                "isChoice": false,
+                "options": [
+                    {
+                        "raceName": "Fillies' Revue",
+                        "grade": "G2",
+                        "surface": "Turf",
+                        "distanceType": "Sprint",
+                        "fans": 5200,
+                        "fansNeeded": 1750
+                    }
+                ]
+            },
+            {
+                "turn": 31,
+                "isChoice": false,
+                "options": [
+                    {
+                        "raceName": "Oka Sho",
+                        "grade": "G1",
+                        "surface": "Turf",
+                        "distanceType": "Mile",
+                        "fans": 10500,
+                        "fansNeeded": 4500
+                    }
+                ]
+            },
+            {
+                "turn": 34,
+                "isChoice": false,
+                "options": [
+                    {
+                        "raceName": "Japanese Oaks",
+                        "grade": "G1",
+                        "surface": "Turf",
+                        "distanceType": "Medium",
+                        "fans": 11000,
+                        "fansNeeded": 6000
+                    }
+                ]
+            },
+            {
+                "turn": 41,
+                "isChoice": false,
+                "options": [
+                    {
+                        "raceName": "Rose Stakes",
+                        "grade": "G2",
+                        "surface": "Turf",
+                        "distanceType": "Mile",
+                        "fans": 5200,
+                        "fansNeeded": 1750
+                    }
+                ]
+            },
+            {
+                "turn": 54,
+                "isChoice": false,
+                "options": [
+                    {
+                        "raceName": "Takamatsunomiya Kinen",
+                        "grade": "G1",
+                        "surface": "Turf",
+                        "distanceType": "Sprint",
+                        "fans": 13000,
+                        "fansNeeded": 15000
+                    }
+                ]
+            },
+            {
+                "turn": 59,
+                "isChoice": false,
+                "options": [
+                    {
+                        "raceName": "Yasuda Kinen",
+                        "grade": "G1",
+                        "surface": "Turf",
+                        "distanceType": "Mile",
+                        "fans": 13000,
+                        "fansNeeded": 15000
+                    }
+                ]
+            },
+            {
+                "turn": 66,
+                "isChoice": false,
+                "options": [
+                    {
+                        "raceName": "Sprinters Stakes",
+                        "grade": "G1",
+                        "surface": "Turf",
+                        "distanceType": "Sprint",
+                        "fans": 13000,
+                        "fansNeeded": 15000
+                    }
+                ]
+            },
+            {
+                "turn": 70,
+                "isChoice": false,
+                "options": [
+                    {
+                        "raceName": "Mile Championship",
+                        "grade": "G1",
+                        "surface": "Turf",
+                        "distanceType": "Mile",
+                        "fans": 11000,
+                        "fansNeeded": 15000
+                    }
+                ]
+            }
+        ]
+    },
     "Daitaku Helios": {
         "name": "Daitaku Helios",
         "mandatoryRaces": [
@@ -7227,6 +7344,137 @@
                         "fans": 10500,
                         "fansNeeded": 10000
                     }
+                ]
+            }
+        ]
+    },
+    "Symboli Kris S": {
+        "name": "Symboli Kris S",
+        "mandatoryRaces": [
+            {
+                "turn": 32,
+                "isChoice": false,
+                "options": [
+                    {
+                        "raceName": "Aoba Sho",
+                        "grade": "G2",
+                        "surface": "Turf",
+                        "distanceType": "Medium",
+                        "fans": 5400,
+                        "fansNeeded": 1800
+                    }
+                ]
+            },
+            {
+                "turn": 34,
+                "isChoice": false,
+                "options": [
+                    {
+                        "raceName": "Tokyo Yushun (Japanese Derby)",
+                        "grade": "G1",
+                        "surface": "Turf",
+                        "distanceType": "Medium",
+                        "fans": 20000,
+                        "fansNeeded": 6000
+                    }
+                ]
+            },
+            {
+                "turn": 44,
+                "isChoice": false,
+                "options": [
+                    {
+                        "raceName": "Tenno Sho (Autumn)",
+                        "grade": "G1",
+                        "surface": "Turf",
+                        "distanceType": "Medium",
+                        "fans": 15000,
+                        "fansNeeded": 20000
+                    }
+                ]
+            },
+            {
+                "turn": 48,
+                "isChoice": false,
+                "options": [
+                    {
+                        "raceName": "Arima Kinen",
+                        "grade": "G1",
+                        "surface": "Turf",
+                        "distanceType": "Long",
+                        "fans": 30000,
+                        "fansNeeded": 25000
+                    }
+                ]
+            },
+            {
+                "turn": 60,
+                "isChoice": false,
+                "options": [
+                    {
+                        "raceName": "Takarazuka Kinen",
+                        "grade": "G1",
+                        "surface": "Turf",
+                        "distanceType": "Medium",
+                        "fans": 15000,
+                        "fansNeeded": 20000
+                    }
+                ]
+            },
+            {
+                "turn": 68,
+                "isChoice": false,
+                "options": [
+                    {
+                        "raceName": "Tenno Sho (Autumn)",
+                        "grade": "G1",
+                        "surface": "Turf",
+                        "distanceType": "Medium",
+                        "fans": 15000,
+                        "fansNeeded": 20000
+                    }
+                ]
+            },
+            {
+                "turn": 70,
+                "isChoice": false,
+                "options": [
+                    {
+                        "raceName": "Japan Cup",
+                        "grade": "G1",
+                        "surface": "Turf",
+                        "distanceType": "Medium",
+                        "fans": 30000,
+                        "fansNeeded": 25000
+                    }
+                ]
+            },
+            {
+                "turn": 72,
+                "isChoice": false,
+                "options": [
+                    {
+                        "raceName": "Arima Kinen",
+                        "grade": "G1",
+                        "surface": "Turf",
+                        "distanceType": "Long",
+                        "fans": 30000,
+                        "fansNeeded": 25000
+                    }
+                ]
+            }
+        ],
+        "fanGoals": [
+            {
+                "turn": 26,
+                "targetFans": 5000,
+                "scenarioGroupId": 100,
+                "appliesToScenarioIds": [
+                    1,
+                    2,
+                    3,
+                    4,
+                    5
                 ]
             }
         ]

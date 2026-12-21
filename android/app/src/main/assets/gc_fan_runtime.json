@@ -890,6 +890,99 @@
         }
       ]
     },
+    "Daiichi Ruby": {
+      "fanGoals": [],
+      "mandatoryRaces": [
+        {
+          "turn": 29,
+          "isChoice": false,
+          "options": [
+            {
+              "raceName": "Fillies' Revue",
+              "fansNeeded": 1750,
+              "distanceMeters": 1400
+            }
+          ]
+        },
+        {
+          "turn": 31,
+          "isChoice": false,
+          "options": [
+            {
+              "raceName": "Oka Sho",
+              "fansNeeded": 4500,
+              "distanceMeters": 1600
+            }
+          ]
+        },
+        {
+          "turn": 34,
+          "isChoice": false,
+          "options": [
+            {
+              "raceName": "Japanese Oaks",
+              "fansNeeded": 6000,
+              "distanceMeters": 2400
+            }
+          ]
+        },
+        {
+          "turn": 41,
+          "isChoice": false,
+          "options": [
+            {
+              "raceName": "Rose Stakes",
+              "fansNeeded": 1750,
+              "distanceMeters": 1800
+            }
+          ]
+        },
+        {
+          "turn": 54,
+          "isChoice": false,
+          "options": [
+            {
+              "raceName": "Takamatsunomiya Kinen",
+              "fansNeeded": 15000,
+              "distanceMeters": 1200
+            }
+          ]
+        },
+        {
+          "turn": 59,
+          "isChoice": false,
+          "options": [
+            {
+              "raceName": "Yasuda Kinen",
+              "fansNeeded": 15000,
+              "distanceMeters": 1600
+            }
+          ]
+        },
+        {
+          "turn": 66,
+          "isChoice": false,
+          "options": [
+            {
+              "raceName": "Sprinters Stakes",
+              "fansNeeded": 15000,
+              "distanceMeters": 1200
+            }
+          ]
+        },
+        {
+          "turn": 70,
+          "isChoice": false,
+          "options": [
+            {
+              "raceName": "Mile Championship",
+              "fansNeeded": 15000,
+              "distanceMeters": 1600
+            }
+          ]
+        }
+      ]
+    },
     "Daitaku Helios": {
       "fanGoals": [],
       "mandatoryRaces": [
@@ -5590,6 +5683,104 @@
               "raceName": "Queen Elizabeth II Cup",
               "fansNeeded": 10000,
               "distanceMeters": 2200
+            }
+          ]
+        }
+      ]
+    },
+    "Symboli Kris S": {
+      "fanGoals": [
+        {
+          "turn": 26,
+          "targetFans": 5000
+        }
+      ],
+      "mandatoryRaces": [
+        {
+          "turn": 32,
+          "isChoice": false,
+          "options": [
+            {
+              "raceName": "Aoba Sho",
+              "fansNeeded": 1800,
+              "distanceMeters": 2400
+            }
+          ]
+        },
+        {
+          "turn": 34,
+          "isChoice": false,
+          "options": [
+            {
+              "raceName": "Tokyo Yushun (Japanese Derby)",
+              "fansNeeded": 6000,
+              "distanceMeters": 2400
+            }
+          ]
+        },
+        {
+          "turn": 44,
+          "isChoice": false,
+          "options": [
+            {
+              "raceName": "Tenno Sho (Autumn)",
+              "fansNeeded": 20000,
+              "distanceMeters": 2000
+            }
+          ]
+        },
+        {
+          "turn": 48,
+          "isChoice": false,
+          "options": [
+            {
+              "raceName": "Arima Kinen",
+              "fansNeeded": 25000,
+              "distanceMeters": 2500
+            }
+          ]
+        },
+        {
+          "turn": 60,
+          "isChoice": false,
+          "options": [
+            {
+              "raceName": "Takarazuka Kinen",
+              "fansNeeded": 20000,
+              "distanceMeters": 2200
+            }
+          ]
+        },
+        {
+          "turn": 68,
+          "isChoice": false,
+          "options": [
+            {
+              "raceName": "Tenno Sho (Autumn)",
+              "fansNeeded": 20000,
+              "distanceMeters": 2000
+            }
+          ]
+        },
+        {
+          "turn": 70,
+          "isChoice": false,
+          "options": [
+            {
+              "raceName": "Japan Cup",
+              "fansNeeded": 25000,
+              "distanceMeters": 2400
+            }
+          ]
+        },
+        {
+          "turn": 72,
+          "isChoice": false,
+          "options": [
+            {
+              "raceName": "Arima Kinen",
+              "fansNeeded": 25000,
+              "distanceMeters": 2500
             }
           ]
         }

@@ -6,7 +6,7 @@
     "skillsSchemaVersion": 1,
     "racesSchemaVersion": 1
   },
-  "fingerprint": "23ec2530788db32be408ed9c545ac5c2479f65569efc6656a201a386beffcbb5",
+  "fingerprint": "0327ecd8f0f1c26d168b662f189ad643bea48d989ee4d2ec794ccdb8693338bf",
   "knownProvenance": {
     "generator": "scripts/data-scraper",
     "recordedSourceVersion": null,
@@ -17,8 +17,8 @@
     {
       "family": "objectives",
       "path": "src/data/character_objectives.json",
-      "sha256": "e7dc9199465b33f0da8f9b28947a06fd26522c7d07d632945b89ba9e86747199",
-      "recordCount": 74,
+      "sha256": "99b073b7410250f45b4a97b5f777ac2a1bc0bdf319aac702cb9fcfeb024fab20",
+      "recordCount": 76,
       "provenance": {
         "origin": "data-scraper",
         "sourceVersion": null
@@ -27,8 +27,8 @@
     {
       "family": "characters",
       "path": "src/data/characters.json",
-      "sha256": "642e1a8ce9effe98bf16132c912300ae45995914392880ee527b6cb6e8039ab0",
-      "recordCount": 74,
+      "sha256": "26aa3e5937e086bc79dae0e5b378b69094448b7ef303b43aa5724d2cfc856cf6",
+      "recordCount": 76,
       "provenance": {
         "origin": "data-scraper",
         "sourceVersion": null
@@ -57,8 +57,8 @@
     {
       "family": "skills",
       "path": "src/data/skills.json",
-      "sha256": "56ebcb2e32147cc6d0c85be3c8804397a49f1052f8c05f01e9b3c3d604eed641",
-      "recordCount": 884,
+      "sha256": "98e38ce2045b4408f540308838de721bab64bb6747268acabc627902da344697",
+      "recordCount": 895,
       "provenance": {
         "origin": "data-scraper",
         "sourceVersion": null
@@ -83,8 +83,8 @@
     },
     {
       "path": "src/data/compiled/skills.json",
-      "sha256": "ee05dceba920c254f679ef429433e2fb7d2d4d87ab6ab88e14ddbb91f47598b8",
-      "recordCount": 884
+      "sha256": "af537735026134164a6ffa7d7ab43d7694d5694fbc81ffe777ecf5c098c4368c",
+      "recordCount": 895
     }
   ],
   "validation": {
@@ -100,7 +100,7 @@
       },
       {
         "code": "nullFieldPrevalence",
-        "detail": "skills: tier is null on 320/884 records"
+        "detail": "skills: tier is null on 328/895 records"
       },
       {
         "code": "provenanceUnavailable",

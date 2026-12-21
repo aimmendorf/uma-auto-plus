@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "outfitSource": "gametora character-cards title_en_gl",
-  "characterCount": 74,
-  "outfitCount": 118,
+  "characterCount": 76,
+  "outfitCount": 120,
   "characters": {
     "Admire Vega": {
       "outfits": [
@@ -56,6 +56,11 @@
       "outfits": [
         "Fille Éclair",
         "Ma Chérie of the New Moon"
+      ]
+    },
+    "Daiichi Ruby": {
+      "outfits": [
+        "Opulent Gem"
       ]
     },
     "Daitaku Helios": {
@@ -339,6 +344,11 @@
     "Sweep Tosho": {
       "outfits": [
         "Platanus Witch"
+      ]
+    },
+    "Symboli Kris S": {
+      "outfits": [
+        "Onyx Soldier"
       ]
     },
     "Symboli Rudolf": {
