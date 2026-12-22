@@ -3818,16 +3818,15 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         // wrong mode. It is additive: the templates still match Normal Career first and are unchanged.
         // Gate the colour-only probe off while the previous career's screens are still ahead of Home,
         // because transient sliding banners such as CAREER RANK can mimic the left-green/right-white tab bar.
-        val previousCareerScreensAhead = (previousCareerCompleteMode || finalizeToHomeMode) && !launchFlowEntered
-        if (preRunConfirmationDetected(
-                templateMatched =
+        if (detectPreRunConfirmationOnScreen(
+                templateMatched = {
                     ButtonStartCareer.check(iu, sourceBitmap = bitmap) ||
                         ButtonStartCareerOffset.check(iu, sourceBitmap = bitmap) ||
-                        ButtonStartCareerRight.check(iu, sourceBitmap = bitmap),
+                        ButtonStartCareerRight.check(iu, sourceBitmap = bitmap)
+                },
                 colourProbe = {
                     finalConfirmationScreenPresent(SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }.onScreen(ScreenBand.DIALOG, bitmap.width, bitmap.height))
                 },
-                previousCareerScreensAhead = previousCareerScreensAhead,
             )
         ) {
             return LaunchScreenState.PRE_RUN_CONFIRMATION
@@ -3871,22 +3870,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         }
         val skipState = readSkipPill(bitmap)
         skipStateLog.record(skipState)
-        if (skipState.pillVisible) {
-            // A frozen loading frame can keep an event's pill on screen, and no body tap advances it.
-            if (gameLoading(bitmap)) return LaunchScreenState.GAME_LOADING
-            val previousCareerScreensAhead = (previousCareerCompleteMode || finalizeToHomeMode) && !launchFlowEntered
-            if (isLaunchQuickModePrompt(resumeInProgressCareerMode || careerInFlightMode || careerResumed, skipToggleAlreadyDone, previousCareerScreensAhead)) {
-                return LaunchScreenState.QUICK_MODE_PROMPT
-            }
-            val reason =
-                when {
-                    resumeInProgressCareerMode || careerInFlightMode || careerResumed -> "a career resume is in progress"
-                    previousCareerScreensAhead -> "the previous career's screens come before Home"
-                    else -> "this launch already handled its Quick Mode screen"
-                }
-            MessageLog.i(TAG, "[NAV] Skip pill -> TAP_TO_CONTINUE, not the launch Quick Mode screen: $reason.")
-            return LaunchScreenState.TAP_TO_CONTINUE
-        }
+        classifySkipPillOnScreen(skipState) { gameLoading(bitmap) }?.let { return it }
 
         // The Grand Concert Complete Career screen also shows a Complete Career button, but on a
         // run START it still holds unspent value (the Lessons drain) that the campaign must run
@@ -4054,6 +4038,67 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             val reasonOutfit: String = "",
             val reasonRotation: Boolean = false,
         ) : TransitionResult()
+    }
+
+    internal fun detectPreRunConfirmationOnScreen(
+        templateMatched: () -> Boolean,
+        colourProbe: () -> Boolean,
+    ): Boolean {
+        val previousCareerScreensAhead = (previousCareerCompleteMode || finalizeToHomeMode) && !launchFlowEntered
+        return preRunConfirmationDetected(
+            templateMatched = templateMatched(),
+            colourProbe = colourProbe,
+            previousCareerScreensAhead = previousCareerScreensAhead,
+        )
+    }
+
+    internal fun classifySkipPillOnScreen(
+        skipState: PersistentSkipState,
+        isLoading: () -> Boolean,
+    ): LaunchScreenState? {
+        if (skipState.pillVisible) {
+            // A frozen loading frame can keep an event's pill on screen, and no body tap advances it.
+            if (isLoading()) return LaunchScreenState.GAME_LOADING
+            val previousCareerScreensAhead = (previousCareerCompleteMode || finalizeToHomeMode) && !launchFlowEntered
+            if (isLaunchQuickModePrompt(resumeInProgressCareerMode || careerInFlightMode || careerResumed, skipToggleAlreadyDone, previousCareerScreensAhead)) {
+                return LaunchScreenState.QUICK_MODE_PROMPT
+            }
+            val reason =
+                when {
+                    resumeInProgressCareerMode || careerInFlightMode || careerResumed -> "a career resume is in progress"
+                    previousCareerScreensAhead -> "the previous career's screens come before Home"
+                    else -> "this launch already handled its Quick Mode screen"
+                }
+            MessageLog.i(TAG, "[NAV] Skip pill -> TAP_TO_CONTINUE, not the launch Quick Mode screen: $reason.")
+            return LaunchScreenState.TAP_TO_CONTINUE
+        }
+        return null
+    }
+
+    internal fun evaluateHomeScreenOverlayOrLoading(
+        dialogBannerUp: Boolean,
+        titleScreenShown: Boolean,
+        umaOutingBannerShown: Boolean,
+        loading: Boolean,
+        onWaitLoading: () -> Unit = { waitSafe(1.0) },
+    ): TransitionResult? {
+        if (!isUsableHomeScreen(
+                careerButtonMatched = true,
+                dialogBannerUp = dialogBannerUp,
+                titleScreenShown = titleScreenShown,
+                umaOutingBannerShown = umaOutingBannerShown,
+                loadingScreenShown = loading,
+            )
+        ) {
+            if (loading) {
+                MessageLog.i(TAG, "[NAV] [HOME] Loading screen shown while checking Home; waiting before tapping CAREER.")
+                onWaitLoading()
+            } else {
+                MessageLog.i(TAG, "[NAV] [HOME] Dialog, title screen, or outing overlay appeared over Home; re-detecting before tapping CAREER.")
+            }
+            return TransitionResult.Continue
+        }
+        return null
     }
 
     internal fun detectGrandConcertCompleteCareerIfPresent(matched: () -> Boolean): LaunchScreenState? {
@@ -7703,22 +7748,12 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         MessageLog.i(TAG, "[NAV] On home screen. Attempting to click CAREER button (multi-detector)...")
         val bitmap = iu.getSourceBitmap()
         val loading = gameLoading(bitmap)
-        if (!isUsableHomeScreen(
-                careerButtonMatched = true,
-                dialogBannerUp = hasDialogBannerForHomeGuard(bitmap),
-                titleScreenShown = isTitleScreen(bitmap),
-                umaOutingBannerShown = LabelUmaOutingBanner.check(iu, sourceBitmap = bitmap),
-                loadingScreenShown = loading,
-            )
-        ) {
-            if (loading) {
-                MessageLog.i(TAG, "[NAV] [HOME] Loading screen shown while checking Home; waiting before tapping CAREER.")
-                waitSafe(1.0)
-            } else {
-                MessageLog.i(TAG, "[NAV] [HOME] Dialog, title screen, or outing overlay appeared over Home; re-detecting before tapping CAREER.")
-            }
-            return TransitionResult.Continue
-        }
+        evaluateHomeScreenOverlayOrLoading(
+            dialogBannerUp = hasDialogBannerForHomeGuard(bitmap),
+            titleScreenShown = isTitleScreen(bitmap),
+            umaOutingBannerShown = LabelUmaOutingBanner.check(iu, sourceBitmap = bitmap),
+            loading = loading,
+        )?.let { return it }
         if (refusesUnfinishedCareerNow() && homeShowsCareerInProgress()) {
             return careerNotFinished("HOME_SCREEN -> (the career is still in progress)")
         }

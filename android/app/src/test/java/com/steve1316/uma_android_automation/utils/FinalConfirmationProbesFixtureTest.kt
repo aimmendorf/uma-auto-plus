@@ -228,8 +228,58 @@ class FinalConfirmationProbesFixtureTest {
         )
         assertEquals(0, probeCallsOnTemplate, "colour probe lambda must stay unevaluated when a Start Career template matched")
 
-        // Production wiring: detectScreenState routes PRE_RUN_CONFIRMATION through preRunConfirmationDetected
-        // using the same previousCareerScreensAhead condition as the Quick Mode check.
+        // Behavioural check through CareerLaunchNavigator.detectPreRunConfirmationOnScreen and navigate():
+        // before HOME_SCREEN sets launchFlowEntered, previousCareerCompleteMode blocks the colour-only CAREER RANK
+        // false match; once HOME_SCREEN advances launchFlowEntered, the real Final Confirmation fixture matches.
+        val prevRunning = com.steve1316.automation_library.utils.BotService.isRunning
+        val prevStop = com.steve1316.uma_android_automation.StartModule.queueStopRequested
+        try {
+            com.steve1316.automation_library.utils.BotService.isRunning = true
+            com.steve1316.uma_android_automation.StartModule.queueStopRequested = false
+            val ctx = object : android.content.ContextWrapper(null) {}
+            val nav = com.steve1316.uma_android_automation.CareerLaunchNavigator(ctx)
+            var step = 0
+            var colourBeforeHomeResult: Boolean? = null
+            var colourAfterHomeResult: Boolean? = null
+            var probeEvaluatedBeforeHome = false
+            nav.testScreenDetector = { _, _ ->
+                step++
+                if (step == 1) {
+                    colourBeforeHomeResult =
+                        nav.detectPreRunConfirmationOnScreen(
+                            templateMatched = { false },
+                            colourProbe = {
+                                probeEvaluatedBeforeHome = true
+                                finalConfirmationScreenPresent(shiftedCareerRank)
+                            },
+                        )
+                    com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.HOME_SCREEN
+                } else {
+                    colourAfterHomeResult =
+                        nav.detectPreRunConfirmationOnScreen(
+                            templateMatched = { false },
+                            colourProbe = { finalConfirmationScreenPresent(modeSampler("normal_career")) },
+                        )
+                    com.steve1316.uma_android_automation.StartModule.queueStopRequested = true
+                    com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState.UNKNOWN
+                }
+            }
+            nav.navigate(reuseLastLaunchSetup = true, previousCareerComplete = true)
+            assertEquals(false, colourBeforeHomeResult, "before Home, CAREER RANK colour probe must not detect PRE_RUN_CONFIRMATION")
+            assertFalse(probeEvaluatedBeforeHome, "colour probe must not run while previousCareerComplete screens are ahead")
+            assertEquals(true, colourAfterHomeResult, "after HOME_SCREEN sets launchFlowEntered, real Final Confirmation colour probe must match")
+            assertTrue(
+                nav.detectPreRunConfirmationOnScreen(
+                    templateMatched = { false },
+                    colourProbe = { finalConfirmationScreenPresent(modeSampler("independent_training")) },
+                ),
+            )
+        } finally {
+            com.steve1316.automation_library.utils.BotService.isRunning = prevRunning
+            com.steve1316.uma_android_automation.StartModule.queueStopRequested = prevStop
+        }
+
+        // Production call site in detectScreenState delegates to detectPreRunConfirmationOnScreen.
         var dir: java.io.File? = java.io.File(System.getProperty("user.dir") ?: ".").absoluteFile
         var navFile: java.io.File? = null
         repeat(8) {
@@ -238,11 +288,10 @@ class FinalConfirmationProbesFixtureTest {
             dir = dir?.parentFile
         }
         val detect = navFile!!.readText().replace("\r\n", "\n").substringAfter("private fun detectScreenState(").substringBefore("private fun hasDialogBannerForHomeGuard(")
-        val preRunBlock = detect.substringAfter("preRunConfirmationDetected(").substringBefore("return LaunchScreenState.PRE_RUN_CONFIRMATION")
+        val preRunBlock = detect.substringAfter("detectPreRunConfirmationOnScreen(").substringBefore("return LaunchScreenState.PRE_RUN_CONFIRMATION")
         assertTrue(preRunBlock.contains("ButtonStartCareer.check("))
         assertTrue(preRunBlock.contains("ButtonStartCareerOffset.check("))
         assertTrue(preRunBlock.contains("ButtonStartCareerRight.check("))
         assertTrue(preRunBlock.contains("finalConfirmationScreenPresent("))
-        assertTrue(preRunBlock.contains("previousCareerScreensAhead"))
     }
 }

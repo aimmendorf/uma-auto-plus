@@ -866,16 +866,19 @@ class DailyExtrasTest {
     @Test
     fun `no read of a catalog name, with an OCR alias or lost leading letters, is shared by two catalog names`() {
         val names = ClubRequestItems.SHOES + ClubRequestItems.SASHES
+        val qeSash = "Queen Elizabeth II Cup Winner's Sash"
         val reads =
-            names +
+            names.map { it to it } +
                 listOf(
-                    "Queen Elizabeth I Cup Winner's Sash",
-                    "Queen Elizabeth Il Cup Winner's Sash",
-                    "Queen Elizabeth IIl Cup Winner's Sash",
-                    "Queen Elizabeth I1 Cup Winner's Sash",
+                    "Queen Elizabeth I Cup Winner's Sash" to qeSash,
+                    "Queen Elizabeth Il Cup Winner's Sash" to qeSash,
+                    "Queen Elizabeth IIl Cup Winner's Sash" to qeSash,
+                    "Queen Elizabeth I1 Cup Winner's Sash" to qeSash,
                 )
-        for (read in reads) {
-            for (lost in 0..2) {
+        for ((read, expected) in reads) {
+            val exactMatches = names.filter { matchItemName(read, it) }
+            assertEquals(listOf(expected), exactMatches, "$read must match exactly $expected")
+            for (lost in 1..2) {
                 val matches = names.filter { matchItemName(read.drop(lost), it) }
                 assertTrue(matches.size <= 1, "$read minus $lost matched $matches")
             }
