@@ -2900,6 +2900,7 @@ class SkillPlanPurchasingTest {
                     waitAfterBack = {},
                     waitSettle = {},
                     isStillOnSkillList = { true },
+                    isNothingSelected = { true },
                     onServerCommitted = { retryCommitted = true },
                     onEmptySelectionConfirmed = { retryEmptyConfirmed = true },
                 )
@@ -3029,6 +3030,7 @@ class SkillPlanPurchasingTest {
                                 override fun waitSettle() {}
                                 override fun isStillOnSkillListOrDialog(): Boolean = true
                                 override fun isCleanSkillListWithoutDialog(): Boolean = true
+                                override fun isNothingSelected(): Boolean = true
                                 override fun isStopped(): Boolean = false
                                 override fun onConfirmFailed(maxAttempts: Int) {}
                             },
@@ -3070,6 +3072,7 @@ class SkillPlanPurchasingTest {
                                 override fun waitSettle() {}
                                 override fun isStillOnSkillListOrDialog(): Boolean = true
                                 override fun isCleanSkillListWithoutDialog(): Boolean = true
+                                override fun isNothingSelected(): Boolean = true
                                 override fun isStopped(): Boolean = false
                                 override fun onConfirmFailed(maxAttempts: Int) {}
                             },
@@ -3109,6 +3112,7 @@ class SkillPlanPurchasingTest {
                                 override fun waitSettle() {}
                                 override fun isStillOnSkillListOrDialog(): Boolean = true
                                 override fun isCleanSkillListWithoutDialog(): Boolean = true
+                                override fun isNothingSelected(): Boolean = true
                                 override fun isStopped(): Boolean = false
                                 override fun onConfirmFailed(maxAttempts: Int) {}
                             },
@@ -3147,6 +3151,7 @@ class SkillPlanPurchasingTest {
                                 override fun waitSettle() {}
                                 override fun isStillOnSkillListOrDialog(): Boolean = true
                                 override fun isCleanSkillListWithoutDialog(): Boolean = true
+                                override fun isNothingSelected(): Boolean = true
                                 override fun isStopped(): Boolean = false
                                 override fun onConfirmFailed(maxAttempts: Int) {}
                             },
@@ -3186,6 +3191,7 @@ class SkillPlanPurchasingTest {
                                 override fun waitSettle() {}
                                 override fun isStillOnSkillListOrDialog(): Boolean = true
                                 override fun isCleanSkillListWithoutDialog(): Boolean = true
+                                override fun isNothingSelected(): Boolean = true
                                 override fun isStopped(): Boolean = false
                                 override fun onConfirmFailed(maxAttempts: Int) {}
                             },
@@ -3198,6 +3204,45 @@ class SkillPlanPurchasingTest {
                 assertEquals(1, emptyCancelCalls, "confirmed empty selection must recover via Reset and Back")
                 assertFalse(isUnverified(emptyHarness.campaign), "recovered empty selection must clear unverified flag")
                 assertTrue(emptyHarness.trainee.ownedSkillNames.isEmpty(), "empty-selection fallback must not fabricate a second purchase commit")
+
+                // 4b. Confirm taps are accepted but swallowed (dead input, frozen game) while the picks are still selected: no Reset, stop at bound.
+                var swallowedCancelCalls = 0
+                val swallowedHarness =
+                    buildHarness(
+                        confirmSeam =
+                            object : com.steve1316.uma_android_automation.types.SkillList.ConfirmAndExitSeam {
+                                override fun foregroundGeneration(): Long = 1L
+                                override fun ownUiInFront(): Boolean = false
+                                override fun clickConfirm(): Boolean = true
+                                override fun waitAfterConfirm() {}
+                                override fun handleDialogStep(): DialogHandlerResult = DialogHandlerResult.NoDialogDetected
+                                override fun isDialogVisible(): Boolean = false
+                                override fun clickBack(): Boolean = true
+                                override fun waitAfterBack() {}
+                                override fun waitSettle() {}
+                                override fun isStillOnSkillListOrDialog(): Boolean = true
+                                override fun isCleanSkillListWithoutDialog(): Boolean = true
+                                override fun isStopped(): Boolean = false
+                                override fun onConfirmFailed(maxAttempts: Int) {}
+                            },
+                        onCancel = {
+                            swallowedCancelCalls++
+                            true
+                        },
+                    )
+                var swallowedStopped = false
+                for (tick in 1..6) {
+                    try {
+                        swallowedHarness.campaign.handleCareerEndSkillListTick()
+                    } catch (_: InterruptedException) {
+                        swallowedStopped = true
+                        break
+                    }
+                }
+                assertEquals(0, swallowedCancelCalls, "accepted Confirm taps without a dialog must not Reset picks that are still selected")
+                assertTrue(isUnverified(swallowedHarness.campaign), "swallowed Confirm taps must keep unverified picks pending")
+                assertTrue(swallowedStopped, "swallowed Confirm taps must stop at the retry bound")
+                assertTrue(swallowedHarness.trainee.ownedSkillNames.isEmpty())
 
                 // 5. Late skills_learned after Back commits staged purchases once without double-confirming or calling cancelAndExit.
                 var lateStep = 0

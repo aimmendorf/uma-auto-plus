@@ -27,7 +27,11 @@ import com.steve1316.uma_android_automation.utils.MAX_PROCESS_TIME_DEFAULT_MS
 import com.steve1316.uma_android_automation.utils.ScanTermination
 import com.steve1316.uma_android_automation.utils.ScrollList
 import com.steve1316.uma_android_automation.utils.ScrollListEntry
+import com.steve1316.uma_android_automation.utils.SparkPixelSampler
+import com.steve1316.uma_android_automation.utils.blue
 import com.steve1316.uma_android_automation.utils.detailsCellText
+import com.steve1316.uma_android_automation.utils.green
+import com.steve1316.uma_android_automation.utils.red
 import com.steve1316.uma_android_automation.utils.swipeCanonical
 import org.opencv.core.Point
 import java.util.concurrent.CountDownLatch
@@ -1228,6 +1232,9 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
 
         fun isCleanSkillListWithoutDialog(): Boolean
 
+        /** True only when the screen itself shows that no skill is selected. */
+        fun isNothingSelected(): Boolean = false
+
         fun isStopped(): Boolean
 
         fun onConfirmFailed(maxAttempts: Int)
@@ -1269,6 +1276,13 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
                 if (OwnUiForeground.resumed) return false
                 val b = game.imageUtils.getSourceBitmap()
                 return !DialogUtils.check(game.imageUtils, sourceBitmap = b) && isSkillListScreenVisible(b)
+            }
+
+            override fun isNothingSelected(): Boolean {
+                val b = game.imageUtils.getSourceBitmap()
+                val confirm = ButtonConfirm.findImageWithBitmap(game.imageUtils, sourceBitmap = b) ?: return false
+                val reset = ButtonReset.findImageWithBitmap(game.imageUtils, sourceBitmap = b) ?: return false
+                return isSkillListSelectionEmpty({ x, y -> b.getPixel(x, y) }, b.width, b.height, confirm.x.toInt(), confirm.y.toInt(), reset.x.toInt(), reset.y.toInt())
             }
 
             override fun isStopped(): Boolean = isGestureAborted()
@@ -1328,6 +1342,7 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
                 foregroundGeneration = { seam.foregroundGeneration() },
                 ownUiInFront = { seam.ownUiInFront() },
                 isCleanSkillListWithoutDialog = { seam.isCleanSkillListWithoutDialog() },
+                isNothingSelected = { seam.isNothingSelected() },
                 onEmptySelectionConfirmed = { lastConfirmEmptySelection = true },
                 onConfirmMissing = { attempt ->
                     MessageLog.w(TAG, "[WARN] confirmAndExit:: Confirm button not found or rejected on attempt $attempt; retrying without pressing Back.")
@@ -2520,6 +2535,28 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
 }
 
 /**
+ * True when the Learn screen's Confirm pill is darkened, which the game does only while no skill is selected. The
+ * Reset pill must still be white, so a dimmed screen does not count. Points are the two labels' centres.
+ *
+ * Measured on 1080 px wide MuMu frames: green 118-137 dark, 190-220 with a pick; Reset 231 or more in every channel.
+ */
+internal fun isSkillListSelectionEmpty(sampler: SparkPixelSampler, width: Int, height: Int, confirmX: Int, confirmY: Int, resetX: Int, resetY: Int): Boolean {
+    val scale = width / 1080.0
+
+    fun allAround(centreX: Int, centreY: Int, offsets: List<Int>, matches: (Int) -> Boolean): Boolean =
+        offsets.all { dx ->
+            listOf(-24, 0, 24).all { dy ->
+                val x = centreX + (dx * scale).roundToInt()
+                val y = centreY + (dy * scale).roundToInt()
+                x in 0 until width && y in 0 until height && matches(sampler.argb(x, y))
+            }
+        }
+
+    return allAround(confirmX, confirmY, listOf(-180, -150, -120, 120, 150, 180)) { green(it) in 90..165 && green(it) > red(it) && green(it) - blue(it) >= 50 } &&
+        allAround(resetX, resetY, listOf(-95, -80, 80, 95)) { minOf(red(it), green(it), blue(it)) >= 225 }
+}
+
+/**
  * Pure driver for [SkillList.confirmAndExit].
  * Never presses Back after a failed Confirm click (which would open the unsaved-picks discard prompt),
  * and treats any post-Back `skill_list_confirm_exit` dialog as an uncommitted failure.
@@ -2544,6 +2581,7 @@ internal fun confirmAndExitSkillList(
     foregroundGeneration: () -> Long = { 0L },
     ownUiInFront: () -> Boolean = { false },
     isCleanSkillListWithoutDialog: () -> Boolean = { true },
+    isNothingSelected: () -> Boolean = { false },
     onEmptySelectionConfirmed: () -> Unit = {},
 ): Boolean {
     var purchasesCommittedOnEarlierAttempt = false
@@ -2578,7 +2616,7 @@ internal fun confirmAndExitSkillList(
             }
             if (isStopped()) return false
             if (!purchasesCommittedOnEarlierAttempt && !purchaseDialogs.contains("skill_list_confirmation")) {
-                if (!dialogObserved && !fgChanged && isCleanSkillListWithoutDialog()) {
+                if (!dialogObserved && !fgChanged && isCleanSkillListWithoutDialog() && isNothingSelected()) {
                     cleanEmptyConfirmAttempts++
                 }
                 onRetry(attempt)
