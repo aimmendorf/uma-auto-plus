@@ -289,14 +289,44 @@ class QuickModePromptRoutingTest {
         }
 
         @Test
-        fun `a confirmed Quick Mode dialog ends the prompt whichever handler confirmed it`() {
-            val outcomes = CareerLaunchNavigator.Companion.QuickModeDialogOutcome.entries
-            val confirmed = outcomes.filter { CareerLaunchNavigator.quickModePromptAnswered(it) { false } }.map { it.name }
-            assertEquals(listOf("SELECTED_AND_CONFIRMED", "CONFIRMED_ALREADY_SELECTED"), confirmed)
-            assertTrue(outcomes.none { CareerLaunchNavigator.quickModePromptAnswered(it) { true } }, "a Confirm that missed is tried again")
-            val shared = nav.substring(nav.indexOf("private fun handleQuickModeDialogIfPresent(")).substringBefore("\n    }\n")
-            assertTrue(shared.contains("quickModePromptAnswered(outcome) {\n                val after = iu.getSourceBitmap()\n"), "a fresh look decides whether it closed")
-            assertTrue(shared.contains("if (answered) skipToggleAlreadyDone = true\n"))
+        fun `an Off pill after the cinematic confirmed Quick Mode is still the launch prompt that sets it to fast`() {
+            val states = CareerLaunchNavigator.LaunchScreenState.entries.associateBy { it.name }
+            val navigator = CareerLaunchNavigator(object : android.content.ContextWrapper(null) {})
+            var confirms = 0
+            val handled = mutableListOf<String>()
+            navigator.testScreenHandler = { state ->
+                handled += state.name
+                if (state.name == "CINEMATIC_INTRO") {
+                    val outcome =
+                        CareerLaunchNavigator.executeQuickModeDialogIfPresent(
+                            dialogPresent = true,
+                            configuredOption = "dont_use",
+                            readSelectedIndex = { 0 },
+                            tapRadioRow = {},
+                            tapConfirm = { confirms++ },
+                        )
+                    assertEquals("CONFIRMED_ALREADY_SELECTED", outcome.name)
+                }
+                CareerLaunchNavigator.TransitionResult.Continue.takeIf { state.name != "ACTIVE_TRAINING_MENU" }
+            }
+            val screens = mutableListOf("PRE_RUN_CONFIRMATION", "CINEMATIC_INTRO", null, "ACTIVE_TRAINING_MENU")
+            navigator.testScreenDetector = { _, _ -> screens.removeAt(0)?.let { states.getValue(it) } ?: navigator.classifySkipPillOnScreen(PersistentSkipState.OFF) { false }!! }
+            val prevRunning = com.steve1316.automation_library.utils.BotService.isRunning
+            val prevStop = StartModule.queueStopRequested
+            try {
+                com.steve1316.automation_library.utils.BotService.isRunning = true
+                StartModule.queueStopRequested = false
+                assertTrue(navigator.navigate(reuseLastLaunchSetup = true).careerLaunched)
+            } finally {
+                com.steve1316.automation_library.utils.BotService.isRunning = prevRunning
+                StartModule.queueStopRequested = prevStop
+            }
+            assertEquals(1, confirms)
+            assertEquals(listOf("PRE_RUN_CONFIRMATION", "CINEMATIC_INTRO", "QUICK_MODE_PROMPT", "ACTIVE_TRAINING_MENU"), handled)
+
+            // The real handlers need a capture: only the pill handler itself, after its taps, may end the prompt.
+            val writers = Regex("skipToggleAlreadyDone = true").findAll(nav).map { nav.lastIndexOf("\n    private fun ", it.range.first) }.toList()
+            assertEquals(listOf(nav.indexOf("\n    private fun handleQuickModePrompt(")), writers)
         }
 
         @Test

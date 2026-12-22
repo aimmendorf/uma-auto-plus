@@ -1296,10 +1296,6 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             }
         }
 
-        /** Whether [outcome] ended the launch's prompt: its Confirm was tapped and the dialog closed. A Confirm that missed leaves it for the next look. */
-        internal fun quickModePromptAnswered(outcome: QuickModeDialogOutcome, dialogStillUp: () -> Boolean): Boolean =
-            (outcome == QuickModeDialogOutcome.SELECTED_AND_CONFIRMED || outcome == QuickModeDialogOutcome.CONFIRMED_ALREADY_SELECTED) && !dialogStillUp()
-
         /**
          * A matched Home Career button only represents a usable Home screen when no modal dialog
          * banner (such as Date Changed or Notices after the daily reset), Uma Outing/login banner,
@@ -13041,12 +13037,6 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 logInfo = { MessageLog.i(TAG, it) },
                 logWarn = { MessageLog.w(TAG, it) },
             )
-        val answered =
-            quickModePromptAnswered(outcome) {
-                val after = iu.getSourceBitmap()
-                quickModeDialogPresent(SparkPixelSampler { x, y -> after.getPixel(x, y) }.onScreen(ScreenBand.DIALOG, after.width, after.height))
-            }
-        if (answered) skipToggleAlreadyDone = true
         return outcome != QuickModeDialogOutcome.NOT_QUICK_MODE_DIALOG
     }
 
