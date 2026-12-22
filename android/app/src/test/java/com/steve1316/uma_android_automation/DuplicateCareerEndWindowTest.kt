@@ -1227,10 +1227,8 @@ class DuplicateCareerEndWindowTest {
             if (f.isFile) navSrc = f.readText().replace("\r\n", "\n")
             dir = dir?.parentFile
         }
-        val gcBlock = navSrc!!.substringAfter("grandConcertCareerCompleteScreenPresent(").substringBefore("if (ButtonCompleteCareer.check(")
-        val guardIdx = gcBlock.indexOf("grandConcertCompleteCareerState(")
-        val activeIdx = gcBlock.indexOf("return LaunchScreenState.ACTIVE_TRAINING_MENU")
-        assertTrue(guardIdx in 0 until activeIdx, "Grand Concert Complete Career must route through grandConcertCompleteCareerState")
+        val gcBlock = navSrc!!.substringAfter("private fun detectScreenState(").substringBefore("if (ButtonCompleteCareer.check(")
+        assertTrue(gcBlock.contains("detectGrandConcertCompleteCareerIfPresent"), "Grand Concert Complete Career must route through detectGrandConcertCompleteCareerIfPresent")
 
         // Cold-start flag trace for a fresh non-resumed queue start when the Home probe did not confirm a career:
         // StartModule passes careerInFlight=false -> Game.start() passes careerInFlight=false -> shouldAllowSharedRaceControls is false.
@@ -1298,6 +1296,94 @@ class DuplicateCareerEndWindowTest {
                 allowSharedRaceControls = true,
             ),
         )
+    }
+
+    @Test
+    fun `Grand Concert Complete Career during cold-start refusal stays CAREER_SUMMARY without revoking credit while unfinished careers still refuse`() {
+        val prevRunning = com.steve1316.automation_library.utils.BotService.isRunning
+        val prevStop = StartModule.queueStopRequested
+        val prevVerdict = com.steve1316.uma_android_automation.bot.CareerFinalizeGate.verdict
+        try {
+            com.steve1316.automation_library.utils.BotService.isRunning = true
+            StartModule.queueStopRequested = false
+
+            val ctx = object : android.content.ContextWrapper(null) {}
+
+            // 1. Cold-start Home probe sets inHomeProbe=true and classifies Grand Concert Complete Career as CAREER_SUMMARY.
+            val navRefuse = CareerLaunchNavigator(ctx)
+            navRefuse.testScreenDetector = { _, _ ->
+                navRefuse.detectGrandConcertCompleteCareerIfPresent { true }
+                    ?: CareerLaunchNavigator.LaunchScreenState.UNKNOWN
+            }
+            assertFalse(navRefuse.isOnHomeScreen())
+            assertEquals(
+                CareerLaunchNavigator.LaunchScreenState.CAREER_SUMMARY,
+                navRefuse.lastHomeProbeState,
+                "isOnHomeScreen() must arm inHomeProbe so Grand Concert Complete Career reads as CAREER_SUMMARY",
+            )
+
+            // 2. Resumed PHASE_LAUNCHING navigate() with refuseUnfinishedCareerOnColdStart=true treats Grand Concert
+            // Complete Career as CAREER_SUMMARY (never ACTIVE_TRAINING_MENU / CAREER_NOT_FINISHED that revokes credit).
+            com.steve1316.uma_android_automation.bot.CareerFinalizeGate.arm(
+                com.steve1316.uma_android_automation.bot.FinalizeVerdict(
+                    careerToken = "test-gc-refuse",
+                    queueRun = 1,
+                    trainee = "Oguri Cap",
+                    scenario = "Grand Concert",
+                    objective = "rank",
+                    approved = false,
+                    verifiedRemainingSp = 300,
+                    sessionTimestampMs = System.currentTimeMillis(),
+                    reason = "UNSPENT_SKILL_POINTS: test guard",
+                    armedAtMs = System.currentTimeMillis(),
+                    dialogResolvableBelowSp = null,
+                ),
+            )
+            navRefuse.refuseUnfinishedCareerOnColdStart = true
+            val gcRefuseRes = navRefuse.navigate(reuseLastLaunchSetup = true)
+            assertEquals(
+                CareerLaunchNavigator.LaunchScreenState.CAREER_SUMMARY.name,
+                gcRefuseRes.lastDetectedState,
+                "cold-start refusal navigate() on Grand Concert Complete Career must classify as CAREER_SUMMARY (got ${gcRefuseRes.lastDetectedState}, reasonKey=${gcRefuseRes.reasonKey})",
+            )
+            assertFalse(
+                gcRefuseRes.reasonKey == "CAREER_NOT_FINISHED",
+                "Grand Concert Complete Career under refuseUnfinishedCareerOnColdStart must not return CAREER_NOT_FINISHED and revoke credit",
+            )
+
+            // 3. A genuinely unfinished career screen (ACTIVE_TRAINING_MENU) is still refused with CAREER_NOT_FINISHED.
+            val navUnfinished = CareerLaunchNavigator(ctx)
+            navUnfinished.refuseUnfinishedCareerOnColdStart = true
+            navUnfinished.testScreenDetector = { _, _ -> CareerLaunchNavigator.LaunchScreenState.ACTIVE_TRAINING_MENU }
+            val unfinishedRes = navUnfinished.navigate(reuseLastLaunchSetup = true)
+            assertFalse(unfinishedRes.success)
+            assertEquals("CAREER_NOT_FINISHED", unfinishedRes.reasonKey, "genuinely unfinished career must still refuse with CAREER_NOT_FINISHED")
+
+            // 4. Fresh cold start (refuseUnfinishedCareerOnColdStart=false) after isOnHomeScreen() still hands off
+            // Grand Concert Complete Career to ACTIVE_TRAINING_MENU for the Lessons drain even with allowSharedRaceControls=false.
+            com.steve1316.uma_android_automation.bot.CareerFinalizeGate.clear()
+            val navFresh = CareerLaunchNavigator(ctx)
+            var capturedAllowShared: Boolean? = null
+            navFresh.testScreenDetector = { _, allowShared ->
+                capturedAllowShared = allowShared
+                navFresh.detectGrandConcertCompleteCareerIfPresent { true }
+                    ?: CareerLaunchNavigator.LaunchScreenState.UNKNOWN
+            }
+            assertFalse(navFresh.isOnHomeScreen())
+            assertEquals(CareerLaunchNavigator.LaunchScreenState.CAREER_SUMMARY, navFresh.lastHomeProbeState)
+            val freshRes = navFresh.navigate(reuseLastLaunchSetup = true, coldStartOnHome = false, careerInFlight = false)
+            assertEquals(false, capturedAllowShared, "fresh cold start without career evidence keeps shared race controls disabled")
+            assertTrue(freshRes.success, "fresh cold start on Grand Concert Complete Career must hand off to ACTIVE_TRAINING_MENU")
+            assertEquals(CareerLaunchNavigator.LaunchScreenState.ACTIVE_TRAINING_MENU.name, freshRes.lastDetectedState)
+        } finally {
+            com.steve1316.automation_library.utils.BotService.isRunning = prevRunning
+            StartModule.queueStopRequested = prevStop
+            if (prevVerdict != null) {
+                com.steve1316.uma_android_automation.bot.CareerFinalizeGate.arm(prevVerdict)
+            } else {
+                com.steve1316.uma_android_automation.bot.CareerFinalizeGate.clear()
+            }
+        }
     }
 
     @Test

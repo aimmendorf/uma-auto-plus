@@ -1526,17 +1526,20 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         ): Boolean = careerOnlyControl() || (allowSharedRaceControls && sharedRaceControl())
 
         /**
-         * Classifies the Grand Concert Complete Career screen. Only the cold-start Home probe
-         * (`isHomeProbe = true`) or a no-campaign pass (`!campaignWillDriveThisScreen`) treats it
-         * as `CAREER_SUMMARY`; a normal `navigate()` pass hands off to `ACTIVE_TRAINING_MENU` so
-         * the campaign's Lessons drain owns it even when cold-start shared race controls are off.
+         * Classifies the Grand Concert Complete Career screen. The cold-start Home probe
+         * (`isHomeProbe = true`), a no-campaign pass (`!campaignWillDriveThisScreen`), or a
+         * cold-start refusal pass (`refusingUnfinishedPriorCareer = true`) treats it as
+         * `CAREER_SUMMARY` so an already-credited career is not revoked as unfinished; a normal
+         * `navigate()` pass hands off to `ACTIVE_TRAINING_MENU` so the campaign's Lessons drain
+         * owns it even when cold-start shared race controls are off.
          */
         internal fun grandConcertCompleteCareerState(
             campaignWillDriveThisScreen: Boolean,
             isHomeProbe: Boolean,
             allowSharedRaceControls: Boolean = true,
+            refusingUnfinishedPriorCareer: Boolean = false,
         ): LaunchScreenState =
-            if (campaignWillDriveThisScreen && !isHomeProbe) {
+            if (campaignWillDriveThisScreen && !isHomeProbe && !refusingUnfinishedPriorCareer) {
                 LaunchScreenState.ACTIVE_TRAINING_MENU
             } else {
                 LaunchScreenState.CAREER_SUMMARY
@@ -2386,12 +2389,14 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
     /** Non-null accessor for imageUtils. Only call after ensureInitialised() returns true. */
     private val iu: CustomImageUtils get() = imageUtils!!
 
+    internal var testScreenDetector: ((deepHomeProbe: Boolean, allowSharedRaceControls: Boolean) -> LaunchScreenState)? = null
+
     /**
      * Initialises the temporary Game instance for image utilities.
      * Returns false if initialisation failed.
      */
     private fun ensureInitialised(): Boolean {
-        if (imageUtils != null) return true
+        if (imageUtils != null || testScreenDetector != null) return true
         return try {
             val game = Game(context)
             tempGame = game
@@ -3344,6 +3349,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         allowSharedRaceControls: Boolean = false,
     ): LaunchScreenState {
         lastLoadingConfirmedTransition = false
+        testScreenDetector?.let { return it(deepHomeProbe, allowSharedRaceControls) }
         val bitmap = iu.getSourceBitmap()
 
         // Detection order is performance-sensitive: each check on a non-matching screen still
@@ -3870,11 +3876,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             GrandConcert.supportsScreen(bitmap.width, bitmap.height) &&
             grandConcertCareerCompleteScreenPresent(SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }, bitmap.width, bitmap.height)
         ) {
-            if (grandConcertCompleteCareerState(campaignWillDriveThisScreen = true, isHomeProbe = inHomeProbe) == LaunchScreenState.CAREER_SUMMARY) {
-                return LaunchScreenState.CAREER_SUMMARY
-            }
-            MessageLog.i(TAG, "[NAV] Grand Concert Complete Career screen -> ACTIVE_TRAINING_MENU (the campaign's Lessons drain owns it).")
-            return LaunchScreenState.ACTIVE_TRAINING_MENU
+            detectGrandConcertCompleteCareerIfPresent { true }?.let { return it }
         }
 
         // Career summary screen - "Complete Career" button visible (the button to initiate completion).
@@ -4020,6 +4022,21 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             val reasonOutfit: String = "",
             val reasonRotation: Boolean = false,
         ) : TransitionResult()
+    }
+
+    internal fun detectGrandConcertCompleteCareerIfPresent(matched: () -> Boolean): LaunchScreenState? {
+        val campaignWillDriveThisScreen = !finalizeToHomeMode && !previousCareerCompleteMode
+        if (!campaignWillDriveThisScreen || !matched()) return null
+        val state =
+            grandConcertCompleteCareerState(
+                campaignWillDriveThisScreen = true,
+                isHomeProbe = inHomeProbe,
+                refusingUnfinishedPriorCareer = refusesUnfinishedCareerNow(),
+            )
+        if (state == LaunchScreenState.ACTIVE_TRAINING_MENU) {
+            MessageLog.i(TAG, "[NAV] Grand Concert Complete Career screen -> ACTIVE_TRAINING_MENU (the campaign's Lessons drain owns it).")
+        }
+        return state
     }
 
     private fun hasRealCareerLaunch(): Boolean = hasExportedCareerLaunch()
