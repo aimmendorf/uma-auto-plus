@@ -117,6 +117,52 @@ object BorrowCardFilterHelper {
     fun normalizeCardKey(text: String): String =
         text.lowercase().filter { it.isLetterOrDigit() }
 
+    private val bracketedCardPattern = Regex("""^\s*\[([^\]]+)\]\s+(.+?)\s*$""")
+
+    private fun canonicalConfusables(s: String): String =
+        s
+            .replace('1', 'l')
+            .replace('i', 'l')
+            .replace('0', 'o')
+
+    /**
+     * Matches a Borrow Card picker OCR row against a pinned preference (e.g.
+     * `"[Wave of Gratitude] Fine Motion"`).
+     *
+     * Live OCR frequently corrupts the closing `]` bracket between the outfit line and character
+     * line into an alphanumeric glyph (`l`, `1`, `I`, `D1`), which breaks a strict contiguous
+     * substring check. For `[Epithet] Character` preferences, match the normalized epithet and
+     * character in order with a small (`0..6` char) bridge for bracket/glyph noise plus `1/i/l`
+     * and `0/o` confusables, while still rejecting any different epithet or character.
+     */
+    fun matchesPinnedRow(rowText: String, pinnedName: String): Boolean {
+        val normRow = normalizeCardKey(rowText)
+        val normPref = normalizeCardKey(pinnedName)
+        if (normPref.isEmpty() || normRow.isEmpty()) return false
+        if (normRow.contains(normPref)) return true
+
+        val confRow = canonicalConfusables(normRow)
+        val confPref = canonicalConfusables(normPref)
+        if (confRow.contains(confPref)) return true
+
+        val parsed = bracketedCardPattern.matchEntire(pinnedName) ?: return false
+        val epithet = canonicalConfusables(normalizeCardKey(parsed.groupValues[1]))
+        val character = canonicalConfusables(normalizeCardKey(parsed.groupValues[2]))
+        if (epithet.isEmpty() || character.isEmpty()) return false
+
+        var searchFrom = 0
+        while (searchFrom <= confRow.length - epithet.length) {
+            val epIdx = confRow.indexOf(epithet, searchFrom)
+            if (epIdx < 0) return false
+            val afterEp = epIdx + epithet.length
+            val maxCharStart = (afterEp + 6).coerceAtMost(confRow.length)
+            val chIdx = confRow.indexOf(character, afterEp)
+            if (chIdx in afterEp..maxCharStart) return true
+            searchFrom = epIdx + 1
+        }
+        return false
+    }
+
     /** Parses `assets/support_card_types.json` (`{ normalizedFullName: supportType }`). */
     fun parseCatalogJson(rawJson: String): Map<String, String> {
         if (rawJson.isBlank()) return emptyMap()

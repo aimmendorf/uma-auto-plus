@@ -503,4 +503,40 @@ class LegacyParentPickerTest {
         assertTrue(nearDown.durationMs >= 750L, "Close-range scroll duration (${nearDown.durationMs}ms) must suppress fling overshoot")
         assertTrue(nearDown.dragPx <= 200)
     }
+
+    @Test
+    fun findRatingPillCenterYsRejectsSingleColumnRemovePhantomAndHasRatingPillAtSkipsRemoveWhileKeepingBlocked() {
+        val realCols = setOf(333, 534, 735, 936)
+        val luma: (Int, Int) -> Int = { x, y ->
+            when {
+                // Remove tile noisy text-banner edge at y=1183 inside col 0 (cx=126 +/- 46):
+                x in 80..172 && y == 1183 -> if (x % 2 == 0) 189 else 211
+                x in 80..172 && y in 1181..1182 -> 250
+                x in 80..172 && y in 1166..1179 -> if (x % 5 == 0) 76 else 255
+                // Real Row 0 pills (cols 1..4) with bottom border at y=1281:
+                realCols.any { x in (it - 46) until (it + 46) } && y == 1281 -> 210
+                realCols.any { x in (it - 46) until (it + 46) } && y in 1279..1280 -> 254
+                realCols.any { x in (it - 46) until (it + 46) } && y in 1263..1278 -> if (x % 4 == 0) 83 else 255
+                // Dimmed '! Duplicate' pill at cx=735 with bottom border at y=1456:
+                x in (735 - 46) until (735 + 46) && y == 1456 -> 132
+                x in (735 - 46) until (735 + 46) && y in 1454..1455 -> 173
+                x in (735 - 46) until (735 + 46) && y in 1438..1453 -> if (x % 4 == 0) 32 else 173
+                else -> 248
+            }
+        }
+
+        val centers = LegacyParentPicker.findRatingPillCenterYs(1080, 1920, luma)
+        assertEquals(listOf(1266), centers, "Must reject single-column Remove phantom row at y=1168 and keep real Row 0 pillCy=1266")
+        assertFalse(LegacyParentPicker.hasRatingPillAt(1080, 1920, luma, 126, 1266), "Remove tile at Col 0 must not report a rating pill")
+        for (cx in realCols) {
+            assertTrue(LegacyParentPicker.hasRatingPillAt(1080, 1920, luma, cx, 1266), "Real card at cx=$cx must report a rating pill")
+        }
+        assertTrue(
+            LegacyParentPicker.hasRatingPillAt(1080, 1920, luma, 735, 1441),
+            "Dimmed '! Duplicate' card must still report a rating pill so blocked cards remain ordered",
+        )
+        assertFalse(LegacyParentPicker.hasRatingPillAt(1080, 1920, luma, 126, 1168), "Phantom Remove banner must fail hasRatingPillAt")
+        val readCells = navigatorSource().substringAfter("private fun readVisibleLegacyRatingCells(").substringBefore("private fun scrollLegacyGrid(")
+        assertTrue(readCells.contains("LegacyParentPicker.hasRatingPillAt("), "readVisibleLegacyRatingCells must gate OCR per cell with hasRatingPillAt")
+    }
 }

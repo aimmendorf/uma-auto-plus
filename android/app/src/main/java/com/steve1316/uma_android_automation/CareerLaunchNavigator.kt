@@ -12298,8 +12298,14 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         var tapOutcome: SmartBorrowPickOutcome? = null
         val walk =
             borrowWalker().walk { screen, page ->
+                if (screen.rows.isNotEmpty()) {
+                    MessageLog.i(
+                        TAG,
+                        "[NAV] [BORROW] Pinned scan refresh=$refreshAttempt page=$page visible=${screen.rows.map { borrowLogText(it.second) }}",
+                    )
+                }
                 for ((centerY, text) in screen.rows) {
-                    if (borrowRowMatchesPreference(text, pinnedName) &&
+                    if (BorrowCardFilterHelper.matchesPinnedRow(text, pinnedName) &&
                         borrowTapApproved(text, pinnedName, borrowExcludedCharacters, borrowLaunchTraineeTarget)
                     ) {
                         MessageLog.i(
@@ -13279,14 +13285,15 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
     }
 
     private fun readVisibleLegacyRatingCells(bitmap: android.graphics.Bitmap): List<LegacyGridCell> {
+        val lumaAt: (Int, Int) -> Int = { x, y ->
+            val px = bitmap.getPixel(x, y)
+            (((px shr 16) and 0xFF) * 77 + ((px shr 8) and 0xFF) * 150 + (px and 0xFF) * 29) shr 8
+        }
         val pillYs =
             LegacyParentPicker.findRatingPillCenterYs(
                 width = bitmap.width,
                 height = bitmap.height,
-                lumaAt = { x, y ->
-                    val px = bitmap.getPixel(x, y)
-                    (((px shr 16) and 0xFF) * 77 + ((px shr 8) and 0xFF) * 150 + (px and 0xFF) * 29) shr 8
-                },
+                lumaAt = lumaAt,
             )
         val out = mutableListOf<LegacyGridCell>()
         for (pillY in pillYs) {
@@ -13294,6 +13301,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             if (pillY > LegacyParentPicker.GRID_SAFE_BOTTOM_Y - 8) continue
             val portraitY = pillY - LegacyParentPicker.PILL_TO_PORTRAIT_DY
             for (cx in LegacyParentPicker.GRID_COL_X) {
+                if (!LegacyParentPicker.hasRatingPillAt(bitmap.width, bitmap.height, lumaAt, cx, pillY)) continue
                 val x0 = (cx - LegacyParentPicker.PILL_HALF_W).coerceAtLeast(0)
                 val y0 = (pillY - LegacyParentPicker.PILL_HALF_H).coerceAtLeast(0)
                 val w = (LegacyParentPicker.PILL_HALF_W * 2).coerceAtMost(bitmap.width - x0)

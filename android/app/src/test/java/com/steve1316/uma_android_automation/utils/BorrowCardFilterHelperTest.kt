@@ -225,4 +225,30 @@ class BorrowCardFilterHelperTest {
         assertTrue(BorrowCardFilterHelper.isEmptyBorrowListText("No applicable cards."))
         assertFalse(BorrowCardFilterHelper.isEmptyBorrowListText("[Test, One] Card A"))
     }
+
+    @Test
+    fun `matchesPinnedRow tolerates corrupted closing brackets and confusables without false matches`() {
+        val target = "[Wave of Gratitude] Fine Motion"
+        assertTrue(BorrowCardFilterHelper.matchesPinnedRow("[Wave of Gratitude]\nFine Motion", target))
+        // Live Tesseract reads often turn the closing ']' into 'l', '1', 'I', or 'D1'.
+        assertTrue(BorrowCardFilterHelper.matchesPinnedRow("[Wave of Gratitudel\nFine Motion", target))
+        assertTrue(BorrowCardFilterHelper.matchesPinnedRow("[Wave of Gratitude1\nFine Motion", target))
+        assertTrue(BorrowCardFilterHelper.matchesPinnedRow("[Wave of GratitudeD1\nFine Motion", target))
+        assertTrue(BorrowCardFilterHelper.matchesPinnedRow("OwnerPrefix [Wave of GratitudeI\nF1ne Motion", target))
+        assertTrue(
+            BorrowCardFilterHelper.matchesPinnedRow(
+                "[Touching Sleeves Is Good Luck! D1 Matikanefukukitaru",
+                "[Touching Sleeves Is Good Luck! ♪] Matikanefukukitaru",
+            ),
+        )
+        // Different epithet or different character must still fail closed.
+        assertFalse(BorrowCardFilterHelper.matchesPinnedRow("[Tracen Academy]\nFine Motion", target))
+        assertFalse(BorrowCardFilterHelper.matchesPinnedRow("[Grma, Ramen]\nFine Motion", target))
+        assertFalse(BorrowCardFilterHelper.matchesPinnedRow("[Wave of Gratitude]\nMejiro Ramonu", target))
+        assertFalse(BorrowCardFilterHelper.matchesPinnedRow("[Wave of Gratitude] SomethingElseHere Fine Motion", target))
+        assertFalse(BorrowCardFilterHelper.matchesPinnedRow("[Wave of Gratitude]\nFine Motion", ""))
+
+        val scan = navigatorSource().substringAfter("private fun scanPinnedBorrowPool(").substringBefore("/** The rotation switch this launch owes")
+        assertTrue(scan.contains("BorrowCardFilterHelper.matchesPinnedRow("), "Pinned borrow scan must use bracket-tolerant matchesPinnedRow")
+    }
 }

@@ -493,8 +493,8 @@ object LegacyParentPicker {
         val rows = scanBot - scanTop
         if (rows <= up + 4) return listOf(CANONICAL_ROW0_PILL_Y)
 
-        val bottoms = mutableListOf<Int>()
-        for (rawCx in colCenters) {
+        val clusters = mutableListOf<Pair<Int, MutableSet<Int>>>()
+        for ((colIdx, rawCx) in colCenters.withIndex()) {
             val cx = (rawCx * width / 1080.0).roundToInt()
             val x0 = (cx - halfW).coerceAtLeast(0)
             val x1 = (cx + halfW).coerceAtMost(width)
@@ -521,7 +521,7 @@ object LegacyParentPicker {
             }
 
             for (i in up until rows) {
-                if (hi[i] - lo[i] > 22) continue
+                if (hi[i] - lo[i] > 16) continue
                 if (mean[i] !in 185.0..244.0) continue
                 if (hi[i - 2] < 245) continue
                 if (max(mean[i - 1], mean[i - 2]) < mean[i] + 12.0) continue
@@ -535,13 +535,32 @@ object LegacyParentPicker {
                 if (innerLo >= 185 || innerHi < 245) continue
 
                 val yb = scanTop + i
-                if (bottoms.none { abs(it - yb) <= 12 }) {
-                    bottoms += yb
+                val existing = clusters.firstOrNull { abs(it.first - yb) <= 12 }
+                if (existing != null) {
+                    existing.second += colIdx
+                } else {
+                    clusters += yb to mutableSetOf(colIdx)
                 }
             }
         }
 
         val pitch = (ROW_PITCH_PX * scale).roundToInt()
+        val consensus = clusters.filter { it.second.size >= 2 }
+        val bottoms =
+            if (consensus.isNotEmpty()) {
+                clusters
+                    .filter { (y, cols) ->
+                        cols.size >= 2 ||
+                            consensus.any { (anchorY, _) ->
+                                val dist = abs(y - anchorY)
+                                val mod = dist % pitch
+                                mod <= 16 || pitch - mod <= 16
+                            }
+                    }.map { it.first }
+                    .toMutableList()
+            } else {
+                clusters.map { it.first }.toMutableList()
+            }
         val base = bottoms.toList()
         for (r in base) {
             for (other in listOf(r - pitch, r + pitch)) {
@@ -558,6 +577,69 @@ object LegacyParentPicker {
                 .map { (it - centerOffset).coerceIn(scanTop + 12, scanBot - 12) }
                 .distinct()
         return if (centers.isNotEmpty()) centers else listOf((CANONICAL_ROW0_PILL_Y * scale).roundToInt())
+    }
+
+    /**
+     * True when the specific grid slot at `(cx, pillCy)` renders a rating pill (either a normal
+     * bright white pill or a dimmed `! Duplicate` / `! Trainee` pill). Rejects the top-left
+     * `Remove` tile and empty trailing cells so digit OCR never hallucinates out-of-order scores.
+     */
+    fun hasRatingPillAt(
+        width: Int,
+        height: Int,
+        lumaAt: (x: Int, y: Int) -> Int,
+        cx: Int,
+        pillCy: Int,
+    ): Boolean {
+        if (width < 600 || height < 1200) return true
+        val scale = height / 1920.0
+        val halfW = (46.0 * scale).roundToInt().coerceAtLeast(16)
+        val up = (18.0 * scale).roundToInt().coerceAtLeast(10)
+        val expectedBottom = (pillCy + 15.0 * scale).roundToInt()
+        val scaledCx = (cx * width / 1080.0).roundToInt()
+        val x0 = (scaledCx - halfW).coerceAtLeast(0)
+        val x1 = (scaledCx + halfW).coerceAtMost(width)
+        if (x1 <= x0 + 8) return false
+        val span = (x1 - x0).toDouble()
+
+        for (yb in (expectedBottom - 4)..(expectedBottom + 4)) {
+            if (yb - up < 0 || yb >= height) continue
+            var mn = 255
+            var mx = 0
+            var sum = 0
+            var m1Sum = 0
+            var m2Sum = 0
+            var p2Hi = 0
+            for (x in x0 until x1) {
+                val v = lumaAt(x, yb)
+                if (v < mn) mn = v
+                if (v > mx) mx = v
+                sum += v
+                m1Sum += lumaAt(x, yb - 1)
+                val v2 = lumaAt(x, yb - 2)
+                m2Sum += v2
+                if (v2 > p2Hi) p2Hi = v2
+            }
+            val avg = sum / span
+            val m1 = m1Sum / span
+            val m2 = m2Sum / span
+            if (mx - mn > 16) continue
+            if (avg !in 115.0..244.0) continue
+            if (p2Hi < 150) continue
+            if (max(m1, m2) < avg + 10.0) continue
+
+            var inLo = 255
+            var inHi = 0
+            for (yy in (yb - up) until (yb - 3)) {
+                for (x in x0 until x1) {
+                    val vi = lumaAt(x, yy)
+                    if (vi < inLo) inLo = vi
+                    if (vi > inHi) inHi = vi
+                }
+            }
+            if (inLo < 185 && (inHi - inLo) >= 80) return true
+        }
+        return false
     }
 
     /**
