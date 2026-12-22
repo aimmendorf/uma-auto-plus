@@ -1302,6 +1302,31 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
          * or Title Screen covers it. OpenCV template matching is brightness-invariant, so a dimmed
          * Career button behind a modal scrim can still match and keep tapping through the overlay.
          */
+        internal fun classifyHomeCandidateScreen(
+            careerButtonMatched: Boolean,
+            dialogBannerUp: Boolean,
+            titleScreenShown: Boolean,
+            umaOutingBannerShown: Boolean,
+            loadingScreenShown: Boolean,
+        ): LaunchScreenState? =
+            when {
+                isUsableHomeScreen(
+                    careerButtonMatched = careerButtonMatched,
+                    dialogBannerUp = dialogBannerUp,
+                    titleScreenShown = titleScreenShown,
+                    umaOutingBannerShown = umaOutingBannerShown,
+                    loadingScreenShown = loadingScreenShown,
+                ) -> LaunchScreenState.HOME_SCREEN
+                careerButtonMatched && !dialogBannerUp && !titleScreenShown && !umaOutingBannerShown && loadingScreenShown ->
+                    LaunchScreenState.GAME_LOADING
+                else -> null
+            }
+
+        internal fun shouldWaitLoadingInPostRunResults(
+            dialogBannerUp: Boolean,
+            loadingScreenShown: Boolean,
+        ): Boolean = !dialogBannerUp && loadingScreenShown
+
         internal fun isUsableHomeScreen(
             careerButtonMatched: Boolean,
             dialogBannerUp: Boolean,
@@ -3439,16 +3464,14 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         // Never treat a dimmed Career button behind a modal dialog (Date Changed, Notices after
         // daily reset), Uma Outing/login overlay, or Title Screen as a usable Home screen: fall
         // through so the dialog, title screen, or outing handler runs first.
-        if (ButtonCareerHome.check(iu, sourceBitmap = bitmap) &&
-            isUsableHomeScreen(
+        if (ButtonCareerHome.check(iu, sourceBitmap = bitmap)) {
+            classifyHomeCandidateScreen(
                 careerButtonMatched = true,
                 dialogBannerUp = hasDialogBannerForHomeGuard(bitmap),
                 titleScreenShown = isTitleScreen(bitmap),
                 umaOutingBannerShown = LabelUmaOutingBanner.check(iu, sourceBitmap = bitmap),
                 loadingScreenShown = gameLoading(bitmap),
-            )
-        ) {
-            return LaunchScreenState.HOME_SCREEN
+            )?.let { return it }
         }
 
         // Trainee Select roster (rotation switch or a single run with an applied-preset trainee).
@@ -7371,6 +7394,12 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
 
         val captureGen = OwnUiForeground.generation()
         val bitmap = iu.getSourceBitmap()
+
+        if (shouldWaitLoadingInPostRunResults(dialogBannerUp = DialogUtils.check(iu, sourceBitmap = bitmap), loadingScreenShown = gameLoading(bitmap))) {
+            MessageLog.i(TAG, "[NAV] Loading screen shown during post-run results; waiting instead of tapping.")
+            waitSafe(1.0)
+            return TransitionResult.Continue
+        }
 
         // "Rewards Collected": tap its Close by geometry, because the template cascade below
         // provably cannot see it. Gated on a positive title read so a blind tap can never land on

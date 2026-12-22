@@ -703,9 +703,9 @@ class BetweenRunDialogsTest {
             // and pass the live dialog-banner check (never a hardcoded false) into isUsableHomeScreen.
             val detectHomeGuard =
                 detect
-                    .substringAfter("ButtonCareerHome.check(iu, sourceBitmap = bitmap) &&")
-                    .substringBefore("return LaunchScreenState.HOME_SCREEN")
-            assertTrue(detectHomeGuard.contains("isUsableHomeScreen("))
+                    .substringAfter("if (ButtonCareerHome.check(iu, sourceBitmap = bitmap))")
+                    .substringBefore("?.let { return it }")
+            assertTrue(detectHomeGuard.contains("classifyHomeCandidateScreen("))
             assertTrue(
                 detectHomeGuard.contains("dialogBannerUp = hasDialogBannerForHomeGuard(bitmap)"),
                 "detectScreenState ButtonCareerHome must pass live hasDialogBannerForHomeGuard(bitmap) as dialogBannerUp",
@@ -812,11 +812,11 @@ class BetweenRunDialogsTest {
             // reject loading frames and return Continue instead of running CAREER detectors and halting.
             val detectHomeGuard =
                 detect
-                    .substringAfter("ButtonCareerHome.check(iu, sourceBitmap = bitmap) &&")
-                    .substringBefore("return LaunchScreenState.HOME_SCREEN")
+                    .substringAfter("if (ButtonCareerHome.check(iu, sourceBitmap = bitmap))")
+                    .substringBefore("?.let { return it }")
             assertTrue(
                 detectHomeGuard.contains("loadingScreenShown = gameLoading(bitmap)"),
-                "detectScreenState ButtonCareerHome must pass gameLoading(bitmap) to isUsableHomeScreen",
+                "detectScreenState ButtonCareerHome must pass gameLoading(bitmap) to classifyHomeCandidateScreen",
             )
             assertTrue(
                 detect.contains(
@@ -839,6 +839,110 @@ class BetweenRunDialogsTest {
                 homeHandler.substring(0, guardIdx).contains("val loading = gameLoading(bitmap)"),
                 "handleHomeScreen must evaluate gameLoading(bitmap) before isUsableHomeScreen",
             )
+        }
+
+        @Test
+        fun `loading frame rejected as Home returns GAME_LOADING immediately instead of falling through to POST_RUN_RESULTS`() {
+            // Simulate detectScreenState order: Home candidate runs first; if it returns null, a visible Next/Close
+            // under the loading overlay would classify as POST_RUN_RESULTS before reaching the fallback loading check.
+            fun classifyWithUnderlyingNext(
+                dialogBannerUp: Boolean,
+                titleScreenShown: Boolean,
+                umaOutingBannerShown: Boolean,
+                loadingScreenShown: Boolean,
+                underlyingNextVisible: Boolean,
+            ): CareerLaunchNavigator.LaunchScreenState {
+                CareerLaunchNavigator.classifyHomeCandidateScreen(
+                    careerButtonMatched = true,
+                    dialogBannerUp = dialogBannerUp,
+                    titleScreenShown = titleScreenShown,
+                    umaOutingBannerShown = umaOutingBannerShown,
+                    loadingScreenShown = loadingScreenShown,
+                )?.let { return it }
+                if (dialogBannerUp) return CareerLaunchNavigator.LaunchScreenState.DIALOG_HANDLED
+                if (titleScreenShown) return CareerLaunchNavigator.LaunchScreenState.TITLE_SCREEN
+                if (umaOutingBannerShown) return CareerLaunchNavigator.LaunchScreenState.UMA_OUTING_POPUP
+                if (underlyingNextVisible) return CareerLaunchNavigator.LaunchScreenState.POST_RUN_RESULTS
+                if (loadingScreenShown) return CareerLaunchNavigator.LaunchScreenState.GAME_LOADING
+                return CareerLaunchNavigator.LaunchScreenState.UNKNOWN
+            }
+
+            // 1. Loading over Home with no dialog/title/outing must return GAME_LOADING, never POST_RUN_RESULTS.
+            assertEquals(
+                CareerLaunchNavigator.LaunchScreenState.GAME_LOADING,
+                classifyWithUnderlyingNext(
+                    dialogBannerUp = false,
+                    titleScreenShown = false,
+                    umaOutingBannerShown = false,
+                    loadingScreenShown = true,
+                    underlyingNextVisible = true,
+                ),
+                "a loading frame rejected as Home must return GAME_LOADING immediately instead of falling through to POST_RUN_RESULTS",
+            )
+
+            // 2. A dialog banner (e.g. Connection Error) over Connecting/Home still falls through to dialog handling.
+            assertEquals(
+                CareerLaunchNavigator.LaunchScreenState.DIALOG_HANDLED,
+                classifyWithUnderlyingNext(
+                    dialogBannerUp = true,
+                    titleScreenShown = false,
+                    umaOutingBannerShown = false,
+                    loadingScreenShown = true,
+                    underlyingNextVisible = true,
+                ),
+                "dialog banners over Home + loading must still fall through to dialog handling",
+            )
+
+            // 3. Title screen and Uma Outing still fall through to their dedicated handlers.
+            assertEquals(
+                CareerLaunchNavigator.LaunchScreenState.TITLE_SCREEN,
+                classifyWithUnderlyingNext(
+                    dialogBannerUp = false,
+                    titleScreenShown = true,
+                    umaOutingBannerShown = false,
+                    loadingScreenShown = true,
+                    underlyingNextVisible = true,
+                ),
+            )
+            assertEquals(
+                CareerLaunchNavigator.LaunchScreenState.UMA_OUTING_POPUP,
+                classifyWithUnderlyingNext(
+                    dialogBannerUp = false,
+                    titleScreenShown = false,
+                    umaOutingBannerShown = true,
+                    loadingScreenShown = true,
+                    underlyingNextVisible = true,
+                ),
+            )
+
+            // 4. Clean Home still returns HOME_SCREEN.
+            assertEquals(
+                CareerLaunchNavigator.LaunchScreenState.HOME_SCREEN,
+                classifyWithUnderlyingNext(
+                    dialogBannerUp = false,
+                    titleScreenShown = false,
+                    umaOutingBannerShown = false,
+                    loadingScreenShown = false,
+                    underlyingNextVisible = true,
+                ),
+            )
+
+            // 5. handlePostRunResults waits instead of tapping or failing when a loading overlay appears without a dialog banner.
+            assertTrue(
+                CareerLaunchNavigator.shouldWaitLoadingInPostRunResults(dialogBannerUp = false, loadingScreenShown = true),
+                "handlePostRunResults must wait on a dialog-free loading frame",
+            )
+            assertFalse(
+                CareerLaunchNavigator.shouldWaitLoadingInPostRunResults(dialogBannerUp = true, loadingScreenShown = true),
+                "handlePostRunResults must not skip dialog handling when a dialog banner is visible",
+            )
+            assertFalse(
+                CareerLaunchNavigator.shouldWaitLoadingInPostRunResults(dialogBannerUp = false, loadingScreenShown = false),
+            )
+            val postRunHandler = body(navigator, "private fun handlePostRunResults(")
+            val loadingGuardIdx = postRunHandler.indexOf("shouldWaitLoadingInPostRunResults(")
+            val firstClickIdx = postRunHandler.indexOf("ButtonNext.click(")
+            assertTrue(loadingGuardIdx in 0 until firstClickIdx, "handlePostRunResults must guard loading frames before clicking advancement buttons")
         }
 
         @Test
