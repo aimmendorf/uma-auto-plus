@@ -3,6 +3,7 @@ package com.steve1316.uma_android_automation.bot
 import com.steve1316.uma_android_automation.BetweenRunDialog
 import com.steve1316.uma_android_automation.components.DialogAgeConfirmation
 import com.steve1316.uma_android_automation.components.DialogPurchaseCarats
+import com.steve1316.uma_android_automation.components.DialogSkillListConfirmation
 import com.steve1316.uma_android_automation.utils.SparkPixelSampler
 import com.steve1316.uma_android_automation.utils.editDistance
 import kotlin.math.abs
@@ -44,6 +45,10 @@ internal data class SkillEvolutionFrame(
     val dontEvolveRows: List<DontEvolveRow>,
     val frameSignature: String = "",
     val hasClippedBlock: Boolean = false,
+    /** The follow-up dialog is up but its button does not read yet (still opening, or under the tap effect). */
+    val isFollowUpPending: Boolean = false,
+    /** The follow-up dialog lists at least one evolution ([skillEvolutionFollowUpEvolves]). */
+    val followUpEvolves: Boolean = false,
 )
 
 /** Detailed output of [analyzeSkillEvolutionFrameDetailed]. */
@@ -93,6 +98,12 @@ internal fun isAllowedSkillEvolutionFollowUpTitle(title: String?): Boolean {
     if (title == DialogPurchaseCarats.title || title == DialogAgeConfirmation.title) return false
     return true
 }
+
+/** True for the title of the "Proceed with the selected evolutions?" dialog. */
+internal fun isSkillEvolutionFollowUpTitle(title: String?): Boolean = title == DialogSkillListConfirmation.title
+
+/** An evolution is confirmed only with the setting on and picks the runner itself confirmed. */
+internal fun mayConfirmSkillEvolutionFollowUp(evolveSkills: Boolean, picksConfirmed: Boolean): Boolean = evolveSkills && picksConfirmed
 
 /** Matches OCR of the exact green "Skill Evolution" header while rejecting follow-up confirmations and other dialogs. */
 internal fun isSkillEvolutionTitle(raw: String?): Boolean {
@@ -484,6 +495,34 @@ internal fun analyzeSkillEvolutionFrameDetailed(
 }
 
 /**
+ * True when the frame lists an evolution, as the follow-up dialog does: five evenly spaced green down
+ * arrows over a pink card. The arrow row is required because Sparks screens also show green over pink.
+ */
+internal fun skillEvolutionFollowUpEvolves(sampler: SparkPixelSampler, width: Int, height: Int, listTopY: Int, listBottomY: Int): Boolean {
+    if (width <= 0 || height <= 0) return false
+    val rows = listTopY.coerceAtLeast(0)..listBottomY.coerceAtMost(height - 1)
+    if ((rows step 3).none { isFiveArrowRow(sampler, width, it) }) return false
+    return analyzeSkillEvolutionFrameDetailed(sampler, width, height, emptyList(), listTopY, listBottomY).blocks.isNotEmpty()
+}
+
+/** Measured at 1080 wide: arrows up to 50 px wide, centres 77 px apart. */
+private fun isFiveArrowRow(sampler: SparkPixelSampler, width: Int, y: Int): Boolean {
+    val scale = width / 1080.0
+    val centers = mutableListOf<Double>()
+    var runStart = -1
+    for (x in (324 * scale).toInt()..(756 * scale).toInt()) {
+        val green = isEvolutionGreen(sampler.argb(x, y))
+        if (green && runStart < 0) runStart = x
+        if (!green && runStart >= 0) {
+            if ((x - runStart) / scale !in 9.0..60.0) return false
+            centers += (runStart + x) / 2.0 / scale
+            runStart = -1
+        }
+    }
+    return runStart < 0 && centers.size == 5 && centers.zipWithNext { a, b -> b - a }.all { it in 68.0..86.0 }
+}
+
+/**
  * Drives the post-career Skill Evolution dialog: selects the first evolution option for every
  * evolvable skill (scrolling as needed) when [evolveSkills] is true, or "Don't evolve" for every
  * skill when false, confirms once Confirm enables, and handles any follow-up confirmation dialog.
@@ -549,10 +588,15 @@ internal object SkillEvolutionRunner {
                 val after = device.captureFrame()
                 if (after.isFollowUpConfirmDialog) {
                     if (device.shouldStop()) return SkillEvolutionOutcome.LeftDialog
+                    if (after.followUpEvolves && !evolveSkills) {
+                        return SkillEvolutionOutcome.Failed("Evolve Skills On Completion is off, but the game asks to confirm evolutions.")
+                    }
                     if (device.tapFollowUpConfirm()) {
                         log("[CAREER_END] Skill Evolution: confirmed follow-up dialog.")
                     }
                     device.waitSeconds(0.8)
+                } else if (after.isFollowUpPending) {
+                    device.waitSeconds(0.5)
                 } else if (!after.isSkillEvolutionDialog) {
                     return if (isFallback) SkillEvolutionOutcome.FallbackConfirmed else SkillEvolutionOutcome.Confirmed
                 } else {

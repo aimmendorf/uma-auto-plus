@@ -26,7 +26,10 @@ import com.steve1316.uma_android_automation.bot.SkillEvolutionRunner
 import com.steve1316.uma_android_automation.bot.analyzeSkillEvolutionFrameDetailed
 import com.steve1316.uma_android_automation.bot.isAllowedSkillEvolutionFollowUpTitle
 import com.steve1316.uma_android_automation.bot.isSkillEvolutionConfirmEnabled
+import com.steve1316.uma_android_automation.bot.isSkillEvolutionFollowUpTitle
 import com.steve1316.uma_android_automation.bot.isSkillEvolutionTitle
+import com.steve1316.uma_android_automation.bot.mayConfirmSkillEvolutionFollowUp
+import com.steve1316.uma_android_automation.bot.skillEvolutionFollowUpEvolves
 import com.steve1316.uma_android_automation.types.BoundingBox
 import com.steve1316.uma_android_automation.bot.GAME_NOT_RESPONDING
 import com.steve1316.uma_android_automation.bot.GameReopen
@@ -682,6 +685,11 @@ internal enum class PostEvolutionCutInStep { TAP, SKIP_ALREADY_GONE }
  */
 internal fun postEvolutionCutInStep(stillCutIn: Boolean): PostEvolutionCutInStep =
     if (stillCutIn) PostEvolutionCutInStep.TAP else PostEvolutionCutInStep.SKIP_ALREADY_GONE
+
+/** Looks a POST_RUN_RESULTS screen gets without a tap before the navigation fails on it. */
+internal const val MAX_POST_RUN_REDETECTS = 3
+
+internal fun mayRedetectPostRun(redetects: Int): Boolean = redetects < MAX_POST_RUN_REDETECTS
 
 /**
  * Matches OCR text from the game's close/quit confirmation dialog (Global 1.36.0 header
@@ -2258,6 +2266,12 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
     private var postRunLabelBefore: String? = null
     private var lastPostRunLabel: String? = null
 
+    /** Consecutive POST_RUN_RESULTS looks that ended without a tap ([mayRedetectPostRun]). */
+    private var postRunRedetects = 0
+
+    /** True once the Skill Evolution runner confirmed its picks in this navigation, with the setting on. */
+    private var skillEvolutionPicksConfirmed = false
+
     // --- Cold-start Trainee Select liveness (2026-08-10) ---
     // True while THIS launch still owes a roster verification: rotation is on, or a single-run target
     // is armed, and a career is actually being launched (not a finalize-to-home pass). It gates the
@@ -2544,6 +2558,8 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         dialogTappedOnThisScreen = false
         postRunLabelBefore = null
         lastPostRunLabel = null
+        postRunRedetects = 0
+        skillEvolutionPicksConfirmed = false
         trainingSelectionBackPressed = false
         autoFillAlreadyDone = false
         skipToggleAlreadyDone = false
@@ -2878,6 +2894,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                     dialogTappedOnThisScreen = false
                     postRunLabelBefore = null
                     lastPostRunLabel = null
+                    postRunRedetects = 0
                 }
                 val oscillationExempt =
                     detectedState == LaunchScreenState.ACTIVE_TRAINING_MENU ||
@@ -4274,6 +4291,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
      */
     private fun handleSkillEvolutionDialog(): TransitionResult {
         val evolveSkills = SettingsHelper.getBooleanSetting("runQueue", "evolveSkillsOnCompletion", true)
+        skillEvolutionPicksConfirmed = false
         val device =
             object : SkillEvolutionDevice {
                 override fun captureFrame(): SkillEvolutionFrame {
@@ -4292,6 +4310,8 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                             confirmEnabled = false,
                             blocks = emptyList(),
                             dontEvolveRows = emptyList(),
+                            isFollowUpPending = hasDialog && !followUp && isSkillEvolutionFollowUpTitle(title),
+                            followUpEvolves = followUp && showsEvolutionsToConfirm(bitmap),
                         )
                     }
                     val confirmEnabled = confirmPt != null && isSkillEvolutionConfirmEnabled(sampler, bitmap.width, bitmap.height, confirmPt.x, confirmPt.y)
@@ -4380,8 +4400,11 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         return when (val outcome = SkillEvolutionRunner.resolve(device, evolveSkills = evolveSkills) { MessageLog.i(TAG, it) }) {
             SkillEvolutionOutcome.Confirmed,
             SkillEvolutionOutcome.FallbackConfirmed,
-            SkillEvolutionOutcome.LeftDialog,
-            -> TransitionResult.Continue
+            -> {
+                skillEvolutionPicksConfirmed = evolveSkills
+                TransitionResult.Continue
+            }
+            SkillEvolutionOutcome.LeftDialog -> TransitionResult.Continue
             is SkillEvolutionOutcome.Failed ->
                 TransitionResult.Failed(
                     reason = outcome.reason,
@@ -4391,6 +4414,13 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                     reasonKey = STUCK_ON_SCREEN,
                 )
         }
+    }
+
+    /** True when [bitmap] lists evolutions to commit, as "Proceed with the selected evolutions?" does. */
+    private fun showsEvolutionsToConfirm(bitmap: Bitmap): Boolean {
+        val top = gameY(160.0, ScreenBand.DIALOG, bitmap.width, bitmap.height).toInt()
+        val bottom = gameY(1555.0, ScreenBand.DIALOG, bitmap.width, bitmap.height).toInt()
+        return skillEvolutionFollowUpEvolves(SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }, bitmap.width, bitmap.height, top, bottom)
     }
 
     /** True when [bitmap] shows the full-screen post-career "EVOLVED! <skill>" cut-in ([PostCareerScreenProbes]). */
@@ -7420,6 +7450,21 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             }
         }
 
+        val evolveSkills = SettingsHelper.getBooleanSetting("runQueue", "evolveSkillsOnCompletion", true)
+        if (!mayConfirmSkillEvolutionFollowUp(evolveSkills, skillEvolutionPicksConfirmed) &&
+            showsEvolutionsToConfirm(bitmap) &&
+            ButtonConfirm.check(iu, sourceBitmap = bitmap)
+        ) {
+            if (redetectPostRun("a skill evolution this run did not pick is waiting for Confirm")) return TransitionResult.Continue
+            return TransitionResult.Failed(
+                reason = "The game asks to confirm skill evolutions the bot did not pick.",
+                transition = "POST_RUN_RESULTS -> next screen (refused to confirm evolutions)",
+                isRecoverable = true,
+                recommendedAction = "Confirm or cancel the skill evolutions in the game, then restart the queue.",
+                reasonKey = STUCK_ON_SCREEN,
+            )
+        }
+
         var clickedButton = ""
         val clicked =
             when {
@@ -7484,6 +7529,9 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 waitSafe(1.5)
                 return TransitionResult.Continue
             }
+            // Detection reads an older frame than this handler: on a slow emulator the dialog it saw can
+            // close in between, and the "EVOLVED!" cut-in behind it has no button (2026-12-21).
+            if (redetectPostRun("no button on the current screen")) return TransitionResult.Continue
             return TransitionResult.Failed(
                 reason = "POST_RUN_RESULTS state detected but could not click any advancement button.",
                 transition = "POST_RUN_RESULTS -> next screen",
@@ -7491,8 +7539,18 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             )
         }
         lastPostRunLabel = clickedButton
+        postRunRedetects = 0
         MessageLog.i(TAG, "[NAV] Post-run results screen: clicked '$clickedButton' to advance.")
         return TransitionResult.Continue
+    }
+
+    /** Waits without a tap so the next loop reads the screen again; false once [MAX_POST_RUN_REDETECTS] looks are used up. */
+    private fun redetectPostRun(why: String): Boolean {
+        if (!mayRedetectPostRun(postRunRedetects)) return false
+        postRunRedetects++
+        MessageLog.i(TAG, "[NAV] Post-run results: $why; looking again ($postRunRedetects of $MAX_POST_RUN_REDETECTS).")
+        waitSafe(1.0)
+        return true
     }
 
     /**
