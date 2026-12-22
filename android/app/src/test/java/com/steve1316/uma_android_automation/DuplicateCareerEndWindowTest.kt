@@ -1458,6 +1458,76 @@ class DuplicateCareerEndWindowTest {
     }
 
     @Test
+    fun `resume after a credited run with unreadable fans does not credit the same career end to the next run`() {
+        fun key(fans: Int, creditedRun: Int?) =
+            CareerEndKey("Oguri Cap", "URA Finale", fans, atMs = 1_000L, credited = creditedRun != null, creditedRun = creditedRun)
+
+        fun reenters(
+            priorRun: Int? = 1,
+            lastCreditedRun: Int? = 1,
+            before: CareerEndKey? = null,
+            after: CareerEndKey? = null,
+            launched: Boolean = false,
+        ) = StartModule.reentersCreditedCareerEnd(priorRun, lastCreditedRun, before, after, launched)
+
+        // Run 1 wrote no key; the end screen is read again with and without readable fans.
+        assertTrue(reenters())
+        assertTrue(reenters(after = key(120_000, creditedRun = null)))
+        assertTrue(reenters(before = key(90_000, creditedRun = 0)), "an older career's key says nothing about run 1")
+        assertTrue(reenters(before = key(120_000, creditedRun = 1)), "run 1 has a key, but this time the fans did not read")
+
+        // A career this run launched, with the same trainee, is a new one; so is one whose launch cleared the credit.
+        assertFalse(reenters(after = key(80_000, creditedRun = null), launched = true))
+        assertFalse(reenters(lastCreditedRun = null))
+        assertFalse(reenters(lastCreditedRun = 2))
+        assertFalse(reenters(priorRun = null))
+        assertFalse(reenters(before = key(120_000, creditedRun = 1), after = key(80_000, creditedRun = null)), "two readable ends are compared by their keys")
+
+        // The resolver itself: a finished run with no matching key is a duplicate only on that evidence.
+        val unsafeClass = Class.forName("sun.misc.Unsafe")
+        val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+        val module = unsafeClass.getMethod("allocateInstance", Class::class.java).invoke(theUnsafe, StartModule::class.java) as StartModule
+        val resolver = StartModule::class.java.declaredMethods.single { it.name == "resolveDuplicateCareerEndCredit" }.apply { isAccessible = true }
+        val prevSeq = StartModule.lastCareerEndSeq
+        val prevRecorded = StartModule.lastCareerEndAlreadyRecorded
+        try {
+            StartModule.lastCareerEndSeq = 11L
+            StartModule.lastCareerEndAlreadyRecorded = false
+            for (reentered in listOf(true, false)) {
+                val complete = TaskResult.Success(TaskResultCode.TASK_RESULT_COMPLETE, "done")
+                val resolution =
+                    resolver.invoke(
+                        module,
+                        2,
+                        10L,
+                        complete,
+                        true,
+                        false,
+                        reentered,
+                        true,
+                        false,
+                        StartModule.Companion.RotationConfig(enabled = false, switchEvery = 1, inGameNames = emptyList()),
+                        true,
+                        SessionLedger("session", startedAt = 0L, appVersion = "", pid = 1),
+                        0,
+                        0,
+                        0,
+                        null,
+                    ) as StartModule.Companion.DuplicateCareerEndResolution
+                assertEquals(reentered, resolution.duplicateDetected)
+                assertEquals(!reentered, resolution.result.code == TaskResultCode.TASK_RESULT_COMPLETE, "credited only when it is a new career")
+            }
+        } finally {
+            StartModule.lastCareerEndSeq = prevSeq
+            StartModule.lastCareerEndAlreadyRecorded = prevRecorded
+        }
+
+        val src = startModuleSrc()
+        assertEquals(3, src.split("reentersCreditedEnd = reentersCreditedEnd(),").size, "first attempt and retry")
+        assertTrue(src.contains("careerEndKeyBeforeRun = savedKey"))
+    }
+
+    @Test
     fun `cold-start refusal matches launching-resume probe on CINEMATIC_INTRO and TAP_TO_CONTINUE and bare pill after Home does not disable refusal`() {
         val creditedRun1 =
             com.steve1316.uma_android_automation.bot.CareerEndKey(

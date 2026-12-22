@@ -1360,6 +1360,22 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                 alreadyRecorded
 
         /**
+         * True when a run resumed after credited [priorRun] finished a career it did not launch: a launch clears
+         * [lastCreditedRun], so this is the counted career again. Two keyed ends are told apart by their keys instead.
+         */
+        internal fun reentersCreditedCareerEnd(
+            priorRun: Int?,
+            lastCreditedRun: Int?,
+            keyBeforeRun: CareerEndKey?,
+            keyAfterRun: CareerEndKey?,
+            replacementCareerLaunched: Boolean,
+        ): Boolean =
+            !replacementCareerLaunched &&
+                priorRun != null &&
+                lastCreditedRun == priorRun &&
+                (keyBeforeRun?.takeIf { it.credited && it.creditedRun == priorRun } == null || keyAfterRun == null)
+
+        /**
          * When a user Stop or Skip arrives in the duplicate career-end window before a replacement
          * career starts, replace the duplicate COMPLETE result so neither [resultForStoppedRun] nor
          * [recordRun] double-credits the prior career or attaches its stash to the stopped/skipped
@@ -3585,6 +3601,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
         initialResult: TaskResult,
         initialCareerInFlight: Boolean,
         priorCareerAlreadyCredited: Boolean,
+        reentersCreditedEnd: Boolean,
         stopRequested: Boolean,
         skipRequested: Boolean,
         rotation: RotationConfig,
@@ -3595,7 +3612,14 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
         rotationResyncPrevIndexBeforeRun: Int,
         onReplacementCareerLaunched: (() -> Unit)? = null,
     ): DuplicateCareerEndResolution {
-        if (!isDuplicateCareerEndCredit(initialResult.code, careerEndSeqBeforeRun, lastCareerEndSeq, lastCareerEndAlreadyRecorded, priorCareerAlreadyCredited)) {
+        if (!isDuplicateCareerEndCredit(
+                initialResult.code,
+                careerEndSeqBeforeRun,
+                lastCareerEndSeq,
+                alreadyRecorded = lastCareerEndAlreadyRecorded || reentersCreditedEnd,
+                priorCareerAlreadyCredited = priorCareerAlreadyCredited || reentersCreditedEnd,
+            )
+        ) {
             return DuplicateCareerEndResolution(initialResult, careerEndSeqBeforeRun, initialCareerInFlight)
         }
         SparkRerollGate.invalidate("duplicate career-end screen on run $runIndex")
@@ -4443,6 +4467,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     // run's credit and halt CAREER_NOT_FINISHED before run i touches the career.
                     val launchingPriorRun = if (i == startFromRun) resumedFromLaunchingRun else null
                     var launchingPriorRunCreditedNow = false
+                    var careerEndKeyBeforeRun: CareerEndKey? = null
                     if (enableRunQueue && launchingPriorRun != null) {
                         val savedKey = parseCareerEndKey(queueStateValue(context, CAREER_END_KEY_SETTING))
                         val savedLastCredited = queueStateValue(context, LAST_CREDITED_RUN_SETTING)?.toIntOrNull()
@@ -4465,6 +4490,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                             haltCareerNotFinished(launchingPriorRun)
                             break
                         }
+                        careerEndKeyBeforeRun = savedKey
                     }
 
                     // Reset per-run skip and accessibility halt flags for this run.
@@ -4544,6 +4570,15 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                                 QueueLedger.refreshOpenSession(context, ledger.sessionId, ledger.openJson())
                             },
                         )
+
+                    fun reentersCreditedEnd(): Boolean =
+                        reentersCreditedCareerEnd(
+                            priorRun = launchingPriorRun?.takeIf { launchingPriorRunCreditedNow },
+                            lastCreditedRun = queueStateValue(context, LAST_CREDITED_RUN_SETTING)?.toIntOrNull(),
+                            keyBeforeRun = careerEndKeyBeforeRun,
+                            keyAfterRun = lastCareerEndKey,
+                            replacementCareerLaunched = launchPhaseHandoff.replacementCareerLaunched(lastRunCareerLaunched),
+                        )
                     val persistPhaseCareerOnLaunch: (() -> Unit)? =
                         if (launchingPriorRunCreditedNow) {
                             { launchPhaseHandoff.onNewCareerLaunched() }
@@ -4581,6 +4616,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                                 initialResult = result,
                                 initialCareerInFlight = runCareerInFlight,
                                 priorCareerAlreadyCredited = priorCareerAlreadyCredited,
+                                reentersCreditedEnd = reentersCreditedEnd(),
                                 stopRequested = queueStopRequested,
                                 skipRequested = queueSkipRequested,
                                 rotation = rotation,
@@ -4658,6 +4694,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                                     initialResult = result,
                                     initialCareerInFlight = runCareerInFlight,
                                     priorCareerAlreadyCredited = priorCreditedAfterRetry,
+                                    reentersCreditedEnd = reentersCreditedEnd(),
                                     stopRequested = queueStopRequested,
                                     skipRequested = queueSkipRequested,
                                     rotation = rotation,
