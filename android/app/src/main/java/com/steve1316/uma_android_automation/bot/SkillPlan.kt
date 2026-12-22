@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import com.steve1316.automation_library.utils.MessageLog
 import com.steve1316.automation_library.utils.SettingsHelper
 import com.steve1316.uma_android_automation.MainActivity
+import com.steve1316.uma_android_automation.StartModule
 import com.steve1316.uma_android_automation.bot.Campaign
 import com.steve1316.uma_android_automation.bot.campaigns.GrandConcert
 import com.steve1316.uma_android_automation.types.Aptitude
@@ -2079,6 +2080,8 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
         // with dead-tapped names excluded, and the pool shrinks until the loop converges.
         val maxPlanRounds = 3
         var totalEntriesSeen = 0
+        // Saved before the first tap: a kill or an error from here on leaves the picks on screen for the next run to find.
+        if (bIsCareerComplete) StartModule.setSkillPicksPending(game.myContext, true)
         for (planRound in 1..maxPlanRounds) {
             for (skill in skillsToPurchase) {
                 proposedByName.putIfAbsent(skill.key, ProposedSkill(skill.key, skill.value))

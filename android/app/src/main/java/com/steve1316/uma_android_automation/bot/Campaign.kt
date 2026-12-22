@@ -6039,6 +6039,27 @@ abstract class Campaign(game: Game) : Task(game) {
     // //////////////////////////////////////////////////////////////////////////////////////////////////
 
     /**
+     * Picks an earlier attempt left on the Learn screen are unknown to this run's plan, which could drop them with Reset or buy them with its own
+     * Confirm. Leaving the Learn screen drops them, so a visit this run opened from the End screen starts empty.
+     */
+    private fun stopOnKeptSkillPicks() {
+        if (!StartModule.skillPicksPending(game.myContext)) return
+        if (careerEndEntryAttempts == 0 && !careerEndScreenChecker.provesNothingSelected()) {
+            // A Stop during the looks is the player's own stop, not this one.
+            if (isGestureAborted()) throw InterruptedException("Stopped while checking the Learn screen for skill picks.")
+            val reason =
+                "Stopped on the career-end Learn screen: skills picked in an earlier attempt may still be selected, and they were never confirmed. " +
+                    "The picks and the career are kept."
+            MessageLog.e(TAG, "[SKILLS] $reason")
+            StartModule.queueStopKey = "CAREER_END_PICKS_KEPT"
+            StartModule.queueStopReason = reason
+            StartModule.queueStopRequested = true
+            throw InterruptedException(reason)
+        }
+        StartModule.setSkillPicksPending(game.myContext, false)
+    }
+
+    /**
      * Executes the main processing loop for the campaign task.
      *
      * @return The result of the task execution, or null if the loop should continue.
@@ -6046,6 +6067,7 @@ abstract class Campaign(game: Game) : Task(game) {
     internal fun handleCareerEndSkillListTick() {
         when (planCareerEndSkillScreenAction(bCareerEndSkillsHandled, bCareerEndSkillsCommitUnverified)) {
             CareerEndSkillScreenAction.RUN_PLAN -> {
+                stopOnKeptSkillPicks()
                 // Started directly on the career-end Learn screen: buy per the plan; the End screen branch above does the final bookkeeping on a later tick.
                 MessageLog.i(TAG, "[INFO] Bot is on the career-end skill purchase screen. Running the careerComplete skill plan...")
                 bCareerEndSkillsHandled = true
@@ -6053,6 +6075,7 @@ abstract class Campaign(game: Game) : Task(game) {
                     MessageLog.w(TAG, "[WARN] process:: careerComplete skill plan failed on the career-end skill purchase screen.")
                 }
                 bCareerEndSkillsCommitUnverified = skillPlan.lastSpendOutcome == SkillSpendOutcome.COMMIT_UNVERIFIED
+                if (!bCareerEndSkillsCommitUnverified) runCatching { StartModule.setSkillPicksPending(game.myContext, false) }
             }
             CareerEndSkillScreenAction.RETRY_CONFIRM -> {
                 careerEndExitAttempts++
@@ -6074,7 +6097,10 @@ abstract class Campaign(game: Game) : Task(game) {
                     emptySelectionConfirmed = careerEndScreenChecker.lastConfirmEmptySelection,
                     isStopped = isGestureAborted(),
                     onCommitStaged = { skillPlan.commitStagedPurchasesOnRetry(true) },
-                    onClearUnverified = { bCareerEndSkillsCommitUnverified = false },
+                    onClearUnverified = {
+                        bCareerEndSkillsCommitUnverified = false
+                        runCatching { StartModule.setSkillPicksPending(game.myContext, false) }
+                    },
                     onFallbackCancelAndExit = {
                         MessageLog.w(
                             TAG,

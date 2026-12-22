@@ -3297,6 +3297,188 @@ class SkillPlanPurchasingTest {
             }
         }
 
+        /** [Campaign] allocated without its constructor, with [plan] in place of the real skill plan. */
+        private inner class LearnScreenRun(game: Game) : Campaign(game) {
+            var plan: () -> Boolean = { true }
+
+            override fun handleSkillListScreen(skillPlanName: String?, trigger: SkillCheckTrigger?): Boolean = plan()
+        }
+
+        @Test
+        fun `a run that finds picks an earlier attempt left on the Learn screen neither resets nor plans over them`() {
+            val start = com.steve1316.uma_android_automation.StartModule
+            val unsafeClass = Class.forName("sun.misc.Unsafe")
+            val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+            val allocate = unsafeClass.getMethod("allocateInstance", Class::class.java)
+            val context = object : android.content.ContextWrapper(null) {}
+            val game = allocate.invoke(theUnsafe, Game::class.java) as Game
+            Game::class.java.getDeclaredField("myContext").apply { isAccessible = true }.set(game, context)
+
+            var selected = false
+            var looks: MutableList<Boolean>? = null
+            var resets = 0
+            var confirms = 0
+
+            fun field(type: Class<*>, name: String) = type.getDeclaredField(name).apply { isAccessible = true }
+
+            fun newRun(planRuns: MutableList<String>, stagesPicks: Boolean, entryAttempts: Int = 0): Campaign {
+                val skillList = allocate.invoke(theUnsafe, com.steve1316.uma_android_automation.types.SkillList::class.java) as com.steve1316.uma_android_automation.types.SkillList
+                skillList.testConfirmSeam =
+                    object : com.steve1316.uma_android_automation.types.SkillList.ConfirmAndExitSeam {
+                        override fun foregroundGeneration(): Long = 1L
+
+                        override fun ownUiInFront(): Boolean = false
+
+                        override fun clickConfirm(): Boolean {
+                            confirms++
+                            return true
+                        }
+
+                        override fun waitAfterConfirm() {}
+
+                        override fun handleDialogStep(): DialogHandlerResult = DialogHandlerResult.NoDialogDetected
+
+                        override fun isDialogVisible(): Boolean = false
+
+                        override fun clickBack(): Boolean = true
+
+                        override fun waitAfterBack() {}
+
+                        override fun waitSettle() {}
+
+                        override fun isStillOnSkillListOrDialog(): Boolean = true
+
+                        override fun isCleanSkillListWithoutDialog(): Boolean = true
+
+                        override fun isNothingSelected(): Boolean = looks?.removeFirstOrNull() ?: !selected
+
+                        override fun isStopped(): Boolean = false
+
+                        override fun onConfirmFailed(maxAttempts: Int) {}
+                    }
+                skillList.testCancelAndExit = {
+                    resets++
+                    selected = false
+                    true
+                }
+                val skillPlan = allocate.invoke(theUnsafe, SkillPlan::class.java) as SkillPlan
+                field(SkillPlan::class.java, "stagedSessionBuys").set(skillPlan, mutableListOf<StagedSkillBuy>())
+                val campaign = allocate.invoke(theUnsafe, LearnScreenRun::class.java) as LearnScreenRun
+                campaign.plan = {
+                    planRuns += "plan"
+                    if (stagesPicks) {
+                        // What SkillPlan.start does from its first tap to a Confirm that never lands.
+                        start.setSkillPicksPending(context, true)
+                        selected = true
+                    }
+                    field(SkillPlan::class.java, "lastSpendOutcome").set(skillPlan, if (stagesPicks) SkillSpendOutcome.COMMIT_UNVERIFIED else SkillSpendOutcome.NOTHING_TO_BUY)
+                    !stagesPicks
+                }
+                field(DialogHandler::class.java, "game").set(campaign, game)
+                field(Campaign::class.java, "maxCareerEndExitAttempts").setInt(campaign, 5)
+                field(Campaign::class.java, "careerEndEntryAttempts").setInt(campaign, entryAttempts)
+                field(Campaign::class.java, "careerEndScreenChecker\$delegate").set(campaign, lazyOf(skillList))
+                field(Campaign::class.java, "skillPlan").set(campaign, skillPlan)
+                return campaign
+            }
+
+            /** Ticks until the run stops itself; null when it is still going after [ticks]. */
+            fun play(run: Campaign, ticks: Int): String? {
+                repeat(ticks) {
+                    try {
+                        run.handleCareerEndSkillListTick()
+                    } catch (e: InterruptedException) {
+                        return e.message
+                    }
+                }
+                return null
+            }
+
+            val prevRunning = com.steve1316.automation_library.utils.BotService.isRunning
+            val prevStop = start.queueStopRequested
+            val prevSkip = start.queueSkipRequested
+            val prevKey = start.queueStopKey
+            val prevReason = start.queueStopReason
+
+            fun clearStop() {
+                start.queueStopRequested = false
+                start.queueStopKey = null
+                start.queueStopReason = null
+            }
+            try {
+                com.steve1316.automation_library.utils.BotService.isRunning = true
+                start.queueSkipRequested = false
+                start.testQueueState = mutableMapOf()
+                clearStop()
+
+                // The first attempt stages picks and gives up after five dead Confirm ticks.
+                val firstPlans = mutableListOf<String>()
+                assertNotNull(play(newRun(firstPlans, stagesPicks = true), 7), "the first attempt must stop at its bound")
+                assertEquals(listOf("plan"), firstPlans)
+                assertNull(start.queueStopKey, "the bound itself is an ordinary run error the queue retries")
+                assertTrue(selected)
+
+                // The retry is a new run on the same screen.
+                confirms = 0
+                val retryPlans = mutableListOf<String>()
+                val retryStop = play(newRun(retryPlans, stagesPicks = false), 7)
+                assertEquals(emptyList<String>(), retryPlans, "the retry must not plan over picks it did not make")
+                assertEquals(0, resets, "the retry must not Reset the kept picks")
+                assertEquals(0, confirms, "the retry must not Confirm picks it cannot account for")
+                assertEquals("CAREER_END_PICKS_KEPT", start.queueStopKey)
+                assertEquals(start.queueStopReason, retryStop)
+                assertTrue(start.queueStopRequested, "the queue must stop instead of retrying again")
+
+                // Start pressed again with the picks still there, also after a kill (only the saved row and the screen are left): same answer.
+                clearStop()
+                assertNotNull(play(newRun(retryPlans, stagesPicks = false), 7))
+                assertEquals("CAREER_END_PICKS_KEPT", start.queueStopKey)
+                assertEquals(0, resets + retryPlans.size)
+
+                // Two empty looks between looks that show a pick are no proof.
+                clearStop()
+                looks = mutableListOf(true, true, false, true, true, false)
+                assertNotNull(play(newRun(retryPlans, stagesPicks = false), 1))
+                assertEquals("CAREER_END_PICKS_KEPT", start.queueStopKey)
+
+                // Once the screen itself shows no pick (bought or reset by hand), the plan runs as usual, also when the first look is a fading screen.
+                clearStop()
+                selected = false
+                looks = mutableListOf(false, true, true, true)
+                assertNull(play(newRun(retryPlans, stagesPicks = false), 1))
+                assertEquals(listOf("plan"), retryPlans)
+                assertNull(start.queueStopKey)
+                assertFalse(start.skillPicksPending(context), "nothing is pending after a plan that left no pick")
+
+                // A Learn screen this run opened from the End screen starts empty, whatever an older run left behind.
+                start.setSkillPicksPending(context, true)
+                selected = true
+                looks = null
+                assertNull(play(newRun(retryPlans, stagesPicks = false, entryAttempts = 1), 1))
+                assertEquals(listOf("plan", "plan"), retryPlans)
+
+                // Without pending picks of the bot's own, a direct start on the Learn screen is unchanged.
+                assertFalse(start.skillPicksPending(context))
+                assertNull(play(newRun(retryPlans, stagesPicks = false), 1))
+                assertEquals(3, retryPlans.size)
+            } finally {
+                start.testQueueState = null
+                com.steve1316.automation_library.utils.BotService.isRunning = prevRunning
+                start.queueStopRequested = prevStop
+                start.queueSkipRequested = prevSkip
+                start.queueStopKey = prevKey
+                start.queueStopReason = prevReason
+            }
+        }
+
+        @Test
+        fun `the career-end plan marks its picks pending before the first buy tap`() {
+            val source = File("src/main/java/com/steve1316/uma_android_automation/bot/SkillPlan.kt").readText().replace("\r\n", "\n")
+            val body = source.substringAfter("    fun start(skillPlanName").substringBefore("\n    internal fun stageUnverifiedCommitSnapshot")
+            val mark = body.indexOf("if (bIsCareerComplete) StartModule.setSkillPicksPending(game.myContext, true)")
+            assertTrue(mark in 0 until body.indexOf("onSkillListEntryDetected("), "a kill between a tap and the mark would lose the picks")
+        }
+
         @Test
         fun `commitStagedPurchasesOnRetry refreshes trainee skillPoints and lastSessionEvidence so Adaptive finalization approves Finish`() {
             val unsafeClass = Class.forName("sun.misc.Unsafe")

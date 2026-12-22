@@ -619,6 +619,19 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
         const val PHASE_LAUNCHING = "launching"
         internal const val LAST_CREDITED_RUN_SETTING = "lastCreditedRun"
 
+        /** The queueState row set while the career-end Learn screen may hold picks the bot selected but did not see bought; a stopped or killed run leaves them there. */
+        private const val SKILL_PICKS_PENDING_SETTING = "careerEndSkillPicksPending"
+
+        internal fun setSkillPicksPending(context: Context, pending: Boolean) {
+            setQueueStateValue(context, SKILL_PICKS_PENDING_SETTING, if (pending) "1" else "")
+        }
+
+        internal fun skillPicksPending(context: Context): Boolean = queueStateValue(context, SKILL_PICKS_PENDING_SETTING) == "1"
+
+        /** Test hook: stands in for the queueState table in [setQueueStateValue] and [queueStateValue]. */
+        @Volatile
+        internal var testQueueState: MutableMap<String, String>? = null
+
         /**
          * Load the persisted queue state, if any, and return it only if it represents a
          * genuinely resumable session (active, recent, with sensible run numbers). Returns
@@ -2189,6 +2202,10 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
          * frontend or exported profiles.
          */
         fun setQueueStateValue(context: Context, key: String, value: String): Boolean {
+            testQueueState?.let {
+                it[key] = value
+                return true
+            }
             return try {
                 val dbFile = File(context.filesDir, "SQLite/settings.db")
                 if (!dbFile.exists()) return false
@@ -2205,6 +2222,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
 
         /** Reads the row [setQueueStateValue] writes straight from the table; null when it is absent or unreadable. */
         fun queueStateValue(context: Context, key: String): String? {
+            testQueueState?.let { return it[key] }
             try {
                 val dbFile = File(context.filesDir, "SQLite/settings.db")
                 if (!dbFile.exists()) return null

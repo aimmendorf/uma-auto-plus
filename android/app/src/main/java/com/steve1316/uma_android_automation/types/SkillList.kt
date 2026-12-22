@@ -1247,6 +1247,19 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
         return confirmAndExitWith(testConfirmSeam ?: defaultConfirmSeam())
     }
 
+    /** The proof [confirmAndExit] needs before a Reset: three looks in a row show no pick. Waits out a screen that is still fading in. */
+    internal fun provesNothingSelected(): Boolean {
+        val seam = testConfirmSeam ?: defaultConfirmSeam()
+        var emptyLooks = 0
+        repeat(6) {
+            if (seam.isStopped()) return false
+            emptyLooks = if (seam.isNothingSelected()) emptyLooks + 1 else 0
+            if (emptyLooks == 3) return true
+            seam.waitSettle()
+        }
+        return false
+    }
+
     private fun defaultConfirmSeam(): ConfirmAndExitSeam =
         object : ConfirmAndExitSeam {
             override fun foregroundGeneration(): Long = OwnUiForeground.generation()
