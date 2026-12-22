@@ -103,15 +103,17 @@ The bot plays Grandmasters with the run queue, trainee rotation, and automatic T
 other scenarios. [How It Works](HOW_IT_WORKS.md#13-scenario-grandmasters) explains what it does in a
 career.
 
-**"It could not enter the Grandmasters special race after several tries."** The career is kept. Finish
-the special race in the game, then press Start in UMA Auto+ and tap the overlay button.
+**"... it could not enter the Grandmasters special race after several tries."** The career is kept.
+Finish the special race in the game, then press Start in UMA Auto+ and tap the overlay button.
 
-**"The top of the screen stayed covered, so Grand Concert could not be told from Grandmasters."** The
-career is kept. Clear any notification or overlay at the top of the screen, then start the bot again.
+**"... the top of the screen stayed covered, so Grand Concert could not be told from Grandmasters."**
+This also happens with Grand Concert selected. The career is kept. Clear any notification or overlay
+at the top of the screen, then start the bot again.
 
 **A lost Growth Race, WBC or SWBC was not retried with a new Alarm Clock.** For these three races the
-bot buys a clock only when **Alarm Clock Carat Policy** is **Always**, which spends carats. Losing one
-of them does not end the career.
+bot buys a clock only when **Disable Race Retries** is off, **Alarm Clock Carat Policy** is **Always**
+and the career has a retry left. **Always** spends 10 carats on every Alarm Clock prompt, in every
+race. Losing one of them does not end the career.
 
 ## Skills aren't bought, or the wrong event option is picked
 

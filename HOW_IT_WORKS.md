@@ -250,6 +250,8 @@ After stat updates, the bot performs several global checks that can stop or paus
 4. **Stop Before Finals:** If `enableStopBeforeFinals` is on and the bot reaches turn 72, it stops so the user can take over for the finals.
 5. **Stop at Date:** If the current date matches any user-configured stop dates, the bot stops.
 
+In Grandmasters, items 1 and 4 still act on turn 72. The SWBC, five training turns and the final race are still ahead then.
+
 ### 4.3 Scenario Hooks
 
 Each scenario can override these hooks to inject custom logic at specific points in the turn:
@@ -269,7 +271,7 @@ Each scenario can override these hooks to inject custom logic at specific points
 | `handleScenarioTryAgain()` | When the Try Again dialog opens | Grandmasters: retry rules for scenario races |
 | `handleStandaloneRace()` | When the bot is already on a race screen | Grandmasters: keep special race handling |
 | `isScenarioHandledDialog()` | When the shared handler does not know a dialog | Grandmasters: keep Wisdom Acquired from being reported as unknown |
-| `onCareerReenteredFromLobby()` | After a lobby re-entry or game reopen | Clear same-turn scenario state |
+| `onCareerReenteredFromLobby()` | After a lobby re-entry or game reopen | Grand Concert and Grandmasters: clear same-turn scenario state |
 
 The hooks above fire at points *within* a turn. Separately, a scenario subclass can override these
 core `Campaign` members, which define the turn itself:
@@ -315,7 +317,7 @@ flowchart TD
     PreSummer -->|No| MoodCheck{"Mood < Great?"}
     MoodCheck -->|Yes| RECOVER["→ RECOVER_MOOD"]
     MoodCheck -->|No| WIT["→ TRAIN (forced Wit)"]
-    E -->|No| G{"Injury detected?\n(skipped in Finale)"}
+    E -->|No| G{"Injury detected?\n(skipped in Finale,\nGrandmasters: turn 78 only)"}
     G -->|Yes| NONE["→ NONE\n(injury handled internally)"]
     G -->|No| H{"Mood recovery\nneeded?"}
     H -->|Yes| RECOVER
@@ -334,7 +336,7 @@ flowchart TD
 6. **Maiden Race:** The first race of the campaign must be completed before regular training resumes.
 7. **Fan/Trophy/Goal-point Requirements:** If the game requires a minimum fan count, trophy count, or goal race points, the bot prioritizes racing to meet it. This deliberately outranks the pre-summer prep below, because the forced rest or mood turn would otherwise eat the very turn the requirement needed. If no race turns out to be available, the flags reset and the turn falls back to training.
 8. **Pre-Summer Prep (June Late):** On the last turn before Summer training, the bot ensures energy is high (≥70%) and mood is Great. If energy is low, it rests. If mood is low, it recovers mood. If both are fine, it trains Wit (which recovers some energy in preparation for Summer Training).[^1] Controlled by Must Rest before Summer (`training.mustRestBeforeSummer`, on by default); skipped when a mandatory Racing Plan race falls on that turn or a fan emergency is active.
-9. **Injury Check:** If an injury is detected, the bot handles it (usually by resting). This check is **skipped during Finale turns** since those races are mandatory.
+9. **Injury Check:** If an injury is detected, the bot handles it (usually by resting). This check is **skipped during Finale turns** since those races are mandatory. In Grandmasters it is skipped only on turn 78.
 10. **Mood Recovery:** If mood is below the Mood Floor setting (`training.moodFloor`, default Good, so Normal or below), the bot recovers before training (bad mood penalizes training gains).
 11. **Extra Racing:** If the bot is eligible for extra races (based on farming fans, racing plan, or smart racing logic), it races.
 12. **Default: Train.** If nothing else applies, the bot trains.
@@ -439,6 +441,8 @@ During Finale turns (73–75), if the trainee's energy is too low for optimal tr
 - Energy recovery is less valuable when only 1–3 turns remain
 - Wit training typically has low failure chance
 - On turn 75 (the final turn), resting is completely pointless, so Wit is always forced
+
+In Grandmasters the setting covers turns 73-77, and Wit is always forced on turn 77.
 </details>
 
 <details>
@@ -589,7 +593,7 @@ Everything else, decision logic, training, racing, events, and finale handling, 
 - If `enableStopBeforeFinals` is enabled, the bot stops at turn 72 so the user can manually handle skill purchases or other preparations.
 - If the `preFinals` skill plan is enabled, the bot automatically purchases skills on turn 72 before entering the finale.
 
-Grandmasters has a different finale, see [section 13](#13-scenario-grandmasters).
+Grandmasters has a different finale ([section 13](#13-scenario-grandmasters)). There, injury checks are skipped only on turn 78, and `trainWitDuringFinale` covers turns 73-77. Stop Before Finals and the `preFinals` skill plan still act on turn 72, with the SWBC, five training turns and the final race ahead.
 
 ---
 
@@ -1299,8 +1303,8 @@ A full tree gives one Wisdom. Slots 1 and 5 decide which:
 | Ready Wisdom | Absorbs | Waits |
 |---|---|---|
 | Blue or Yellow | As soon as it is ready | On race days, and when energy is below 35% |
-| Red | Outside the waiting turns, and on a goal or scheduled race day | On turns 20-23, 44-47, 68-71 and 74-77, to save it for the next scenario race |
-| Colour unreadable | Never | Until the colour can be read |
+| Red | Outside the turns under Waits, and on a goal or scheduled race day | On turns 20-23, 44-47, 68-71 and 74-77. It then absorbs the saved Wisdom on turn 24, 48, 72 or 78 |
+| Colour unreadable | Not yet | Until the colour can be read |
 
 ### 13.4 Events
 
@@ -1310,9 +1314,9 @@ In **A Change of Pace with the Goddesses**, the bot picks the fragment colour wh
 |---|---|---|
 | Slot 1 | Red | Usual scoring |
 | Slot 5 | Red | Same colour as slot 1 |
-| Slots 6-8, while slots 1 and 5 differ and either can still win | Red if it is one of the two, otherwise the colour in the lead | The colour in the lead |
+| Slots 6-8, slots 1 and 5 differ, count still open | Red if it is one of the two, otherwise the colour in the lead | The colour in the lead |
 
-Every other case uses the usual event scoring. If the two colours are level, the usual scoring breaks the tie.
+If the two colours are level in slots 6-8, the usual scoring breaks the tie. Every other case uses the usual event scoring.
 
 In **Those Who Ran Before**, the bot chooses among goddesses at Insight Level 4 or higher: Darley first, then Byerley, then Godolphin. With none at that level, it takes Darley.
 
@@ -1320,7 +1324,7 @@ Your own event overrides win over both rules.
 
 ### 13.5 Training
 
-Training is scored as in the shared system. From Classic Year, an x2 fragment adds 10% to that training's score when at least two slots are free. This mostly settles near-ties.
+Training is scored as described in [Training System](#6-training-system). From Classic Year, an x2 fragment adds 10% to that training's score when at least two slots are free. This mostly settles near-ties.
 
 ### 13.6 Special races
 
@@ -1333,11 +1337,13 @@ There are four scenario races. The first three have their own race day and open 
 | SWBC | After turn 72 | `Always` |
 | Final race (30,000 fans) | Turn 78 | `G1 + Finale` or `Always` |
 
-Losing one of them never ends the career. With retries on, the bot retries a race at most once, using the daily free retry or an Alarm Clock you hold.
+Losing one of them never ends the career. With retries on, the bot retries a race at most once, using the daily free retry or an Alarm Clock you hold. It needs one of the career's 3 retries, which all races share.
 
-With none left, the last column decides whether it buys a clock. If it does not retry, it cancels and plays on.
+With no free retry and no clock held, the policy in the table decides whether the bot buys one. If it does not retry, it cancels and plays on.
 
 With **Disable Race Retries** on, only the daily free retry can be used, and only with **Allow Daily Free Race Retry** on.
+
+**Stop on Mandatory Races** and **Stop at Date** also act on special race days.
 
 If the bot cannot open a special race four times in a row, it stops and keeps the career. A restart in the middle of a special race keeps this retry handling for up to 24 hours.
 
