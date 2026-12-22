@@ -276,6 +276,37 @@ class QuickModePromptRoutingTest {
         }
 
         @Test
+        fun `the launch pill is not tapped on a loading frame or after a stop`() {
+            val handler = nav.substring(nav.indexOf("private fun handleQuickModePrompt(")).substringBefore("\n    private fun ")
+            val frame = handler.indexOf("val bitmap = iu.getSourceBitmap()")
+            val guard = handler.indexOf("if (gameLoading(bitmap) || isHardStopped()) return TransitionResult.Continue\n", frame)
+            assertTrue(frame >= 0 && guard > frame, "the frame the pill is read from is checked for loading")
+            assertTrue(guard < handler.indexOf("readSkipPill(bitmap)"), "before the pill is read or tapped")
+            assertTrue(handler.contains("if (!isHardStopped()) CoordinateTap.tap(gestureUtils, tapX, tapY, \"skip_toggle_tap_2\")"), "a stop between the taps ends them")
+            val stopped = handler.indexOf("if (isHardStopped()) return TransitionResult.Continue\n", handler.indexOf("reRead = "))
+            assertTrue(stopped >= 0 && stopped < handler.indexOf("skipToggleAlreadyDone = true"), "a stopped prompt is not marked done")
+            assertTrue(stopped < handler.indexOf("handleQuickModeDialogIfPresent()"), "and its dialog is not tapped")
+        }
+
+        @Test
+        fun `a confirmed Quick Mode dialog ends the prompt whichever handler confirmed it`() {
+            val outcomes = CareerLaunchNavigator.Companion.QuickModeDialogOutcome.entries
+            val confirmed = outcomes.filter { CareerLaunchNavigator.quickModePromptAnswered(it) { false } }.map { it.name }
+            assertEquals(listOf("SELECTED_AND_CONFIRMED", "CONFIRMED_ALREADY_SELECTED"), confirmed)
+            assertTrue(outcomes.none { CareerLaunchNavigator.quickModePromptAnswered(it) { true } }, "a Confirm that missed is tried again")
+            val shared = nav.substring(nav.indexOf("private fun handleQuickModeDialogIfPresent(")).substringBefore("\n    }\n")
+            assertTrue(shared.contains("quickModePromptAnswered(outcome) {\n                val after = iu.getSourceBitmap()\n"), "a fresh look decides whether it closed")
+            assertTrue(shared.contains("if (answered) skipToggleAlreadyDone = true\n"))
+        }
+
+        @Test
+        fun `a tap-to-continue screen with the Quick Mode dialog open is answered, not body-tapped`() {
+            val handler = nav.substring(nav.indexOf("private fun handleTapToContinue(")).substringBefore("\n    }\n")
+            val answer = handler.indexOf("if (!finalizeToHomeMode && handleQuickModeDialogIfPresent()) return TransitionResult.Continue\n")
+            assertTrue(answer >= 0 && answer < handler.indexOf("CoordinateTap.tap("), "the dialog is answered before any body tap")
+        }
+
+        @Test
         fun `the resume and in-career body taps land outside the pill`() {
             val (x, y, w, h) = persistentSkipPillRegion(1080, 1920).toList()
             val bodyTaps = listOf("tap-to-continue" to (540.0 to 1920 * 0.677), "event cutscene" to (540.0 to 1300.0))

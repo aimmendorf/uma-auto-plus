@@ -1296,6 +1296,10 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             }
         }
 
+        /** Whether [outcome] ended the launch's prompt: its Confirm was tapped and the dialog closed. A Confirm that missed leaves it for the next look. */
+        internal fun quickModePromptAnswered(outcome: QuickModeDialogOutcome, dialogStillUp: () -> Boolean): Boolean =
+            (outcome == QuickModeDialogOutcome.SELECTED_AND_CONFIRMED || outcome == QuickModeDialogOutcome.CONFIRMED_ALREADY_SELECTED) && !dialogStillUp()
+
         /**
          * A matched Home Career button only represents a usable Home screen when no modal dialog
          * banner (such as Date Changed or Notices after the daily reset), Uma Outing/login banner,
@@ -12896,6 +12900,8 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             MessageLog.i(TAG, "[NAV] Event choices are showing; handing the career to the campaign to pick one.")
             return TransitionResult.Success
         }
+        // A career launched before this Start can still have its Quick Mode dialog open, and no body tap closes it.
+        if (!finalizeToHomeMode && handleQuickModeDialogIfPresent()) return TransitionResult.Continue
         MessageLog.i(TAG, "[NAV] TAP_TO_CONTINUE: body-tapping to advance the in-career screen.")
         CoordinateTap.tap(gestureUtils, (bitmap.width * 0.5).toDouble(), (bitmap.height * 0.677).toDouble(), "tap_to_continue_advance")
         waitSafe(0.8)
@@ -12926,6 +12932,8 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         // confirms the pill left Off, and if it did not, the career's first main or event screen
         // tries once more (Campaign.setFastSkipIfOff).
         val bitmap = iu.getSourceBitmap()
+        // Loading can start after detection's frame and keeps the pill on screen; the next look decides again.
+        if (gameLoading(bitmap) || isHardStopped()) return TransitionResult.Continue
         val pillState = readSkipPill(bitmap)
         val tapX = bitmap.width * SKIP_PILL_CENTRE_X_FRACTION
         val tapY = gameY(1920 * SKIP_PILL_CENTRE_Y_FRACTION, ScreenBand.BOTTOM, bitmap.width, bitmap.height)
@@ -12936,11 +12944,12 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                     MessageLog.i(TAG, "[NAV] Skip pill reads Off; tapping it twice at ($tapX, $tapY) to set it to fast.")
                     CoordinateTap.tap(gestureUtils, tapX, tapY, "skip_toggle_tap_1")
                     waitSafe(0.6)
-                    CoordinateTap.tap(gestureUtils, tapX, tapY, "skip_toggle_tap_2")
+                    if (!isHardStopped()) CoordinateTap.tap(gestureUtils, tapX, tapY, "skip_toggle_tap_2")
                     waitSafe(0.6)
                 },
                 reRead = { readSkipPill(iu.getSourceBitmap()) },
             )
+        if (isHardStopped()) return TransitionResult.Continue
         when (outcome) {
             SkipFixOutcome.NOT_OFF -> MessageLog.i(TAG, "[NAV] Skip pill reads ${pillState.name}, not Off; leaving the player's Skip mode as it is.")
             SkipFixOutcome.LEFT_OFF -> MessageLog.i(TAG, "[NAV] Skip pill set to fast.")
@@ -13011,6 +13020,12 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 logInfo = { MessageLog.i(TAG, it) },
                 logWarn = { MessageLog.w(TAG, it) },
             )
+        val answered =
+            quickModePromptAnswered(outcome) {
+                val after = iu.getSourceBitmap()
+                quickModeDialogPresent(SparkPixelSampler { x, y -> after.getPixel(x, y) }.onScreen(ScreenBand.DIALOG, after.width, after.height))
+            }
+        if (answered) skipToggleAlreadyDone = true
         return outcome != QuickModeDialogOutcome.NOT_QUICK_MODE_DIALOG
     }
 
