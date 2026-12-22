@@ -1,6 +1,7 @@
 package com.steve1316.uma_android_automation.utils
 
 import com.steve1316.uma_android_automation.types.StatName
+import com.steve1316.uma_android_automation.bot.GrandmastersActivityKind
 import kotlin.math.abs
 import kotlin.math.sqrt
 
@@ -916,6 +917,162 @@ fun readGrandmastersTrainingFragments(
     return out
 }
 
+/** Main buttons only, not the prediction stars on the race list. Unknown is not a double. */
+internal fun readGrandmastersMainOffers(sampler: SparkPixelSampler, width: Int, height: Int): Map<GrandmastersActivityKind,FragmentRead?> {
+    if (width < 720 || height < 1280 || grandmastersWisdomReadyOnMain(sampler,width,height)) return emptyMap()
+    fun x(v: Int) = gmScaleX(v, width)
+    fun y(v: Int) = gmScaleY(v, ScreenBand.BOTTOM, width, height)
+    fun read(left: Int, top: Int): FragmentRead? {
+        if (y(top) < 0 || y(top + 94) >= height) return null
+        val (r,b,gold) = countGoddessHsv(sampler,x(left),y(top),x(left+66),y(top+66),step=2)
+        val color = dominantGoddessColor(r,b,gold,minCount=gmScaledCount(250,width)) ?: return null
+        val double = detectX2Marker(sampler,x(left-8),y(top-12),x(left+104),y(top+94),width,height)
+        return FragmentRead(color,null,double)
+    }
+    return mapOf(GrandmastersActivityKind.REST to read(34,1394), GrandmastersActivityKind.RECREATION to read(288,1600),
+        GrandmastersActivityKind.RACE to read(784,1600))
+}
+
+/**
+ * Merges a single facility's [FragmentRead] across consecutive training-screen tab captures.
+ *
+ * When a facility tab is selected, its badge shifts upward and [readGrandmastersTrainingFragments]
+ * leaves [FragmentRead.stat] null. Switching to any other tab reveals the unselected badge so
+ * merging recovers [FragmentRead.stat] and preserves a detected [FragmentRead.isDouble] flag
+ * while keeping genuinely unreadable icons null.
+ */
+fun mergeGrandmastersFragmentRead(
+    existing: FragmentRead?,
+    incoming: FragmentRead?,
+    existingFromSelected: Boolean = false,
+    incomingFromSelected: Boolean = false,
+): FragmentRead? {
+    if (incoming == null) return existing
+    if (existing == null) return incoming
+    if (existing.color == incoming.color) {
+        return FragmentRead(
+            color = existing.color,
+            stat = existing.stat ?: incoming.stat,
+            isDouble = existing.isDouble || incoming.isDouble,
+        )
+    }
+    val preferIncoming =
+        (existingFromSelected && !incomingFromSelected) ||
+            (existing.stat == null && incoming.stat != null)
+    return if (preferIncoming) incoming else existing
+}
+
+/**
+ * Merges a per-tab [readGrandmastersTrainingFragments] capture [incoming] into [accumulated],
+ * preserving all five [StatName] entries in canonical order without mutating inputs.
+ */
+fun mergeGrandmastersTrainingFragments(
+    accumulated: Map<StatName, FragmentRead?>,
+    incoming: Map<StatName, FragmentRead?>,
+    incomingSelectedStat: StatName? = null,
+): Map<StatName, FragmentRead?> {
+    val merged = LinkedHashMap<StatName, FragmentRead?>(StatName.entries.size)
+    for (stat in StatName.entries) {
+        val prev = accumulated[stat]
+        val next = incoming[stat]
+        merged[stat] =
+            mergeGrandmastersFragmentRead(
+                existing = prev,
+                incoming = next,
+                existingFromSelected = prev != null && prev.stat == null,
+                incomingFromSelected = incomingSelectedStat == stat,
+            )
+    }
+    return merged
+}
+
+/**
+ * Multi-frame accumulator for Grandmasters training fragment badges across tab switches.
+ *
+ * Recovers stat icons from unselected tab captures and applies unselected-first voting for
+ * [FragmentRead.isDouble]: requires `>= 2` agreeing unselected votes when `>= 2` unselected reads
+ * were captured (blocking single-frame false positives on 5-tab scans), accepts `1/1` when only
+ * one unselected read exists, and falls back to the selected-tab read only when no unselected
+ * reads exist (e.g. `singleTraining`).
+ */
+class GrandmastersTrainingFragmentAccumulator {
+    private class FacilityVotes {
+        var resolvedColor: GoddessColor? = null
+        var resolvedFromSelected: Boolean = true
+        var resolvedStat: FragmentStat? = null
+        val unselectedByColor: MutableMap<GoddessColor, Int> = mutableMapOf()
+        val unselectedX2ByColor: MutableMap<GoddessColor, Int> = mutableMapOf()
+        val selectedByColor: MutableMap<GoddessColor, Int> = mutableMapOf()
+        val selectedX2ByColor: MutableMap<GoddessColor, Int> = mutableMapOf()
+    }
+
+    private val votesByStat: Map<StatName, FacilityVotes> = StatName.entries.associateWith { FacilityVotes() }
+
+    fun addFrame(incoming: Map<StatName, FragmentRead?>, selectedStat: StatName? = null) {
+        for (stat in StatName.entries) {
+            val read = incoming[stat] ?: continue
+            val isSelected = selectedStat == stat
+            val bucket = votesByStat.getValue(stat)
+
+            if (isSelected) {
+                bucket.selectedByColor[read.color] = (bucket.selectedByColor[read.color] ?: 0) + 1
+                if (read.isDouble) {
+                    bucket.selectedX2ByColor[read.color] = (bucket.selectedX2ByColor[read.color] ?: 0) + 1
+                }
+            } else {
+                bucket.unselectedByColor[read.color] = (bucket.unselectedByColor[read.color] ?: 0) + 1
+                if (read.isDouble) {
+                    bucket.unselectedX2ByColor[read.color] = (bucket.unselectedX2ByColor[read.color] ?: 0) + 1
+                }
+            }
+
+            val existingColor = bucket.resolvedColor
+            if (existingColor == null) {
+                bucket.resolvedColor = read.color
+                bucket.resolvedFromSelected = isSelected
+                bucket.resolvedStat = read.stat
+            } else if (existingColor == read.color) {
+                if (!isSelected) bucket.resolvedFromSelected = false
+                if (bucket.resolvedStat == null && read.stat != null) {
+                    bucket.resolvedStat = read.stat
+                }
+            } else {
+                val preferIncoming =
+                    (bucket.resolvedFromSelected && !isSelected) ||
+                        (bucket.resolvedStat == null && read.stat != null)
+                if (preferIncoming) {
+                    bucket.resolvedColor = read.color
+                    bucket.resolvedFromSelected = isSelected
+                    bucket.resolvedStat = read.stat
+                }
+            }
+        }
+    }
+
+    fun resolve(): Map<StatName, FragmentRead?> {
+        val out = LinkedHashMap<StatName, FragmentRead?>(StatName.entries.size)
+        for (stat in StatName.entries) {
+            val bucket = votesByStat.getValue(stat)
+            val color = bucket.resolvedColor
+            if (color == null) {
+                out[stat] = null
+            } else {
+                val unselectedCount = bucket.unselectedByColor[color] ?: 0
+                val unselectedX2 = bucket.unselectedX2ByColor[color] ?: 0
+                val selectedX2 = bucket.selectedX2ByColor[color] ?: 0
+                val isDouble =
+                    when {
+                        unselectedCount >= 2 -> unselectedX2 >= 2
+                        unselectedCount == 1 -> unselectedX2 >= 1
+                        else -> selectedX2 >= 1
+                    }
+                out[stat] = FragmentRead(color = color, stat = bucket.resolvedStat, isDouble = isDouble)
+            }
+        }
+        return out
+    }
+}
+
 private data class WisdomPinkPillMeasurement(
     val hits: Int,
     val solidRows: Int,
@@ -1121,6 +1278,15 @@ fun grandmastersInsightTreeLearnable(sampler: SparkPixelSampler, width: Int, hei
     if (!grandmastersInsightTreePresent(sampler, width, height)) return false
     val (ar, ag, ab) = gmMeanRgb(sampler, gmScaleX(640, width), gmScaleY(1770, ScreenBand.BOTTOM, width, height), width, height)
     return isGmDialogGreen(ar, ag, ab)
+}
+
+/** The dimmed green Absorb button, not merely the absence of green on a covered or stale tree. */
+fun grandmastersAbsorbDisabled(sampler: SparkPixelSampler, width: Int, height: Int): Boolean {
+    if (!grandmastersInsightTreePresent(sampler, width, height) || grandmastersAbsorbConfirmPresent(sampler, width, height)) return false
+    return listOf(640, 885).all { x ->
+        val (r, g, b) = gmMeanRgb(sampler, gmScaleX(x, width), gmScaleY(1770, ScreenBand.BOTTOM, width, height), width, height)
+        r in 50..100 && g in 98..150 && b < 30 && g - r > 28
+    }
 }
 
 /** Reads the goddess color of the Divine Wisdom node inside an open Insight Tree. */

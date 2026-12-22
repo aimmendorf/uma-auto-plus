@@ -5,6 +5,7 @@ import com.steve1316.uma_android_automation.types.GameDate
 import com.steve1316.uma_android_automation.types.Mood
 import com.steve1316.uma_android_automation.types.StatName
 import com.steve1316.uma_android_automation.types.Trainee
+import com.steve1316.uma_android_automation.utils.FragmentRead
 
 /**
  * Per-turn structured decision logger.
@@ -136,6 +137,8 @@ class DecisionTracer(
         val numSpiritGaugesReadyToBurst: Int,
         val relationshipBars: List<RelationshipBarEvidence>,
         val performanceGains: Map<String, Int>,
+        val gmFragment: FragmentRead? = null,
+        val hasGroupSupport: Boolean = false,
     )
 
     /** Verdict for an inventory item considered during a turn. */

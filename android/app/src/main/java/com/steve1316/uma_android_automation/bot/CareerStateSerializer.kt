@@ -1,6 +1,7 @@
 package com.steve1316.uma_android_automation.bot
 
 import com.steve1316.uma_android_automation.types.StatName
+import com.steve1316.uma_android_automation.utils.GoddessColor
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -123,6 +124,34 @@ object CareerStateSerializer {
                     put("songsBoughtThisCycle", scenario.songsBoughtThisCycle)
                     put("songsBoughtThisCareer", scenario.songsBoughtThisCareer)
                     put("lastConcertBoundary", scenario.lastConcertBoundary)
+                }
+            is GrandmastersState ->
+                JSONObject().apply {
+                    put("type", "grandmasters")
+                    put("slotsObserved", scenario.slotsObserved)
+                    put("filledCount", scenario.filledCount)
+                    put(
+                        "fragmentSlots",
+                        JSONArray().apply {
+                            scenario.fragmentSlots.forEach { color -> put(color?.name ?: JSONObject.NULL) }
+                        },
+                    )
+                    put("wisdomReady", scenario.wisdomReady)
+                    put("resolutionOutcome", scenario.resolutionOutcome.name)
+                    scenario.guaranteedWisdomColor?.let { put("guaranteedWisdomColor", it.name) }
+                    put("isTie", scenario.isTie)
+                    scenario.activeWisdomColor?.let { put("activeWisdomColor", it.name) }
+                    scenario.goddessLevels?.let { levels ->
+                        put(
+                            "goddessLevels",
+                            JSONObject().apply {
+                                listOf(GoddessColor.YELLOW, GoddessColor.RED, GoddessColor.BLUE).forEach { color ->
+                                    levels[color]?.let { put(color.name, it) }
+                                }
+                            },
+                        )
+                    }
+                    scenario.pgDatesCompleted?.let { put("pgDatesCompleted", it) }
                 }
         }
 

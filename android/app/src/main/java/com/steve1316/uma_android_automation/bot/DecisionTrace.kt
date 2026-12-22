@@ -303,6 +303,19 @@ object DecisionTrace {
                 JSONObject().apply { evidence.performanceGains.forEach { (type, amount) -> put(type, amount) } },
             )
         }
+        evidence.gmFragment?.let { frag ->
+            target.put(
+                "gmFragment",
+                JSONObject().apply {
+                    put("color", frag.color.name)
+                    frag.stat?.let { put("stat", it.name) }
+                    if (frag.isDouble) put("isDouble", true)
+                },
+            )
+        }
+        if (evidence.hasGroupSupport) {
+            target.put("hasGroupSupport", true)
+        }
     }
 
     private fun buildRelationshipBars(bars: List<DecisionTracer.RelationshipBarEvidence>): JSONArray =

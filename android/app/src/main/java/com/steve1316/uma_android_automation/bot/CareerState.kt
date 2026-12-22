@@ -11,6 +11,7 @@ import com.steve1316.uma_android_automation.types.StatName
 import com.steve1316.uma_android_automation.types.TrackDistance
 import com.steve1316.uma_android_automation.types.TrackSurface
 import com.steve1316.uma_android_automation.types.Trainee
+import com.steve1316.uma_android_automation.utils.GoddessColor
 
 /**
  * Immutable snapshot of the state the decision engine sees at the main-screen turn boundary, built once per turn
@@ -161,6 +162,51 @@ data class GrandConcertState(
     val songsBoughtThisCareer: Int,
     val lastConcertBoundary: Int,
 ) : ScenarioState
+
+/**
+ * Grandmasters state at turn open, built from sidebar/tree observations already taken on entry.
+ * Unread shard slots remain null, and goddess levels remain null on resumed careers until observed
+ * rather than fabricating `0/0/0`.
+ */
+data class GrandmastersState(
+    val fragmentSlots: List<GoddessColor?>,
+    val slotsObserved: Boolean,
+    val wisdomReady: Boolean,
+    val resolutionOutcome: GrandmastersResolutionOutcome,
+    val guaranteedWisdomColor: GoddessColor?,
+    val isTie: Boolean,
+    val activeWisdomColor: GoddessColor?,
+    val goddessLevels: Map<GoddessColor, Int>?,
+    val pgDatesCompleted: Int?,
+) : ScenarioState {
+    val filledCount: Int get() = fragmentSlots.count { it != null }
+
+    companion object {
+        /** Copies mutable collections so later live mutations cannot alter the snapshot. */
+        fun snapshot(
+            fragmentSlots: List<GoddessColor?>,
+            slotsObserved: Boolean,
+            wisdomReady: Boolean,
+            activeWisdomColor: GoddessColor? = null,
+            goddessLevels: Map<GoddessColor, Int>? = null,
+            pgDatesCompleted: Int? = null,
+        ): GrandmastersState {
+            val normalized = GrandmastersKnowledgeTree.normalizeSlots(fragmentSlots)
+            val resolution = GrandmastersKnowledgeTree.resolve(normalized)
+            return GrandmastersState(
+                fragmentSlots = normalized,
+                slotsObserved = slotsObserved,
+                wisdomReady = wisdomReady,
+                resolutionOutcome = resolution.outcome,
+                guaranteedWisdomColor = resolution.guaranteedWinner,
+                isTie = resolution.isTie,
+                activeWisdomColor = activeWisdomColor,
+                goddessLevels = goddessLevels?.toMap(),
+                pgDatesCompleted = pgDatesCompleted,
+            )
+        }
+    }
+}
 
 /**
  * Once-per-turn latch for the shadow CareerState build, plus a freshness flag for the debug comparison. Cadence
