@@ -1844,7 +1844,7 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
                 val spBeforeBuy: Int = skillList.skillPoints
                 val purchaseResult: SkillListEntry? = skillList.buySkill(name, point)
                 if (purchaseResult != null) {
-                    MessageLog.i(TAG, "[INFO] Buying \"${purchaseResult.name}\" for ${purchaseResult.price} pts")
+                    MessageLog.i(TAG, "[INFO] Buying \"${purchaseResult.name}\" for ${spBeforeBuy - skillList.skillPoints} pts")
                     sessionVerifiedBuys.add(purchaseResult.name)
                     stagedSessionBuys.add(StagedSkillBuy(purchaseResult.name, spBeforeBuy - skillList.skillPoints, purchaseResult.skillData.bIsGold))
                 } else {
@@ -1855,7 +1855,7 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
             val spBeforeBuy: Int = skillList.skillPoints
             val purchaseResult: SkillListEntry? = skillList.buySkill(entry.name, point)
             if (purchaseResult != null) {
-                MessageLog.i(TAG, "[INFO] Buying \"${purchaseResult.name}\" for ${purchaseResult.price} pts")
+                MessageLog.i(TAG, "[INFO] Buying \"${purchaseResult.name}\" for ${spBeforeBuy - skillList.skillPoints} pts")
                 sessionVerifiedBuys.add(purchaseResult.name)
                 stagedSessionBuys.add(StagedSkillBuy(purchaseResult.name, spBeforeBuy - skillList.skillPoints, purchaseResult.skillData.bIsGold))
             }

@@ -164,4 +164,24 @@ class GoldSkillRowTest {
             }
         }
     }
+
+    @Test
+    fun `the buy line prints the points charged, which a bought gold's own price no longer shows`() {
+        for (id in golds) {
+            val shop = Shop(id)
+            val row = shop.circle.baseCost + shop.double.baseCost + shop.gold.baseCost
+            shop.scan(shop.gold.name, row)
+            assertEquals(row, shop.gold.screenPrice, shop.gold.name)
+            shop.gold.markObtained()
+            assertEquals(shop.gold.baseCost, shop.gold.price, shop.gold.name)
+        }
+
+        val path = "src/main/java/com/steve1316/uma_android_automation/bot/SkillPlan.kt"
+        val source = listOf(File(path), File("android/app/$path")).first { it.isFile }.readText().replace("\r\n", "\n")
+        val start = source.indexOf("private fun onSkillListEntryDetected(")
+        assertTrue(start >= 0)
+        val buyLines = source.substring(start, source.indexOf("\n    }\n", start)).lines().filter { "Buying " in it }.map { it.trim() }
+        val charged = """MessageLog.i(TAG, "[INFO] Buying \"${'$'}{purchaseResult.name}\" for ${'$'}{spBeforeBuy - skillList.skillPoints} pts")"""
+        assertEquals(listOf(charged, charged), buyLines)
+    }
 }
