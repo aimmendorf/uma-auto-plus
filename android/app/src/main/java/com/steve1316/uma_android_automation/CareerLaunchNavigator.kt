@@ -3090,8 +3090,8 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 // career-creation flow; this arms the roster-liveness expectation (handlePostRunResults)
                 // without ever suppressing the legitimate between-run results Next that precedes Home.
                 if (detectedState == LaunchScreenState.HOME_SCREEN) {
-                    if (!launchFlowEntered) StartModule.saveFinishedCareerEndSeen(context, false)
                     launchFlowEntered = true
+                    StartModule.saveFinishedCareerEndSeen(context, false)
                 }
                 if (!finishedCareerEndSeen && (refuseUnfinishedCareerOnColdStart || followsFinishedCareer) && detectedState in FINISHED_CAREER_END_STATES) {
                     finishedCareerEndSeen = true
