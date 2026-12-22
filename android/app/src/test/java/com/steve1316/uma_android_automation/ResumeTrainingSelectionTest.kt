@@ -123,12 +123,13 @@ class ResumeTrainingSelectionTest {
             assertEquals(1, count(navigator, "careerInFlightMode = "), "set once per navigate()")
             assertTrue(navigator.contains("careerInFlightMode = careerInFlight\n"))
             assertEquals(
-                12,
+                11,
                 count(navigator, "careerInFlightMode"),
-                "declaration, its mention in the navigate() KDoc, assignment, TP restore classification helpers and call, shared race-control gating, the pill decision and its log reason, and the event-choices handoff only",
+                "declaration, its mention in the navigate() KDoc, assignment, TP restore classification helpers and call, shared race-control gating, the pill decision, and the event-choices handoff only",
             )
             assertTrue(body(navigator, "private fun handleTapToContinue(").contains("careerInFlightMode || careerResumed) && IconTrainingEventHorseshoe.check("))
-            assertTrue(navigator.contains("isLaunchQuickModePrompt(resumeInProgressCareerMode || careerInFlightMode || careerResumed, skipToggleAlreadyDone, previousCareerScreensAhead)"))
+            assertTrue(navigator.contains("val careerAlreadyRunning = resumeInProgressCareerMode || careerResumed || (careerInFlightMode && !tappedStartCareer)\n"))
+            assertTrue(navigator.contains("isLaunchQuickModePrompt(careerAlreadyRunning, skipToggleAlreadyDone, previousCareerScreensAhead)"))
             // A launch that starts over from the title screen keeps both preservePendingLaunchTransaction and careerInFlight by name.
             val startOverBody = body(navigator, "private fun startLaunchOver(")
             assertTrue(startOverBody.contains("preservePendingLaunchTransaction = preservePendingOnLaunchRestart(preservePendingLaunchTransaction, careerLaunchAccepted),"))

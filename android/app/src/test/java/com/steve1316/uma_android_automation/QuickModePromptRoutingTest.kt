@@ -1,5 +1,8 @@
 package com.steve1316.uma_android_automation
 
+import com.steve1316.automation_library.utils.BotService
+import com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState
+import com.steve1316.uma_android_automation.bot.CareerFinalizeGate
 import com.steve1316.uma_android_automation.components.persistentSkipPillRegion
 import com.steve1316.uma_android_automation.utils.PersistentSkipState
 import com.steve1316.uma_android_automation.utils.classifyPersistentSkip
@@ -86,10 +89,55 @@ class QuickModePromptRoutingTest {
                 "a second emission point would bypass the guard",
             )
             val emit = nav.indexOf("return LaunchScreenState.QUICK_MODE_PROMPT")
-            val guard = nav.lastIndexOf("isLaunchQuickModePrompt(resumeInProgressCareerMode || careerInFlightMode || careerResumed, skipToggleAlreadyDone, previousCareerScreensAhead)", emit)
+            val guard = nav.lastIndexOf("isLaunchQuickModePrompt(careerAlreadyRunning, skipToggleAlreadyDone, previousCareerScreensAhead)", emit)
             assertTrue(guard in (emit - 200) until emit, "the emission is guarded by the routing decision")
             val pillVisible = nav.lastIndexOf("if (skipState.pillVisible) {", emit)
             assertTrue(pillVisible in (emit - 600) until guard, "a frame with no pill never reaches the decision")
+        }
+
+        @Test
+        fun `a career this navigation starts gets its prompt although another one was in the slot`() {
+            val prevRunning = BotService.isRunning
+            val prevStop = StartModule.queueStopRequested
+            val started = CareerLaunchNavigator::class.java.getDeclaredField("tappedStartCareer").apply { isAccessible = true }
+            try {
+                BotService.isRunning = true
+                CareerFinalizeGate.clear()
+                val navigator = CareerLaunchNavigator(object : android.content.ContextWrapper(null) {})
+                val pill = { navigator.classifySkipPillOnScreen(PersistentSkipState.OFF) { false } }
+
+                /** Reads a pill on the first screen, then reaches Home. */
+                fun firstPillThenHome(previousCareerComplete: Boolean): LaunchScreenState? {
+                    StartModule.queueStopRequested = false
+                    val pills = mutableListOf<LaunchScreenState?>()
+                    navigator.testScreenDetector = { _, _ ->
+                        pills += pill()
+                        if (pills.size == 1) LaunchScreenState.HOME_SCREEN else LaunchScreenState.UNKNOWN.also { StartModule.queueStopRequested = true }
+                    }
+                    navigator.navigate(reuseLastLaunchSetup = true, previousCareerComplete = previousCareerComplete, careerInFlight = true)
+                    return pills.first()
+                }
+
+                // The relaunch after a career end that was already counted.
+                assertEquals(LaunchScreenState.TAP_TO_CONTINUE, firstPillThenHome(previousCareerComplete = true), "the finished career's own pill")
+                assertEquals(LaunchScreenState.TAP_TO_CONTINUE, pill(), "Home alone does not prove a new career")
+                started.setBoolean(navigator, true)
+                assertEquals(LaunchScreenState.QUICK_MODE_PROMPT, pill(), "the new career's first pill")
+
+                // The same navigator re-enters a running career through the lobby.
+                assertEquals(LaunchScreenState.TAP_TO_CONTINUE, firstPillThenHome(previousCareerComplete = false))
+                assertEquals(LaunchScreenState.TAP_TO_CONTINUE, pill())
+            } finally {
+                BotService.isRunning = prevRunning
+                StartModule.queueStopRequested = prevStop
+            }
+        }
+
+        @Test
+        fun `only the bot's own Start Career tap marks the career as started here`() {
+            assertTrue(nav.contains("            careerStartTapped = true\n            tappedStartCareer = true\n            onStartCareerTapped("))
+            assertEquals(1, nav.occurrences("tappedStartCareer = true"))
+            assertEquals(1, nav.occurrences("        tappedStartCareer = false\n"), "reset per navigate() call")
         }
 
         @Test

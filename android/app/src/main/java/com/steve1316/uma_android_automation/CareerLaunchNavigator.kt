@@ -2239,6 +2239,9 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
      * [resumeInProgressCareerMode] it changes nothing else. Set per navigate(). */
     private var careerInFlightMode: Boolean = false
 
+    /** This navigation tapped Start Career itself, which a career already in the slot never offers. Set per navigate(). */
+    private var tappedStartCareer: Boolean = false
+
     /** True once this navigation clicked Resume on Continue Career, which proves a career occupies the
      * game's slot. Kept across a launch started over from the title screen. */
     @Volatile
@@ -2703,6 +2706,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         followsFinishedCareer = previousCareerComplete
         resumeInProgressCareerMode = resumeInProgressCareer
         careerInFlightMode = careerInFlight
+        tappedStartCareer = false
         // Resolve the trainee THIS launch must roster-verify. The queue launch paths (StartModule's
         // cold-start and between-run navigate() calls) pass a blank singleRunTrainee, so a queued
         // rotation-off run would otherwise arm no target and tap through Trainee Select onto the
@@ -4072,12 +4076,13 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             // A frozen loading frame can keep an event's pill on screen, and no body tap advances it.
             if (isLoading()) return LaunchScreenState.GAME_LOADING
             val previousCareerScreensAhead = previousCareerScreensAhead()
-            if (isLaunchQuickModePrompt(resumeInProgressCareerMode || careerInFlightMode || careerResumed, skipToggleAlreadyDone, previousCareerScreensAhead)) {
+            val careerAlreadyRunning = resumeInProgressCareerMode || careerResumed || (careerInFlightMode && !tappedStartCareer)
+            if (isLaunchQuickModePrompt(careerAlreadyRunning, skipToggleAlreadyDone, previousCareerScreensAhead)) {
                 return LaunchScreenState.QUICK_MODE_PROMPT
             }
             val reason =
                 when {
-                    resumeInProgressCareerMode || careerInFlightMode || careerResumed -> "a career resume is in progress"
+                    careerAlreadyRunning -> "a career resume is in progress"
                     previousCareerScreensAhead -> "the previous career's screens come before Home"
                     else -> "this launch already handled its Quick Mode screen"
                 }
@@ -12589,6 +12594,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
 
         if (ButtonStartCareer.click(iu) || ButtonStartCareerOffset.click(iu) || ButtonStartCareerRight.click(iu)) {
             careerStartTapped = true
+            tappedStartCareer = true
             onStartCareerTapped(
                 clearPriorCareerState = { StartModule.clearPriorCareerInFlightState(context) },
                 publishLaunchDeck = { publishLaunchDeckObservation(launchDeck) },
