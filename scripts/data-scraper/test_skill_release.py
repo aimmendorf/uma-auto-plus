@@ -260,6 +260,34 @@ class SkillChainOrderTest(unittest.TestCase):
         self.assertEqual((910011, None), self.links(result, "Early White"))
         self.assertEqual((None, 910012), self.links(result, "Early Gold"))
 
+    def test_gold_above_double_circle_never_becomes_a_negative_prerequisite(self):
+        result = run_scraper(
+            [
+                make_skill(910024, "Condition Double", cost=110, rarity=1, versions=[910025, 910026, 910027]),
+                make_skill(910025, "Condition Circle", cost=90, rarity=1, versions=[910024, 910026, 910027]),
+                make_skill(910026, "Condition Cross", cost=50, rarity=1, iconid=10014, versions=[910024, 910025, 910027]),
+                make_skill(910027, "Condition Gold", cost=130, rarity=2, iconid=10012, versions=[910024, 910025, 910026]),
+            ]
+        )
+        self.assertEqual((None, 910024), self.links(result, "Condition Gold"))
+        self.assertEqual((910027, 910025), self.links(result, "Condition Double"))
+        self.assertEqual((910024, 910026), self.links(result, "Condition Circle"))
+        self.assertEqual((910025, None), self.links(result, "Condition Cross"))
+
+    def test_purple_penalty_with_lowest_id_stays_at_bottom_of_chain(self):
+        result = run_scraper(
+            [
+                make_skill(910020, "Condition Cross", cost=50, rarity=1, iconid=10034, versions=[910021, 910022, 910023]),
+                make_skill(910021, "Condition Double", cost=110, rarity=1, versions=[910020, 910022, 910023]),
+                make_skill(910022, "Condition Circle", cost=90, rarity=1, versions=[910020, 910021, 910023]),
+                make_skill(910023, "Condition Gold", cost=130, rarity=2, iconid=10012, versions=[910020, 910021, 910022]),
+            ]
+        )
+        self.assertEqual((None, 910021), self.links(result, "Condition Gold"))
+        self.assertEqual((910023, 910022), self.links(result, "Condition Double"))
+        self.assertEqual((910021, 910020), self.links(result, "Condition Circle"))
+        self.assertEqual((910022, None), self.links(result, "Condition Cross"))
+
     def test_triad_with_gold_at_the_highest_id_keeps_id_order(self):
         result = run_scraper(
             [

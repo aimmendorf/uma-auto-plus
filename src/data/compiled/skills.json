@@ -1944,7 +1944,7 @@
       "precondition": "",
       "inherited": false,
       "tier": 0,
-      "upgrade": null,
+      "upgrade": 200014,
       "downgrade": 200012
     },
     {
@@ -1973,7 +1973,7 @@
       "inherited": false,
       "tier": null,
       "upgrade": 200012,
-      "downgrade": 200014
+      "downgrade": null
     },
     {
       "id": 200014,
@@ -1986,8 +1986,8 @@
       "precondition": "",
       "inherited": false,
       "tier": 0,
-      "upgrade": 200013,
-      "downgrade": null
+      "upgrade": null,
+      "downgrade": 200011
     },
     {
       "id": 200021,
@@ -2168,7 +2168,7 @@
       "precondition": "",
       "inherited": false,
       "tier": null,
-      "upgrade": null,
+      "upgrade": 200064,
       "downgrade": 200062
     },
     {
@@ -2197,7 +2197,7 @@
       "inherited": false,
       "tier": null,
       "upgrade": 200062,
-      "downgrade": 200064
+      "downgrade": null
     },
     {
       "id": 200064,
@@ -2210,8 +2210,8 @@
       "precondition": "",
       "inherited": false,
       "tier": 2,
-      "upgrade": 200063,
-      "downgrade": null
+      "upgrade": null,
+      "downgrade": 200061
     },
     {
       "id": 200071,
@@ -2560,7 +2560,7 @@
       "precondition": "",
       "inherited": false,
       "tier": 0,
-      "upgrade": null,
+      "upgrade": 200154,
       "downgrade": 200152
     },
     {
@@ -2589,7 +2589,7 @@
       "inherited": false,
       "tier": null,
       "upgrade": 200152,
-      "downgrade": 200154
+      "downgrade": null
     },
     {
       "id": 200154,
@@ -2602,8 +2602,8 @@
       "precondition": "",
       "inherited": false,
       "tier": 0,
-      "upgrade": 200153,
-      "downgrade": null
+      "upgrade": null,
+      "downgrade": 200151
     },
     {
       "id": 200161,
@@ -2658,7 +2658,7 @@
       "precondition": "",
       "inherited": false,
       "tier": 1,
-      "upgrade": null,
+      "upgrade": 200174,
       "downgrade": 200172
     },
     {
@@ -2687,7 +2687,7 @@
       "inherited": false,
       "tier": null,
       "upgrade": 200172,
-      "downgrade": 200174
+      "downgrade": null
     },
     {
       "id": 200174,
@@ -2700,8 +2700,8 @@
       "precondition": "",
       "inherited": false,
       "tier": 1,
-      "upgrade": 200173,
-      "downgrade": null
+      "upgrade": null,
+      "downgrade": 200171
     },
     {
       "id": 200181,
@@ -2756,7 +2756,7 @@
       "precondition": "",
       "inherited": false,
       "tier": 1,
-      "upgrade": null,
+      "upgrade": 200194,
       "downgrade": 200192
     },
     {
@@ -2785,7 +2785,7 @@
       "inherited": false,
       "tier": null,
       "upgrade": 200192,
-      "downgrade": 200194
+      "downgrade": null
     },
     {
       "id": 200194,
@@ -2798,8 +2798,8 @@
       "precondition": "",
       "inherited": false,
       "tier": 1,
-      "upgrade": 200193,
-      "downgrade": null
+      "upgrade": null,
+      "downgrade": 200191
     },
     {
       "id": 200201,

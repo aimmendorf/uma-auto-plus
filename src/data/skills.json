@@ -3048,8 +3048,8 @@
         "precondition": "",
         "inherited": false,
         "community_tier": 1,
-        "upgrade": 200193,
-        "downgrade": null
+        "upgrade": null,
+        "downgrade": 200191
     },
     "Fall Runner ×": {
         "id": 200193,
@@ -3063,7 +3063,7 @@
         "inherited": false,
         "community_tier": null,
         "upgrade": 200192,
-        "downgrade": 200194
+        "downgrade": null
     },
     "Fall Runner ○": {
         "id": 200192,
@@ -3090,7 +3090,7 @@
         "precondition": "",
         "inherited": false,
         "community_tier": 1,
-        "upgrade": null,
+        "upgrade": 200194,
         "downgrade": 200192
     },
     "Familiar Ground": {
@@ -3315,7 +3315,7 @@
         "inherited": false,
         "community_tier": null,
         "upgrade": 200152,
-        "downgrade": 200154
+        "downgrade": null
     },
     "Firm Conditions ○": {
         "id": 200152,
@@ -3342,7 +3342,7 @@
         "precondition": "",
         "inherited": false,
         "community_tier": 0,
-        "upgrade": null,
+        "upgrade": 200154,
         "downgrade": 200152
     },
     "Firm Course Menace": {
@@ -3356,8 +3356,8 @@
         "precondition": "",
         "inherited": false,
         "community_tier": 0,
-        "upgrade": 200153,
-        "downgrade": null
+        "upgrade": null,
+        "downgrade": 200151
     },
     "Firm Resolve": {
         "id": 202462,
@@ -5765,7 +5765,7 @@
         "inherited": false,
         "community_tier": null,
         "upgrade": 200062,
-        "downgrade": 200064
+        "downgrade": null
     },
     "Kyoto Racecourse ○": {
         "id": 200062,
@@ -5792,7 +5792,7 @@
         "precondition": "",
         "inherited": false,
         "community_tier": null,
-        "upgrade": null,
+        "upgrade": 200064,
         "downgrade": 200062
     },
     "LOL I'm on FIRE!": {
@@ -8998,8 +8998,8 @@
         "precondition": "",
         "inherited": false,
         "community_tier": 0,
-        "upgrade": 200013,
-        "downgrade": null
+        "upgrade": null,
+        "downgrade": 200011
     },
     "Right-Handed ×": {
         "id": 200013,
@@ -9013,7 +9013,7 @@
         "inherited": false,
         "community_tier": null,
         "upgrade": 200012,
-        "downgrade": 200014
+        "downgrade": null
     },
     "Right-Handed ○": {
         "id": 200012,
@@ -9040,7 +9040,7 @@
         "precondition": "",
         "inherited": false,
         "community_tier": 0,
-        "upgrade": null,
+        "upgrade": 200014,
         "downgrade": 200012
     },
     "Rigorous Rest": {
@@ -10133,7 +10133,7 @@
         "inherited": false,
         "community_tier": null,
         "upgrade": 200172,
-        "downgrade": 200174
+        "downgrade": null
     },
     "Spring Runner ○": {
         "id": 200172,
@@ -10160,7 +10160,7 @@
         "precondition": "",
         "inherited": false,
         "community_tier": 1,
-        "upgrade": null,
+        "upgrade": 200174,
         "downgrade": 200172
     },
     "Spring Spectacle": {
@@ -10174,8 +10174,8 @@
         "precondition": "",
         "inherited": false,
         "community_tier": 1,
-        "upgrade": 200173,
-        "downgrade": null
+        "upgrade": null,
+        "downgrade": 200171
     },
     "Spring from the Earth": {
         "id": 105701211,
@@ -12386,8 +12386,8 @@
         "precondition": "",
         "inherited": false,
         "community_tier": 2,
-        "upgrade": 200063,
-        "downgrade": null
+        "upgrade": null,
+        "downgrade": 200061
     },
     "You Can't Handle Me ☆": {
         "id": 100402111,

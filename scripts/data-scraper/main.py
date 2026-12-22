@@ -173,8 +173,10 @@ def order_skill_versions(skill_id: int, versions: List[int], rarity_by_id: Dict[
     """Orders one skill's version chain from its highest tier down, the order the bot links upgrade/downgrade in.
 
     Plain chains sort by GameTora rarity (gold first), then id. Id alone is wrong for a white/gold pair whose gold has
-    the higher id: the bot would treat the gold as the lower version. A "triad" (a gold over two or more non-negative
-    whites, i.e. ○ and ◎) stays id-ordered: a single upgrade link cannot express a gold that has its own standalone price.
+    the higher id: the bot would treat the gold as the lower version. Standalone-price triads (a gold with two or more
+    non-negative whites and no negative skill) stay in id order. Chains containing a purple penalty skill
+    (`icon_id % 10 == 4`) skip triad ordering and sort purple penalties last so they remain at the bottom of the
+    upgrade chain (`downgrade == None`) regardless of skill ID order.
 
     Args:
         skill_id (int): The skill's own id.
@@ -190,9 +192,9 @@ def order_skill_versions(skill_id: int, versions: List[int], rarity_by_id: Dict[
         if rarity_by_id.get(gold, 1) != 2:
             continue
         whites = [i for i in chain if i != gold and rarity_by_id.get(i, 1) == 1 and iconid_by_id.get(i, 0) % 10 != 4]
-        if len(whites) >= 2:
+        if len(whites) >= 2 and not any(iconid_by_id.get(i, 0) % 10 == 4 for i in chain):
             return chain
-    return sorted(chain, key=lambda i: (-rarity_by_id.get(i, 1), i))
+    return sorted(chain, key=lambda i: (iconid_by_id.get(i, 0) % 10 == 4, -rarity_by_id.get(i, 1), i))
 
 
 def character_name(char: Dict[str, Any]) -> Optional[str]:
