@@ -3251,6 +3251,149 @@ class SkillPlanPurchasingTest {
                 com.steve1316.uma_android_automation.StartModule.queueSkipRequested = prevSkip
             }
         }
+
+        @Test
+        fun `commitStagedPurchasesOnRetry refreshes trainee skillPoints and lastSessionEvidence so Adaptive finalization approves Finish`() {
+            val unsafeClass = Class.forName("sun.misc.Unsafe")
+            val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+            val allocate = unsafeClass.getMethod("allocateInstance", Class::class.java)
+
+            val trainee = com.steve1316.uma_android_automation.types.Trainee().apply { skillPoints = 400 }
+            val skillList = allocate.invoke(theUnsafe, com.steve1316.uma_android_automation.types.SkillList::class.java) as com.steve1316.uma_android_automation.types.SkillList
+            var drainStep = 0
+            var exited = false
+            skillList.testConfirmSeam =
+                object : com.steve1316.uma_android_automation.types.SkillList.ConfirmAndExitSeam {
+                    override fun foregroundGeneration(): Long = 1L
+                    override fun ownUiInFront(): Boolean = false
+                    override fun clickConfirm(): Boolean = true
+                    override fun waitAfterConfirm() {}
+                    override fun handleDialogStep(): DialogHandlerResult {
+                        drainStep++
+                        return when (drainStep) {
+                            1 -> DialogHandlerResult.Handled(com.steve1316.uma_android_automation.components.DialogSkillListConfirmation)
+                            2 -> DialogHandlerResult.Handled(com.steve1316.uma_android_automation.components.DialogSkillsLearned)
+                            else -> DialogHandlerResult.NoDialogDetected
+                        }
+                    }
+                    override fun isDialogVisible(): Boolean = false
+                    override fun clickBack(): Boolean {
+                        exited = true
+                        return true
+                    }
+                    override fun waitAfterBack() {}
+                    override fun waitSettle() {}
+                    override fun isStillOnSkillListOrDialog(): Boolean = !exited
+                    override fun isCleanSkillListWithoutDialog(): Boolean = !exited
+                    override fun isStopped(): Boolean = false
+                    override fun onConfirmFailed(maxAttempts: Int) {}
+                }
+            skillList.testCancelAndExit = { error("successful confirm retry must not call cancelAndExit") }
+
+            val campaign = allocate.invoke(theUnsafe, com.steve1316.uma_android_automation.bot.campaigns.UraFinale::class.java) as Campaign
+            Campaign::class.java.getDeclaredField("trainee").apply { isAccessible = true }.set(campaign, trainee)
+            Campaign::class.java.getDeclaredField("bCareerEndSkillsHandled").apply { isAccessible = true }.setBoolean(campaign, true)
+            Campaign::class.java.getDeclaredField("bCareerEndSkillsCommitUnverified").apply { isAccessible = true }.setBoolean(campaign, true)
+            Campaign::class.java.getDeclaredField("careerEndExitAttempts").apply { isAccessible = true }.setInt(campaign, 0)
+            Campaign::class.java.getDeclaredField("maxCareerEndExitAttempts").apply { isAccessible = true }.setInt(campaign, 5)
+            Campaign::class.java.getDeclaredField("careerEndScreenChecker\$delegate").apply { isAccessible = true }.set(campaign, lazyOf(skillList))
+
+            val skillPlan = allocate.invoke(theUnsafe, SkillPlan::class.java) as SkillPlan
+            SkillPlan::class.java.getDeclaredField("campaign").apply { isAccessible = true }.set(skillPlan, campaign)
+            SkillPlan::class.java.getDeclaredField("stagedSessionBuys").apply { isAccessible = true }.set(
+                skillPlan,
+                mutableListOf(StagedSkillBuy("Professor of Curvature", spSpent = 340, isGold = true)),
+            )
+            // Initial COMMIT_UNVERIFIED pass left stale pre-spend evidence at 400 SP.
+            val staleUnverifiedEvidence =
+                FinalizeEvidence(
+                    sessionOutcome = SkillSpendOutcome.COMMIT_UNVERIFIED,
+                    trigger = SkillCheckTrigger.CAREER_COMPLETE,
+                    planKey = "careerComplete",
+                    scanComplete = true,
+                    plannerComplete = false,
+                    confirmationComplete = false,
+                    fallbackAttempted = true,
+                    verifiedRemainingSp = 400,
+                    eligibleCandidateCount = 1,
+                    affordableEligibleCandidateCount = 1,
+                    cheapestAffordableEligibleName = "Corner Adept",
+                    cheapestAffordableEligiblePrice = 120,
+                    cheapestEligiblePrice = 120,
+                    excludedByReason = emptyMap(),
+                    timestampMs = 1_000L,
+                )
+            SkillPlan::class.java.getDeclaredField("lastSessionEvidence").apply { isAccessible = true }.set(skillPlan, staleUnverifiedEvidence)
+            skillPlan.stageUnverifiedCommitSnapshot(
+                spAfterConfirm = 60,
+                committedEvidence =
+                    FinalizeEvidence(
+                        sessionOutcome = SkillSpendOutcome.COMMITTED,
+                        trigger = SkillCheckTrigger.CAREER_COMPLETE,
+                        planKey = "careerComplete",
+                        scanComplete = true,
+                        plannerComplete = true,
+                        confirmationComplete = true,
+                        fallbackAttempted = true,
+                        verifiedRemainingSp = 60,
+                        eligibleCandidateCount = 1,
+                        affordableEligibleCandidateCount = 0,
+                        cheapestAffordableEligibleName = null,
+                        cheapestAffordableEligiblePrice = null,
+                        cheapestEligiblePrice = 120,
+                        excludedByReason = emptyMap(),
+                        timestampMs = 1_000L,
+                    ),
+            )
+            Campaign::class.java.getDeclaredField("skillPlan").apply { isAccessible = true }.set(campaign, skillPlan)
+
+            val prevRunning = com.steve1316.automation_library.utils.BotService.isRunning
+            val prevStop = com.steve1316.uma_android_automation.StartModule.queueStopRequested
+            val prevSkip = com.steve1316.uma_android_automation.StartModule.queueSkipRequested
+            try {
+                com.steve1316.automation_library.utils.BotService.isRunning = true
+                com.steve1316.uma_android_automation.StartModule.queueStopRequested = false
+                com.steve1316.uma_android_automation.StartModule.queueSkipRequested = false
+
+                campaign.handleCareerEndSkillListTick()
+            } finally {
+                com.steve1316.automation_library.utils.BotService.isRunning = prevRunning
+                com.steve1316.uma_android_automation.StartModule.queueStopRequested = prevStop
+                com.steve1316.uma_android_automation.StartModule.queueSkipRequested = prevSkip
+            }
+
+            assertEquals(60, trainee.skillPoints, "retry commit must update trainee.skillPoints to spAfterConfirm")
+            val evidence = skillPlan.lastSessionEvidence
+            assertEquals(SkillSpendOutcome.COMMITTED, evidence?.sessionOutcome)
+            assertEquals(true, evidence?.plannerComplete)
+            assertEquals(true, evidence?.confirmationComplete)
+            assertEquals(60, evidence?.verifiedRemainingSp)
+
+            val evalFirst =
+                evaluateCareerFinalization(
+                    mode = SkillSpendMode.ADAPTIVE,
+                    detailsSp = 60,
+                    evidence = evidence,
+                    retryUsed = false,
+                )
+            assertEquals(
+                FinalizeDecision.FINISH,
+                evalFirst.decision,
+                "Adaptive finalization must approve Finish after a confirmed retry instead of forcing a second skill pass (${evalFirst.reason})",
+            )
+            val evalAfterRetry =
+                evaluateCareerFinalization(
+                    mode = SkillSpendMode.ADAPTIVE,
+                    detailsSp = 60,
+                    evidence = evidence,
+                    retryUsed = true,
+                )
+            assertEquals(
+                FinalizeDecision.FINISH,
+                evalAfterRetry.decision,
+                "Adaptive finalization with retryUsed=true must approve Finish instead of UNSPENT_SKILL_POINTS BLOCK (${evalAfterRetry.reason})",
+            )
+        }
     }
 
     @Nested

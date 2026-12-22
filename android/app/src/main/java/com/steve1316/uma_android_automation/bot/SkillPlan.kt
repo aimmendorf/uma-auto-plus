@@ -89,6 +89,10 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
     /** Staged buys awaiting Confirm commit; applied to ownedSkillNames and onSkillBought only after Confirm succeeds. */
     private val stagedSessionBuys: MutableList<StagedSkillBuy> = mutableListOf()
 
+    /** Post-selection SP and finalize evidence captured when Confirm exits COMMIT_UNVERIFIED, applied if a retry commits. */
+    private var stagedSpAfterConfirm: Int? = null
+    private var stagedCommittedEvidence: FinalizeEvidence? = null
+
     /** Outcome recorded by the most recent [start] pass. */
     internal var lastSpendOutcome: SkillSpendOutcome? = null
         private set
@@ -1895,6 +1899,8 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
         sessionRecoveryObservedPrice = null
         sessionVerifiedBuys.clear()
         stagedSessionBuys.clear()
+        stagedSpAfterConfirm = null
+        stagedCommittedEvidence = null
         lastSpendOutcome = null
 
         val initialBitmap: Bitmap = game.imageUtils.getSourceBitmap()
@@ -2230,6 +2236,29 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
             )
         if (serverCommitted) {
             stagedSessionBuys.clear()
+            stagedSpAfterConfirm = null
+            stagedCommittedEvidence = null
+        } else {
+            val committedConfirmed = confirmedPurchases(skillList, allPlannedNames, ownedAtParse)
+            val committedIncomplete =
+                SkillSpendTelemetry.confirmationIsIncomplete(
+                    proposedByName.values.toList(),
+                    committedConfirmed.toSet(),
+                    skillPoints,
+                    skillList.skillPoints,
+                )
+            stageUnverifiedCommitSnapshot(
+                spAfterConfirm = skillList.skillPoints,
+                committedEvidence =
+                    computeFinalizeEvidence(
+                        outcome = SkillSpendOutcome.COMMITTED,
+                        trigger = effectiveTrigger,
+                        planKey = resolvedPlanKey,
+                        skillList = skillList,
+                        spAfter = skillList.skillPoints,
+                        confirmedIncomplete = committedIncomplete,
+                    ),
+            )
         }
         recordSkillSpend(
             commitSummary.outcome,
@@ -2245,6 +2274,11 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
         return committed || shouldReturnHandledOnAbort(effectiveTrigger)
     }
 
+    internal fun stageUnverifiedCommitSnapshot(spAfterConfirm: Int, committedEvidence: FinalizeEvidence) {
+        stagedSpAfterConfirm = spAfterConfirm
+        stagedCommittedEvidence = committedEvidence
+    }
+
     internal fun commitStagedPurchasesOnRetry(committed: Boolean) {
         if (!committed) return
         stagedSessionBuys.forEach { buy ->
@@ -2252,6 +2286,12 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
             campaign.onSkillBought(buy.name, buy.spSpent, buy.isGold)
         }
         stagedSessionBuys.clear()
+        stagedSpAfterConfirm?.let { campaign.trainee.skillPoints = it }
+        stagedSpAfterConfirm = null
+        stagedCommittedEvidence?.let {
+            lastSessionEvidence = it.copy(timestampMs = System.currentTimeMillis())
+        }
+        stagedCommittedEvidence = null
         lastSpendOutcome = SkillSpendOutcome.COMMITTED
     }
 
