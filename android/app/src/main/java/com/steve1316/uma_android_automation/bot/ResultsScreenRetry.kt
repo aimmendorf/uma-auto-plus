@@ -45,6 +45,7 @@ internal fun ordinaryRetryRefusal(
     grade: RaceGrade?,
     retriesThisRace: Int,
     maxRetriesPerRace: Int,
+    budgetUnconfirmed: Boolean,
     budgetKnown: Boolean,
     budgetLeft: Int,
     reserve: Int,
@@ -57,6 +58,7 @@ internal fun ordinaryRetryRefusal(
         goalRace == true -> "it is a career goal or finale race, which is retried only when the game counts it as failed"
         grade !in RETRIED_GRADES -> "only lost G1, G2 and G3 races are retried and this one's grade is ${grade ?: "unknown"}"
         goalRace == null -> "the bot cannot tell whether it is a career goal race"
+        budgetUnconfirmed -> "no main screen has confirmed this career's saved retry count yet"
         !budgetKnown -> "the bot does not know how many retries this career has used"
         alarmClockDeclined -> "no Alarm Clock is held and the Alarm Clock policy buys none for this race"
         retriesThisRace >= maxRetriesPerRace -> "this race already used its $maxRetriesPerRace ${if (maxRetriesPerRace == 1) "retry" else "retries"}"
@@ -100,6 +102,16 @@ internal fun pressResultsTryAgain(
     }
     return press() && waitForDialog()
 }
+
+/**
+ * Whether a counted retry may be tapped. Without the race record none is. An unsaved career budget only stops the bot's own ordinary
+ * retry: declining the game's own dialog can end the career.
+ */
+internal fun saveRetryProgress(
+    ownRetry: Boolean,
+    raceSaved: Boolean,
+    saveBudget: () -> Boolean,
+): Boolean = raceSaved && (saveBudget() || !ownRetry)
 
 internal data class CareerRetryBudgetRecord(
     val scenario: String,
@@ -166,61 +178,66 @@ internal class CareerRetryBudget(
     private var turn: Int? = null
     private var savedTrainee: String = ""
 
-    /** Set from a restore until the first main screen proves or refutes that the saved budget is this career's. */
-    private var unproven = false
+    /**
+     * The saved budget from a restore until the first main screen proves or refutes that it is this career's. Meanwhile [left] counts
+     * down from the full budget, so that another career's count never costs a goal race its retry.
+     */
+    private var restored: CareerRetryBudgetRecord? = null
+    val unconfirmed: Boolean get() = restored != null
 
     /** A new career has all its retries, whatever is saved. */
     fun start() {
         left = careerRetryBudget(scenario)
         known = true
-        unproven = false
+        restored = null
         turn = null
         savedTrainee = ""
         save()
     }
 
-    /** Takes over the saved budget of a resumed career; false when there is none that can be this career's. */
+    /** Finds the saved budget of a resumed career, which counts from the next main screen on; false when none can be this career's. */
     fun restore(): Boolean {
-        val saved = matchingCareerRetryBudget(load(), scenario, trainee(), nowMs(), maxAgeMs)
-        if (saved == null) {
-            forget()
-            return false
-        }
-        left = saved.left
-        turn = saved.turn
-        savedTrainee = saved.trainee
-        known = true
-        unproven = true
-        return true
+        left = careerRetryBudget(scenario)
+        known = false
+        restored = matchingCareerRetryBudget(load(), scenario, trainee(), nowMs(), maxAgeMs)
+        if (!unconfirmed) store("")
+        return unconfirmed
     }
 
     /** Called on every main screen whose turn was read exactly. Before the debut no race can have used a retry. */
     fun onTurn(exactTurn: Int) {
         val name = trainee()
-        val otherCareer = unproven && (exactTurn < (turn ?: 0) || (name.isNotEmpty() && savedTrainee.isNotEmpty() && name != savedTrainee))
-        if (exactTurn < DEBUT_TURN && (!known || unproven)) {
-            start()
-        } else if (otherCareer) {
-            forget()
+        val saved = restored
+        restored = null
+        when {
+            exactTurn < DEBUT_TURN && !known -> start()
+            saved == null || left < 0 -> Unit
+            exactTurn < (saved.turn ?: 0) || (name.isNotEmpty() && saved.trainee.isNotEmpty() && name != saved.trainee) -> {
+                left = left.coerceAtMost(careerRetryBudget(scenario))
+                store("")
+            }
+            else -> {
+                left = leftOf(saved)
+                savedTrainee = saved.trainee
+                known = true
+            }
         }
-        unproven = false
         turn = exactTurn
         save()
     }
 
-    /** False when a known budget could not be saved. A negative count only stops this process's retries, so it leaves nothing saved. */
+    /** False when the budget could not be saved. A negative count only stops this process's retries, so it leaves nothing saved. */
     fun save(): Boolean {
-        if (!known) return true
+        val saved = restored
+        if (!known && saved == null) return true
         if (left < 0) return store("")
+        if (saved != null) return store(encodeCareerRetryBudget(saved.copy(left = leftOf(saved))))
         savedTrainee = trainee().ifEmpty { savedTrainee }
         return store(encodeCareerRetryBudget(CareerRetryBudgetRecord(scenario, savedTrainee, turn, left, nowMs())))
     }
 
-    private fun forget() {
-        left = careerRetryBudget(scenario)
-        known = false
-        store("")
-    }
+    /** The saved count less what was spent since the restore. */
+    private fun leftOf(saved: CareerRetryBudgetRecord): Int = (saved.left + left - careerRetryBudget(scenario)).coerceIn(0, careerRetryBudget(scenario))
 
     private companion object {
         const val DEBUT_TURN = 12

@@ -386,6 +386,7 @@ class Racing(private val game: Game, private val campaign: Campaign) {
             grade = activeRaceGradeForAlarmClock(attemptState),
             retriesThisRace = retriesThisRace,
             maxRetriesPerRace = maxRetriesPerRace,
+            budgetUnconfirmed = retryBudget.unconfirmed,
             budgetKnown = retryBudget.known,
             budgetLeft = raceRetries,
             reserve = ordinaryRetryReserve(game.scenario),
@@ -736,14 +737,14 @@ class Racing(private val game: Game, private val campaign: Campaign) {
         if (persisted) {
             attemptState.hasActiveRaceContext = true
         }
-        return persisted && retryBudget.save()
+        return saveRetryProgress(ownRetry = openedTryAgainItself, raceSaved = persisted, saveBudget = retryBudget::save)
     }
 
-    /** Takes up the career's retry budget when [Game.start] attaches: full for a career the bot launched, the saved one otherwise. */
+    /** Takes up the career's retry budget when [Game.start] attaches: full for a career the bot launched, else the saved one after a check. */
     internal fun attachCareerRetryBudget() {
         if (game.careerLaunched) return retryBudget.start()
         if (retryBudget.restore()) {
-            MessageLog.i(TAG, "[RACE] Restored this career's retry budget: $raceRetries left.")
+            MessageLog.i(TAG, "[RACE] Found a saved retry count for this career. The next main screen checks it; until then only failed goal races are retried.")
         } else {
             MessageLog.i(TAG, "[RACE] No saved retry budget for this career. Only failed goal races are retried.")
         }

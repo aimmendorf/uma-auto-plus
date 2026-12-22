@@ -1,7 +1,9 @@
 package com.steve1316.uma_android_automation.bot
 
+import com.steve1316.uma_android_automation.bot.campaigns.executeGrandmastersTryAgain
 import com.steve1316.uma_android_automation.types.RaceGrade
 import com.steve1316.uma_android_automation.utils.FixturePng
+import com.steve1316.uma_android_automation.utils.GrandmastersTryAgainAction
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -36,6 +38,7 @@ class ResultsScreenRetryTest {
         val grade: RaceGrade? = RaceGrade.G1,
         val goalRace: Boolean = false,
         val extraRaceIsGoal: Boolean? = false,
+        val budgetUnconfirmed: Boolean = false,
         val budgetKnown: Boolean = true,
         val losses: Int = 99,
         val clocks: Int = 9,
@@ -45,6 +48,7 @@ class ResultsScreenRetryTest {
         val enableFree: Boolean = false,
         val pressLands: Boolean = true,
         val saveWorks: Boolean = true,
+        val budgetSaveWorks: Boolean = true,
         val firstLookFaded: Boolean = false,
     ) {
         var state = Racing.RaceAttemptState(lastRaceGrade = grade, bRunningGoalRace = goalRace, hasActiveRaceContext = true, extraRaceIsGoal = extraRaceIsGoal.takeUnless { goalRace })
@@ -78,7 +82,7 @@ class ResultsScreenRetryTest {
                         extraRaceIsGoal = state.extraRaceIsGoal,
                     ),
                 )
-            return true
+            return saveRetryProgress(ownRetry = state.resultsRetry == ResultsRetry.PRESSED, raceSaved = true) { budgetSaveWorks }
         }
 
         fun refusal(): String? =
@@ -87,6 +91,7 @@ class ResultsScreenRetryTest {
                 Racing.activeRaceGradeForAlarmClock(state),
                 state.retriesThisRace,
                 1,
+                budgetUnconfirmed,
                 budgetKnown,
                 budget,
                 ordinaryRetryReserve(scenario),
@@ -116,6 +121,21 @@ class ResultsScreenRetryTest {
                 },
             )
 
+        private fun countRetry(): Boolean =
+            executeStandardTryAgainRetry(
+                applyRetryingFlag = {},
+                restoreRetryingFlag = {},
+                getRaceRetries = { budget },
+                setRaceRetries = { budget = it },
+                getRetriesThisRace = { state.retriesThisRace },
+                setRetriesThisRace = { state.retriesThisRace = it },
+                persistProgress = ::save,
+                onPersistFailed = {},
+                waitBeforeTap = {},
+                tapTryAgain = { true },
+                onTapMissed = {},
+            )
+
         /** The dialog as [Campaign] judges it, opened by the bot or by the game. */
         fun answerDialog() {
             dialogOpen = false
@@ -129,13 +149,10 @@ class ResultsScreenRetryTest {
                 } else {
                     !state.bAlarmClockPolicySkippedThisRace && ownRefusal == null && Racing.retryAllowed(lostGoal, state.retriesThisRace, budget, 1)
                 }
-            if (!allowed) {
+            if (!allowed || !countRetry()) {
                 if (Racing.declinedRetryFailsGoal(lostGoal, false)) forceEnded = true
                 return
             }
-            budget--
-            state.retriesThisRace++
-            save()
             when {
                 freeRetry -> Unit
                 spentClocks < clocks -> spentClocks++
@@ -238,6 +255,8 @@ class ResultsScreenRetryTest {
         fun `without a known budget only failed goal races are retried`() {
             val race = FakeRace(budget = 3, budgetKnown = false).run()
             assertEquals(0 to "the bot does not know how many retries this career has used", race.presses to race.lastRefusal)
+            val unconfirmed = FakeRace(budget = 3, budgetUnconfirmed = true, budgetKnown = false).run()
+            assertEquals(0 to "no main screen has confirmed this career's saved retry count yet", unconfirmed.presses to unconfirmed.lastRefusal)
             val lostGoal = FakeRace(budget = 3, budgetKnown = false, goalRace = true)
             repeat(4) { lostGoal.answerDialog() }
             assertEquals(3 to 0, lostGoal.replays to lostGoal.budget)
@@ -307,6 +326,51 @@ class ResultsScreenRetryTest {
         fun `a stage that cannot be saved presses nothing`() {
             val race = FakeRace(budget = 3, saveWorks = false).run()
             assertEquals(0 to ResultsRetry.NONE, race.presses to race.state.resultsRetry)
+        }
+
+        @Test
+        fun `a lost goal race keeps its retry when only the budget row cannot be saved`() {
+            val race = FakeRace(budget = 3, goalRace = true, losses = 1, budgetSaveWorks = false)
+            race.answerDialog()
+            assertEquals(Triple(1, 2, false), Triple(race.replays, race.budget, race.forceEnded))
+
+            val noRecord = FakeRace(budget = 3, goalRace = true, saveWorks = false)
+            noRecord.answerDialog()
+            assertEquals(Triple(0, 3, true), Triple(noRecord.replays, noRecord.budget, noRecord.forceEnded), "without the race record nothing is spent")
+        }
+
+        @Test
+        fun `a Grandmasters special race keeps its retry when only the budget row cannot be saved`() {
+            fun taps(raceSaved: Boolean): List<String> {
+                val taps = mutableListOf<String>()
+                executeGrandmastersTryAgain(
+                    action = GrandmastersTryAgainAction.USE_ALARM_CLOCK,
+                    getRaceRetries = { 3 },
+                    setRaceRetries = {},
+                    getRetriesThisRace = { 0 },
+                    setRetriesThisRace = {},
+                    tapFreeRetryOk = { false },
+                    tapAlarmClockTryAgain = { taps.add("try again") },
+                    tapCancel = { taps.add("cancel") },
+                    waitAfterTap = {},
+                    isTryAgainStillOpen = { false },
+                    persistRetryCount = { saveRetryProgress(ownRetry = false, raceSaved = raceSaved) { false } },
+                )
+                return taps
+            }
+            assertEquals(listOf("try again"), taps(raceSaved = true))
+            assertEquals(listOf("cancel"), taps(raceSaved = false))
+        }
+
+        @Test
+        fun `an ordinary race whose budget row cannot be saved is not retried and spends nothing`() {
+            val results = FakeRace(budget = 3, budgetSaveWorks = false).run()
+            assertEquals(listOf(0, 0, 0, 3), listOf(results.presses, results.replays, results.spentClocks, results.budget))
+
+            val ownDialog = FakeRace(budget = 3, budgetSaveWorks = false).apply { state.resultsRetry = ResultsRetry.PRESSED }
+            ownDialog.answerDialog()
+            assertEquals(listOf(0, 0, 3), listOf(ownDialog.replays, ownDialog.spentClocks, ownDialog.budget))
+            assertFalse(ownDialog.forceEnded)
         }
 
         @Test
@@ -411,11 +475,118 @@ class ResultsScreenRetryTest {
             careerOnTurn(30, used = 3)
             val restarted = process()
             assertTrue(restarted.restore())
-            assertEquals(2 to true, restarted.left to restarted.known)
             restarted.onTurn(30)
+            assertEquals(2 to true, restarted.left to restarted.known)
             restarted.onTurn(31)
             assertEquals(2 to true, restarted.left to restarted.known)
-            assertEquals(2, process().apply { restore() }.left, "and the next restart does too")
+            assertEquals(2, resumed(31).left, "and the next restart does too")
+        }
+
+        private fun resumed(turn: Int, spentBefore: Int = 0) =
+            process().apply {
+                restore()
+                repeat(spentBefore) {
+                    left--
+                    assertTrue(save())
+                }
+                onTurn(turn)
+            }
+
+        @Test
+        fun `until a main screen has checked the restored count, goal races have the full one and ordinary races none`() {
+            careerOnTurn(70, used = 5)
+            val onRaceScreen = process().apply { restore() }
+            assertEquals(Triple(5, false, true), Triple(onRaceScreen.left, onRaceScreen.known, onRaceScreen.unconfirmed))
+            onRaceScreen.onTurn(70)
+            assertEquals(Triple(0, true, false), Triple(onRaceScreen.left, onRaceScreen.known, onRaceScreen.unconfirmed), "the same career")
+        }
+
+        @Test
+        fun `a retry spent before the main screen confirms the career comes off the saved count`() {
+            careerOnTurn(30, used = 2)
+            val spent = process().apply { restore() }
+            assertEquals(5, spent.left)
+            spent.left--
+            assertTrue(spent.save())
+            spent.onTurn(30)
+            assertEquals(2 to true, spent.left to spent.known)
+            assertEquals(2, resumed(31).left, "and it is saved")
+            assertEquals(0, resumed(31, spentBefore = 4).left, "never below 0")
+        }
+
+        @Test
+        fun `a retry spent before the main screen survives a second restart`() {
+            careerOnTurn(30, used = 1)
+            repeat(2) {
+                process().apply {
+                    restore()
+                    assertEquals(5, left)
+                    left--
+                    assertTrue(save())
+                }
+            }
+            assertEquals(2 to true, resumed(30).let { it.left to it.known })
+        }
+
+        @Test
+        fun `a retry given back before the main screen returns to the saved count`() {
+            careerOnTurn(30, used = 2)
+            val budget =
+                process().apply {
+                    restore()
+                    left++
+                    assertTrue(save())
+                    onTurn(30)
+                }
+            assertEquals(4 to true, budget.left to budget.known)
+        }
+
+        @Test
+        fun `another career seen after a restore drops the old count but not the retry just spent`() {
+            careerOnTurn(70, used = 5)
+            assertEquals(4 to false, resumed(40, spentBefore = 1).let { it.left to it.known })
+            assertEquals("", disk)
+            careerOnTurn(70, used = 5)
+            val givenBack =
+                process().apply {
+                    restore()
+                    left++
+                    onTurn(40)
+                }
+            assertEquals(5, givenBack.left, "never above a career's full count")
+
+            careerOnTurn(30, used = 5)
+            trainee = ""
+            val unread =
+                process().apply {
+                    restore()
+                    left--
+                    save()
+                }
+            trainee = "mejiro ryan"
+            unread.onTurn(35)
+            assertEquals(4 to false, unread.left to unread.known)
+            assertEquals("", disk)
+        }
+
+        @Test
+        fun `a stop marker set before the main screen stays for this process and saves nothing`() {
+            careerOnTurn(30, used = 1)
+            val stopped =
+                process().apply {
+                    restore()
+                    left = -1
+                    assertTrue(save())
+                    onTurn(30)
+                }
+            assertEquals(-1 to "", stopped.left to disk)
+        }
+
+        /** Nothing saved tells such a career from the old one, which must have ended outside the bot within a day. */
+        @Test
+        fun `a career started by hand with the same trainee takes over the count from the saved turn on`() {
+            careerOnTurn(20, used = 5)
+            assertEquals(0 to true, resumed(24).let { it.left to it.known })
         }
 
         @Test
@@ -491,7 +662,8 @@ class ResultsScreenRetryTest {
 
         @Test
         fun `it is attached before the first screen, checked on each turn and cleared with the career`() {
-            assertTrue(source("$botDir/Racing.kt").contains("return persisted && retryBudget.save()"), "a retry whose budget was not saved is declined")
+            assertTrue(source("$botDir/Racing.kt").contains("return saveRetryProgress(ownRetry = openedTryAgainItself, raceSaved = persisted, saveBudget = retryBudget::save)"))
+            assertTrue(source("$botDir/Racing.kt").contains("budgetUnconfirmed = retryBudget.unconfirmed,"))
             assertTrue(source("$botDir/Racing.kt").contains("if (game.careerLaunched) return retryBudget.start()"))
             val game = source("$botDir/Game.kt")
             assertTrue(game.indexOf("?.attachCareerRetryBudget()") in 1 until game.indexOf("task.start(maxRuntimeMinutes"))
