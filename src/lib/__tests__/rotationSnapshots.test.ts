@@ -8,8 +8,10 @@ import {
     presetOutfitLabel,
     presetSubtitle,
     presetTraineeName,
+    reconcileRotationEntriesForCustomPresets,
 } from "../rotationSnapshots"
 import { characterPresets } from "../../data/characterPresets"
+import { createCustomPresetBaseline, type CustomPreset } from "../customPresets"
 
 // ===========================================================================
 // buildRotationSnapshotRows
@@ -459,5 +461,340 @@ describe("patchRotationEntryForPreset", () => {
         }
         const patch = patchRotationEntryForPreset(entry, "El Condor Pasa", "URA Finale")
         expect(patch.inGameName).toBe("El Condor Pasa")
+    })
+})
+
+// ===========================================================================
+// Custom Presets in Trainee Rotation
+// ===========================================================================
+
+describe("custom presets in trainee rotation", () => {
+    const customOguriGM: CustomPreset = {
+        id: "cp_oguri_gm",
+        schemaVersion: 1,
+        name: "GM Mile Ace",
+        traineeName: "Oguri Cap (Ashen Miracle)",
+        scenario: "Grandmasters",
+        overrides: {
+            general: { scenario: "Grandmasters" },
+            training: { moodFloor: "Great" },
+            trainingStatTarget: { trainingMileStatTarget_speedStatTarget: 1500 },
+            skills: { skillSpendObjective: "safe_completion" },
+        },
+        createdAt: "2026-12-01T00:00:00.000Z",
+        updatedAt: "2026-12-01T00:00:00.000Z",
+    }
+
+    const customBaseOguri: CustomPreset = {
+        id: "cp_base",
+        schemaVersion: 1,
+        name: "My Base Oguri",
+        traineeName: "Oguri Cap",
+        scenario: "Grandmasters",
+        overrides: {},
+        createdAt: "2026-12-01T00:00:00.000Z",
+        updatedAt: "2026-12-01T00:00:00.000Z",
+    }
+
+    const customAltOguri: CustomPreset = {
+        id: "cp_alt",
+        schemaVersion: 1,
+        name: "My Alt Oguri",
+        traineeName: "Oguri Cap (Ashen Miracle)",
+        scenario: "Grandmasters",
+        overrides: {},
+        createdAt: "2026-12-01T00:00:00.000Z",
+        updatedAt: "2026-12-01T00:00:00.000Z",
+    }
+
+    const makeRotationBase = () => {
+        const baseline = createCustomPresetBaseline()
+        return {
+            ...baseline,
+            general: {
+                ...baseline.general,
+                scenario: "Placeholder Scenario",
+                enablePopupCheck: true,
+                waitDelay: 0.85,
+            },
+            trainingEvent: {
+                ...baseline.trainingEvent,
+                characterEventData: { huge: "x".repeat(500) },
+                supportEventData: { huge: "y".repeat(500) },
+                scenarioEventData: { huge: "z".repeat(500) },
+                supportEventOverrides: { "Kitasan Black|Ah, Friendship": 1 },
+                scenarioEventOverrides: {},
+            },
+            racing: {
+                ...baseline.racing,
+                racingPlanData: "B".repeat(500),
+            },
+            skills: {
+                ...baseline.skills,
+                skillPointCheck: 750,
+                enableSkillPointCheck: false,
+            },
+            runQueue: { enableRunQueue: true, enableTraineeRotation: true },
+            queueState: { currentRun: 2 },
+            discord: { discordToken: "secret-token-123", enableDiscordNotifications: false },
+            debug: { enableDebugMode: false, hostInputPairingCode: "123456" },
+            misc: { currentProfileName: "MyProfile", formattedSettingsString: "cached dump", enableSettingsDisplay: true },
+        } as any
+    }
+
+    it("hydrates mixed custom + built-in rotation slots cleanly without leaking secrets or bundled data", () => {
+        const base = makeRotationBase()
+        const copanoUra = characterPresets.find((p) => p.name === "Copano Rickey" && p.scenario === "URA Finale")
+        expect(copanoUra).toBeDefined()
+
+        const { rows, missing } = buildRotationSnapshotRows(
+            base,
+            [
+                {
+                    inGameName: "[Ashen Miracle] Oguri Cap",
+                    presetKey: "custom:cp_oguri_gm",
+                    customPresetName: "GM Mile Ace",
+                    scenario: "Grandmasters",
+                    excludeOutfits: [],
+                    supportDeckIndex: 3,
+                    preferredBorrowName: "Progenitors and Guides",
+                },
+                {
+                    inGameName: "Copano Rickey",
+                    presetKey: "Copano Rickey",
+                    scenario: "URA Finale",
+                },
+            ],
+            [customOguriGM]
+        )
+
+        expect(missing).toEqual([])
+        const findRow = (category: string, key: string) => rows.find((r) => r.category === category && r.key === key)?.value
+
+        expect(findRow("rot0_general", "scenario")).toBe("Grandmasters")
+        expect(findRow("rot0_general", "appliedPresetTrainee")).toBe("[Ashen Miracle] Oguri Cap")
+        expect(findRow("rot0_general", "appliedPresetTraineeExcludes")).toBe("")
+        expect(findRow("rot0_general", "appliedRotationSupportDeckIndex")).toBe(3)
+        expect(findRow("rot0_general", "appliedRotationPreferredBorrowName")).toBe("Progenitors and Guides")
+        expect(findRow("rot0_training", "moodFloor")).toBe("Great")
+        expect(findRow("rot0_skills", "skillSpendObjective")).toBe("safe_completion")
+        expect(findRow("rot0_skills", "skillPointCheck")).toBe(750)
+        expect(findRow("rot0_skills", "enableSkillPointCheck")).toBe(false)
+        expect(findRow("rot0_trainingStatTarget", "trainingMileStatTarget_speedStatTarget")).toBe(1500)
+
+        const racingSnap = JSON.parse(String(findRow("rot0_racing", "appliedRacingSnapshot")))
+        expect(racingSnap).toMatchObject({
+            presetName: "GM Mile Ace",
+            presetKey: "custom:cp_oguri_gm",
+            isCustom: true,
+            scenario: "Grandmasters",
+        })
+
+        expect(rows.some((r) => /^rot0_(discord|debug|runQueue|queueState)$/.test(r.category))).toBe(false)
+        expect(findRow("rot0_misc", "currentProfileName")).toBeUndefined()
+        for (const bundledKey of ["characterEventData", "supportEventData", "scenarioEventData", "racingPlanData"]) {
+            expect(rows.some((r) => r.category.startsWith("rot0_") && r.key === bundledKey)).toBe(false)
+        }
+
+        expect(findRow("rot1_skills", "skillSpendObjective")).toBe("race_reward")
+    })
+
+    it("patches rotation entries for custom base/alt outfits and clears customPresetName when switching to built-in", () => {
+        const list = [customBaseOguri, customAltOguri]
+        const blank = { inGameName: "", presetKey: "", scenario: "" }
+
+        const patch1 = patchRotationEntryForPreset(blank, "custom:cp_base", "Grandmasters", list)
+        expect(patch1).toMatchObject({
+            presetKey: "custom:cp_base",
+            customPresetName: "My Base Oguri",
+            scenario: "Grandmasters",
+            inGameName: "Oguri Cap",
+            excludeOutfits: ["Ashen Miracle"],
+        })
+
+        const entryAfter1 = { ...blank, ...patch1 } as any
+        const patch2 = patchRotationEntryForPreset(entryAfter1, "custom:cp_alt", "Grandmasters", list)
+        expect(patch2).toMatchObject({
+            presetKey: "custom:cp_alt",
+            customPresetName: "My Alt Oguri",
+            scenario: "Grandmasters",
+            inGameName: "[Ashen Miracle] Oguri Cap",
+            excludeOutfits: [],
+        })
+
+        const entryAfter2 = { ...entryAfter1, ...patch2 }
+        const patch3 = patchRotationEntryForPreset(entryAfter2, "El Condor Pasa", "URA Finale", list)
+        expect(patch3.customPresetName).toBeUndefined()
+        expect(patch3.inGameName).toBe("El Condor Pasa")
+        expect(patch3.excludeOutfits).toContain("Kukulkan Warrior")
+    })
+
+    it("handles deleted custom presets and scenario mismatches without throwing or mutating rotation", () => {
+        const base = makeRotationBase()
+        const validBuiltIn = characterPresets[0]
+        const aliveCustom: CustomPreset = {
+            ...customBaseOguri,
+            id: "cp_alive",
+            name: "Alive Ace",
+        }
+        const rotation = [
+            { inGameName: "BuiltIn", presetKey: validBuiltIn.name, scenario: validBuiltIn.scenario },
+            {
+                inGameName: "[Ashen Miracle] Oguri Cap",
+                presetKey: "custom:cp_deleted",
+                customPresetName: "Deleted Ace",
+                scenario: "Grandmasters",
+                supportDeckIndex: 4,
+                preferredBorrowName: "Light Hello",
+            },
+            { inGameName: "Oguri Cap", presetKey: "custom:cp_alive", customPresetName: "Alive Ace", scenario: "Grandmasters" },
+        ]
+        const snapshotBefore = JSON.stringify(rotation)
+
+        const { rows, missing } = buildRotationSnapshotRows(base, rotation, [aliveCustom])
+        expect(JSON.parse(snapshotBefore)).toEqual(rotation)
+        expect(rotation[1].supportDeckIndex).toBe(4)
+        expect(rotation[1].preferredBorrowName).toBe("Light Hello")
+        expect(missing).toEqual([
+            {
+                index: 1,
+                presetKey: "custom:cp_deleted",
+                scenario: "Grandmasters",
+                reason: "deleted_custom_preset",
+                displayName: "Deleted Ace",
+            },
+        ])
+        const prefixes = new Set(rows.map((r) => r.category.split("_")[0]))
+        expect(prefixes).toEqual(new Set(["rot0", "rot2"]))
+
+        const deletedLine = presetLine("custom:cp_deleted", "Grandmasters", [aliveCustom], "Deleted Ace")
+        expect(deletedLine).toContain("Deleted Ace")
+        expect(deletedLine).toContain("Deleted custom preset")
+        expect(deletedLine).not.toContain("custom:cp_deleted")
+        expect(presetLine("custom:cp_live", "", undefined, "Live Ace")).toBe("Live Ace · Custom")
+        expect(deriveInGameName("custom:cp_deleted", [aliveCustom])).toBe("")
+        expect(deriveExcludeOutfits("custom:cp_deleted", [aliveCustom])).toEqual([])
+
+        const mismatchRes = buildRotationSnapshotRows(
+            base,
+            [{ inGameName: "Oguri Cap", presetKey: "custom:cp_alive", customPresetName: "Alive Ace", scenario: "URA Finale" }],
+            [aliveCustom]
+        )
+        expect(mismatchRes.missing).toEqual([
+            {
+                index: 0,
+                presetKey: "custom:cp_alive",
+                scenario: "URA Finale",
+                reason: "scenario_mismatch",
+                displayName: "Alive Ace",
+            },
+        ])
+    })
+
+    it("preserves existing inGameName and excludeOutfits when applying a universal custom preset to a rotation slot", () => {
+        const base = makeRotationBase()
+        const universal: CustomPreset = {
+            ...customBaseOguri,
+            id: "cp_universal_gm",
+            name: "Grandmasters Universal",
+            traineeName: "",
+            scenario: "Grandmasters",
+        }
+        const existingSlot = {
+            inGameName: "[Crane's Ambition] Kitasan Black",
+            presetKey: "Kitasan Black (Crane's Ambition)",
+            scenario: "Grandmasters",
+            excludeOutfits: ["Some Sibling"],
+        }
+        const patch = patchRotationEntryForPreset(existingSlot, "custom:cp_universal_gm", "Grandmasters", [universal])
+        expect(patch).toEqual({
+            presetKey: "custom:cp_universal_gm",
+            scenario: "Grandmasters",
+            customPresetName: "Grandmasters Universal",
+        })
+        expect("inGameName" in patch).toBe(false)
+        expect("excludeOutfits" in patch).toBe(false)
+
+        const mergedEntry = { ...existingSlot, ...patch }
+        const { rows, missing } = buildRotationSnapshotRows(base, [mergedEntry], [universal])
+        expect(missing).toEqual([])
+        const traineeRow = rows.find((r) => r.category === "rot0_general" && r.key === "appliedPresetTrainee")
+        const excludesRow = rows.find((r) => r.category === "rot0_general" && r.key === "appliedPresetTraineeExcludes")
+        expect(traineeRow?.value).toBe("[Crane's Ambition] Kitasan Black")
+        expect(excludesRow?.value).toBe("Some Sibling")
+    })
+
+    it("reconciles rotation slots and snapshots when a custom preset is overwritten to a different trainee or renamed", () => {
+        const base = makeRotationBase()
+        const overwritten: CustomPreset = {
+            ...customBaseOguri,
+            id: "cp_1",
+            name: "Tachyon Ace",
+            traineeName: "Agnes Tachyon",
+            scenario: "Grandmasters",
+        }
+        const staleSlot = {
+            inGameName: "Oguri Cap",
+            presetKey: "custom:cp_1",
+            customPresetName: "Old Oguri Ace",
+            scenario: "Grandmasters",
+            excludeOutfits: deriveExcludeOutfits("Oguri Cap"),
+        }
+
+        const expectedTachyonExcludes = deriveExcludeOutfits("Agnes Tachyon")
+        const reconciled = reconcileRotationEntriesForCustomPresets([staleSlot], [overwritten])
+        expect(reconciled.changed).toBe(true)
+        expect(reconciled.rotation[0].inGameName).toBe("Agnes Tachyon")
+        expect(reconciled.rotation[0].excludeOutfits).toEqual(expectedTachyonExcludes)
+        expect(reconciled.rotation[0].customPresetName).toBe("Tachyon Ace")
+
+        const { rows, missing } = buildRotationSnapshotRows(base, [staleSlot], [overwritten])
+        expect(missing).toEqual([])
+        expect(rows.find((r) => r.category === "rot0_general" && r.key === "appliedPresetTrainee")?.value).toBe("Agnes Tachyon")
+        expect(rows.find((r) => r.category === "rot0_general" && r.key === "appliedPresetTraineeExcludes")?.value).toBe(expectedTachyonExcludes.join("\n"))
+    })
+
+    it("fills blank inGameName and excludeOutfits when a formerly universal custom preset is overwritten to a trainee", () => {
+        const overwritten: CustomPreset = {
+            ...customBaseOguri,
+            id: "cp_2",
+            name: "Gold Ship GM",
+            traineeName: "Gold Ship",
+            scenario: "Grandmasters",
+        }
+        const blankSlot = {
+            inGameName: "",
+            presetKey: "custom:cp_2",
+            customPresetName: "Gold Ship GM",
+            scenario: "Grandmasters",
+            excludeOutfits: [],
+        }
+
+        const reconciled = reconcileRotationEntriesForCustomPresets([blankSlot], [overwritten])
+        expect(reconciled.changed).toBe(true)
+        expect(reconciled.rotation[0].inGameName).toBe("Gold Ship")
+        expect(reconciled.rotation[0].excludeOutfits).toEqual(deriveExcludeOutfits("Gold Ship"))
+    })
+
+    it("preserves a user-chosen same-character alt outfit during reconciliation", () => {
+        const preset: CustomPreset = {
+            ...customBaseOguri,
+            id: "cp_3",
+            name: "Oguri GM",
+            traineeName: "Oguri Cap",
+            scenario: "Grandmasters",
+        }
+        const altSlot = {
+            inGameName: "[Christmas] Oguri Cap",
+            presetKey: "custom:cp_3",
+            customPresetName: "Oguri GM",
+            scenario: "Grandmasters",
+            excludeOutfits: [],
+        }
+
+        const reconciled = reconcileRotationEntriesForCustomPresets([altSlot], [preset])
+        expect(reconciled.changed).toBe(false)
+        expect(reconciled.rotation[0]).toBe(altSlot)
+        expect(reconciled.rotation[0].inGameName).toBe("[Christmas] Oguri Cap")
     })
 })
