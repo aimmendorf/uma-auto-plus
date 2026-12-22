@@ -16,6 +16,49 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.File
 
+/** Runs the queue's real duplicate-credit check on a run that ended with Stop requested, so nothing is relaunched. */
+internal fun resolveCareerEndCreditOfStoppedRun(
+    resultCode: TaskResultCode = TaskResultCode.TASK_RESULT_COMPLETE,
+    seqBeforeRun: Long = 10L,
+    seqAfterRun: Long = 11L,
+    alreadyRecorded: Boolean = true,
+    priorCareerAlreadyCredited: Boolean = true,
+    reentersCreditedEnd: Boolean = false,
+): StartModule.Companion.DuplicateCareerEndResolution {
+    val unsafeClass = Class.forName("sun.misc.Unsafe")
+    val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+    val module = unsafeClass.getMethod("allocateInstance", Class::class.java).invoke(theUnsafe, StartModule::class.java)
+    val resolver = StartModule::class.java.declaredMethods.single { it.name == "resolveDuplicateCareerEndCredit" }.apply { isAccessible = true }
+    val prevSeq = StartModule.lastCareerEndSeq
+    val prevRecorded = StartModule.lastCareerEndAlreadyRecorded
+    try {
+        StartModule.lastCareerEndSeq = seqAfterRun
+        StartModule.lastCareerEndAlreadyRecorded = alreadyRecorded
+        val result = if (resultCode == TaskResultCode.TASK_RESULT_COMPLETE) TaskResult.Success(resultCode, "done") else TaskResult.Error(resultCode, "failed")
+        return resolver.invoke(
+            module,
+            2, // runIndex
+            seqBeforeRun,
+            result,
+            true, // initialCareerInFlight
+            priorCareerAlreadyCredited,
+            reentersCreditedEnd,
+            true, // stopRequested
+            false, // skipRequested
+            StartModule.Companion.RotationConfig(enabled = false, switchEvery = 1, inGameNames = emptyList()),
+            true, // reuseLastLaunchSetup
+            SessionLedger("session", startedAt = 0L, appVersion = "", pid = 1),
+            0,
+            0,
+            0,
+            null,
+        ) as StartModule.Companion.DuplicateCareerEndResolution
+    } finally {
+        StartModule.lastCareerEndSeq = prevSeq
+        StartModule.lastCareerEndAlreadyRecorded = prevRecorded
+    }
+}
+
 /**
  * End-to-end composition tests for the duplicate career-end credit window.
  *
@@ -1484,42 +1527,10 @@ class DuplicateCareerEndWindowTest {
         assertFalse(reenters(before = key(120_000, creditedRun = 1), after = key(80_000, creditedRun = null)), "two readable ends are compared by their keys")
 
         // The resolver itself: a finished run with no matching key is a duplicate only on that evidence.
-        val unsafeClass = Class.forName("sun.misc.Unsafe")
-        val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
-        val module = unsafeClass.getMethod("allocateInstance", Class::class.java).invoke(theUnsafe, StartModule::class.java) as StartModule
-        val resolver = StartModule::class.java.declaredMethods.single { it.name == "resolveDuplicateCareerEndCredit" }.apply { isAccessible = true }
-        val prevSeq = StartModule.lastCareerEndSeq
-        val prevRecorded = StartModule.lastCareerEndAlreadyRecorded
-        try {
-            StartModule.lastCareerEndSeq = 11L
-            StartModule.lastCareerEndAlreadyRecorded = false
-            for (reentered in listOf(true, false)) {
-                val complete = TaskResult.Success(TaskResultCode.TASK_RESULT_COMPLETE, "done")
-                val resolution =
-                    resolver.invoke(
-                        module,
-                        2,
-                        10L,
-                        complete,
-                        true,
-                        false,
-                        reentered,
-                        true,
-                        false,
-                        StartModule.Companion.RotationConfig(enabled = false, switchEvery = 1, inGameNames = emptyList()),
-                        true,
-                        SessionLedger("session", startedAt = 0L, appVersion = "", pid = 1),
-                        0,
-                        0,
-                        0,
-                        null,
-                    ) as StartModule.Companion.DuplicateCareerEndResolution
-                assertEquals(reentered, resolution.duplicateDetected)
-                assertEquals(!reentered, resolution.result.code == TaskResultCode.TASK_RESULT_COMPLETE, "credited only when it is a new career")
-            }
-        } finally {
-            StartModule.lastCareerEndSeq = prevSeq
-            StartModule.lastCareerEndAlreadyRecorded = prevRecorded
+        for (reentered in listOf(true, false)) {
+            val resolution = resolveCareerEndCreditOfStoppedRun(alreadyRecorded = false, priorCareerAlreadyCredited = false, reentersCreditedEnd = reentered)
+            assertEquals(reentered, resolution.duplicateDetected)
+            assertEquals(!reentered, resolution.result.code == TaskResultCode.TASK_RESULT_COMPLETE, "credited only when it is a new career")
         }
 
         val src = startModuleSrc()
