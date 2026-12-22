@@ -1299,7 +1299,7 @@ internal enum class CareerEndRetryConfirmOutcome {
 internal fun resolveCareerEndRetryConfirm(
     confirmed: Boolean,
     committedOnServer: Boolean,
-    sawPurchaseDialog: Boolean,
+    emptySelectionConfirmed: Boolean,
     isStopped: Boolean,
     onCommitStaged: () -> Unit,
     onClearUnverified: () -> Unit,
@@ -1311,7 +1311,7 @@ internal fun resolveCareerEndRetryConfirm(
             onClearUnverified()
             CareerEndRetryConfirmOutcome.COMMITTED
         }
-        !isStopped && !sawPurchaseDialog -> {
+        !isStopped && emptySelectionConfirmed -> {
             onClearUnverified()
             onFallbackCancelAndExit()
             CareerEndRetryConfirmOutcome.FELL_BACK_TO_CANCEL
@@ -6043,6 +6043,67 @@ abstract class Campaign(game: Game) : Task(game) {
      *
      * @return The result of the task execution, or null if the loop should continue.
      */
+    internal fun handleCareerEndSkillListTick() {
+        when (planCareerEndSkillScreenAction(bCareerEndSkillsHandled, bCareerEndSkillsCommitUnverified)) {
+            CareerEndSkillScreenAction.RUN_PLAN -> {
+                // Started directly on the career-end Learn screen: buy per the plan; the End screen branch above does the final bookkeeping on a later tick.
+                MessageLog.i(TAG, "[INFO] Bot is on the career-end skill purchase screen. Running the careerComplete skill plan...")
+                bCareerEndSkillsHandled = true
+                if (!handleSkillListScreen(trigger = SkillCheckTrigger.CAREER_COMPLETE)) {
+                    MessageLog.w(TAG, "[WARN] process:: careerComplete skill plan failed on the career-end skill purchase screen.")
+                }
+                bCareerEndSkillsCommitUnverified = skillPlan.lastSpendOutcome == SkillSpendOutcome.COMMIT_UNVERIFIED
+            }
+            CareerEndSkillScreenAction.RETRY_CONFIRM -> {
+                careerEndExitAttempts++
+                if (careerEndExitAttempts >= maxCareerEndExitAttempts) {
+                    runCatching { game.imageUtils.saveBitmap(filename = "career_end_exit_stuck", fullRes = true) }
+                    throw InterruptedException(
+                        "Bot could not confirm the pending career-end skill purchases after $maxCareerEndExitAttempts attempts. Stopping. " +
+                            "A screenshot was saved to the temp folder as career_end_exit_stuck.",
+                    )
+                }
+                MessageLog.w(
+                    TAG,
+                    "[WARN] process:: Career-end skill purchases were not confirmed yet (attempt $careerEndExitAttempts/$maxCareerEndExitAttempts). Retrying Confirm instead of discarding selections...",
+                )
+                val confirmed = careerEndScreenChecker.confirmAndExit()
+                resolveCareerEndRetryConfirm(
+                    confirmed = confirmed,
+                    committedOnServer = careerEndScreenChecker.lastConfirmCommittedOnServer,
+                    emptySelectionConfirmed = careerEndScreenChecker.lastConfirmEmptySelection,
+                    isStopped = isGestureAborted(),
+                    onCommitStaged = { skillPlan.commitStagedPurchasesOnRetry(true) },
+                    onClearUnverified = { bCareerEndSkillsCommitUnverified = false },
+                    onFallbackCancelAndExit = {
+                        MessageLog.w(
+                            TAG,
+                            "[WARN] process:: Confirm retry proved no selection remains on the Skill List. Falling back to Reset and Back...",
+                        )
+                        careerEndScreenChecker.cancelAndExit()
+                    },
+                )
+            }
+            CareerEndSkillScreenAction.CANCEL_AND_EXIT -> {
+                // The plan already ran without uncommitted selections, but the bot is STILL on the Learn screen.
+                // cancelAndExit resets any stray selection, presses Back and drains the "unused skill points - exit anyway?" dialog.
+                careerEndExitAttempts++
+                if (careerEndExitAttempts >= maxCareerEndExitAttempts) {
+                    runCatching { game.imageUtils.saveBitmap(filename = "career_end_exit_stuck", fullRes = true) }
+                    throw InterruptedException(
+                        "Bot could not exit the career-end skill screen after $maxCareerEndExitAttempts attempts. Stopping. " +
+                            "A screenshot was saved to the temp folder as career_end_exit_stuck.",
+                    )
+                }
+                MessageLog.w(
+                    TAG,
+                    "[WARN] process:: Still on the career-end skill screen after the plan ran (exit attempt $careerEndExitAttempts/$maxCareerEndExitAttempts). Resetting and backing out...",
+                )
+                careerEndScreenChecker.cancelAndExit()
+            }
+        }
+    }
+
     override fun process(): TaskResult? {
         try {
             // The emulator can wipe the Accessibility grant mid-run (gestures die while screen reads keep working). Self-heal BEFORE the dialog and
@@ -6382,64 +6443,7 @@ abstract class Campaign(game: Game) : Task(game) {
                 )
             } else if (checkCareerEndSkillListScreen()) {
                 resetRaceScreenAbortGuards()
-                when (planCareerEndSkillScreenAction(bCareerEndSkillsHandled, bCareerEndSkillsCommitUnverified)) {
-                    CareerEndSkillScreenAction.RUN_PLAN -> {
-                        // Started directly on the career-end Learn screen: buy per the plan; the End screen branch above does the final bookkeeping on a later tick.
-                        MessageLog.i(TAG, "[INFO] Bot is on the career-end skill purchase screen. Running the careerComplete skill plan...")
-                        bCareerEndSkillsHandled = true
-                        if (!handleSkillListScreen(trigger = SkillCheckTrigger.CAREER_COMPLETE)) {
-                            MessageLog.w(TAG, "[WARN] process:: careerComplete skill plan failed on the career-end skill purchase screen.")
-                        }
-                        bCareerEndSkillsCommitUnverified = skillPlan.lastSpendOutcome == SkillSpendOutcome.COMMIT_UNVERIFIED
-                    }
-                    CareerEndSkillScreenAction.RETRY_CONFIRM -> {
-                        careerEndExitAttempts++
-                        if (careerEndExitAttempts >= maxCareerEndExitAttempts) {
-                            game.imageUtils.saveBitmap(filename = "career_end_exit_stuck", fullRes = true)
-                            throw InterruptedException(
-                                "Bot could not confirm the pending career-end skill purchases after $maxCareerEndExitAttempts attempts. Stopping. " +
-                                    "A screenshot was saved to the temp folder as career_end_exit_stuck.",
-                            )
-                        }
-                        MessageLog.w(
-                            TAG,
-                            "[WARN] process:: Career-end skill purchases were not confirmed yet (attempt $careerEndExitAttempts/$maxCareerEndExitAttempts). Retrying Confirm instead of discarding selections...",
-                        )
-                        val confirmed = careerEndScreenChecker.confirmAndExit()
-                        resolveCareerEndRetryConfirm(
-                            confirmed = confirmed,
-                            committedOnServer = careerEndScreenChecker.lastConfirmCommittedOnServer,
-                            sawPurchaseDialog = careerEndScreenChecker.lastConfirmSawDialog,
-                            isStopped = isGestureAborted(),
-                            onCommitStaged = { skillPlan.commitStagedPurchasesOnRetry(true) },
-                            onClearUnverified = { bCareerEndSkillsCommitUnverified = false },
-                            onFallbackCancelAndExit = {
-                                MessageLog.w(
-                                    TAG,
-                                    "[WARN] process:: Confirm retry showed no purchase dialog (selection already empty or committed). Falling back to Reset and Back...",
-                                )
-                                careerEndScreenChecker.cancelAndExit()
-                            },
-                        )
-                    }
-                    CareerEndSkillScreenAction.CANCEL_AND_EXIT -> {
-                        // The plan already ran without uncommitted selections, but the bot is STILL on the Learn screen.
-                        // cancelAndExit resets any stray selection, presses Back and drains the "unused skill points - exit anyway?" dialog.
-                        careerEndExitAttempts++
-                        if (careerEndExitAttempts >= maxCareerEndExitAttempts) {
-                            game.imageUtils.saveBitmap(filename = "career_end_exit_stuck", fullRes = true)
-                            throw InterruptedException(
-                                "Bot could not exit the career-end skill screen after $maxCareerEndExitAttempts attempts. Stopping. " +
-                                    "A screenshot was saved to the temp folder as career_end_exit_stuck.",
-                            )
-                        }
-                        MessageLog.w(
-                            TAG,
-                            "[WARN] process:: Still on the career-end skill screen after the plan ran (exit attempt $careerEndExitAttempts/$maxCareerEndExitAttempts). Resetting and backing out...",
-                        )
-                        careerEndScreenChecker.cancelAndExit()
-                    }
-                }
+                handleCareerEndSkillListTick()
             } else if (checkCampaignSpecificConditions()) {
                 MessageLog.i(TAG, "[INFO] Campaign-specific checks complete.")
             } else if (handleInheritanceEvent()) {

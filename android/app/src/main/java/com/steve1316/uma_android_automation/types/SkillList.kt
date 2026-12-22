@@ -1201,42 +1201,134 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
     internal var lastConfirmCommittedOnServer: Boolean = false
         private set
 
-    /** True when the most recent [confirmAndExit] opened at least one purchase or exit dialog. */
-    internal var lastConfirmSawDialog: Boolean = false
+    /** True when the most recent [confirmAndExit] positively proved nothing is selected on the Skill List. */
+    internal var lastConfirmEmptySelection: Boolean = false
         private set
 
+    internal interface ConfirmAndExitSeam {
+        fun foregroundGeneration(): Long
+
+        fun ownUiInFront(): Boolean
+
+        fun clickConfirm(): Boolean
+
+        fun waitAfterConfirm()
+
+        fun handleDialogStep(): DialogHandlerResult
+
+        fun isDialogVisible(): Boolean
+
+        fun clickBack(): Boolean
+
+        fun waitAfterBack()
+
+        fun waitSettle()
+
+        fun isStillOnSkillListOrDialog(): Boolean
+
+        fun isCleanSkillListWithoutDialog(): Boolean
+
+        fun isStopped(): Boolean
+
+        fun onConfirmFailed(maxAttempts: Int)
+    }
+
+    internal var testConfirmSeam: ConfirmAndExitSeam? = null
+    internal var testCancelAndExit: (() -> Boolean)? = null
+
     fun confirmAndExit(): Boolean {
+        return confirmAndExitWith(testConfirmSeam ?: defaultConfirmSeam())
+    }
+
+    private fun defaultConfirmSeam(): ConfirmAndExitSeam =
+        object : ConfirmAndExitSeam {
+            override fun foregroundGeneration(): Long = OwnUiForeground.generation()
+
+            override fun ownUiInFront(): Boolean = OwnUiForeground.resumed
+
+            override fun clickConfirm(): Boolean = ButtonConfirm.clickIfNotStopped(game.imageUtils, isStopped = ::isGestureAborted)
+
+            override fun waitAfterConfirm() = game.wait(game.dialogWaitDelay, skipWaitingForLoading = true)
+
+            override fun handleDialogStep(): DialogHandlerResult = campaign.handleDialogs()
+
+            override fun isDialogVisible(): Boolean = DialogUtils.check(game.imageUtils)
+
+            override fun clickBack(): Boolean = ButtonBack.clickIfNotStopped(game.imageUtils, isStopped = ::isGestureAborted)
+
+            override fun waitAfterBack() = game.wait(1.0, skipWaitingForLoading = true)
+
+            override fun waitSettle() = game.wait(0.5, skipWaitingForLoading = true)
+
+            override fun isStillOnSkillListOrDialog(): Boolean {
+                val b = game.imageUtils.getSourceBitmap()
+                return isSkillListScreenVisible(b) || DialogUtils.check(game.imageUtils, sourceBitmap = b)
+            }
+
+            override fun isCleanSkillListWithoutDialog(): Boolean {
+                if (OwnUiForeground.resumed) return false
+                val b = game.imageUtils.getSourceBitmap()
+                return !DialogUtils.check(game.imageUtils, sourceBitmap = b) && isSkillListScreenVisible(b)
+            }
+
+            override fun isStopped(): Boolean = isGestureAborted()
+
+            override fun onConfirmFailed(maxAttempts: Int) {
+                game.imageUtils.saveBitmap(filename = "confirm_and_exit_stuck", fullRes = true)
+                MessageLog.e(TAG, "[ERROR] confirmAndExit:: Failed to commit and exit the skill list screen after $maxAttempts attempts. Purchases may be uncommitted.")
+            }
+        }
+
+    internal fun confirmAndExitWith(seam: ConfirmAndExitSeam): Boolean {
         lastConfirmCommittedOnServer = false
-        lastConfirmSawDialog = false
+        lastConfirmEmptySelection = false
         val maxAttempts = 3
+        var sawUnhandledOrVisibleDialog = false
         val committed =
             confirmAndExitSkillList(
                 maxAttempts = maxAttempts,
-                clickConfirm = { ButtonConfirm.click(game.imageUtils) },
-                waitAfterConfirm = { game.wait(game.dialogWaitDelay, skipWaitingForLoading = true) },
+                clickConfirm = {
+                    val genBefore = seam.foregroundGeneration()
+                    seam.clickConfirm() && !seam.ownUiInFront() && seam.foregroundGeneration() == genBefore
+                },
+                waitAfterConfirm = { seam.waitAfterConfirm() },
                 drainDialogs = {
+                    sawUnhandledOrVisibleDialog = false
                     val names = mutableListOf<String>()
                     var rounds = 0
                     while (rounds < 4) {
-                        if (!BotService.isRunning || StartModule.queueStopRequested || StartModule.queueSkipRequested || Thread.currentThread().isInterrupted) break
-                        val res = campaign.handleDialogs()
-                        if (res !is DialogHandlerResult.Handled) break
-                        names.add(res.dialog.name)
-                        rounds++
-                        game.wait(game.dialogWaitDelay, skipWaitingForLoading = true)
+                        if (seam.isStopped()) break
+                        when (val res = seam.handleDialogStep()) {
+                            is DialogHandlerResult.Handled -> {
+                                names.add(res.dialog.name)
+                                rounds++
+                                seam.waitAfterConfirm()
+                            }
+                            is DialogHandlerResult.Unhandled,
+                            is DialogHandlerResult.Deferred,
+                            -> {
+                                sawUnhandledOrVisibleDialog = true
+                                break
+                            }
+                            DialogHandlerResult.NoDialogDetected -> break
+                        }
+                    }
+                    if (!sawUnhandledOrVisibleDialog && !seam.isStopped() && seam.isDialogVisible()) {
+                        sawUnhandledOrVisibleDialog = true
                     }
                     names
                 },
-                clickBack = { ButtonBack.click(game.imageUtils) },
-                waitAfterBack = { game.wait(1.0, skipWaitingForLoading = true) },
-                waitSettle = { game.wait(0.5, skipWaitingForLoading = true) },
-                isStillOnSkillList = {
-                    val b = game.imageUtils.getSourceBitmap()
-                    isSkillListScreenVisible(b) || DialogUtils.check(game.imageUtils, sourceBitmap = b)
-                },
-                isStopped = { !BotService.isRunning || StartModule.queueStopRequested || StartModule.queueSkipRequested || Thread.currentThread().isInterrupted },
+                clickBack = { seam.clickBack() },
+                waitAfterBack = { seam.waitAfterBack() },
+                waitSettle = { seam.waitSettle() },
+                isStillOnSkillList = { seam.isStillOnSkillListOrDialog() },
+                isStopped = { seam.isStopped() },
                 onServerCommitted = { lastConfirmCommittedOnServer = true },
-                onDialogSeen = { lastConfirmSawDialog = true },
+                sawUnhandledOrVisibleDialog = { sawUnhandledOrVisibleDialog },
+                foregroundGeneration = { seam.foregroundGeneration() },
+                ownUiInFront = { seam.ownUiInFront() },
+                isCleanSkillListWithoutDialog = { seam.isCleanSkillListWithoutDialog() },
+                onEmptySelectionConfirmed = { lastConfirmEmptySelection = true },
                 onConfirmMissing = { attempt ->
                     MessageLog.w(TAG, "[WARN] confirmAndExit:: Confirm button not found or rejected on attempt $attempt; retrying without pressing Back.")
                 },
@@ -1253,14 +1345,14 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
                 },
             )
         if (!committed) {
-            game.imageUtils.saveBitmap(filename = "confirm_and_exit_stuck", fullRes = true)
-            MessageLog.e(TAG, "[ERROR] confirmAndExit:: Failed to commit and exit the skill list screen after $maxAttempts attempts. Purchases may be uncommitted.")
+            seam.onConfirmFailed(maxAttempts)
         }
         return committed
     }
 
     /** Resets all unconfirmed skill purchases and exits the [SkillList] screen, retrying until the screen leaves. */
     fun cancelAndExit(): Boolean {
+        testCancelAndExit?.let { return it() }
         val exited =
             cancelAndExitSkillList(
                 clickReset = { ButtonReset.clickIfNotStopped(game.imageUtils, isStopped = ::isGestureAborted) },
@@ -2448,12 +2540,23 @@ internal fun confirmAndExitSkillList(
     isStopped: () -> Boolean = { false },
     onServerCommitted: () -> Unit = {},
     onDialogSeen: () -> Unit = {},
+    sawUnhandledOrVisibleDialog: () -> Boolean = { false },
+    foregroundGeneration: () -> Long = { 0L },
+    ownUiInFront: () -> Boolean = { false },
+    isCleanSkillListWithoutDialog: () -> Boolean = { true },
+    onEmptySelectionConfirmed: () -> Unit = {},
 ): Boolean {
     var purchasesCommittedOnEarlierAttempt = false
+    var anyConfirmMissedOrRejected = false
+    var anyDialogSeen = false
+    var anyForegroundInterrupted = false
+    var cleanEmptyConfirmAttempts = 0
     for (attempt in 1..maxAttempts) {
         if (isStopped()) return false
         if (!purchasesCommittedOnEarlierAttempt) {
+            val genBefore = foregroundGeneration()
             if (!clickConfirm()) {
+                anyConfirmMissedOrRejected = true
                 onConfirmMissing(attempt)
                 waitAfterConfirm()
                 continue
@@ -2461,8 +2564,12 @@ internal fun confirmAndExitSkillList(
             if (isStopped()) return false
             waitAfterConfirm()
             if (isStopped()) return false
+            val fgChanged = ownUiInFront() || foregroundGeneration() != genBefore
+            if (fgChanged) anyForegroundInterrupted = true
             val purchaseDialogs = drainDialogs()
-            if (purchaseDialogs.isNotEmpty()) {
+            val dialogObserved = purchaseDialogs.isNotEmpty() || sawUnhandledOrVisibleDialog()
+            if (dialogObserved) {
+                anyDialogSeen = true
                 onDialogSeen()
             }
             if (purchaseDialogs.contains("skills_learned")) {
@@ -2471,6 +2578,9 @@ internal fun confirmAndExitSkillList(
             }
             if (isStopped()) return false
             if (!purchasesCommittedOnEarlierAttempt && !purchaseDialogs.contains("skill_list_confirmation")) {
+                if (!dialogObserved && !fgChanged && isCleanSkillListWithoutDialog()) {
+                    cleanEmptyConfirmAttempts++
+                }
                 onRetry(attempt)
                 continue
             }
@@ -2489,6 +2599,9 @@ internal fun confirmAndExitSkillList(
         waitAfterBack()
         if (isStopped()) return false
         val postBackDialogs = drainDialogs()
+        if (postBackDialogs.isNotEmpty() || sawUnhandledOrVisibleDialog()) {
+            anyDialogSeen = true
+        }
         if (postBackDialogs.contains("skills_learned")) {
             onDialogSeen()
             purchasesCommittedOnEarlierAttempt = true
@@ -2512,6 +2625,15 @@ internal fun confirmAndExitSkillList(
             }
         }
         onRetry(attempt)
+    }
+    if (!isStopped() &&
+        !purchasesCommittedOnEarlierAttempt &&
+        !anyDialogSeen &&
+        !anyConfirmMissedOrRejected &&
+        !anyForegroundInterrupted &&
+        cleanEmptyConfirmAttempts == maxAttempts
+    ) {
+        onEmptySelectionConfirmed()
     }
     return false
 }

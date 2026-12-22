@@ -2889,7 +2889,7 @@ class SkillPlanPurchasingTest {
             )
 
             var retryCommitted = false
-            var retrySawDialog = false
+            var retryEmptyConfirmed = false
             val retryResult =
                 com.steve1316.uma_android_automation.types.confirmAndExitSkillList(
                     maxAttempts = 3,
@@ -2901,11 +2901,11 @@ class SkillPlanPurchasingTest {
                     waitSettle = {},
                     isStillOnSkillList = { true },
                     onServerCommitted = { retryCommitted = true },
-                    onDialogSeen = { retrySawDialog = true },
+                    onEmptySelectionConfirmed = { retryEmptyConfirmed = true },
                 )
             assertFalse(retryResult)
             assertFalse(retryCommitted)
-            assertFalse(retrySawDialog)
+            assertTrue(retryEmptyConfirmed)
 
             var stagedCommitted = false
             var fallbackCancelCalls = 0
@@ -2913,7 +2913,7 @@ class SkillPlanPurchasingTest {
                 resolveCareerEndRetryConfirm(
                     confirmed = retryResult,
                     committedOnServer = retryCommitted,
-                    sawPurchaseDialog = retrySawDialog,
+                    emptySelectionConfirmed = retryEmptyConfirmed,
                     isStopped = false,
                     onCommitStaged = { stagedCommitted = true },
                     onClearUnverified = { commitUnverified = false },
@@ -2928,7 +2928,7 @@ class SkillPlanPurchasingTest {
                 planCareerEndSkillScreenAction(alreadyHandled = true, lastCommitUnverified = commitUnverified),
             )
 
-            // 3. Control: when Confirm DID open a purchase dialog (picks still staged) or bot stopped, do not fall back to cancel.
+            // 3. Control: without positive empty-selection evidence (or when bot stopped), do not fall back to cancel.
             var controlCancelCalls = 0
             var controlUnverified = true
             assertEquals(
@@ -2936,7 +2936,7 @@ class SkillPlanPurchasingTest {
                 resolveCareerEndRetryConfirm(
                     confirmed = false,
                     committedOnServer = false,
-                    sawPurchaseDialog = true,
+                    emptySelectionConfirmed = false,
                     isStopped = false,
                     onCommitStaged = {},
                     onClearUnverified = { controlUnverified = false },
@@ -2951,7 +2951,7 @@ class SkillPlanPurchasingTest {
                 resolveCareerEndRetryConfirm(
                     confirmed = false,
                     committedOnServer = false,
-                    sawPurchaseDialog = false,
+                    emptySelectionConfirmed = true,
                     isStopped = true,
                     onCommitStaged = {},
                     onClearUnverified = { controlUnverified = false },
@@ -2959,6 +2959,297 @@ class SkillPlanPurchasingTest {
                 ),
             )
             assertEquals(0, controlCancelCalls)
+        }
+
+        @Test
+        fun `real Campaign and SkillList career-end retry keeps picks on missed Confirm, lost foreground, or rejected Learn tap and recovers on empty selection`() {
+            val unsafeClass = Class.forName("sun.misc.Unsafe")
+            val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+            val allocate = unsafeClass.getMethod("allocateInstance", Class::class.java)
+
+            data class RetryHarness(
+                val campaign: Campaign,
+                val skillList: com.steve1316.uma_android_automation.types.SkillList,
+                val skillPlan: SkillPlan,
+                val trainee: com.steve1316.uma_android_automation.types.Trainee,
+            )
+
+            fun buildHarness(
+                confirmSeam: com.steve1316.uma_android_automation.types.SkillList.ConfirmAndExitSeam,
+                onCancel: () -> Boolean,
+            ): RetryHarness {
+                val trainee = com.steve1316.uma_android_automation.types.Trainee()
+                val skillList = allocate.invoke(theUnsafe, com.steve1316.uma_android_automation.types.SkillList::class.java) as com.steve1316.uma_android_automation.types.SkillList
+                skillList.testConfirmSeam = confirmSeam
+                skillList.testCancelAndExit = onCancel
+
+                val campaign = allocate.invoke(theUnsafe, com.steve1316.uma_android_automation.bot.campaigns.UraFinale::class.java) as Campaign
+                Campaign::class.java.getDeclaredField("trainee").apply { isAccessible = true }.set(campaign, trainee)
+                Campaign::class.java.getDeclaredField("bCareerEndSkillsHandled").apply { isAccessible = true }.setBoolean(campaign, true)
+                Campaign::class.java.getDeclaredField("bCareerEndSkillsCommitUnverified").apply { isAccessible = true }.setBoolean(campaign, true)
+                Campaign::class.java.getDeclaredField("careerEndExitAttempts").apply { isAccessible = true }.setInt(campaign, 0)
+                Campaign::class.java.getDeclaredField("maxCareerEndExitAttempts").apply { isAccessible = true }.setInt(campaign, 5)
+                Campaign::class.java.getDeclaredField("careerEndScreenChecker\$delegate").apply { isAccessible = true }.set(campaign, lazyOf(skillList))
+
+                val skillPlan = allocate.invoke(theUnsafe, SkillPlan::class.java) as SkillPlan
+                SkillPlan::class.java.getDeclaredField("campaign").apply { isAccessible = true }.set(skillPlan, campaign)
+                SkillPlan::class.java.getDeclaredField("stagedSessionBuys").apply { isAccessible = true }.set(
+                    skillPlan,
+                    mutableListOf(StagedSkillBuy("Professor of Curvature", spSpent = 180, isGold = true)),
+                )
+                Campaign::class.java.getDeclaredField("skillPlan").apply { isAccessible = true }.set(campaign, skillPlan)
+                return RetryHarness(campaign, skillList, skillPlan, trainee)
+            }
+
+            fun isUnverified(campaign: Campaign): Boolean =
+                Campaign::class.java.getDeclaredField("bCareerEndSkillsCommitUnverified").apply { isAccessible = true }.getBoolean(campaign)
+
+            val prevRunning = com.steve1316.automation_library.utils.BotService.isRunning
+            val prevStop = com.steve1316.uma_android_automation.StartModule.queueStopRequested
+            val prevSkip = com.steve1316.uma_android_automation.StartModule.queueSkipRequested
+            try {
+                com.steve1316.automation_library.utils.BotService.isRunning = true
+                com.steve1316.uma_android_automation.StartModule.queueStopRequested = false
+                com.steve1316.uma_android_automation.StartModule.queueSkipRequested = false
+
+                // 1. Confirm never lands (template miss or rejected gesture): must keep picks, never Reset+Back, and stop at bound.
+                var missedCancelCalls = 0
+                val missedHarness =
+                    buildHarness(
+                        confirmSeam =
+                            object : com.steve1316.uma_android_automation.types.SkillList.ConfirmAndExitSeam {
+                                override fun foregroundGeneration(): Long = 1L
+                                override fun ownUiInFront(): Boolean = false
+                                override fun clickConfirm(): Boolean = false
+                                override fun waitAfterConfirm() {}
+                                override fun handleDialogStep(): DialogHandlerResult = DialogHandlerResult.NoDialogDetected
+                                override fun isDialogVisible(): Boolean = false
+                                override fun clickBack(): Boolean = true
+                                override fun waitAfterBack() {}
+                                override fun waitSettle() {}
+                                override fun isStillOnSkillListOrDialog(): Boolean = true
+                                override fun isCleanSkillListWithoutDialog(): Boolean = true
+                                override fun isStopped(): Boolean = false
+                                override fun onConfirmFailed(maxAttempts: Int) {}
+                            },
+                        onCancel = {
+                            missedCancelCalls++
+                            true
+                        },
+                    )
+                var missedStopped = false
+                for (tick in 1..6) {
+                    try {
+                        missedHarness.campaign.handleCareerEndSkillListTick()
+                    } catch (_: InterruptedException) {
+                        missedStopped = true
+                        break
+                    }
+                }
+                assertEquals(0, missedCancelCalls, "Confirm template miss / rejected gesture must never fall back to Reset and Back")
+                assertTrue(isUnverified(missedHarness.campaign), "missed Confirm must keep unverified picks pending")
+                assertTrue(missedStopped, "repeated missed Confirm must stop the bot with InterruptedException at the retry bound")
+
+                // 2. Lost foreground during Confirm wait: must keep picks, never Reset+Back, and stop at bound.
+                var fgGen = 10L
+                var fgCancelCalls = 0
+                val fgHarness =
+                    buildHarness(
+                        confirmSeam =
+                            object : com.steve1316.uma_android_automation.types.SkillList.ConfirmAndExitSeam {
+                                override fun foregroundGeneration(): Long = fgGen
+                                override fun ownUiInFront(): Boolean = false
+                                override fun clickConfirm(): Boolean = true
+                                override fun waitAfterConfirm() {
+                                    fgGen++
+                                }
+                                override fun handleDialogStep(): DialogHandlerResult = DialogHandlerResult.NoDialogDetected
+                                override fun isDialogVisible(): Boolean = false
+                                override fun clickBack(): Boolean = true
+                                override fun waitAfterBack() {}
+                                override fun waitSettle() {}
+                                override fun isStillOnSkillListOrDialog(): Boolean = true
+                                override fun isCleanSkillListWithoutDialog(): Boolean = true
+                                override fun isStopped(): Boolean = false
+                                override fun onConfirmFailed(maxAttempts: Int) {}
+                            },
+                        onCancel = {
+                            fgCancelCalls++
+                            true
+                        },
+                    )
+                var fgStopped = false
+                for (tick in 1..6) {
+                    try {
+                        fgHarness.campaign.handleCareerEndSkillListTick()
+                    } catch (_: InterruptedException) {
+                        fgStopped = true
+                        break
+                    }
+                }
+                assertEquals(0, fgCancelCalls, "lost foreground during Confirm wait must never fall back to Reset and Back")
+                assertTrue(isUnverified(fgHarness.campaign))
+                assertTrue(fgStopped)
+
+                // 3. Rejected Learn tap (DialogHandlerResult.Unhandled on skill_list_confirmation): must keep picks, never Reset+Back.
+                var unhandledCancelCalls = 0
+                val unhandledHarness =
+                    buildHarness(
+                        confirmSeam =
+                            object : com.steve1316.uma_android_automation.types.SkillList.ConfirmAndExitSeam {
+                                override fun foregroundGeneration(): Long = 1L
+                                override fun ownUiInFront(): Boolean = false
+                                override fun clickConfirm(): Boolean = true
+                                override fun waitAfterConfirm() {}
+                                override fun handleDialogStep(): DialogHandlerResult =
+                                    DialogHandlerResult.Unhandled(com.steve1316.uma_android_automation.components.DialogSkillListConfirmation)
+                                override fun isDialogVisible(): Boolean = true
+                                override fun clickBack(): Boolean = true
+                                override fun waitAfterBack() {}
+                                override fun waitSettle() {}
+                                override fun isStillOnSkillListOrDialog(): Boolean = true
+                                override fun isCleanSkillListWithoutDialog(): Boolean = true
+                                override fun isStopped(): Boolean = false
+                                override fun onConfirmFailed(maxAttempts: Int) {}
+                            },
+                        onCancel = {
+                            unhandledCancelCalls++
+                            true
+                        },
+                    )
+                var unhandledStopped = false
+                for (tick in 1..6) {
+                    try {
+                        unhandledHarness.campaign.handleCareerEndSkillListTick()
+                    } catch (_: InterruptedException) {
+                        unhandledStopped = true
+                        break
+                    }
+                }
+                assertEquals(0, unhandledCancelCalls, "rejected Learn tap (DialogHandlerResult.Unhandled) must never fall back to Reset and Back")
+                assertTrue(isUnverified(unhandledHarness.campaign))
+                assertTrue(unhandledStopped)
+
+                // 3b. Unrecognized still-open dialog (NoDialogDetected + isDialogVisible=true): must keep picks, never Reset+Back.
+                var visibleDialogCancelCalls = 0
+                val visibleDialogHarness =
+                    buildHarness(
+                        confirmSeam =
+                            object : com.steve1316.uma_android_automation.types.SkillList.ConfirmAndExitSeam {
+                                override fun foregroundGeneration(): Long = 1L
+                                override fun ownUiInFront(): Boolean = false
+                                override fun clickConfirm(): Boolean = true
+                                override fun waitAfterConfirm() {}
+                                override fun handleDialogStep(): DialogHandlerResult = DialogHandlerResult.NoDialogDetected
+                                override fun isDialogVisible(): Boolean = true
+                                override fun clickBack(): Boolean = true
+                                override fun waitAfterBack() {}
+                                override fun waitSettle() {}
+                                override fun isStillOnSkillListOrDialog(): Boolean = true
+                                override fun isCleanSkillListWithoutDialog(): Boolean = true
+                                override fun isStopped(): Boolean = false
+                                override fun onConfirmFailed(maxAttempts: Int) {}
+                            },
+                        onCancel = {
+                            visibleDialogCancelCalls++
+                            true
+                        },
+                    )
+                var visibleDialogStopped = false
+                for (tick in 1..6) {
+                    try {
+                        visibleDialogHarness.campaign.handleCareerEndSkillListTick()
+                    } catch (_: InterruptedException) {
+                        visibleDialogStopped = true
+                        break
+                    }
+                }
+                assertEquals(0, visibleDialogCancelCalls, "still-open unrecognized dialog must never fall back to Reset and Back")
+                assertTrue(isUnverified(visibleDialogHarness.campaign))
+                assertTrue(visibleDialogStopped)
+
+                // 4. Positive empty-selection case (Confirm lands cleanly with foreground unchanged, no dialog handled/unhandled/visible, still on Skill List):
+                // falls back to Reset and Back and clears unverified without buying twice.
+                var emptyCancelCalls = 0
+                val emptyHarness =
+                    buildHarness(
+                        confirmSeam =
+                            object : com.steve1316.uma_android_automation.types.SkillList.ConfirmAndExitSeam {
+                                override fun foregroundGeneration(): Long = 1L
+                                override fun ownUiInFront(): Boolean = false
+                                override fun clickConfirm(): Boolean = true
+                                override fun waitAfterConfirm() {}
+                                override fun handleDialogStep(): DialogHandlerResult = DialogHandlerResult.NoDialogDetected
+                                override fun isDialogVisible(): Boolean = false
+                                override fun clickBack(): Boolean = true
+                                override fun waitAfterBack() {}
+                                override fun waitSettle() {}
+                                override fun isStillOnSkillListOrDialog(): Boolean = true
+                                override fun isCleanSkillListWithoutDialog(): Boolean = true
+                                override fun isStopped(): Boolean = false
+                                override fun onConfirmFailed(maxAttempts: Int) {}
+                            },
+                        onCancel = {
+                            emptyCancelCalls++
+                            true
+                        },
+                    )
+                emptyHarness.campaign.handleCareerEndSkillListTick()
+                assertEquals(1, emptyCancelCalls, "confirmed empty selection must recover via Reset and Back")
+                assertFalse(isUnverified(emptyHarness.campaign), "recovered empty selection must clear unverified flag")
+                assertTrue(emptyHarness.trainee.ownedSkillNames.isEmpty(), "empty-selection fallback must not fabricate a second purchase commit")
+
+                // 5. Late skills_learned after Back commits staged purchases once without double-confirming or calling cancelAndExit.
+                var lateStep = 0
+                var lateConfirmTaps = 0
+                var lateCancelCalls = 0
+                var lateExited = false
+                val lateHarness =
+                    buildHarness(
+                        confirmSeam =
+                            object : com.steve1316.uma_android_automation.types.SkillList.ConfirmAndExitSeam {
+                                override fun foregroundGeneration(): Long = 1L
+                                override fun ownUiInFront(): Boolean = false
+                                override fun clickConfirm(): Boolean {
+                                    lateConfirmTaps++
+                                    return true
+                                }
+                                override fun waitAfterConfirm() {}
+                                override fun handleDialogStep(): DialogHandlerResult {
+                                    lateStep++
+                                    return when (lateStep) {
+                                        1 -> DialogHandlerResult.Handled(com.steve1316.uma_android_automation.components.DialogSkillListConfirmation)
+                                        3 -> DialogHandlerResult.Handled(com.steve1316.uma_android_automation.components.DialogSkillsLearned)
+                                        else -> DialogHandlerResult.NoDialogDetected
+                                    }
+                                }
+                                override fun isDialogVisible(): Boolean = false
+                                override fun clickBack(): Boolean {
+                                    if (lateStep >= 3) lateExited = true
+                                    return true
+                                }
+                                override fun waitAfterBack() {}
+                                override fun waitSettle() {}
+                                override fun isStillOnSkillListOrDialog(): Boolean = !lateExited
+                                override fun isCleanSkillListWithoutDialog(): Boolean = !lateExited
+                                override fun isStopped(): Boolean = false
+                                override fun onConfirmFailed(maxAttempts: Int) {}
+                            },
+                        onCancel = {
+                            lateCancelCalls++
+                            true
+                        },
+                    )
+                lateHarness.campaign.handleCareerEndSkillListTick()
+                assertEquals(0, lateCancelCalls)
+                assertEquals(1, lateConfirmTaps, "server-committed purchase must never tap Confirm a second time")
+                assertFalse(isUnverified(lateHarness.campaign))
+                assertTrue("Professor of Curvature" in lateHarness.trainee.ownedSkillNames)
+            } finally {
+                com.steve1316.automation_library.utils.BotService.isRunning = prevRunning
+                com.steve1316.uma_android_automation.StartModule.queueStopRequested = prevStop
+                com.steve1316.uma_android_automation.StartModule.queueSkipRequested = prevSkip
+            }
         }
     }
 
