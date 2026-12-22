@@ -16,10 +16,11 @@ A comprehensive guide to the inner workings of the app. This document explains w
 - [10. Scenario: Unity Cup](#10-scenario-unity-cup)
 - [11. Scenario: Trackblazer](#11-scenario-trackblazer)
 - [12. Scenario: Grand Concert](#12-scenario-grand-concert)
-- [13. Skill Purchasing](#13-skill-purchasing)
-- [14. Spark Reroll and the Selection Chooser](#14-spark-reroll-and-the-selection-chooser)
-- [15. The Start Persistence Barrier](#15-the-start-persistence-barrier)
-- [16. Career Launch: Build-Aware Launch, Smart Borrow, and Recovery](#16-career-launch-build-aware-launch-smart-borrow-and-recovery)
+- [13. Scenario: Grandmasters](#13-scenario-grandmasters)
+- [14. Skill Purchasing](#14-skill-purchasing)
+- [15. Spark Reroll and the Selection Chooser](#15-spark-reroll-and-the-selection-chooser)
+- [16. The Start Persistence Barrier](#16-the-start-persistence-barrier)
+- [17. Career Launch: Build-Aware Launch, Smart Borrow, and Recovery](#17-career-launch-build-aware-launch-smart-borrow-and-recovery)
 
 ---
 
@@ -45,6 +46,7 @@ classDiagram
     Campaign <|-- UnityCup
     Campaign <|-- Trackblazer
     Campaign <|-- GrandConcert
+    Campaign <|-- Grandmasters
     Campaign *-- Racing
     Campaign *-- Training
     Campaign *-- TrainingEvent
@@ -52,7 +54,7 @@ classDiagram
     Campaign *-- Trainee
 ```
 
-The `Game` class instantiates the correct scenario subclass (`UraFinale`, `UnityCup`, `Trackblazer`, or `GrandConcert`) based on the user's selection, then calls `process()` in a loop until the campaign ends or the bot is stopped. The selection is normalized first, so a scenario stored under any of its accepted spellings still dispatches to one subclass.
+The `Game` class instantiates the correct scenario subclass (`UraFinale`, `UnityCup`, `Trackblazer`, `GrandConcert`, or `Grandmasters`) based on the user's selection, then calls `process()` in a loop until the campaign ends or the bot is stopped. The selection is normalized first, so a scenario stored under any of its accepted spellings still dispatches to one subclass.
 
 ### Module map
 
@@ -67,15 +69,16 @@ current.
 | `Campaign.kt` | Abstract base class for one career. Owns `Trainee`, `Racing`, `Training`, `SkillPlan`, the date, deck validation, the mood floor, and dialog dispatch |
 | `StartModule.kt` | The JavaScript ↔ Kotlin bridge (start/stop, accessibility status) **and** the run queue |
 | `CareerLaunchNavigator.kt` | The between-career state machine: career summary → home → set up and start the next run. Distinct from the in-career loop |
+| `bot/campaigns/Grandmasters.kt` | The Grandmasters scenario: fragments, Divine Wisdom and special races (see section 13) |
 | `DialogHandler.kt` | Cross-cutting dialog dispatch for dialogs shared by all scenarios |
 | `TrainingEventRecognizer.kt` | OCR plus a Jaro-Winkler matcher for event names |
 | `components/` | Kotlin objects that wrap the template-match PNG assets. A component is the code-side handle for an image under `assets/images/components/` |
 | `types/Trainee.kt` | Stats, aptitudes, mood, energy, conditions, and their OCR readers |
 | `types/GameDate.kt` | Turn arithmetic and date OCR |
 | `utils/CustomImageUtils.kt` | Bitmap helpers, OCR wrappers, scenario-aware support detection |
-| `BuildAwareLaunchGate.kt` | The structural gate deciding whether a build-aware launch transaction may reach Start Career (see section 16) |
-| `utils/FinalConfirmationProbes.kt` / `FinalConfirmationModeGate.kt` | Pixel read and flow decision for the Normal-Career-vs-Independent-Training mode gate before Start Career (see 16.5) |
-| `ProductionHostScrollRecovery.kt` / `HostAdbInputTransport.kt` | The optional, bounded host-companion swipe recovery rung and its authenticated ADB transport (see 16.4) |
+| `BuildAwareLaunchGate.kt` | The structural gate deciding whether a build-aware launch transaction may reach Start Career (see section 17) |
+| `utils/FinalConfirmationProbes.kt` / `FinalConfirmationModeGate.kt` | Pixel read and flow decision for the Normal-Career-vs-Independent-Training mode gate before Start Career (see 17.5) |
+| `ProductionHostScrollRecovery.kt` / `HostAdbInputTransport.kt` | The optional, bounded host-companion swipe recovery rung and its authenticated ADB transport (see 17.4) |
 
 The frontend (`src/`) is a React Native settings and log UI. `src/context/BotStateContext.tsx` holds
 the canonical `Settings` shape; `src/data/characterPresets.ts` holds the preset library. Kotlin reads
@@ -86,7 +89,7 @@ both.
 
 ## 2. The Turn System
 
-A full campaign spans **75 turns** across 3 years plus a finale season:
+A full campaign spans **75 turns** across 3 years plus a finale season (78 turns in Grandmasters):
 
 | Year | Turns | Months |
 |------|-------|--------|
@@ -96,6 +99,8 @@ A full campaign spans **75 turns** across 3 years plus a finale season:
 | **Finale** | 73–75 | Qualifier (73), Semi-Final (74), Finals (75) |
 
 Each year has 12 months with 2 phases each (Early and Late), totaling 24 turns per year. Months run from January through December.
+
+Grandmasters has its own finale: turns 73-77 are training turns and turn 78 is one final race ([section 13](#13-scenario-grandmasters)). The finale row and chart show the other scenarios.
 
 ```mermaid
 gantt
@@ -126,9 +131,9 @@ gantt
 **Key periods:**
 - **Pre-Debut (turns 1–11):** No races are available yet. The bot focuses on training and building relationships.
 - **Summer (turns 37-40 and 61-64):** The bot trains instead of racing: racing requirements and extra races are skipped, unless the in-game race agenda is on with Skip Summer Training for Agenda.
-- **Finale (turns 73–75):** Three mandatory back-to-back races. Injury and consecutive race checks are skipped.
+- **Finale (turns 73-75, not Grandmasters):** Three mandatory back-to-back races. Injury and consecutive race checks are skipped.
 
-**Date detection:** The bot reads the date string from the screen via OCR (e.g., "Classic Year Early Feb") and converts it to an internal turn number. During Pre-Debut, it reads a "turns remaining" countdown instead. During Finale, it detects the goal text or Trackblazer's "X/3" indicator.
+**Date detection:** The bot reads the date string from the screen via OCR (e.g., "Classic Year Early Feb") and converts it to an internal turn number. During Pre-Debut, it reads a "turns remaining" countdown instead. During Finale, it detects the goal text or Trackblazer's "X/3" indicator. In Grandmasters it reads the "GM underway" label and the turns-left counter.
 
 ---
 
@@ -170,7 +175,7 @@ flowchart TD
 - **Dialogs are always checked first.** Any popup (confirmation, warning, tutorial) is handled before any other logic runs.
 - **Main Screen handling** is where the core turn logic lives — stat updates, decision-making, and action execution all happen here.
 - **Training Events** appear after a training or race completes and offer reward choices.
-- **Campaign-specific conditions** (`checkCampaignSpecificConditions()`) allow each scenario to inject custom screen detection: URA Finale's Duel screen, Unity Cup's opponent selection screen, or Grand Concert's concert-pending screen.
+- **Campaign-specific conditions** (`checkCampaignSpecificConditions()`) allow each scenario to inject custom screen detection: URA Finale's Duel screen, Unity Cup's opponent selection screen, Grand Concert's concert-pending screen, or Grandmasters' special race day.
 - If no known screen is detected, the bot escalates: it closes an unidentified dialog, nudges the screen, saves diagnostic captures, and stops the run after 25 consecutive unknown ticks.
 
 > [!TIP]
@@ -240,7 +245,7 @@ Thread 8 (racing requirements) is **skipped during summer** since no races are a
 After stat updates, the bot performs several global checks that can stop or pause the campaign:
 
 1. **Pre-Finals Skill Shopping (turn 72):** If the `preFinals` skill plan is enabled, the bot opens the skill shop and purchases skills before entering the finale.
-2. **Adaptive skill triggers:** In Adaptive skill mode, a critical race one or two turns away, or an affordable planned skill, can open the skill screen before the threshold check (see section 13).
+2. **Adaptive skill triggers:** In Adaptive skill mode, a critical race one or two turns away, or an affordable planned skill, can open the skill screen before the threshold check (see section 14).
 3. **Skill Point Threshold:** If skill points reach the configured threshold, the bot either runs the `skillPointCheck` skill plan or stops entirely.
 4. **Stop Before Finals:** If `enableStopBeforeFinals` is on and the bot reaches turn 72, it stops so the user can take over for the finals.
 5. **Stop at Date:** If the current date matches any user-configured stop dates, the bot stops.
@@ -257,6 +262,14 @@ Each scenario can override these hooks to inject custom logic at specific points
 | `onScheduledRacePrepScreen()` | On the Race Prep screen before a scheduled or mandatory race | Trackblazer: use race items (hammers, glow sticks) |
 | `handleRaceEventFallback()` | When a race attempt fails (e.g. consecutive race limit) | Trackblazer: back out and train instead (non-mandatory races only) |
 | `resetDailyFlags()` | When date changes | Reset scenario-specific per-turn flags |
+| `onTrainingFacilityAnalyzed()` | While each training is analyzed | Grandmasters: read the fragment badges |
+| `onTrainingExecuted()` | When a training is committed | Grandmasters: add the fragment to the tracked slots |
+| `grandmastersFragmentContext()` | While trainings are scored | Grandmasters: supply badges and free slots |
+| `selectScenarioEventOptionOverride()` | After default event scoring | Grandmasters: pick a fragment colour |
+| `handleScenarioTryAgain()` | When the Try Again dialog opens | Grandmasters: retry rules for scenario races |
+| `handleStandaloneRace()` | When the bot is already on a race screen | Grandmasters: keep special race handling |
+| `isScenarioHandledDialog()` | When the shared handler does not know a dialog | Grandmasters: keep Wisdom Acquired from being reported as unknown |
+| `onCareerReenteredFromLobby()` | After a lobby re-entry or game reopen | Clear same-turn scenario state |
 
 The hooks above fire at points *within* a turn. Separately, a scenario subclass can override these
 core `Campaign` members, which define the turn itself:
@@ -267,7 +280,7 @@ core `Campaign` members, which define the turn itself:
 | `handleMainScreen()` | Decides the next action while on the Home training screen |
 | `handleRaceEvents(isScheduledRace)` | Scenario-specific race entry. Trackblazer, for example, restricts which prediction tiers it will enter |
 | `handleDialogs(dialog, args)` | Dialog dispatch; cascades to `DialogHandler` for dialogs shared across scenarios |
-| `checkCampaignSpecificConditions()` | Screen detection a scenario owns. Unity Cup: the opponent selection screen. Grand Concert: the concert-pending screen (its Complete Career screen is recognised by `checkEndScreen` instead, so the shared career-end path owns it) |
+| `checkCampaignSpecificConditions()` | Screen detection a scenario owns. Unity Cup: the opponent selection screen. Grand Concert: the concert-pending screen (its Complete Career screen is recognised by `checkEndScreen` instead, so the shared career-end path owns it). Grandmasters: the special race day screen, and a Wisdom Acquired dialog the dialog reader missed |
 | `checkEndScreen()` | Career-end detection. The default matches the shared Complete Career button template; Grand Concert also accepts its own pixel probe, because the probe recognises the screen mid-fade before the template clears its confidence gate, and losing that race once stranded a career with every skill point unspent (2026-07-26) |
 | `openCareerEndSkillScreen()` | How the career-end skill screen is reached. The default clicks the shared Learn button; Grand Concert drains leftover performance points first, then uses the Complete Career layout's own Skills button, because the shared template does not exist on that screen. A drain that never saw the Lessons list stays retryable rather than counting as done |
 | `shouldRecoverMood(sourceBitmap)` | Mood-floor check, configurable through the `moodFloor` setting |
@@ -494,6 +507,8 @@ Once a race is selected:
 3. **Retries:** If a race is lost and retries are enabled, the bot can retry it from the game's Try Again dialog, which the game offers when a career goal race is lost. A retry uses the daily free retry or an Alarm Clock you hold; with neither left, the game offers to buy one for 10 carats and `alarmClockPolicy` decides (`Never` by default; `GoalRaces` buys only to retry a lost goal race; the others go by the race's grade). A lost goal race may use the rest of the career's retry budget (3, or 5 in Trackblazer), because losing it ends the career; once a purchase is declined, the race is not retried again. Any other race where Try Again appears gets at most 1 retry, and the bot never retries a race it won or a goal it passed. Each retry logs what it spends (the daily free retry or an Alarm Clock, and whether `alarmClockPolicy` buys one when none is held) and what this race's limit and the career's retry budget leave; a closed dialog logs the rule that stopped the retry.
 4. **Complete Career on Failure:** Only read when Disable Race Retries is on. If a mandatory race is lost and no daily free retry is used, this setting makes the bot close the Try Again dialog and finish the career instead of stopping. With race retries on, the bot always closes the dialog once its retries run out, and a closed dialog on a goal race records the career as `FORCE_END`.
 
+Grandmasters scenario races follow their own rule: losing one never ends the career ([13.6](#136-special-races)).
+
 > [!CAUTION]
 > With Disable Race Retries on, losing a mandatory race without `enableCompleteCareerOnFailure` will **stop the bot entirely**. If you want fully unattended runs with retries disabled, make sure this setting is enabled.
 
@@ -573,6 +588,8 @@ Everything else, decision logic, training, racing, events, and finale handling, 
 - If `trainWitDuringFinale` is enabled, the bot trains Wit instead of resting between finale races.
 - If `enableStopBeforeFinals` is enabled, the bot stops at turn 72 so the user can manually handle skill purchases or other preparations.
 - If the `preFinals` skill plan is enabled, the bot automatically purchases skills on turn 72 before entering the finale.
+
+Grandmasters has a different finale, see [section 13](#13-scenario-grandmasters).
 
 ---
 
@@ -1236,7 +1253,122 @@ cells get a second read at a lower cutoff.
 
 ---
 
-## 13. Skill Purchasing
+## 13. Scenario: Grandmasters
+
+The bot plays a Grandmasters (Legacies Immortal) career from the first turn to the final race. On top of the shared turn loop, it collects fragments, absorbs Divine Wisdom and runs the scenario's special races.
+
+Turns 1-72 follow the usual calendar. Turns 73-77 are five more training turns with the Infirmary still open, and turn 78 is one final race.
+
+Base stat caps are Speed 1500, Stamina 1400, Power 1500, Guts 1300 and Wit 1300. Blue Sparks can raise them for a career.
+
+### 13.1 A Grandmasters turn
+
+On a normal turn the bot looks at the fragment tree first, so an absorb can change what it does next.
+
+```mermaid
+flowchart TD
+    Screen["Career screen"] --> Special{"Special race day?"}
+    Special -->|Yes| RunSpecial["Run the special race"]
+    Special -->|No| Ready{"Absorb a ready Wisdom?"}
+    Ready -->|Yes| Absorb["Absorb, then re-read energy and mood"]
+    Ready -->|No| Decide["Train, race or rest"]
+    Absorb --> Decide
+    Decide --> Collect["A training adds its fragment"]
+```
+
+### 13.2 Fragments and Wisdom
+
+The tree has eight slots. A training gives one fragment, or two when it shows an x2 badge. Each fragment has a colour that belongs to a goddess:
+
+| Colour | Goddess |
+|---|---|
+| Red | Darley Arabian |
+| Blue | Godolphin Barb |
+| Yellow | Byerley Turk |
+
+A full tree gives one Wisdom. Slots 1 and 5 decide which:
+
+| Slots 1 and 5 | Wisdom you get |
+|---|---|
+| Same colour | That colour |
+| Different colours | Whichever of the two fills more of the eight slots |
+| Different colours, equal count | The game picks. The bot reads the result from the screen |
+
+### 13.3 When the bot absorbs
+
+| Ready Wisdom | Absorbs | Waits |
+|---|---|---|
+| Blue or Yellow | As soon as it is ready | On race days, and when energy is below 35% |
+| Red | Outside the waiting turns, and on a goal or scheduled race day | On turns 20-23, 44-47, 68-71 and 74-77, to save it for the next scenario race |
+| Colour unreadable | Never | Until the colour can be read |
+
+### 13.4 Events
+
+In **A Change of Pace with the Goddesses**, the bot picks the fragment colour when it can change your Wisdom:
+
+| Next fragment lands in | On turns 41-47 and 65-71 | On other turns |
+|---|---|---|
+| Slot 1 | Red | Usual scoring |
+| Slot 5 | Red | Same colour as slot 1 |
+| Slots 6-8, while slots 1 and 5 differ and either can still win | Red if it is one of the two, otherwise the colour in the lead | The colour in the lead |
+
+Every other case uses the usual event scoring. If the two colours are level, the usual scoring breaks the tie.
+
+In **Those Who Ran Before**, the bot chooses among goddesses at Insight Level 4 or higher: Darley first, then Byerley, then Godolphin. With none at that level, it takes Darley.
+
+Your own event overrides win over both rules.
+
+### 13.5 Training
+
+Training is scored as in the shared system. From Classic Year, an x2 fragment adds 10% to that training's score when at least two slots are free. This mostly settles near-ties.
+
+### 13.6 Special races
+
+There are four scenario races. The first three have their own race day and open straight into Race Details:
+
+| Race | When | Carats are spent only if **Alarm Clock Carat Policy** is |
+|---|---|---|
+| Growth Race | After turn 24 | `Always` |
+| WBC | After turn 48 | `Always` |
+| SWBC | After turn 72 | `Always` |
+| Final race (30,000 fans) | Turn 78 | `G1 + Finale` or `Always` |
+
+Losing one of them never ends the career. With retries on, the bot retries a race at most once, using the daily free retry or an Alarm Clock you hold.
+
+With none left, the last column decides whether it buys a clock. If it does not retry, it cancels and plays on.
+
+With **Disable Race Retries** on, only the daily free retry can be used, and only with **Allow Daily Free Race Retry** on.
+
+If the bot cannot open a special race four times in a row, it stops and keeps the career. A restart in the middle of a special race keeps this retry handling for up to 24 hours.
+
+### 13.7 What you set
+
+Grandmasters has no settings of its own. Pick the scenario on the Home page, or apply a preset.
+
+Every trainee has a Grandmasters preset. [PRESETS_GUIDE.md](PRESETS_GUIDE.md#which-scenario) explains how they are built.
+
+<details>
+<summary>Implementation notes</summary>
+
+| Part | Where |
+|---|---|
+| Scenario flow | `bot/campaigns/Grandmasters.kt` |
+| Scenario key, aliases and base stat caps | `bot/GrandmastersScenario.kt` |
+| Absorb rules | `bot/GrandmastersAbsorbPolicy.kt` |
+| Screen reading, Wisdom colour and event rules | `utils/GrandmastersProbes.kt` |
+
+- A career is recognised as Grandmasters by the Tree button, or by the top header when no other scenario's marker shows.
+- Infirmary and Recreation use Grandmasters button templates.
+- Each fragment slot reads as a colour, empty or unreadable. Training and event rules that need a slot count stay off when the read is unclear.
+- Training's estimate of the finale bonus is 20 per stat for the single race on turn 78.
+- The pending special race is stored in queue state under `gmPendingSpecialRace` and is tied to the trainee.
+- Log tags: `[GRANDMASTERS] [ABSORB]` (with the deciding `rule=`), `[GRANDMASTERS] [FRAGMENTS]` and `[GRANDMASTERS] [PROGENITORS]`.
+
+</details>
+
+---
+
+## 14. Skill Purchasing
 
 Skill buying is driven by `SkillPlan.kt` and runs at defined checkpoints, not continuously. The
 strategy is selected per checkpoint by the `SkillPlan.SpendingStrategy` enum:
@@ -1488,7 +1620,7 @@ evolve" per block if a card cannot be read, using both OCR and the `skill_dont_e
 template) or selects "Don't evolve" for every skill when off. Runs that stop at the career end
 screen still leave the evolution choice to the player.
 
-## 14. Spark Reroll and the Selection Chooser
+## 15. Spark Reroll and the Selection Chooser
 
 The career-end sparks flow lives in the between-run navigator (`CareerLaunchNavigator`), not
 in Campaign: by the time the SPARKS screen appears the career task has already returned. The
@@ -1659,7 +1791,7 @@ page change, winner scoring on live data, the verified-winner Confirm, the confi
 check, the kept and choice records on a spend career, and the no-spend keep confirmation --
 all supervised territory for the next career.
 
-## 15. The Start Persistence Barrier
+## 16. The Start Persistence Barrier
 
 Applying a preset on Home updates React state immediately (the preset row shows the new
 trainee at once) but persists asynchronously: `saveSettings` batches every row through one
@@ -1733,14 +1865,14 @@ documented follow-up; until then, run settings should not be edited mid-career.
 
 ---
 
-## 16. Career Launch: Build-Aware Launch, Smart Borrow, and Recovery
+## 17. Career Launch: Build-Aware Launch, Smart Borrow, and Recovery
 
 The Support Formation screen's friend-slot borrow and the final Start Career press are the two most
 consequential taps in a launch -- a wrong borrow or a wrong career mode cannot be undone without
 losing TP. This section covers the production launch machinery that guards both, on top of the
-Start Persistence Barrier in section 15.
+Start Persistence Barrier in section 16.
 
-### 16.1 Build-Aware Launch (opt-in, fails closed)
+### 17.1 Build-Aware Launch (opt-in, fails closed)
 
 Behind `runQueue.enableBuildAwareLaunch` (default off; `RunQueueSettings`), a launch borrows and
 starts through one transaction (`prepareBuildAwareLaunchToReady` in `CareerLaunchNavigator.kt`)
@@ -1757,14 +1889,14 @@ instead of the legacy borrow path:
    coordinates and limit-break reads are not trustworthy.
 3. **Owned-deck integrity anchor.** The active support deck number is read before the borrow touches
    anything, and again after, so a launch cannot silently drift onto a different saved deck.
-4. **Pre-tap revalidation and post-selection verification.** See 16.2 and 16.3.
+4. **Pre-tap revalidation and post-selection verification.** See 17.2 and 17.3.
 5. **Gated Start Career.** `BuildAwareLaunchGate.canStartCareer` is the only path to the Start
    Career press; it requires the transaction state to be exactly `READY_TO_START_CAREER`. There is
    no legacy fallback -- a blocked transaction rolls any already-committed borrow back through the
    proven Remove path and fails the launch closed, so no career ever starts on an unverified or
    substituted borrow.
 
-### 16.2 Pre-tap revalidation
+### 17.2 Pre-tap revalidation
 
 Once the locator resolves a row, the picker is reopened and the intended card is selected by full
 identity (character + title + limit break) with an immediate re-read: the selector re-reads each
@@ -1773,14 +1905,14 @@ coordinate the locator saw earlier. This is what stops a tap from landing on a s
 on a different copy of the same card at a different limit break -- the failure mode of the older
 text-only match.
 
-### 16.3 Post-selection verification
+### 17.3 Post-selection verification
 
 After the tap, `borrowPostSelectionValidationGate` checks that the friend slot actually committed
 the intended card, that a fresh verifier ran (not a cached one), and that the screen returned to
 Support Formation, before the transaction is allowed to proceed toward Start Career. Any gap here
 blocks the launch with a named reason rather than assuming the tap landed.
 
-### 16.4 Accessibility-first scroll/recovery, and the optional host companion rung
+### 17.4 Accessibility-first scroll/recovery, and the optional host companion rung
 
 Scrolling the Borrow Card list during a real launch (`borrowWalker` in `CareerLaunchNavigator.kt`)
 always tries Accessibility gesture dispatch first (`recoverGestureDispatch`, the same mechanism
@@ -1807,7 +1939,7 @@ The same rung backs the read-only Debug Settings swipe diagnostics (`debug-host-
 `debug-host-legacy-swipe-test`); see [`tools/host-companion/README.md`](tools/host-companion/README.md)
 for pairing and the Windows-side helper.
 
-### 16.5 Normal Career mode verification before Start Career
+### 17.5 Normal Career mode verification before Start Career
 
 The Final Confirmation screen defaults to whichever mode (Normal Career or Independent Training)
 was last started, so it can open on either tab. `FinalConfirmationModeGate.kt` requires a positive

@@ -98,13 +98,15 @@ Any trainee with a green chip for a scenario is a good pick for it. Beyond that:
   Trackblazer mismatch.
 - **Grand Concert** presets exist for every trainee. They are derived from that trainee's URA Finale
   build (see below), so they inherit her training identity.
-- **Grandmasters** presets also exist for every trainee, derived from each URA Finale build with
-  Grandmasters stat caps (1500/1400/1500/1300/1300), stamina floors (Mile 625, Medium 850, Long
-  1050+), Power 1200 floor for Sprint/Mile/Medium, goddess rare skill tails (Wisdom of the Sun
-  then Wisdom of the Earth), distance locks for trainees whose goal chains otherwise push scenario
-  races into weak distances, and training-distance switches where goals land scenario races on a
-  different distance than URA (Daiwa Scarlet on Medium, Vodka on Mile; Gold Ship and Super Creek
-  keep Long stamina for their 3000m/3200m goals while expecting Medium scenario races).
+- **Grandmasters** presets exist for every trainee too, each built from her URA Finale preset. What
+  changes:
+  - Stat targets stay within the Grandmasters caps (1500/1400/1500/1300/1300).
+  - Stamina targets are at least 625 on Mile, 850 on Medium and 1050 on Long builds.
+  - Power targets are at least 1200 on Sprint, Mile and Medium builds.
+  - Skill plans end with Wisdom of the Sun, then Wisdom of the Earth.
+  - The Racing Plan is off.
+  - Some trainees are limited to certain distances, so scenario races do not land on a weak one.
+  - Daiwa Scarlet trains Medium and Vodka trains Mile, to match their scenario races.
 
 ## Grand Concert presets are derived
 

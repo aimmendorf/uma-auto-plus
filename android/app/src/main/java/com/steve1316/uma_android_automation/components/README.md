@@ -28,8 +28,8 @@ For `ComplexComponentInterface` and `MultiStateButtonInterface`, the only differ
 A scenario can restyle a button the rest of the game shares, and the stock template then scores just
 under the match threshold instead of failing loudly, so the click silently finds nothing. When that
 happens, add a separate component with its own template cut from a live capture of that scenario
-(`ButtonRacesGrandConcert`, `ButtonInfirmaryGrandConcert` and the five `ButtonTraining*GrandConcert` entries are the current
-examples) and pick between them at the call site on the active scenario. Do not lower the confidence
+(`ButtonRacesGrandConcert`, `ButtonInfirmaryGrandConcert`, the five `ButtonTraining*GrandConcert` entries,
+`ButtonInfirmaryGrandmasters` and `ButtonRecreationGrandmasters` are current examples) and pick between them at the call site on the active scenario. Do not lower the confidence
 threshold to make one template cover both: that widens every other match too. Verify a new variant
 scores near 1.0 on captures of the scenario it targets and clearly below the threshold on screens it
 must not match.

@@ -9,9 +9,9 @@ Two files split the job.
 
 - **`src/data/characterPresets.ts`** owns the presets themselves: `basePresets` (the hand-written
   entries), `grandConcertFrom(...)` and the `grandConcertPresets` it derives from each trainee's URA
-  Finale preset, and the `trainerAdvisories` / `avoidAdvisoryFor` scenario-fit metadata. The
-  exported `characterPresets` is `basePresets` concatenated with `grandConcertPresets`. Add or edit
-  a preset here.
+  Finale preset, `grandmastersFrom(...)` and the `grandmastersPresets` derived the same way, and the
+  `trainerAdvisories` / `avoidAdvisoryFor` scenario-fit metadata. The exported `characterPresets` is
+  `basePresets`, then `grandConcertPresets`, then `grandmastersPresets`. Add or edit a preset here.
 - **`src/data/presetMeta.ts`** owns per-character lookup and status metadata that is not specific to
   one preset: base-outfit resolution (`presetCharacter`, `presetOutfit`, `characterBaseOutfits`) and
   validation status (`presetValidation`, `validatedPresets`). Update this file when a trainee's
@@ -25,7 +25,7 @@ the applied-racing snapshot. Renaming one is a migration, not a cosmetic edit.
 ```typescript
 export interface CharacterPreset {
     name: string                     // Display name, e.g. "El Condor Pasa"
-    scenario: string                 // "URA Finale" | "Unity Cup" | "Trackblazer" | "Grand Concert"
+    scenario: string                 // "URA Finale" | "Unity Cup" | "Trackblazer" | "Grand Concert" | "Grandmasters"
     traineeName?: string             // In-game trainee to select, when it differs from the display name
     settings: DeepPartial<Settings>  // Partial settings, merged over the defaults
 }
@@ -159,13 +159,27 @@ keep their URA weighting** and priority and only raise Wit to 1100. A stat targe
 a ceiling: raising Speed on a stayer pulls training away from the Stamina her goal races need. The
 test asserts no derived target exceeds a Grand Concert stat cap.
 
+### Grandmasters entries
+
+There is nothing to add by hand: every URA Finale preset gets a Grandmasters twin through
+`grandmastersFrom`. The helper changes these things:
+
+- Sets the scenario in both places.
+- Turns the Racing Plan off and drops any skill-spend objective.
+- Ends each skill plan with Wisdom of the Sun and Wisdom of the Earth, and removes Wisdom of the Sea.
+- Raises the Stamina and Power targets to the Grandmasters floors and limits targets to its stat caps.
+
+The helper throws if the preset's `training.preferredDistanceOverride` is not `Sprint`, `Mile`,
+`Medium` or `Long`. Per-trainee distance changes go in `GRANDMASTERS_OVERRIDES`.
+
 ## Roster counts
 
-**Do not count presets by grepping `scenario:` lines.** Derived Grand Concert twins are not literals
-in the file, and `grandConcertFrom`'s own body adds a matching line.
+**Do not count presets by grepping `scenario:` lines.** Derived Grand Concert and Grandmasters twins
+are not literals in the file, and the bodies of `grandConcertFrom` and `grandmastersFrom` add matching
+lines.
 
 The "locks the roster totals the docs quote" test in `src/data/__tests__/characterPresets.test.ts`
-is the authority for the total, the Grand Concert count, and `name|scenario` uniqueness. Update it
+is the authority for the total, the Grand Concert and Grandmasters counts, and `name|scenario` uniqueness. Update it
 in the same change as the preset.
 
 Skill-id and race-id checks exist only for the specific trainees the suite explicitly covers.
