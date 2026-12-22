@@ -38,9 +38,10 @@ class InPlaceUpgradeRowTest {
     private val mediumStraightawaysUp = data(201101, "Medium Straightaways ◎", 20011, 110, downgrade = 201102)
     private val cornerRecovery = data(200352, "Corner Recovery ○", 20021, 170, upgrade = 200351, downgrade = 200353)
     private val swingingMaestro = data(200351, "Swinging Maestro", 20022, 170, downgrade = 200352)
-    private val firmConditionsX = data(200153, "Firm Conditions ×", 10034, 50, upgrade = 200152, downgrade = 200154)
+    private val firmConditionsX = data(200153, "Firm Conditions ×", 10034, 50, upgrade = 200152)
     private val firmConditions = data(200152, "Firm Conditions ○", 10031, 90, upgrade = 200151, downgrade = 200153)
-    private val firmConditionsUp = data(200151, "Firm Conditions ◎", 10031, 110, downgrade = 200152)
+    private val firmConditionsUp = data(200151, "Firm Conditions ◎", 10031, 110, upgrade = 200154, downgrade = 200152)
+    private val firmConditionsGold = data(200154, "Firm Course Menace", 10032, 180, downgrade = 200151)
     private val fukushimaX = data(200103, "Fukushima Racecourse ×", 10024, 40, upgrade = 200102)
     private val fukushima = data(200102, "Fukushima Racecourse ○", 10021, 70, upgrade = 200101, downgrade = 200103)
     private val fukushimaUp = data(200101, "Fukushima Racecourse ◎", 10021, 90, downgrade = 200102)
@@ -144,6 +145,7 @@ class InPlaceUpgradeRowTest {
         assertTrue(inPlaceRowProvesOwnedPrev(leftHandedUp, leftHanded))
         assertTrue(inPlaceRowProvesOwnedPrev(mediumStraightawaysUp, mediumStraightaways))
         assertTrue(inPlaceRowProvesOwnedPrev(firmConditionsUp, firmConditions))
+        assertFalse(inPlaceRowProvesOwnedPrev(firmConditionsGold, firmConditionsUp), "a gold upgrade past ◎ is not an in-place ◎")
         assertFalse(inPlaceRowProvesOwnedPrev(firmConditions, firmConditionsX), "a ○ title proves no ×")
         assertFalse(inPlaceRowProvesOwnedPrev(swingingMaestro, cornerRecovery), "a gold is not an in-place ◎")
         assertFalse(inPlaceRowProvesOwnedPrev(kyotoUp, leftHanded), "another chain's ○")
@@ -170,6 +172,6 @@ class InPlaceUpgradeRowTest {
         assertTrue(twin >= 0 && twin < resolver.indexOf("val row: SkillListEntry = entries[name]"), "the × rule runs before the in-place lookup")
         val proves: Int = resolver.indexOf("inPlaceRowProvesOwnedPrev(row.skillData, prev.skillData)")
         assertTrue(proves >= 0 && proves < resolver.indexOf("val owned: Set<String>"), "a ◎ read marks its ○ before the upgrade check")
-        assertTrue(resolver.substring(proves).substringBefore("}").let { it.contains("prev.bIsObtained = true") && it.contains("prev.bIsVirtual = true") })
+        assertTrue(resolver.substring(proves).substringBefore("}").let { it.contains("prev.setObtainedByScan(true)") && it.contains("prev.bIsVirtual = true") })
     }
 }

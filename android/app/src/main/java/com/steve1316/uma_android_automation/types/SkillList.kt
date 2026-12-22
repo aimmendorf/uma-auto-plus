@@ -1846,7 +1846,7 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
         }
 
         // Update the entry's status and detected price.
-        entry.bIsObtained = ownedAfterScan(bIsObtained, entry.name, ownedThisSession)
+        entry.setObtainedByScan(ownedAfterScan(bIsObtained, entry.name, ownedThisSession))
         entry.bIsVirtual = false
         entry.updateScreenPrice(parsedPrice)
 
@@ -1867,7 +1867,7 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
         val prev: SkillListEntry? = row.prev
         if (prev != null && !prev.bIsObtained && inPlaceRowProvesOwnedPrev(row.skillData, prev.skillData)) {
             // Marked like a resolved ○ below, so the ◎ rates only its own gain over the ○ and a plan reset keeps the ○.
-            prev.bIsObtained = true
+            prev.setObtainedByScan(true)
             prev.bIsVirtual = true
         }
         val owned: Set<String> = campaign.trainee.ownedSkillNames + ownedThisSession
@@ -1882,7 +1882,7 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
         }
         val resolved: String = inPlaceUpgradeRowName(row.skillData, upgrade.skillData, price, rowObtained, owned)
         if (resolved == name) return name
-        row.bIsObtained = true
+        row.setObtainedByScan(true)
         row.bIsVirtual = true
         if (upgradeRowsLogged.add(name)) {
             MessageLog.i(TAG, "[SKILLS] \"$name\" is owned or its row price $price is above its cost ${row.skillData.cost}: reading the row as its upgrade \"$resolved\".")
@@ -1925,7 +1925,7 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
         }
 
         // Update the entry with detected data.
-        entry.bIsObtained = ownedAfterScan(bIsObtained, entry.name, ownedThisSession)
+        entry.setObtainedByScan(ownedAfterScan(bIsObtained, entry.name, ownedThisSession))
         entry.bIsVirtual = false
         entry.updateScreenPrice(skillPrice)
 

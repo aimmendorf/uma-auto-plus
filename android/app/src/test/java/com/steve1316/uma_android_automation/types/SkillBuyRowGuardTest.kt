@@ -108,7 +108,7 @@ class SkillBuyRowGuardTest {
         @Test
         fun `both scan paths apply the owned-this-session set`() {
             for (fn in listOf("fun analyzeSkillListEntry(", "fun analyzeSkillListEntryThreadSafe(")) {
-                assertTrue(body(fn).contains("entry.bIsObtained = ownedAfterScan(bIsObtained, entry.name, ownedThisSession)"), fn)
+                assertTrue(body(fn).contains("entry.setObtainedByScan(ownedAfterScan(bIsObtained, entry.name, ownedThisSession))"), fn)
             }
         }
 

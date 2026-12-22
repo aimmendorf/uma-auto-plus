@@ -948,8 +948,8 @@
         "precondition": "",
         "inherited": false,
         "community_tier": 0,
-        "upgrade": 201172,
-        "downgrade": null
+        "upgrade": null,
+        "downgrade": 201171
     },
     "Blatant Fear": {
         "id": 300051,
@@ -2040,8 +2040,8 @@
         "precondition": "",
         "inherited": false,
         "community_tier": 0,
-        "upgrade": 201252,
-        "downgrade": null
+        "upgrade": null,
+        "downgrade": 201251
     },
     "Crusader": {
         "id": 201501,
@@ -2783,7 +2783,7 @@
         "inherited": false,
         "community_tier": 0,
         "upgrade": 201451,
-        "downgrade": 201453
+        "downgrade": null
     },
     "End Closer Straightaways ◎": {
         "id": 201451,
@@ -2796,7 +2796,7 @@
         "precondition": "",
         "inherited": false,
         "community_tier": 0,
-        "upgrade": null,
+        "upgrade": 201453,
         "downgrade": 201452
     },
     "Engines LIT!": {
@@ -3048,8 +3048,8 @@
         "precondition": "",
         "inherited": false,
         "community_tier": 1,
-        "upgrade": 200193,
-        "downgrade": null
+        "upgrade": null,
+        "downgrade": 200191
     },
     "Fall Runner ×": {
         "id": 200193,
@@ -3063,7 +3063,7 @@
         "inherited": false,
         "community_tier": null,
         "upgrade": 200192,
-        "downgrade": 200194
+        "downgrade": null
     },
     "Fall Runner ○": {
         "id": 200192,
@@ -3090,7 +3090,7 @@
         "precondition": "",
         "inherited": false,
         "community_tier": 1,
-        "upgrade": null,
+        "upgrade": 200194,
         "downgrade": 200192
     },
     "Familiar Ground": {
@@ -3315,7 +3315,7 @@
         "inherited": false,
         "community_tier": null,
         "upgrade": 200152,
-        "downgrade": 200154
+        "downgrade": null
     },
     "Firm Conditions ○": {
         "id": 200152,
@@ -3342,7 +3342,7 @@
         "precondition": "",
         "inherited": false,
         "community_tier": 0,
-        "upgrade": null,
+        "upgrade": 200154,
         "downgrade": 200152
     },
     "Firm Course Menace": {
@@ -3356,8 +3356,8 @@
         "precondition": "",
         "inherited": false,
         "community_tier": 0,
-        "upgrade": 200153,
-        "downgrade": null
+        "upgrade": null,
+        "downgrade": 200151
     },
     "Firm Resolve": {
         "id": 202462,
@@ -3412,8 +3412,8 @@
         "precondition": "",
         "inherited": false,
         "community_tier": 1,
-        "upgrade": 201102,
-        "downgrade": null
+        "upgrade": null,
+        "downgrade": 201101
     },
     "Flashy☆Landing": {
         "id": 100241,
@@ -3693,7 +3693,7 @@
         "inherited": false,
         "community_tier": 0,
         "upgrade": 201251,
-        "downgrade": 201253
+        "downgrade": null
     },
     "Front Runner Corners ◎": {
         "id": 201251,
@@ -3706,7 +3706,7 @@
         "precondition": "",
         "inherited": false,
         "community_tier": 0,
-        "upgrade": null,
+        "upgrade": 201253,
         "downgrade": 201252
     },
     "Front Runner Savvy ○": {
@@ -5765,7 +5765,7 @@
         "inherited": false,
         "community_tier": null,
         "upgrade": 200062,
-        "downgrade": 200064
+        "downgrade": null
     },
     "Kyoto Racecourse ○": {
         "id": 200062,
@@ -5792,7 +5792,7 @@
         "precondition": "",
         "inherited": false,
         "community_tier": null,
-        "upgrade": null,
+        "upgrade": 200064,
         "downgrade": 200062
     },
     "LOL I'm on FIRE!": {
@@ -5863,7 +5863,7 @@
         "inherited": false,
         "community_tier": 0,
         "upgrade": 201391,
-        "downgrade": 201393
+        "downgrade": null
     },
     "Late Surger Corners ◎": {
         "id": 201391,
@@ -5876,7 +5876,7 @@
         "precondition": "",
         "inherited": false,
         "community_tier": 0,
-        "upgrade": null,
+        "upgrade": 201393,
         "downgrade": 201392
     },
     "Late Surger Savvy ○": {
@@ -5919,7 +5919,7 @@
         "inherited": false,
         "community_tier": 0,
         "upgrade": 201381,
-        "downgrade": 201383
+        "downgrade": null
     },
     "Late Surger Straightaways ◎": {
         "id": 201381,
@@ -5932,7 +5932,7 @@
         "precondition": "",
         "inherited": false,
         "community_tier": 0,
-        "upgrade": null,
+        "upgrade": 201383,
         "downgrade": 201382
     },
     "Latent One": {
@@ -6381,7 +6381,7 @@
         "inherited": false,
         "community_tier": 0,
         "upgrade": 201171,
-        "downgrade": 201173
+        "downgrade": null
     },
     "Long Straightaways ◎": {
         "id": 201171,
@@ -6394,7 +6394,7 @@
         "precondition": "",
         "inherited": false,
         "community_tier": 0,
-        "upgrade": null,
+        "upgrade": 201173,
         "downgrade": 201172
     },
     "Longmai Pulse": {
@@ -6731,7 +6731,7 @@
         "inherited": false,
         "community_tier": 0,
         "upgrade": 201111,
-        "downgrade": 201113
+        "downgrade": null
     },
     "Medium Corners ◎": {
         "id": 201111,
@@ -6744,7 +6744,7 @@
         "precondition": "",
         "inherited": false,
         "community_tier": 0,
-        "upgrade": null,
+        "upgrade": 201113,
         "downgrade": 201112
     },
     "Medium Race Enthusiast": {
@@ -6773,7 +6773,7 @@
         "inherited": false,
         "community_tier": 1,
         "upgrade": 201101,
-        "downgrade": 201103
+        "downgrade": null
     },
     "Medium Straightaways ◎": {
         "id": 201101,
@@ -6786,7 +6786,7 @@
         "precondition": "",
         "inherited": false,
         "community_tier": 1,
-        "upgrade": null,
+        "upgrade": 201103,
         "downgrade": 201102
     },
     "Meticulous Measures": {
@@ -6968,8 +6968,8 @@
         "precondition": "",
         "inherited": false,
         "community_tier": 0,
-        "upgrade": 201452,
-        "downgrade": null
+        "upgrade": null,
+        "downgrade": 201451
     },
     "Morioka Racecourse ×": {
         "id": 202223,
@@ -8872,8 +8872,8 @@
         "precondition": "",
         "inherited": false,
         "community_tier": 0,
-        "upgrade": 201112,
-        "downgrade": null
+        "upgrade": null,
+        "downgrade": 201111
     },
     "Reignition": {
         "id": 201291,
@@ -8998,8 +8998,8 @@
         "precondition": "",
         "inherited": false,
         "community_tier": 0,
-        "upgrade": 200013,
-        "downgrade": null
+        "upgrade": null,
+        "downgrade": 200011
     },
     "Right-Handed ×": {
         "id": 200013,
@@ -9013,7 +9013,7 @@
         "inherited": false,
         "community_tier": null,
         "upgrade": 200012,
-        "downgrade": 200014
+        "downgrade": null
     },
     "Right-Handed ○": {
         "id": 200012,
@@ -9040,7 +9040,7 @@
         "precondition": "",
         "inherited": false,
         "community_tier": 0,
-        "upgrade": null,
+        "upgrade": 200014,
         "downgrade": 200012
     },
     "Rigorous Rest": {
@@ -9516,8 +9516,8 @@
         "precondition": "",
         "inherited": false,
         "community_tier": 0,
-        "upgrade": 201392,
-        "downgrade": null
+        "upgrade": null,
+        "downgrade": 201391
     },
     "Sharp Gaze": {
         "id": 201442,
@@ -9558,8 +9558,8 @@
         "precondition": "",
         "inherited": false,
         "community_tier": 0,
-        "upgrade": 201382,
-        "downgrade": null
+        "upgrade": null,
+        "downgrade": 201381
     },
     "Sharp Turns ×": {
         "id": 202243,
@@ -9684,8 +9684,8 @@
         "precondition": "",
         "inherited": false,
         "community_tier": 0,
-        "upgrade": 200962,
-        "downgrade": null
+        "upgrade": null,
+        "downgrade": 200961
     },
     "Shocking Sweep": {
         "id": 106101111,
@@ -10133,7 +10133,7 @@
         "inherited": false,
         "community_tier": null,
         "upgrade": 200172,
-        "downgrade": 200174
+        "downgrade": null
     },
     "Spring Runner ○": {
         "id": 200172,
@@ -10160,7 +10160,7 @@
         "precondition": "",
         "inherited": false,
         "community_tier": 1,
-        "upgrade": null,
+        "upgrade": 200174,
         "downgrade": 200172
     },
     "Spring Spectacle": {
@@ -10174,8 +10174,8 @@
         "precondition": "",
         "inherited": false,
         "community_tier": 1,
-        "upgrade": 200173,
-        "downgrade": null
+        "upgrade": null,
+        "downgrade": 200171
     },
     "Spring from the Earth": {
         "id": 105701211,
@@ -10245,7 +10245,7 @@
         "inherited": false,
         "community_tier": 0,
         "upgrade": 200961,
-        "downgrade": 200963
+        "downgrade": null
     },
     "Sprint Straightaways ◎": {
         "id": 200961,
@@ -10258,7 +10258,7 @@
         "precondition": "",
         "inherited": false,
         "community_tier": 0,
-        "upgrade": null,
+        "upgrade": 200963,
         "downgrade": 200962
     },
     "Sprinting Gear": {
@@ -12386,8 +12386,8 @@
         "precondition": "",
         "inherited": false,
         "community_tier": 2,
-        "upgrade": 200063,
-        "downgrade": null
+        "upgrade": null,
+        "downgrade": 200061
     },
     "You Can't Handle Me ☆": {
         "id": 100402111,

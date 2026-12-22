@@ -1840,11 +1840,7 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
 
         // Determine if there are other in-place versions of this skill that need to be purchased.
         if (entry.bIsInPlace) {
-            val namesToBuy: List<String> =
-                listOf(entry.name) +
-                    entry.getUpgradeNames().filter { it in skillsToBuy && it !in skillList.deadTapSkills }
-
-            for (name in namesToBuy) {
+            for (name in namesBoughtOnInPlaceRow(entry, skillsToBuy, skillList.deadTapSkills)) {
                 val spBeforeBuy: Int = skillList.skillPoints
                 val purchaseResult: SkillListEntry? = skillList.buySkill(name, point)
                 if (purchaseResult != null) {
@@ -2483,6 +2479,10 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
         )
     }
 }
+
+/** The skills one in-place row can sell in turn. A gold past them has its own row, so a tap here would buy the ◎ in its name. */
+internal fun namesBoughtOnInPlaceRow(entry: SkillListEntry, skillsToBuy: List<String>, deadTapSkills: Set<String>): List<String> =
+    listOf(entry.name) + entry.getUpgrades().takeWhile { it.bIsInPlace }.map { it.name }.filter { it in skillsToBuy && it !in deadTapSkills }
 
 internal data class StagedSkillBuy(
     val name: String,
