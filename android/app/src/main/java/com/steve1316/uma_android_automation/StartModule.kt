@@ -241,6 +241,10 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
         @Volatile
         internal var lastCareerEndSparks: CareerEndSparks? = null
 
+        /** Also latches unreadable Details cards across navigator instances for the same career. */
+        @Volatile
+        internal var lastCareerEndActualScore: CareerEndActualScore? = null
+
         /** Bumped after every career-end stash, so a run can tell its own stash from one a previous run left. */
         @Volatile
         var lastCareerEndSeq: Long = 0L
@@ -720,6 +724,9 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             val supportDeckByIndex: List<Int> = emptyList(),
             // Optional per-slot preferred Smart Borrow card override (blank = use queue borrow).
             val preferredBorrowByIndex: List<String> = emptyList(),
+            // Optional per-slot custom Legacy 1 / Legacy 2 JSON selectors (blank = use Auto-Select).
+            val legacy1ByIndex: List<String> = emptyList(),
+            val legacy2ByIndex: List<String> = emptyList(),
         ) {
             val count: Int get() = inGameNames.size
 
@@ -731,6 +738,12 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
 
             /** Optional preferred Smart Borrow override for rotation slot [index], or empty when absent. */
             fun preferredBorrowForIndex(index: Int): String = preferredBorrowByIndex.getOrElse(index) { "" }.trim()
+
+            /** Optional custom Legacy 1 JSON override for rotation slot [index], or empty when absent. */
+            fun legacy1ForIndex(index: Int): String = legacy1ByIndex.getOrElse(index) { "" }.trim()
+
+            /** Optional custom Legacy 2 JSON override for rotation slot [index], or empty when absent. */
+            fun legacy2ForIndex(index: Int): String = legacy2ByIndex.getOrElse(index) { "" }.trim()
 
             /** 0-based rotation slot for a 1-based run number (blocks of [switchEvery], cycling). */
             fun indexForRun(run: Int): Int {
@@ -1860,6 +1873,8 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             var excludes: List<List<String>> = emptyList()
             var supportDecks: List<Int> = emptyList()
             var preferredBorrows: List<String> = emptyList()
+            var legacy1List: List<String> = emptyList()
+            var legacy2List: List<String> = emptyList()
             try {
                 val arr = JSONArray(SettingsHelper.getStringSetting("runQueue", "traineeRotation"))
                 names = (0 until arr.length()).map { arr.getJSONObject(it).optString("inGameName", "") }
@@ -1878,14 +1893,18 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         if (raw in 1..10) raw else 0
                     }
                 preferredBorrows = (0 until arr.length()).map { i -> arr.getJSONObject(i).optString("preferredBorrowName", "").trim() }
+                legacy1List = (0 until arr.length()).map { i -> arr.getJSONObject(i).optJSONObject("legacy1")?.toString() ?: "" }
+                legacy2List = (0 until arr.length()).map { i -> arr.getJSONObject(i).optJSONObject("legacy2")?.toString() ?: "" }
             } catch (e: Exception) {
                 MessageLog.w(TAG, "[ROTATION] Could not parse traineeRotation list: ${e.message}")
                 names = emptyList()
                 excludes = emptyList()
                 supportDecks = emptyList()
                 preferredBorrows = emptyList()
+                legacy1List = emptyList()
+                legacy2List = emptyList()
             }
-            return RotationConfig(names.isNotEmpty(), switchEvery, names, excludes, supportDecks, preferredBorrows)
+            return RotationConfig(names.isNotEmpty(), switchEvery, names, excludes, supportDecks, preferredBorrows, legacy1List, legacy2List)
         }
 
         /**
@@ -2156,6 +2175,12 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             }
         }
 
+        /** Records the active rotation entry's custom Legacy 1 & Legacy 2 selectors in queueState (blank = Auto-Select). */
+        fun setCurrentLegacies(context: Context, legacy1Json: String, legacy2Json: String) {
+            setQueueStateValue(context, "currentLegacy1", legacy1Json.trim())
+            setQueueStateValue(context, "currentLegacy2", legacy2Json.trim())
+        }
+
         /**
          * Marks whether the upcoming launch must switch the in-game trainee. The launch navigator
          * clears this once its Trainee Select handler has selected + verified the target; if it is
@@ -2287,6 +2312,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             setAppliedPresetTrainee(context, target, rotation.excludesForIndex(index))
             setAppliedRotationSupportDeckIndex(context, rotation.supportDeckForIndex(index))
             setAppliedRotationPreferredBorrowName(context, rotation.preferredBorrowForIndex(index))
+            setCurrentLegacies(context, rotation.legacy1ForIndex(index), rotation.legacy2ForIndex(index))
             // Already in-career: no trainee switch can happen for this run, so disarm the backstop.
             setRotationSwitchPending(context, false)
             rotationCursorOffset = rotation.resyncOffsetFor(queueCurrentRun, index)
@@ -3327,6 +3353,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
         setAppliedPresetTrainee(context, target, rotation.excludesForIndex(index))
         setAppliedRotationSupportDeckIndex(context, rotation.supportDeckForIndex(index))
         setAppliedRotationPreferredBorrowName(context, rotation.preferredBorrowForIndex(index))
+        setCurrentLegacies(context, rotation.legacy1ForIndex(index), rotation.legacy2ForIndex(index))
         // Arm the missed-detection backstop only on an actual switch; the navigator clears it when
         // Trainee Select is handled, and fails at Legacy Select if it is still armed.
         setRotationSwitchPending(context, switching)
@@ -3669,7 +3696,10 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             )
         val priorCareerComplete = true
         val navResult = navigateWithDeadline(slotReuse, previousCareerComplete = priorCareerComplete, careerInFlight = true)
-        dupSparksOwnerRun?.let { owner -> attachCareerEndSparks(ledger, owner, seqAfterInitialDuplicate) }
+        dupSparksOwnerRun?.let { owner ->
+            attachCareerEndSparks(ledger, owner, seqAfterInitialDuplicate)
+            attachCareerEndActualScore(ledger, owner, seqAfterInitialDuplicate)
+        }
         if (isOverlayStop(BotService.isRunning, queueStopReason, lastRunPostedException)) {
             queueStopRequested = true
         }
@@ -3834,6 +3864,18 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
         QueueLedger.refreshOpenSession(context, ledger.sessionId, ledger.openJson())
     }
 
+    private fun attachCareerEndActualScore(ledger: SessionLedger, run: Int, runCareerEndSeq: Long?) {
+        val actual = actualScoreForRun(runCareerEndSeq, lastCareerEndActualScore) ?: return
+        runCatching {
+            val record = ledger.recordCareerEndActualScore(run, actual) ?: return
+            StatusBoard.runUpdated(record)
+            QueueLedger.refreshOpenSession(context, ledger.sessionId, ledger.openJson())
+        }.onFailure {
+            if (it is InterruptedException) throw it
+            MessageLog.w(TAG, "[CAREER_ACTUAL] Could not update run $run: $it")
+        }
+    }
+
     /** Records that the session is alive every [QueueLedger.HEARTBEAT_MS], so a later death is dated. */
     private fun startLedgerHeartbeat(sessionId: String): Thread =
         Thread {
@@ -3963,6 +4005,8 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                 MessageLog.w(TAG, "[START] A bot session is already active; ignoring the duplicate start event.")
                 return
             }
+            lastCareerEndSparks = null
+            lastCareerEndActualScore = null
             DeadSessionNotice.cancel(context)
             // Acquire a PARTIAL_WAKE_LOCK for the entire bot session so Android's OomAdjuster
             // doesn't mark the process as 'empty' and SIGKILL it under memory pressure (TRIM_EMPTY).
@@ -4080,6 +4124,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                 if (!(enableRunQueue && rotation.enabled)) {
                     setAppliedRotationSupportDeckIndex(context, 0)
                     setAppliedRotationPreferredBorrowName(context, "")
+                    setCurrentLegacies(context, "", "")
                 }
                 if (enableRunQueue && rotation.enabled) {
                     MessageLog.i(TAG, "[ROTATION] Enabled: ${rotation.count} trainees, switching every ${rotation.switchEvery} run(s).")
@@ -5106,6 +5151,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         val finishedCareer = completedCareerForScenario(effectiveResult.code, runScenario)
                         val finalizeResult = navigateWithDeadline(reuseLastLaunchSetup, finalizeToHome = true, previousCareerComplete = finishedCareer)
                         attachCareerEndSparks(ledger, i, runCareerEndSeq)
+                        attachCareerEndActualScore(ledger, i, runCareerEndSeq)
                         if (finalFinalizeReachedHome(finalizeResult.success, finalizeResult.lastDetectedState)) {
                             MessageLog.i(TAG, "[QUEUE] Career-end flow finished; the game is parked on the home screen.")
                             checkpointFinalRunAtHome(
@@ -5198,6 +5244,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                                 MessageLog.i(TAG, "[QUEUE] Stop after this career: run $i finished. Finishing its career-end flow, then pausing the queue.")
                                 val navResult = navigateWithDeadline(reuseLastLaunchSetup, finalizeToHome = true, previousCareerComplete = careerFinished)
                                 attachCareerEndSparks(ledger, i, runCareerEndSeq)
+                                attachCareerEndActualScore(ledger, i, runCareerEndSeq)
                                 if (!finalFinalizeReachedHome(navResult.success, navResult.lastDetectedState)) {
                                     logNavigationFailure(navResult)
                                     // The career-end steps did not finish: the between-run navigation
@@ -5230,6 +5277,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                             MessageLog.i(TAG, "[QUEUE] Run $i finished a career before misc run ${i + 1}. Finishing its career-end flow to the home screen...")
                             val navResult = navigateWithDeadline(reuseLastLaunchSetup, finalizeToHome = true, previousCareerComplete = careerFinished)
                             attachCareerEndSparks(ledger, i, runCareerEndSeq)
+                            attachCareerEndActualScore(ledger, i, runCareerEndSeq)
                             if (finalFinalizeReachedHome(navResult.success, navResult.lastDetectedState)) {
                                 careerFinished = false
                                 careerInSlot = false
@@ -5312,6 +5360,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                                 // not be claimed as a finished career; the next run carries on appropriately.
                                 val navResult = navigateWithDeadline(nextReuse, previousCareerComplete = careerFinished, careerInFlight = careerInSlot)
                                 attachCareerEndSparks(ledger, i, runCareerEndSeq)
+                                attachCareerEndActualScore(ledger, i, runCareerEndSeq)
                                 if (navResult.careerResumed) previousRunLeftCareer = true
                                 nextRunCareerLaunched = navResult.success && navResult.careerLaunched
                                 if (nextRunCareerLaunched || coldStartFailureLaunchedNewCareer(navResult)) clearPriorCareerInFlightState(context)

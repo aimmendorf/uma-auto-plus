@@ -44,6 +44,8 @@ import com.steve1316.uma_android_automation.bot.FinalizeVerdict
 import com.steve1316.uma_android_automation.bot.Game
 import com.steve1316.uma_android_automation.bot.LaunchDeckObservation
 import com.steve1316.uma_android_automation.bot.LaunchTransactionGate
+import com.steve1316.uma_android_automation.bot.RosterEntryDiagnostics
+import com.steve1316.uma_android_automation.bot.RosterEntryObservation
 import com.steve1316.uma_android_automation.bot.launchBorrowFromTap
 import com.steve1316.uma_android_automation.bot.launchDeckLogLine
 import com.steve1316.uma_android_automation.bot.GrandConcertScenario
@@ -112,6 +114,7 @@ import com.steve1316.uma_android_automation.utils.PostCareerScreenProbes
 import com.steve1316.uma_android_automation.utils.TitleScreenProbe
 import com.steve1316.uma_android_automation.utils.TraineeInDeckProbe
 import com.steve1316.uma_android_automation.utils.TrainingSelectionProbe
+import com.steve1316.uma_android_automation.utils.VeteranIdentityCatalog
 import com.steve1316.uma_android_automation.utils.ProgressEvent
 import com.steve1316.uma_android_automation.utils.ProgressTracker
 import com.steve1316.uma_android_automation.utils.QuickModeGeometry
@@ -158,7 +161,15 @@ import com.steve1316.uma_android_automation.utils.classifyFinalConfirmationMode
 import com.steve1316.uma_android_automation.utils.finalConfirmationScreenPresent
 import com.steve1316.uma_android_automation.utils.LEGACY_EXPECTED_ANCESTORS
 import com.steve1316.uma_android_automation.utils.LegacyAncestorBlock
+import com.steve1316.uma_android_automation.utils.BorrowCardFilterHelper
+import com.steve1316.uma_android_automation.utils.BorrowFilterResult
+import com.steve1316.uma_android_automation.utils.LegacyCardState
+import com.steve1316.uma_android_automation.utils.LegacyGridCell
 import com.steve1316.uma_android_automation.utils.LegacyLineageAccumulator
+import com.steve1316.uma_android_automation.utils.LegacyParentPicker
+import com.steve1316.uma_android_automation.utils.LegacyRatingCellResolution
+import com.steve1316.uma_android_automation.utils.LegacySource
+import com.steve1316.uma_android_automation.utils.LegacyTarget
 import com.steve1316.uma_android_automation.utils.legacyNameOcrRegion
 import com.steve1316.uma_android_automation.utils.readLegacySparkRows
 import com.steve1316.uma_android_automation.bot.LineageAncestorObservation
@@ -180,12 +191,114 @@ import com.steve1316.uma_android_automation.utils.sparkPagerActiveDotIndex
 import com.steve1316.uma_android_automation.utils.sparkPagerStructurePresent
 import com.steve1316.uma_android_automation.utils.sparkRerolledStructurePresent
 import com.steve1316.uma_android_automation.utils.sparkWindowShowsListEnd
+import com.steve1316.uma_android_automation.utils.DETAIL_TITLE_H
+import com.steve1316.uma_android_automation.utils.DETAIL_TITLE_W
+import com.steve1316.uma_android_automation.utils.DETAIL_TITLE_X
+import com.steve1316.uma_android_automation.utils.DETAIL_TITLE_Y
 import com.steve1316.uma_android_automation.utils.swipeCanonical
+import com.steve1316.uma_scoring.scoreToRankLabel
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+/** Visual medal classification stops at S+ (17,499); higher observed scores map deterministically via [scoreToRankLabel]. */
+private const val VISUAL_RANK_UPPER_BOUND = 17_499
+
+private val HIGH_RATING_VISUAL_REJECT_REASONS =
+    setOf("visual_rating_mismatch", "visual_family_mismatch", "visual_family_unresolved")
+
+internal data class OcrRegionPx(val x: Int, val y: Int, val w: Int, val h: Int)
+
+internal fun scaleDetailsTitleBand(width: Int, height: Int): OcrRegionPx =
+    OcrRegionPx(
+        x = DETAIL_TITLE_X * width / 1080,
+        y = DETAIL_TITLE_Y * height / 1920,
+        w = DETAIL_TITLE_W * width / 1080,
+        h = DETAIL_TITLE_H * height / 1920,
+    )
+
+internal fun isUmamusumeDetailsTitle(
+    readFast: () -> String,
+    readThresholdGrayscaleBand: () -> String,
+    readMlKitBand: () -> String,
+): Boolean {
+    fun matches(read: () -> String): Boolean =
+        try {
+            read().uppercase().contains("DETAIL")
+        } catch (e: InterruptedException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+    return matches(readFast) || matches(readThresholdGrayscaleBand) || matches(readMlKitBand)
+}
+
+internal fun careerActualLogLine(actual: CareerEndActualScore, diagnostics: RosterEntryDiagnostics? = null): String {
+    val base = "[CAREER_ACTUAL] seq=${actual.seq} actualScore=${actual.actualScore} actualRank=${actual.actualRank}"
+    if (actual.actualScore != null && actual.actualRank != null) return base
+    val rawRating =
+        diagnostics?.rawRatingOcr
+            ?.replace(Regex("""\s+"""), " ")
+            ?.trim()
+            ?.take(40)
+            ?.let { "\"$it\"" }
+            ?: "null"
+    return "$base rawRatingOcr=$rawRating visualRank=${diagnostics?.visualRank} rankRejectReason=${diagnostics?.rankRejectReason}"
+}
+
+/** Null means no attempt. An attempted read, even a failed one, consumes this career's one Details observation. */
+internal fun capturePostCareerActualScore(
+    followsFinishedCareer: Boolean,
+    seq: Long,
+    previous: CareerEndActualScore?,
+    isDetails: () -> Boolean,
+    readHeader: () -> RosterEntryObservation,
+): CareerEndActualScore? {
+    if (!followsFinishedCareer || seq <= 0 || previous?.seq == seq || !isDetails()) return null
+    val header = runCatching(readHeader).getOrElse {
+        if (it is InterruptedException) throw it
+        null
+    }
+    val rating = header?.rating
+    if (rating == null || rating <= 0) {
+        return CareerEndActualScore(seq, null, null)
+    }
+    val rejectReason = header.diagnostics?.rankRejectReason
+    val resolvedRank =
+        when {
+            rating > VISUAL_RANK_UPPER_BOUND &&
+                (rejectReason == null || rejectReason in HIGH_RATING_VISUAL_REJECT_REASONS) ->
+                scoreToRankLabel(rating)
+            rating <= VISUAL_RANK_UPPER_BOUND &&
+                !header.rank.isNullOrBlank() &&
+                rejectReason == null ->
+                header.rank
+            else -> null
+        }
+    if (resolvedRank.isNullOrBlank()) {
+        return CareerEndActualScore(seq, null, null)
+    }
+    return CareerEndActualScore(seq, rating, resolvedRank)
+}
+
+internal fun careerActualJson(
+    actual: CareerEndActualScore,
+    ts: Long,
+    launchTransactionId: String?,
+    trainee: String?,
+    scenario: String?,
+): JSONObject =
+    JSONObject()
+        .put("type", "career_actual")
+        .put("ts", ts)
+        .put("seq", actual.seq)
+        .put("launchTransactionId", launchTransactionId ?: JSONObject.NULL)
+        .put("trainee", trainee ?: JSONObject.NULL)
+        .put("scenario", scenario ?: JSONObject.NULL)
+        .put("actualScore", actual.actualScore ?: JSONObject.NULL)
+        .put("actualRank", actual.actualRank ?: JSONObject.NULL)
 
 /**
  * The five stat-type counts from their "xN" badge reads, or null when no box read a digit: an absent badge reads empty
@@ -6887,8 +7000,9 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         )
 
     private fun isUmamusumeDetailsScreen(bitmap: Bitmap): Boolean {
-        val title =
-            try {
+        val band = scaleDetailsTitleBand(bitmap.width, bitmap.height)
+        return isUmamusumeDetailsTitle(
+            readFast = {
                 iu.performOCROnRegion(
                     bitmap,
                     (bitmap.width * detailsTitleRegion[0]).toInt(),
@@ -6900,12 +7014,33 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                     scale = 2.0,
                     debugName = "nav_postrun_details_title",
                 )
-            } catch (e: InterruptedException) {
-                throw e
-            } catch (_: Exception) {
-                ""
-            }
-        return title.uppercase().contains("DETAIL")
+            },
+            readThresholdGrayscaleBand = {
+                iu.performOCROnRegion(
+                    bitmap,
+                    band.x,
+                    band.y,
+                    band.w,
+                    band.h,
+                    useThreshold = true,
+                    useGrayscale = true,
+                    debugName = "nav_postrun_details_title_band_thresh",
+                )
+            },
+            readMlKitBand = {
+                iu.performOCROnRegion(
+                    bitmap,
+                    band.x,
+                    band.y,
+                    band.w,
+                    band.h,
+                    useThreshold = false,
+                    useGrayscale = false,
+                    ocrEngine = "mlkit",
+                    debugName = "nav_postrun_details_title_band_mlkit",
+                )
+            },
+        )
     }
 
     /**
@@ -7367,6 +7502,35 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             }
         }
 
+        // A normal Close can match this card too. Share its title check with the wide-Close fallback.
+        val detailsCard by lazy(LazyThreadSafetyMode.NONE) {
+            runCatching { isUmamusumeDetailsScreen(bitmap) }.getOrElse {
+                if (it is InterruptedException) throw it
+                false
+            }
+        }
+        var observedDiagnostics: RosterEntryDiagnostics? = null
+        capturePostCareerActualScore(
+            followsFinishedCareer, StartModule.lastCareerEndSeq, StartModule.lastCareerEndActualScore, { detailsCard },
+        ) {
+            VeteranRosterReader(iu, VeteranIdentityCatalog.loadFromAssets(context))
+                .readFinishedObservation(bitmap, includeCareerInfo = false)
+                .also { observedDiagnostics = it.diagnostics }
+        }?.let { actual ->
+            StartModule.lastCareerEndActualScore = actual
+            MessageLog.i(TAG, careerActualLogLine(actual, observedDiagnostics))
+            runCatching {
+                val row = careerActualJson(
+                    actual, System.currentTimeMillis(), LaunchTransactionGate.active?.id,
+                    StartModule.lastCareerEndTrainee, StartModule.lastCareerEndScenario,
+                )
+                OutcomeCorpus.append(context, row)
+            }.onFailure {
+                if (it is InterruptedException) throw it
+                MessageLog.w(TAG, "[CAREER_ACTUAL] Could not append observation: $it")
+            }
+        }
+
         var clickedButton = ""
         val clicked =
             when {
@@ -7416,7 +7580,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             // Close template first (it sometimes matches), else tap the card's fixed bottom-center
             // Close position. Without this the queue dies one screen short of the next launch
             // (observed 2026-07-08 on a Palmer -> next-run hand-off).
-            if (isUmamusumeDetailsScreen(bitmap)) {
+            if (detailsCard) {
                 lastPostRunLabel = "details_card"
                 if (!ButtonCloseWide.click(iu, sourceBitmap = bitmap, expectedGeneration = captureGen)) {
                     CoordinateTap.tapIfForegroundUnchanged(
@@ -7910,6 +8074,8 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                         ""
                     }
                 if (isTraineeConflictMessage(toast)) {
+                    val smart = SettingsHelper.getBooleanSetting("runQueue", "enableSmartBorrow", true)
+                    if (smart && !BorrowCardFilterHelper.canReplaceBorrow(activePreferredBorrowName())) return pinnedBorrowConflict()
                     MessageLog.w(TAG, "[NAV] Support formation invalid; Start Career not pressed again (the game reported a trainee conflict). Routing to borrow replacement.")
                     forceBorrowReplacement = true
                     startCareerClickAttempts = 0
@@ -8057,34 +8223,33 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         if (productionPostSelectionValidationActive && !borrowPostSelectionValidationGate.hasTappedRow) {
             borrowPostSelectionTpRawAtStart = readTpBandRaw(bitmap)
         }
-        // The game renders Start Career as enabled but silently ignores it while the friend
-        // slot is empty, and the borrowed card never carries over between careers - so with
-        // reuseLastLaunchSetup the deck always arrives here one card short. Borrow the first card
-        // in the Borrow Card list to complete the deck. A single row tap selects the card and
-        // closes the picker.
-        if (IconFriendSlotEmpty.check(iu, sourceBitmap = bitmap)) {
-            return finishBorrowPostSelectionValidation(fillEmptyFriendSlot(bitmap))
+        // A refusal may arrive before the slot settles. Only unpinned empty slots bypass the conflict check.
+        val empty = IconFriendSlotEmpty.check(iu, sourceBitmap = bitmap)
+        val smart = SettingsHelper.getBooleanSetting("runQueue", "enableSmartBorrow", true)
+        val preferredName = if (smart) activePreferredBorrowName() else null
+        val checkConflict = smart && (!empty || preferredName != null)
+        val duplicateDeckPill = checkConflict && LabelDuplicateSupportDeck.check(iu, sourceBitmap = bitmap)
+        val traineeDeckPill = checkConflict && !duplicateDeckPill && LabelTraineeConflictDeck.check(iu, sourceBitmap = bitmap)
+        val step = BorrowCardFilterHelper.nextStep(smart, preferredName, empty, duplicateDeckPill, traineeDeckPill, forceBorrowReplacement)
+        when (step) {
+            BorrowCardFilterHelper.Step.PINNED_CONFLICT -> return pinnedBorrowConflict()
+            BorrowCardFilterHelper.Step.FILL -> return finishBorrowPostSelectionValidation(fillEmptyFriendSlot(bitmap))
+            BorrowCardFilterHelper.Step.READY -> return null
+            BorrowCardFilterHelper.Step.REPLACE -> {
+                val viaMessage = forceBorrowReplacement && !duplicateDeckPill && !traineeDeckPill
+                forceBorrowReplacement = false
+                return finishBorrowPostSelectionValidation(performBorrowReplacement(duplicateDeckPill, traineeDeckPill, viaMessage))
+            }
         }
-
-        // A borrowed card of a character already in the deck commits in the picker just fine -
-        // the game only blocks at Start Career ("Cannot proceed with duplicate Umamusume in the
-        // Support Card deck", a transient toast) while marking both clashing cards with a
-        // persistent "! Duplicate Support" pill. A borrowed card of the ACTIVE TRAINEE's own
-        // character behaves the same way with a red "! Trainee" pill and a DISABLED Start Career
-        // ("Includes a character identical to the Trainee."). Clicking Start into either wall
-        // wastes the whole launch, so replace the borrow instead: reopen the picker through the
-        // slot's Friends banner, exclude the refused character, and take the next-best card.
-        val duplicateDeckPill = LabelDuplicateSupportDeck.check(iu, sourceBitmap = bitmap)
-        val traineeDeckPill = !duplicateDeckPill && LabelTraineeConflictDeck.check(iu, sourceBitmap = bitmap)
-        if (SettingsHelper.getBooleanSetting("runQueue", "enableSmartBorrow", true) &&
-            (duplicateDeckPill || traineeDeckPill || forceBorrowReplacement)
-        ) {
-            val viaMessage = forceBorrowReplacement && !duplicateDeckPill && !traineeDeckPill
-            forceBorrowReplacement = false
-            return finishBorrowPostSelectionValidation(performBorrowReplacement(duplicateDeckPill, traineeDeckPill, viaMessage))
-        }
-        return null
     }
+
+    private fun pinnedBorrowConflict(): TransitionResult.Failed =
+        TransitionResult.Failed(
+            reason = "Preferred Borrow conflicts with the support deck or trainee; refusing a replacement.",
+            transition = "SUPPORT_DECK_SCREEN -> PRE_RUN_CONFIRMATION",
+            recommendedAction = "Resolve the conflict or clear Preferred Borrow before restarting the queue.",
+            reasonKey = "BORROW_NEEDS_HAND",
+        )
 
     /** The single production boundary between accepted Borrow evidence and a row tap. */
     private fun tapAcceptedBorrowRow(
@@ -8234,6 +8399,16 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         waitSafe(2.0)
         val (removeLocation, _) = ButtonBorrowCardRemove.find(iu)
         if (removeLocation != null) {
+            // Strict bounded pinned borrow (ported from uma-it-bot/support_deck.rs):
+            // When a preferred borrow card is configured, filter Borrow Card by SSR + the card's
+            // specialty from the master catalog, enforce Desc sort (MLB first), scan and tap Refresh
+            // up to BorrowCardFilterHelper.PINNED_BORROW_MAX_REFRESHES times, and FAIL CLOSED if
+            // absent (never silently fall back to a different card).
+            val pinnedBorrowName = activePreferredBorrowName()
+            if (pinnedBorrowName != null && SettingsHelper.getBooleanSetting("runQueue", "enableSmartBorrow", true)) {
+                return tryPinnedBorrowWithFilterAndRefresh(pinnedBorrowName)
+            }
+
             // Smart Borrow (default ON): scroll down through the Borrow Card list, up to
             // MAX_BORROW_SCAN_PAGES, for the best card on the curated priority list and pick it
             // wherever it sits. The scan is bounded, so a card sitting past the last scanned
@@ -11967,6 +12142,195 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         OutcomeCorpus.append(context, record, OutcomeCorpus.BUILD_AWARE_LAUNCH_GATE_PATH)
     }
 
+    @Volatile
+    private var supportCardTypeCatalog: Map<String, String>? = null
+
+    private fun resolveBorrowCardSpecialty(cardName: String): String? {
+        val catalog =
+            supportCardTypeCatalog ?: run {
+                val loaded =
+                    try {
+                        context.assets.open("support_card_types.json").bufferedReader().use { it.readText() }
+                            .let { BorrowCardFilterHelper.parseCatalogJson(it) }
+                    } catch (e: Exception) {
+                        MessageLog.w(TAG, "[NAV] [BORROW] Could not load support_card_types.json: ${e.message}")
+                        emptyMap()
+                    }
+                supportCardTypeCatalog = loaded
+                loaded
+            }
+        return BorrowCardFilterHelper.resolveSpecialty(cardName, catalog)
+    }
+
+    private fun ensureBorrowSortDesc(): Boolean =
+        BorrowCardFilterHelper.confirmDescending(
+            readDirection = {
+                iu.performOCROnRegion(
+                    iu.getSourceBitmap(),
+                    825,
+                    1588,
+                    185,
+                    66,
+                    useThreshold = false,
+                    useGrayscale = true,
+                    scale = 1.5,
+                    ocrEngine = "mlkit",
+                    debugName = "borrow_sort_dir",
+                )
+            },
+            flip = {
+                CoordinateTap.tap(
+                    gestureUtils,
+                    BorrowCardFilterHelper.BORROW_SORT_DIR_X,
+                    BorrowCardFilterHelper.BORROW_SORT_DIR_Y,
+                    "borrow_sort_desc",
+                )
+                waitSafe(1.0)
+            },
+        )
+
+    private fun applyBorrowCardFilter(specialty: String): BorrowFilterResult {
+        // A late dialog or a failed OK can still be open when the bounded retry starts.
+        if (!isDisplaySettingsDialogOpen(iu.getSourceBitmap())) {
+            if (ButtonBorrowCardRemove.find(iu).first == null) return BorrowFilterResult.DIALOG_FAILED
+            CoordinateTap.tap(
+                gestureUtils,
+                BorrowCardFilterHelper.BORROW_SORT_PILL_X,
+                BorrowCardFilterHelper.BORROW_SORT_PILL_Y,
+                "borrow_open_display_settings",
+            )
+            waitSafe(1.2)
+            if (!isDisplaySettingsDialogOpen(iu.getSourceBitmap())) {
+                MessageLog.w(TAG, "[NAV] [BORROW] Display Settings dialog did not open from Borrow Card sort pill.")
+                return BorrowFilterResult.DIALOG_FAILED
+            }
+        }
+        CoordinateTap.tap(
+            gestureUtils,
+            BorrowCardFilterHelper.FILTER_TAB_X,
+            BorrowCardFilterHelper.FILTER_TAB_Y,
+            "borrow_filter_tab",
+        )
+        waitSafe(0.9)
+        CoordinateTap.tap(
+            gestureUtils,
+            BorrowCardFilterHelper.FILTER_RESET_X,
+            BorrowCardFilterHelper.FILTER_RESET_Y,
+            "borrow_filter_reset",
+        )
+        waitSafe(0.7)
+
+        val filterBmp = iu.getSourceBitmap()
+        val ocrLines =
+            iu.readAllTextBlocks(filterBmp, scale = 1.0, lineLevel = true).map { blk ->
+                Triple(blk.left, (blk.top + blk.bottom) / 2, blk.text)
+            }
+
+        fun tickCheckbox(label: String, isRarity: Boolean): Pair<Int, Int>? {
+            val pos = BorrowCardFilterHelper.resolveFilterCheckbox(ocrLines, label, isRarity, filterBmp.height) ?: return null
+            val (bx, by) = pos
+            if (!isBitmapGreenLit(iu.getSourceBitmap(), bx, by)) {
+                CoordinateTap.tap(gestureUtils, bx.toDouble(), by.toDouble(), "borrow_filter_$label")
+                waitSafe(0.55)
+                if (!isBitmapGreenLit(iu.getSourceBitmap(), bx, by)) {
+                    CoordinateTap.tap(gestureUtils, bx.toDouble(), by.toDouble(), "borrow_filter_${label}_retry")
+                    waitSafe(0.55)
+                }
+            }
+            return pos
+        }
+
+        val ssr = tickCheckbox("SSR", isRarity = true)
+        val type = tickCheckbox(specialty, isRarity = false)
+        val afterTicks = iu.getSourceBitmap()
+        val verified = ssr != null && type != null && isBitmapGreenLit(afterTicks, ssr.first, ssr.second) && isBitmapGreenLit(afterTicks, type.first, type.second)
+        if (!verified || !isBitmapGreenLit(afterTicks, 650, BorrowCardFilterHelper.FILTER_FOOTER_Y.toInt())) {
+            CoordinateTap.tap(
+                gestureUtils,
+                BorrowCardFilterHelper.FILTER_CANCEL_X,
+                BorrowCardFilterHelper.FILTER_FOOTER_Y,
+                "borrow_filter_cancel",
+            )
+            waitSafe(1.0)
+            if (!verified || isDisplaySettingsDialogOpen(iu.getSourceBitmap()) || ButtonBorrowCardRemove.find(iu).first == null) return BorrowFilterResult.DIALOG_FAILED
+            return BorrowFilterResult.EMPTY_POOL
+        }
+
+        CoordinateTap.tap(
+            gestureUtils,
+            BorrowCardFilterHelper.FILTER_OK_X,
+            BorrowCardFilterHelper.FILTER_FOOTER_Y,
+            "borrow_filter_ok",
+        )
+        waitSafe(1.2)
+        if (isDisplaySettingsDialogOpen(iu.getSourceBitmap()) || ButtonBorrowCardRemove.find(iu).first == null) return BorrowFilterResult.DIALOG_FAILED
+        return BorrowFilterResult.APPLIED
+    }
+
+    private fun tryPinnedBorrowWithFilterAndRefresh(pinnedName: String): TransitionResult {
+        val maxRefreshes = BorrowCardFilterHelper.PINNED_BORROW_MAX_REFRESHES
+        return BorrowCardFilterHelper.searchPinned(
+            specialty = resolveBorrowCardSpecialty(pinnedName),
+            applyFilter = ::applyBorrowCardFilter,
+            ensureDesc = ::ensureBorrowSortDesc,
+            scan = { attempt -> scanPinnedBorrowPool(pinnedName, attempt) },
+            refresh = {
+                CoordinateTap.tap(
+                    gestureUtils,
+                    BorrowCardFilterHelper.BORROW_REFRESH_X,
+                    BorrowCardFilterHelper.BORROW_REFRESH_Y,
+                    "borrow_pool_refresh",
+                )
+                waitSafe(2.2)
+            },
+            stop = { problem ->
+                TransitionResult.Failed(
+                    reason = "Preferred Borrow '$pinnedName': $problem. Refusing a substitute.",
+                    transition = "SUPPORT_DECK_SCREEN -> PRE_RUN_CONFIRMATION",
+                    recommendedAction = "Check the card, SSR specialty and Desc sort, or refresh manually (automatic limit: $maxRefreshes).",
+                    reasonKey = "BORROW_NEEDS_HAND",
+                )
+            },
+        )
+    }
+
+    private fun scanPinnedBorrowPool(pinnedName: String, refreshAttempt: Int): TransitionResult? {
+        var tapOutcome: SmartBorrowPickOutcome? = null
+        val walk =
+            borrowWalker().walk { screen, page ->
+                for ((centerY, text) in screen.rows) {
+                    if (borrowRowMatchesPreference(text, pinnedName) &&
+                        borrowTapApproved(text, pinnedName, borrowExcludedCharacters, borrowLaunchTraineeTarget)
+                    ) {
+                        MessageLog.i(
+                            TAG,
+                            "[NAV] [BORROW] Matched pinned card \"$pinnedName\" on refresh=$refreshAttempt page=$page at (540, ${centerY.toInt()}) -> tapping.",
+                        )
+                        val tap = tapAcceptedBorrowRow(centerY, text, "borrow_pinned_filtered")
+                        tapOutcome = if (tap.suppressed) SmartBorrowPickOutcome.TapSuppressed(tap) else SmartBorrowPickOutcome.Tapped
+                        if (tap.tapped) lastBorrowPickEntry = pinnedName
+                        return@walk true
+                    }
+                }
+                false
+            }
+
+        when (val res = tapOutcome) {
+            SmartBorrowPickOutcome.Tapped -> {
+                waitSafe(2.0)
+                return TransitionResult.Continue
+            }
+            is SmartBorrowPickOutcome.TapSuppressed -> return borrowTapValidationStopped(res.result)
+            else -> {}
+        }
+
+        MessageLog.i(
+            TAG,
+            "[NAV] [BORROW] Pinned card \"$pinnedName\" not found in filtered pool (refresh=$refreshAttempt, screens=${walk.screensInspected}, end=${walk.end}).",
+        )
+        return null
+    }
+
     /** The rotation switch this launch owes has not reached Trainee Select. Queue-managed launches only: a single run must not be failed by a stale pending flag an interrupted queue left behind. */
     private fun rotationSwitchOwed(): Boolean =
         singleRunTraineeTarget.isBlank() &&
@@ -12045,7 +12409,37 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             ) {
                 LegacyPostAutoSelectOutcome.ADVANCED -> {
                     waitSafe(2.0)
-                    TransitionResult.Continue
+                    // Handle optional guest-borrow monies confirmation dialog (refuse if carats requested).
+                    val postNextBitmap = iu.getSourceBitmap()
+                    val dialogText =
+                        iu
+                            .performOCROnRegion(
+                                postNextBitmap,
+                                100,
+                                560,
+                                880,
+                                720,
+                                useThreshold = false,
+                                useGrayscale = true,
+                                scale = 1.0,
+                                ocrEngine = "mlkit",
+                                debugName = "legacy_borrow_confirm",
+                            ).lowercase()
+                    if (dialogText.contains("carat")) {
+                        TransitionResult.Failed(
+                            reason = "Guest legacy borrow confirmation requested Carats; refusing.",
+                            transition = "LEGACY_SELECT_SCREEN -> SUPPORT_DECK_SCREEN",
+                            recommendedAction = "Check remaining daily guest borrows before restarting.",
+                        )
+                    } else {
+                        if ((dialogText.contains("monies") || dialogText.contains("borrow") || dialogText.contains("guest")) &&
+                            ButtonOk.click(iu)
+                        ) {
+                            MessageLog.i(TAG, "[LEGACY] Confirmed guest legacy borrow dialog (Monies).")
+                            waitSafe(2.0)
+                        }
+                        TransitionResult.Continue
+                    }
                 }
                 LegacyPostAutoSelectOutcome.REDETECT_SCREEN -> {
                     MessageLog.w(TAG, "[NAV] Legacy Select is no longer confirmed on screen before Next; re-detecting screen.")
@@ -12069,6 +12463,21 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 }
             }
         }
+
+        val customLegacy1 =
+            LegacyParentPicker.parseLegacyTarget(
+                SettingsHelper.getStringSetting("queueState", "currentLegacy1"),
+                LegacySource.VETERAN,
+            )
+        val customLegacy2 =
+            LegacyParentPicker.parseLegacyTarget(
+                SettingsHelper.getStringSetting("queueState", "currentLegacy2"),
+                LegacySource.GUEST,
+            )
+        if (customLegacy1 != null || customLegacy2 != null) {
+            return handleCustomLegacySelection(customLegacy1, customLegacy2)
+        }
+
 
         if (pendingLegacyConfirmAutoSelectDialog) {
             pendingLegacyConfirmAutoSelectDialog = false
@@ -12121,6 +12530,875 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             transition = "LEGACY_SELECT_SCREEN -> next screen",
             recommendedAction = "Manually click OK on the Confirm Auto-Select dialog and restart the queue.",
         )
+    }
+
+    /**
+     * Picks explicit per-rotation Legacy 1 / Legacy 2 targets without using Auto-Select.
+     * Resets any pre-filled slots first so stale parents from the previous trainee can never
+     * trigger `! Duplicate` locks in the picker. Fails closed if a configured target cannot be found.
+     */
+    private fun handleCustomLegacySelection(
+        legacy1: LegacyTarget?,
+        legacy2: LegacyTarget?,
+    ): TransitionResult {
+        MessageLog.i(
+            TAG,
+            "[LEGACY] Custom legacy selection active: slot1=[${legacy1?.describe() ?: "unset"}], slot2=[${legacy2?.describe() ?: "unset"}].",
+        )
+        // Clear both slots first via Reset so prior-trainee parents never create duplicate locks.
+        val summaryBitmap = iu.getSourceBitmap()
+        if (isBitmapGreenLit(summaryBitmap, 540, 1615) || !isSlotEmptyOnSummary(summaryBitmap, 1) || !isSlotEmptyOnSummary(summaryBitmap, 2)) {
+            MessageLog.i(TAG, "[LEGACY] Resetting pre-filled legacy slots before custom picks...")
+            CoordinateTap.tap(gestureUtils, LegacyParentPicker.SUMMARY_RESET_X, LegacyParentPicker.SUMMARY_RESET_Y, "legacy_reset")
+            waitSafe(1.0)
+        }
+
+        if (legacy1 != null) {
+            val err = pickLegacyForSlot(slotNumber = 1, target = legacy1)
+            if (err != null) return err
+        }
+        if (legacy2 != null) {
+            val err = pickLegacyForSlot(slotNumber = 2, target = legacy2)
+            if (err != null) return err
+        }
+
+        legacyAutoSelectAlreadyDone = true
+        waitSafe(1.0)
+        return TransitionResult.Continue
+    }
+
+    private fun isSlotEmptyOnSummary(bitmap: android.graphics.Bitmap, slotNumber: Int): Boolean {
+        val x = if (slotNumber == 1) 70 else 560
+        val txt =
+            iu
+                .performOCROnRegion(
+                    bitmap,
+                    x,
+                    1285,
+                    440,
+                    95,
+                    useThreshold = false,
+                    useGrayscale = true,
+                    scale = 1.0,
+                    ocrEngine = "mlkit",
+                    debugName = "legacy_slot${slotNumber}_state",
+                ).lowercase()
+        return !txt.contains("change")
+    }
+
+    private fun missingGuestTrainer(slotNumber: Int): TransitionResult.Failed =
+        TransitionResult.Failed(
+            reason = "Guest legacy slot $slotNumber requires a trainer name; rating alone cannot identify a guest.",
+            transition = "LEGACY_SELECT_SCREEN -> SUPPORT_DECK_SCREEN",
+            recommendedAction = "Set the guest trainer name before restarting the queue.",
+        )
+
+    private fun pickLegacyForSlot(slotNumber: Int, target: LegacyTarget): TransitionResult? {
+        if (!LegacyParentPicker.hasRequiredIdentity(target)) return missingGuestTrainer(slotNumber)
+        val summary = iu.getSourceBitmap()
+        val empty = isSlotEmptyOnSummary(summary, slotNumber)
+        val openX =
+            when {
+                slotNumber == 1 && empty -> LegacyParentPicker.SUMMARY_SLOT1_EMPTY_X
+                slotNumber == 1 -> LegacyParentPicker.SUMMARY_SLOT1_CHANGE_X
+                empty -> LegacyParentPicker.SUMMARY_SLOT2_EMPTY_X
+                else -> LegacyParentPicker.SUMMARY_SLOT2_CHANGE_X
+            }
+        val openY =
+            when {
+                slotNumber == 1 && empty -> LegacyParentPicker.SUMMARY_SLOT1_EMPTY_Y
+                slotNumber == 1 -> LegacyParentPicker.SUMMARY_SLOT1_CHANGE_Y
+                empty -> LegacyParentPicker.SUMMARY_SLOT2_EMPTY_Y
+                else -> LegacyParentPicker.SUMMARY_SLOT2_CHANGE_Y
+            }
+        MessageLog.i(TAG, "[LEGACY] Opening slot $slotNumber picker (${if (empty) "empty" else "change"}) for [${target.describe()}]...")
+        CoordinateTap.tap(gestureUtils, openX, openY, "legacy_open_slot$slotNumber")
+        var pickerOpened = false
+        for (waitIdx in 0 until 4) {
+            waitSafe(0.85)
+            if (isLegacyPickerOpen(iu.getSourceBitmap())) {
+                pickerOpened = true
+                break
+            }
+        }
+        if (!pickerOpened) {
+            // Retry once with the alternate slot coordinate only after waiting >3.4s for slow loads.
+            val retryX = if (slotNumber == 1) LegacyParentPicker.SUMMARY_SLOT1_EMPTY_X else LegacyParentPicker.SUMMARY_SLOT2_EMPTY_X
+            val retryY = if (slotNumber == 1) LegacyParentPicker.SUMMARY_SLOT1_EMPTY_Y else LegacyParentPicker.SUMMARY_SLOT2_EMPTY_Y
+            MessageLog.w(TAG, "[LEGACY] Picker tab bar not visible yet; retrying slot $slotNumber tap at ($retryX, $retryY)...")
+            CoordinateTap.tap(gestureUtils, retryX, retryY, "legacy_open_slot${slotNumber}_retry")
+            for (waitIdx in 0 until 4) {
+                waitSafe(0.85)
+                if (isLegacyPickerOpen(iu.getSourceBitmap())) {
+                    pickerOpened = true
+                    break
+                }
+            }
+            if (!pickerOpened) {
+                return TransitionResult.Failed(
+                    reason = "Legacy slot $slotNumber picker did not open after tapping slot button.",
+                    transition = "LEGACY_SELECT_SCREEN -> SUPPORT_DECK_SCREEN",
+                    recommendedAction = "Check Legacy Select screen and restart the queue.",
+                )
+            }
+        }
+
+        // Ensure correct tab (Veteran Umamusume vs Guests).
+        var bitmap = iu.getSourceBitmap()
+        if (target.source == LegacySource.GUEST) {
+            val badgeText =
+                iu
+                    .performOCROnRegion(
+                        bitmap,
+                        810,
+                        925,
+                        260,
+                        55,
+                        useThreshold = false,
+                        useGrayscale = true,
+                        scale = 1.5,
+                        ocrEngine = "mlkit",
+                        debugName = "legacy_guest_borrows_left",
+                    ).lowercase()
+            if (badgeText.replace(" ", "").contains("0timesleft")) {
+                return TransitionResult.Failed(
+                    reason = "Legacy slot $slotNumber requested Guest [${target.describe()}] but 0 daily guest borrows remain.",
+                    transition = "LEGACY_SELECT_SCREEN -> SUPPORT_DECK_SCREEN",
+                    recommendedAction = "Wait for daily borrow reset or switch to owned veterans.",
+                )
+            }
+            if (!isBitmapGreenLit(bitmap, LegacyParentPicker.TAB_GUESTS_X.toInt(), LegacyParentPicker.TAB_Y.toInt())) {
+                CoordinateTap.tap(gestureUtils, LegacyParentPicker.TAB_GUESTS_X, LegacyParentPicker.TAB_Y, "legacy_tab_guests")
+                waitSafe(1.4)
+                bitmap = iu.getSourceBitmap()
+            }
+        } else {
+            if (!isBitmapGreenLit(bitmap, LegacyParentPicker.TAB_VETERAN_X.toInt(), LegacyParentPicker.TAB_Y.toInt())) {
+                CoordinateTap.tap(gestureUtils, LegacyParentPicker.TAB_VETERAN_X, LegacyParentPicker.TAB_Y, "legacy_tab_veteran")
+                waitSafe(1.2)
+                bitmap = iu.getSourceBitmap()
+            }
+        }
+
+        // Clear Filters if ON so target parent is never hidden behind a stale filter.
+        ensureLegacyFiltersOff()
+        // Sort by Rating Desc so both rating-score and trainer-name scans have deterministic order.
+        ensureLegacyRatingDescSort()
+
+        val resolvedRating =
+            when {
+                target.ratingScore > 0 -> target.ratingScore
+                target.source == LegacySource.GUEST && target.trainerName.isNotBlank() ->
+                    LegacyParentPicker.cachedGuestRating(target.trainerName) ?: 0
+                else -> 0
+            }
+
+        if (resolvedRating > 0) {
+            val byRatingErr = selectLegacyByRatingScore(slotNumber, target, resolvedRating)
+            if (byRatingErr == null) return null
+            // If a cached guest rating changed or collided with another guest, invalidate the stale
+            // cache entry and fall through to the full trainer-name scan.
+            if (target.ratingScore > 0 || target.trainerName.isBlank()) return byRatingErr
+            LegacyParentPicker.invalidateGuestRating(target.trainerName)
+            MessageLog.w(TAG, "[LEGACY] Cached rating $resolvedRating for trainer '${target.trainerName}' missed; invalidated cache and scanning by trainer name.")
+        }
+
+        if (target.trainerName.isNotBlank()) {
+            return selectGuestLegacyByTrainerName(slotNumber, target)
+        }
+
+        return TransitionResult.Failed(
+            reason = "Legacy slot $slotNumber target [${target.describe()}] had neither ratingScore nor trainerName.",
+            transition = "LEGACY_SELECT_SCREEN -> SUPPORT_DECK_SCREEN",
+            recommendedAction = "Specify ratingScore or trainerName in traineeRotation legacy config.",
+        )
+    }
+
+    private fun isLegacyPickerOpen(bitmap: android.graphics.Bitmap): Boolean {
+        if (isBitmapGreenLit(bitmap, LegacyParentPicker.TAB_VETERAN_X.toInt(), LegacyParentPicker.TAB_Y.toInt()) ||
+            isBitmapGreenLit(bitmap, LegacyParentPicker.TAB_GUESTS_X.toInt(), LegacyParentPicker.TAB_Y.toInt())
+        ) {
+            return true
+        }
+        val tabText =
+            iu
+                .performOCROnRegion(
+                    bitmap,
+                    30,
+                    932,
+                    1020,
+                    90,
+                    useThreshold = false,
+                    useGrayscale = true,
+                    scale = 1.0,
+                    ocrEngine = "mlkit",
+                    debugName = "legacy_picker_tabs",
+                ).lowercase()
+        return tabText.contains("veteran") || tabText.contains("guest")
+    }
+
+    private fun isDisplaySettingsDialogOpen(bitmap: android.graphics.Bitmap): Boolean {
+        if (!isBitmapGreenLit(bitmap, 270, 95)) return false
+        val titleText =
+            iu
+                .performOCROnRegion(
+                    bitmap,
+                    220,
+                    50,
+                    640,
+                    90,
+                    useThreshold = false,
+                    useGrayscale = false,
+                    scale = 1.0,
+                    ocrEngine = "mlkit",
+                    debugName = "legacy_display_settings_hdr",
+                ).lowercase()
+        return titleText.contains("display") || titleText.contains("settings")
+    }
+
+    private fun ensureLegacyFiltersOff() {
+        val bitmap = iu.getSourceBitmap()
+        val filterText =
+            iu
+                .performOCROnRegion(
+                    bitmap,
+                    395,
+                    1455,
+                    200,
+                    66,
+                    useThreshold = false,
+                    useGrayscale = true,
+                    scale = 1.5,
+                    ocrEngine = "mlkit",
+                    debugName = "legacy_filters_pill",
+                ).lowercase()
+        val filterOn =
+            isBitmapGreenLit(bitmap, LegacyParentPicker.FILTERS_X.toInt(), LegacyParentPicker.FILTERS_Y.toInt() - 16) ||
+                (filterText.contains("on") && !filterText.contains("off"))
+        if (!filterOn) return
+        MessageLog.i(TAG, "[LEGACY] Filters pill is ON ('$filterText') in Legacy Picker; resetting filters via Display Settings -> Filter tab...")
+        CoordinateTap.tap(gestureUtils, LegacyParentPicker.SORT_FIELD_X, LegacyParentPicker.SORT_FIELD_Y, "legacy_open_display_settings_for_filter")
+        waitSafe(1.2)
+        if (!isDisplaySettingsDialogOpen(iu.getSourceBitmap())) {
+            MessageLog.w(TAG, "[LEGACY] Display Settings dialog did not open for Filters; skipping OK tap.")
+            return
+        }
+        CoordinateTap.tap(gestureUtils, LegacyParentPicker.SORT_DIALOG_FILTER_TAB_X, LegacyParentPicker.SORT_DIALOG_FILTER_TAB_Y, "legacy_filter_tab")
+        waitSafe(0.8)
+        CoordinateTap.tap(gestureUtils, LegacyParentPicker.FILTER_DIALOG_RESET_X, LegacyParentPicker.FILTER_DIALOG_RESET_Y, "legacy_filter_reset")
+        waitSafe(0.6)
+        CoordinateTap.tap(gestureUtils, LegacyParentPicker.SORT_DIALOG_OK_X, LegacyParentPicker.SORT_DIALOG_OK_Y, "legacy_filter_ok")
+        waitSafe(1.2)
+    }
+
+    private fun ensureLegacyRatingDescSort() {
+        var bitmap = iu.getSourceBitmap()
+        val fieldText =
+            iu
+                .performOCROnRegion(
+                    bitmap,
+                    605,
+                    1455,
+                    275,
+                    66,
+                    useThreshold = false,
+                    useGrayscale = true,
+                    scale = 1.5,
+                    ocrEngine = "mlkit",
+                    debugName = "legacy_sort_field",
+                ).lowercase()
+        if (!fieldText.contains("rating")) {
+            MessageLog.i(TAG, "[LEGACY] Sort field is '$fieldText'; switching to Rating...")
+            CoordinateTap.tap(gestureUtils, LegacyParentPicker.SORT_FIELD_X, LegacyParentPicker.SORT_FIELD_Y, "legacy_open_sort")
+            waitSafe(1.0)
+            if (isDisplaySettingsDialogOpen(iu.getSourceBitmap())) {
+                CoordinateTap.tap(gestureUtils, LegacyParentPicker.SORT_DIALOG_RATING_X, LegacyParentPicker.SORT_DIALOG_RATING_Y, "legacy_sort_rating")
+                waitSafe(0.5)
+                CoordinateTap.tap(gestureUtils, LegacyParentPicker.SORT_DIALOG_OK_X, LegacyParentPicker.SORT_DIALOG_OK_Y, "legacy_sort_ok")
+                waitSafe(1.0)
+            } else {
+                MessageLog.w(TAG, "[LEGACY] Display Settings dialog did not open for Sort; skipping OK tap.")
+            }
+            bitmap = iu.getSourceBitmap()
+        }
+        val dirText =
+            iu
+                .performOCROnRegion(
+                    bitmap,
+                    890,
+                    1455,
+                    155,
+                    66,
+                    useThreshold = false,
+                    useGrayscale = true,
+                    scale = 1.5,
+                    ocrEngine = "mlkit",
+                    debugName = "legacy_sort_dir",
+                ).lowercase()
+        if (dirText.contains("asc")) {
+            MessageLog.i(TAG, "[LEGACY] Sort direction is Asc; flipping to Desc...")
+            CoordinateTap.tap(gestureUtils, LegacyParentPicker.SORT_DIR_X, LegacyParentPicker.SORT_DIR_Y, "legacy_sort_desc")
+            waitSafe(0.8)
+        }
+    }
+
+    private fun ensureLegacyViewSparks(wantOn: Boolean) {
+        val bitmap = iu.getSourceBitmap()
+        val isOn = isBitmapGreenLit(bitmap, LegacyParentPicker.VIEW_SPARKS_X.toInt(), LegacyParentPicker.VIEW_SPARKS_Y.toInt())
+        if (isOn != wantOn) {
+            MessageLog.i(TAG, "[LEGACY] Toggling View Sparks -> ${if (wantOn) "On" else "Off"}...")
+            CoordinateTap.tap(gestureUtils, LegacyParentPicker.VIEW_SPARKS_X, LegacyParentPicker.VIEW_SPARKS_Y, "legacy_view_sparks")
+            waitSafe(0.7)
+        }
+    }
+
+    private fun readLegacyDetailsIdentity(detailsBmp: android.graphics.Bitmap): Pair<String, Int> {
+        // Crop strictly to the "Trainer <Name> (i)" pill band (avoids epithet banner above).
+        var trainerOcr =
+            iu.performOCROnRegion(
+                detailsBmp,
+                380,
+                382,
+                560,
+                70,
+                useThreshold = false,
+                useGrayscale = true,
+                scale = 2.0,
+                ocrEngine = "mlkit",
+                debugName = "legacy_details_trainer",
+            )
+        if (LegacyParentPicker.extractTrainerName(trainerOcr).isEmpty()) {
+            val colorFallback =
+                iu.performOCROnRegion(
+                    detailsBmp,
+                    380,
+                    382,
+                    560,
+                    70,
+                    useThreshold = false,
+                    useGrayscale = false,
+                    scale = 2.0,
+                    ocrEngine = "mlkit",
+                    debugName = "legacy_details_trainer_color",
+                )
+            if (LegacyParentPicker.extractTrainerName(colorFallback).isNotEmpty()) {
+                trainerOcr = colorFallback
+            }
+        }
+        val ratingOcr =
+            iu.performOCROnRegion(
+                detailsBmp,
+                105,
+                388,
+                220,
+                56,
+                useThreshold = false,
+                useGrayscale = false,
+                scale = 2.0,
+                ocrEngine = "mlkit",
+                debugName = "legacy_details_rating_mlkit",
+            )
+        val detailsRating =
+            LegacyParentPicker.parseRatingScore(ratingOcr)
+                ?: LegacyParentPicker.parseRatingScore(
+                    iu.performOCROnRegion(
+                        detailsBmp,
+                        105,
+                        388,
+                        220,
+                        56,
+                        useThreshold = true,
+                        useGrayscale = true,
+                        scale = 2.0,
+                        ocrEngine = "tesseract_digits",
+                        debugName = "legacy_details_rating",
+                    ),
+                )
+                ?: 0
+
+        return trainerOcr to detailsRating
+    }
+
+    private fun dismissSkillDetailsOverlayIfOpen(detailsBmp: android.graphics.Bitmap): android.graphics.Bitmap {
+        val skillHdr =
+            iu
+                .performOCROnRegion(
+                    detailsBmp,
+                    300,
+                    575,
+                    480,
+                    85,
+                    useThreshold = false,
+                    useGrayscale = true,
+                    scale = 1.0,
+                    ocrEngine = "mlkit",
+                    debugName = "legacy_skill_details_hdr",
+                ).lowercase()
+        if (!skillHdr.contains("skill details")) return detailsBmp
+        CoordinateTap.tap(
+            gestureUtils,
+            LegacyParentPicker.SKILL_DETAILS_CLOSE_X,
+            LegacyParentPicker.SKILL_DETAILS_CLOSE_Y,
+            "legacy_close_skill_details",
+        )
+        waitSafe(0.4)
+        return iu.getSourceBitmap()
+    }
+
+    /** Polls for the Umamusume Details modal after a long-press so slower devices do not fail closed on one frame. */
+    private fun awaitUmamusumeDetailsOpen(
+        initialWaitSec: Double = 0.65,
+        retryCount: Int = 3,
+        retryWaitSec: Double = 0.45,
+    ): android.graphics.Bitmap? {
+        waitSafe(initialWaitSec)
+        repeat(retryCount + 1) { attempt ->
+            val bmp = iu.getSourceBitmap()
+            if (isUmamusumeDetailsOpen(bmp)) return bmp
+            if (attempt < retryCount) waitSafe(retryWaitSec)
+        }
+        return null
+    }
+
+    /** Inspect without selecting. The block resolver compares Details rating and trainer together. */
+    private fun verifyGuestCellMatchesTarget(cell: LegacyGridCell): Pair<String, Int>? {
+        val pressY = LegacyParentPicker.safeCardTouchY(cell).toFloat()
+        OwnUiForeground.waitForGame()
+        gestureUtils.swipeCanonical(cell.cx.toFloat(), pressY, cell.cx.toFloat(), pressY, 700L)
+        val detailsBmp = awaitUmamusumeDetailsOpen()
+        if (detailsBmp == null) {
+            MessageLog.w(TAG, "[LEGACY] Could not open Umamusume Details on candidate at (${cell.cx}, ${pressY.toInt()}); failing closed.")
+            return null
+        }
+        val identity = readLegacyDetailsIdentity(dismissSkillDetailsOverlayIfOpen(detailsBmp))
+        val extracted = LegacyParentPicker.extractTrainerName(identity.first)
+        MessageLog.i(
+            TAG,
+            "[LEGACY] Candidate check at (${cell.cx}, ${pressY.toInt()}) [pillCy=${cell.pillCy}, portraitCy=${cell.portraitCy}]: " +
+                "detailsRating=${identity.second} (cellScore=${cell.score}) extracted='$extracted' rawTrainer='${identity.first.replace("\n", " | ")}'",
+        )
+        CoordinateTap.tap(gestureUtils, LegacyParentPicker.DETAILS_CLOSE_X, LegacyParentPicker.DETAILS_CLOSE_Y, "legacy_close_details_verify")
+        waitSafe(0.8)
+        return identity
+    }
+
+    private fun legacyRatingWindow(bitmap: Bitmap, cells: List<LegacyGridCell>): LegacyParentPicker.RatingWindow {
+        val top = LegacyParentPicker.GRID_TOP_Y.toFloat() / bitmap.height
+        val bottom = LegacyParentPicker.GRID_SAFE_BOTTOM_Y.toFloat() / bitmap.height
+        return LegacyParentPicker.RatingWindow(cells, hostDiagnosticPixelFingerprint(bitmap, top, bottom))
+    }
+
+    private fun selectLegacyByRatingScore(
+        slotNumber: Int,
+        target: LegacyTarget,
+        targetScore: Int,
+    ): TransitionResult? {
+        if (!LegacyParentPicker.hasRequiredIdentity(target)) return missingGuestTrainer(slotNumber)
+        ensureLegacyViewSparks(wantOn = false)
+        val verifyGuestIdentity = target.source == LegacySource.GUEST
+        val progress = LegacyParentPicker.RatingProgress(targetScore)
+        var lastDir = 0
+        var turns = 0
+        var topUncoverNudges = 0
+
+        for (step in 0 until 40) {
+            val bitmap = iu.getSourceBitmap()
+            val cells = readVisibleLegacyRatingCells(bitmap)
+            val scores = cells.map { it.score }
+            MessageLog.i(TAG, "[LEGACY] Slot $slotNumber rating scan step=$step target=$targetScore visible=$scores")
+
+            if (LegacyParentPicker.needsTopUncoverScroll(cells, targetScore) && topUncoverNudges < 2) {
+                topUncoverNudges++
+                MessageLog.i(
+                    TAG,
+                    "[LEGACY] Slot $slotNumber target $targetScore sits in a clipped top row; nudging up ($topUncoverNudges/2) to center portrait before verification/selection.",
+                )
+                scrollLegacyGrid(
+                    scrollDownList = false,
+                    dragPx = LegacyParentPicker.ROW_STEP_DRAG_PX,
+                    durationMs = LegacyParentPicker.ROW_STEP_DURATION_MS,
+                )
+                waitSafe(0.75)
+                continue
+            }
+
+            var hit: LegacyGridCell? = null
+            if (verifyGuestIdentity) {
+                if (targetScore in scores) {
+                    hit =
+                        LegacyParentPicker.selectVerifiedGuestCandidate(
+                            cells,
+                            targetScore,
+                            target.trainerName,
+                            moveRow = { down ->
+                                scrollLegacyGrid(
+                                    down,
+                                    LegacyParentPicker.ROW_STEP_DRAG_PX,
+                                    LegacyParentPicker.ROW_STEP_DURATION_MS,
+                                )
+                                waitSafe(0.75)
+                                readVisibleLegacyRatingCells(iu.getSourceBitmap())
+                            },
+                            verifyCell = { verifyGuestCellMatchesTarget(it) },
+                        ) ?: break
+                    LegacyParentPicker.cacheGuestRating(target.trainerName, targetScore)
+                }
+            } else {
+                val resolution =
+                    LegacyParentPicker.resolveRatingCell(legacyRatingWindow(bitmap, cells), targetScore) { down ->
+                        scrollLegacyGrid(
+                            down,
+                            LegacyParentPicker.ROW_STEP_DRAG_PX,
+                            LegacyParentPicker.ROW_STEP_DURATION_MS,
+                        )
+                        waitSafe(0.75)
+                        val next = iu.getSourceBitmap()
+                        legacyRatingWindow(next, readVisibleLegacyRatingCells(next))
+                    }
+                when (resolution) {
+                    is LegacyRatingCellResolution.Unique -> hit = resolution.cell
+                    is LegacyRatingCellResolution.Ambiguous -> {
+                        return TransitionResult.Failed(
+                            reason = "Legacy slot $slotNumber found ${resolution.candidates.size} cards sharing exact rating $targetScore ([${target.describe()}]); refusing ambiguous pick.",
+                            transition = "LEGACY_SELECT_SCREEN -> SUPPORT_DECK_SCREEN",
+                            recommendedAction = "Disambiguate duplicate-rated parents (or specify trainerName for guest legacies) before restarting.",
+                        )
+                    }
+                    LegacyRatingCellResolution.Unverified -> {
+                        return TransitionResult.Failed(
+                            reason = "Legacy slot $slotNumber could not prove a unique rating $targetScore or reacquire its card.",
+                            transition = "LEGACY_SELECT_SCREEN -> SUPPORT_DECK_SCREEN",
+                            recommendedAction = "Check the rating sort and visible cards before restarting.",
+                        )
+                    }
+                    LegacyRatingCellResolution.NotFound -> Unit
+                }
+            }
+
+            if (hit != null) {
+                val tapY = LegacyParentPicker.safeCardTouchY(hit).toDouble()
+                MessageLog.i(TAG, "[LEGACY] Matched exact rating $targetScore at (${hit.cx}, ${tapY.toInt()}) -> selecting & confirming.")
+                if (hit.state != LegacyCardState.SELECTED) {
+                    CoordinateTap.tap(gestureUtils, hit.cx.toDouble(), tapY, "legacy_pick_$targetScore")
+                    waitSafe(0.8)
+                }
+                if (confirmLegacyPickerSelection(slotNumber)) {
+                    return null
+                }
+                // Retry once if selection tap was clipped near top/bottom edge.
+                CoordinateTap.tap(gestureUtils, hit.cx.toDouble(), tapY, "legacy_pick_retry_$targetScore")
+                waitSafe(0.8)
+                if (confirmLegacyPickerSelection(slotNumber)) {
+                    return null
+                }
+                return TransitionResult.Failed(
+                    reason = "Legacy slot $slotNumber matched rating $targetScore but Confirm did not activate.",
+                    transition = "LEGACY_SELECT_SCREEN -> SUPPORT_DECK_SCREEN",
+                    recommendedAction = "Check if rating $targetScore is blocked as Duplicate/Trainee.",
+                )
+            }
+
+            if (!progress.advance(cells, emptyList())) break
+
+            val dirText =
+                iu
+                    .performOCROnRegion(
+                        bitmap,
+                        890,
+                        1455,
+                        155,
+                        66,
+                        useThreshold = false,
+                        useGrayscale = true,
+                        scale = 1.5,
+                        ocrEngine = "mlkit",
+                        debugName = "legacy_sort_dir_step",
+                    ).lowercase()
+            val isAsc = dirText.contains("asc")
+            val move = LegacyParentPicker.chooseRatingScrollStep(targetScore, scores, isAsc)
+            val dirSign = if (move.scrollDownList) 1 else -1
+            if (lastDir != 0 && dirSign != lastDir) {
+                turns++
+                if (turns >= 6) break
+            }
+            lastDir = dirSign
+            scrollLegacyGrid(move.scrollDownList, move.dragPx, move.durationMs)
+            waitSafe(0.75)
+        }
+
+        return TransitionResult.Failed(
+            reason = "Legacy slot $slotNumber exact rating $targetScore ([${target.describe()}]) not found in picker; refusing random pick.",
+            transition = "LEGACY_SELECT_SCREEN -> SUPPORT_DECK_SCREEN",
+            recommendedAction = "Verify rating $targetScore exists in ${target.source.name.lowercase()} tab and is not filtered out.",
+        )
+    }
+
+    private fun selectGuestLegacyByTrainerName(
+        slotNumber: Int,
+        target: LegacyTarget,
+    ): TransitionResult? {
+        ensureLegacyViewSparks(wantOn = false)
+        // Scroll to top so Row 0 Col 1 is always the highest-rated guest.
+        repeat(3) {
+            scrollLegacyGrid(scrollDownList = false, dragPx = 500, durationMs = 350L)
+            waitSafe(0.35)
+        }
+
+        // Open Umamusume Details on the first guest card (Row 0 Col 1, or Col 2 fallback)
+        // and step across guests via the popup's right arrow ('>'). Cache only after grid verification.
+        var detailsOpened = false
+        for (startCol in intArrayOf(1, 2, 3)) {
+            val cx = LegacyParentPicker.GRID_COL_X[startCol]
+            val cy = LegacyParentPicker.CANONICAL_ROW0_PORTRAIT_Y
+            OwnUiForeground.waitForGame()
+            gestureUtils.swipeCanonical(cx.toFloat(), cy.toFloat(), cx.toFloat(), cy.toFloat(), 700L)
+            if (awaitUmamusumeDetailsOpen() != null) {
+                detailsOpened = true
+                break
+            }
+        }
+        if (!detailsOpened) {
+            return TransitionResult.Failed(
+                reason = "Could not open Umamusume Details in Guests tab for trainer '${target.trainerName}'.",
+                transition = "LEGACY_SELECT_SCREEN -> SUPPORT_DECK_SCREEN",
+                recommendedAction = "Verify Guests tab has followed trainers available.",
+            )
+        }
+
+        val matchedRating =
+            LegacyParentPicker.resolveGuestDetailsRating(target.trainerName) { step ->
+                if (step > 0) {
+                    CoordinateTap.tap(
+                        gestureUtils,
+                        LegacyParentPicker.DETAILS_NEXT_ARROW_X,
+                        LegacyParentPicker.DETAILS_NEXT_ARROW_Y,
+                        "legacy_details_next",
+                    )
+                    waitSafe(0.4)
+                }
+                val frame = iu.getSourceBitmap()
+                val detailsBmp = if (step == 0) dismissSkillDetailsOverlayIfOpen(frame) else frame
+                if (!isBitmapGreenLit(detailsBmp, 270, 95)) null else readLegacyDetailsIdentity(detailsBmp)
+            }
+
+        CoordinateTap.tap(gestureUtils, LegacyParentPicker.DETAILS_CLOSE_X, LegacyParentPicker.DETAILS_CLOSE_Y, "legacy_close_details")
+        waitSafe(0.85)
+
+        if (matchedRating != null) {
+            MessageLog.i(TAG, "[LEGACY] Resolved guest '${target.trainerName}' -> rating=$matchedRating; verifying on the grid.")
+            return selectLegacyByRatingScore(slotNumber, target, matchedRating)
+        }
+
+        return TransitionResult.Failed(
+            reason = "Guest trainer '${target.trainerName}' ([${target.describe()}]) missing or ambiguous in Guests tab; refusing random borrow.",
+            transition = "LEGACY_SELECT_SCREEN -> SUPPORT_DECK_SCREEN",
+            recommendedAction = "Verify you are following '${target.trainerName}' and that their shared legacy matches.",
+        )
+    }
+
+    private fun isUmamusumeDetailsOpen(bitmap: android.graphics.Bitmap): Boolean {
+        if (!isBitmapGreenLit(bitmap, 270, 95)) return false
+        val detailsTitle =
+            iu
+                .performOCROnRegion(
+                    bitmap,
+                    220,
+                    50,
+                    640,
+                    90,
+                    useThreshold = false,
+                    useGrayscale = false,
+                    scale = 1.0,
+                    ocrEngine = "mlkit",
+                    debugName = "legacy_details_title",
+                ).lowercase()
+        if (detailsTitle.contains("details") || detailsTitle.contains("umamusume")) return true
+        val retryTitle =
+            iu
+                .performOCROnRegion(
+                    bitmap,
+                    220,
+                    50,
+                    640,
+                    90,
+                    useThreshold = false,
+                    useGrayscale = true,
+                    scale = 1.5,
+                    ocrEngine = "mlkit",
+                    debugName = "legacy_details_title_retry",
+                ).lowercase()
+        return retryTitle.contains("details") || retryTitle.contains("umamusume")
+    }
+
+    private fun confirmLegacyPickerSelection(slotNumber: Int): Boolean {
+        val bmp = iu.getSourceBitmap()
+        if (!isBitmapGreenLit(bmp, LegacyParentPicker.PICKER_CONFIRM_X.toInt(), LegacyParentPicker.PICKER_FOOTER_Y.toInt())) {
+            MessageLog.w(TAG, "[LEGACY] Slot $slotNumber Confirm button is not lit green yet.")
+            return false
+        }
+        CoordinateTap.tap(gestureUtils, LegacyParentPicker.PICKER_CONFIRM_X, LegacyParentPicker.PICKER_FOOTER_Y, "legacy_confirm_slot$slotNumber")
+        waitSafe(1.8)
+
+        // Guest picks pop a "Confirmation / Borrow this Legacy?" dialog right after Confirm.
+        // Detect via the green Confirmation header (270, 610) + green OK button (650, 1252)
+        // so OCR returning partial text like "5/5" never skips clicking OK.
+        val postConfirm = iu.getSourceBitmap()
+        val hasConfirmHeader = isBitmapGreenLit(postConfirm, 270, 610)
+        val hasConfirmOk = isBitmapGreenLit(postConfirm, 650, 1252)
+        if (hasConfirmHeader && hasConfirmOk) {
+            val dlgText =
+                iu
+                    .performOCROnRegion(
+                        postConfirm,
+                        100,
+                        660,
+                        880,
+                        480,
+                        useThreshold = false,
+                        useGrayscale = true,
+                        scale = 1.0,
+                        ocrEngine = "mlkit",
+                        debugName = "legacy_guest_borrow_confirm",
+                    ).lowercase()
+            if (dlgText.contains("carat")) {
+                MessageLog.e(TAG, "[LEGACY] Refusing guest borrow dialog mentioning Carats: '$dlgText'")
+                return false
+            }
+            MessageLog.i(TAG, "[LEGACY] Confirming guest borrow dialog (OK) for slot $slotNumber (ocr='$dlgText')...")
+            if (!ButtonOk.click(iu)) {
+                CoordinateTap.tap(
+                    gestureUtils,
+                    LegacyParentPicker.GUEST_BORROW_OK_X,
+                    LegacyParentPicker.GUEST_BORROW_OK_Y,
+                    "legacy_guest_borrow_ok",
+                )
+            }
+            waitSafe(1.8)
+        }
+        return true
+    }
+
+    private fun readVisibleLegacyRatingCells(bitmap: android.graphics.Bitmap): List<LegacyGridCell> {
+        val pillYs =
+            LegacyParentPicker.findRatingPillCenterYs(
+                width = bitmap.width,
+                height = bitmap.height,
+                lumaAt = { x, y ->
+                    val px = bitmap.getPixel(x, y)
+                    (((px shr 16) and 0xFF) * 77 + ((px shr 8) and 0xFF) * 150 + (px and 0xFF) * 29) shr 8
+                },
+            )
+        val out = mutableListOf<LegacyGridCell>()
+        for (pillY in pillYs) {
+            // Skip rows whose rating pill sits behind the floating bottom sort bar.
+            if (pillY > LegacyParentPicker.GRID_SAFE_BOTTOM_Y - 8) continue
+            val portraitY = pillY - LegacyParentPicker.PILL_TO_PORTRAIT_DY
+            for (cx in LegacyParentPicker.GRID_COL_X) {
+                val x0 = (cx - LegacyParentPicker.PILL_HALF_W).coerceAtLeast(0)
+                val y0 = (pillY - LegacyParentPicker.PILL_HALF_H).coerceAtLeast(0)
+                val w = (LegacyParentPicker.PILL_HALF_W * 2).coerceAtMost(bitmap.width - x0)
+                val h = (LegacyParentPicker.PILL_HALF_H * 2).coerceAtMost(bitmap.height - y0)
+                if (w < 20 || h < 12) continue
+                val raw =
+                    iu.performOCROnRegion(
+                        bitmap,
+                        x0,
+                        y0,
+                        w,
+                        h,
+                        useThreshold = true,
+                        useGrayscale = true,
+                        scale = 2.0,
+                        ocrEngine = "tesseract_digits",
+                        debugName = "legacy_pill_${cx}_$pillY",
+                    )
+                val score =
+                    LegacyParentPicker.parseRatingScore(raw)
+                        ?: LegacyParentPicker.parseRatingScore(
+                            iu.performOCROnRegion(
+                                bitmap,
+                                x0,
+                                y0,
+                                w,
+                                h,
+                                useThreshold = false,
+                                useGrayscale = false,
+                                scale = 2.0,
+                                ocrEngine = "mlkit",
+                                debugName = "legacy_pill_mlkit_${cx}_$pillY",
+                            ),
+                        )
+                        ?: continue
+                val state =
+                    if (hasRedBlockedBanner(bitmap, cx, portraitY)) {
+                        LegacyCardState.BLOCKED
+                    } else {
+                        LegacyCardState.SELECTABLE
+                    }
+                out += LegacyGridCell(score = score, cx = cx, pillCy = pillY, portraitCy = portraitY, state = state)
+            }
+        }
+        return out
+    }
+
+    private fun scrollLegacyGrid(scrollDownList: Boolean, dragPx: Int, durationMs: Long) {
+        val clamped = dragPx.coerceIn(110, 560).toFloat()
+        val x = 540f
+        if (scrollDownList) {
+            val startY = 1410f
+            val endY = (startY - clamped).coerceAtLeast(850f)
+            OwnUiForeground.waitForGame()
+            gestureUtils.swipeCanonical(x, startY, x, endY, duration = durationMs)
+        } else {
+            val startY = 1090f
+            val endY = (startY + clamped).coerceAtMost(1550f)
+            OwnUiForeground.waitForGame()
+            gestureUtils.swipeCanonical(x, startY, x, endY, duration = durationMs)
+        }
+    }
+
+    private fun isBitmapGreenLit(bitmap: android.graphics.Bitmap, cx: Int, cy: Int): Boolean =
+        LegacyParentPicker.isGreenLit(
+            width = bitmap.width,
+            height = bitmap.height,
+            rgbAt = { x, y ->
+                val px = bitmap.getPixel(x, y)
+                Triple((px shr 16) and 0xFF, (px shr 8) and 0xFF, px and 0xFF)
+            },
+            cx = cx,
+            cy = cy,
+        )
+
+    private fun hasRedBlockedBanner(bitmap: android.graphics.Bitmap, cx: Int, portraitCy: Int): Boolean =
+        LegacyParentPicker.hasRedBlockedBanner(
+            width = bitmap.width,
+            height = bitmap.height,
+            rgbAt = { x, y ->
+                val px = bitmap.getPixel(x, y)
+                Triple((px shr 16) and 0xFF, (px shr 8) and 0xFF, px and 0xFF)
+            },
+            cx = cx,
+            portraitCy = portraitCy,
+        )
+
+    private fun isEmptyGridTile(bitmap: android.graphics.Bitmap, cx: Int, cy: Int): Boolean {
+        val x0 = (cx - 45).coerceAtLeast(0)
+        val x1 = (cx + 45).coerceAtMost(bitmap.width - 1)
+        val y0 = (cy - 45).coerceAtLeast(0)
+        val y1 = (cy + 45).coerceAtMost(bitmap.height - 1)
+        var nonWhite = 0
+        var total = 0
+        for (y in y0..y1 step 6) {
+            for (x in x0..x1 step 6) {
+                val px = bitmap.getPixel(x, y)
+                val r = (px shr 16) and 0xFF
+                val g = (px shr 8) and 0xFF
+                val b = px and 0xFF
+                total++
+                if (r < 238 || g < 238 || b < 238) nonWhite++
+            }
+        }
+        return total > 0 && nonWhite * 100 < total * 12
     }
 
     // Populated-summary anchors for the passive lineage capture, calibrated on 1080x1920 (the

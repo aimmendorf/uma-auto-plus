@@ -359,7 +359,8 @@ const RunQueueSettings = () => {
 
                                                     <Text style={styles.inputLabel}>Preferred Borrow (optional)</Text>
                                                     <Text style={styles.inputDescription}>
-                                                        Card or character name to pin ahead of the Smart Borrow list for this trainee. Leave blank to use the Smart Borrow list. Only used when Smart Borrow is on.
+                                                        With Smart Borrow on, pin a card or character by name. The bot filters by SSR and specialty, checks MLB cards first, and refreshes up to 20
+                                                        times. If the card is unavailable or conflicts with the deck or trainee, the queue stops. Leave blank to use the Smart Borrow list.
                                                     </Text>
                                                     <TextInput
                                                         style={styles.textInput}
@@ -456,7 +457,7 @@ const RunQueueSettings = () => {
                             checked={runQueueSettings.enableSmartBorrow}
                             onCheckedChange={(checked) => updateSetting("enableSmartBorrow", checked)}
                             label="Smart Borrow"
-                            description="Whenever the bot fills the empty friend slot before starting a career - queued runs and single-run launches alike - it scrolls down through the Borrow Card list and borrows the best card it finds from a curated list of great picks (Kitasan Black first). Cards marked '! Duplicate Support' are skipped, and if a duplicate lands in the slot anyway it is swapped for the next-best pick instead of blocking the career start. Follow trainers with strong cards to give it good options. Off = the default pick: your strong friend card when spotted, otherwise the top row."
+                            description="For queued and single runs, Smart Borrow fills the friend slot from a priority list unless Preferred Borrow is pinned. It skips duplicate supports and swaps a conflicting card for the next best pick only when no Preferred Borrow is pinned. Turn off to use the default pick."
                             className="mt-4"
                         />
 
