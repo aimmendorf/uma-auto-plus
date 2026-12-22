@@ -54,6 +54,84 @@ class QueueSkipTest {
             assertEquals(false to 3, play(backsToHome = 5, maxBacks = 3))
             assertEquals(false to 0, play(backsToHome = 2, backFound = false))
         }
+
+        @Test
+        fun `backOutToHome waits through a bounded loading transition instead of pressing Back or failing`() {
+            val prevRunning = com.steve1316.automation_library.utils.BotService.isRunning
+            val prevStop = StartModule.queueStopRequested
+            try {
+                com.steve1316.automation_library.utils.BotService.isRunning = true
+                StartModule.queueStopRequested = false
+                val ctx = object : android.content.ContextWrapper(null) {}
+
+                // 1. After one Back from Scenario Select, two GAME_LOADING frames (no Back button) appear before HOME_SCREEN.
+                val nav = CareerLaunchNavigator(ctx)
+                val frames =
+                    ArrayDeque(
+                        listOf(
+                            CareerLaunchNavigator.LaunchScreenState.SCENARIO_SELECT,
+                            CareerLaunchNavigator.LaunchScreenState.GAME_LOADING,
+                            CareerLaunchNavigator.LaunchScreenState.GAME_LOADING,
+                            CareerLaunchNavigator.LaunchScreenState.HOME_SCREEN,
+                        ),
+                    )
+                var currentState = frames.first()
+                var backPresses = 0
+                var waits = 0
+                nav.testScreenDetector = { _, _ ->
+                    currentState = if (frames.isNotEmpty()) frames.removeFirst() else CareerLaunchNavigator.LaunchScreenState.HOME_SCREEN
+                    currentState
+                }
+                nav.testBackPress = {
+                    // Back button exists only on SCENARIO_SELECT, never during GAME_LOADING.
+                    if (currentState == CareerLaunchNavigator.LaunchScreenState.SCENARIO_SELECT) {
+                        backPresses++
+                        true
+                    } else {
+                        false
+                    }
+                }
+                nav.testBackSettle = { waits++ }
+
+                assertTrue(
+                    nav.backOutToHome(),
+                    "backOutToHome must wait out transient GAME_LOADING after Back instead of failing on missing Back",
+                )
+                assertEquals(1, backPresses, "backOutToHome must not press Back again during GAME_LOADING")
+                assertTrue(waits >= 3, "expected post-Back settle plus loading waits (got $waits)")
+
+                // 2. Loading directly into Home needs zero Back presses.
+                val navInitialLoading = CareerLaunchNavigator(ctx)
+                val initialFrames =
+                    ArrayDeque(
+                        listOf(
+                            CareerLaunchNavigator.LaunchScreenState.GAME_LOADING,
+                            CareerLaunchNavigator.LaunchScreenState.HOME_SCREEN,
+                        ),
+                    )
+                var initialBacks = 0
+                navInitialLoading.testScreenDetector = { _, _ -> initialFrames.removeFirst() }
+                navInitialLoading.testBackPress = {
+                    initialBacks++
+                    false
+                }
+                navInitialLoading.testBackSettle = {}
+                assertTrue(navInitialLoading.backOutToHome())
+                assertEquals(0, initialBacks, "loading directly into Home must press zero Backs")
+
+                // 3. Perpetual GAME_LOADING stays bounded and returns false without spinning forever.
+                val navStuckLoading = CareerLaunchNavigator(ctx)
+                var stuckWaits = 0
+                navStuckLoading.testScreenDetector = { _, _ -> CareerLaunchNavigator.LaunchScreenState.GAME_LOADING }
+                navStuckLoading.testBackPress = { false }
+                navStuckLoading.testBackSettle = { stuckWaits++ }
+                assertFalse(navStuckLoading.backOutToHome())
+                assertEquals(5, stuckWaits, "loading wait must be bounded")
+            } finally {
+                com.steve1316.automation_library.utils.BotService.isRunning = prevRunning
+                StartModule.queueStopRequested = prevStop
+            }
+        }
     }
 
     @Nested
@@ -193,7 +271,10 @@ class QueueSkipTest {
         @Test
         fun `backing out presses only Back and stops at Home`() {
             val back = after("fun backOutToHome(): Boolean {", navigator).substringBefore("\n    }\n")
-            assertTrue(back.contains("backOutOfLaunch(::isOnHomeScreen, { ButtonBack.click(iu) }, { waitSafe(1.5) }, LAUNCH_BACK_OUT_MAX_PRESSES)"))
+            assertTrue(back.contains("backOutOfLaunch("))
+            assertTrue(back.contains("isHome = ::isOnHomeScreen"))
+            assertTrue(back.contains("ButtonBack.click(iu)"))
+            assertTrue(back.contains("LAUNCH_BACK_OUT_MAX_PRESSES"))
             assertEquals(1, Regex("""\.click\(""").findAll(back).count())
             assertTrue(navigator.contains("if (excludedOutfitSeen != null) excludedBannerSeen = TraineeNameMatcher.bannerForLog(banner)"))
         }

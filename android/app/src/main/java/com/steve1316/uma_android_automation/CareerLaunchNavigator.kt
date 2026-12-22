@@ -2390,6 +2390,8 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
     private val iu: CustomImageUtils get() = imageUtils!!
 
     internal var testScreenDetector: ((deepHomeProbe: Boolean, allowSharedRaceControls: Boolean) -> LaunchScreenState)? = null
+    internal var testBackPress: (() -> Boolean)? = null
+    internal var testBackSettle: ((Double) -> Unit)? = null
 
     /**
      * Initialises the temporary Game instance for image utilities.
@@ -2443,7 +2445,14 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
     /** Presses the game's Back until Home shows; presses nothing on a screen without a Back. */
     fun backOutToHome(): Boolean {
         if (!ensureInitialised()) return false
-        return backOutOfLaunch(::isOnHomeScreen, { ButtonBack.click(iu) }, { waitSafe(1.5) }, LAUNCH_BACK_OUT_MAX_PRESSES)
+        return backOutOfLaunch(
+            isHome = ::isOnHomeScreen,
+            pressBack = { testBackPress?.invoke() ?: ButtonBack.click(iu) },
+            settle = { testBackSettle?.invoke(1.5) ?: waitSafe(1.5) },
+            maxBacks = LAUNCH_BACK_OUT_MAX_PRESSES,
+            isLoading = { lastHomeProbeState == LaunchScreenState.GAME_LOADING && BotService.isRunning && !StartModule.queueStopRequested },
+            waitLoading = { testBackSettle?.invoke(1.0) ?: waitSafe(1.0) },
+        )
     }
 
     /**
