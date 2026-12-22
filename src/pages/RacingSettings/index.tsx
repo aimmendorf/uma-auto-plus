@@ -210,7 +210,7 @@ const RacingSettings = () => {
                                 checked={disableRaceRetries}
                                 onCheckedChange={(checked) => updateRacingSetting("disableRaceRetries", checked)}
                                 label="Disable Race Retries"
-                                description="When enabled, the bot will not retry mandatory races if they fail and will stop."
+                                description="When enabled, the bot does not retry lost races, and it stops when a mandatory race fails."
                                 className="my-2"
                             />
                             <CustomCheckbox
@@ -220,7 +220,7 @@ const RacingSettings = () => {
                                 checked={enableFreeRaceRetry}
                                 onCheckedChange={(checked) => updateRacingSetting("enableFreeRaceRetry", checked)}
                                 label="Allow Daily Free Race Retry"
-                                description="When enabled, the bot will attempt to retry a failed mandatory race only if the daily free race retry is available."
+                                description="When enabled, the bot retries a failed mandatory race, or a lost G1, G2 or G3 race once, only if the daily free race retry is available."
                                 className="my-2"
                             />
                             <CustomCheckbox
@@ -251,8 +251,8 @@ const RacingSettings = () => {
                             />
                             <Text style={styles.inputDescription}>
                                 A race retry uses a free retry or an Alarm Clock you hold. When neither is left, the game offers to buy an Alarm Clock for 10 carats, and this setting decides whether
-                                the bot buys one. The bot only retries from the game&apos;s Try Again dialog: a lost career goal race can use the career retry budget (3 retries, 5 in Trackblazer), any
-                                other race where Try Again appears gets at most 1 retry, and the bot never retries a won race or a goal it passed.
+                                the bot buys one. A lost career goal race can use the career retry budget (3 retries, 5 in Trackblazer). Any other lost G1, G2 or G3 race is retried once while more
+                                than 1 retry is left (more than 2 in Trackblazer), so the rest stay for goal races and the finale. The bot never retries a won race or a goal it passed.
                                 {"\n\n"}
                                 <Text style={{ fontWeight: "bold", color: colors.foreground }}>Never</Text>: always cancel and continue the run without retry. Default: never spends carats without
                                 opt-in.

@@ -29,8 +29,10 @@ import com.steve1316.uma_android_automation.components.ButtonRaceManual
 import com.steve1316.uma_android_automation.components.ButtonRaces
 import com.steve1316.uma_android_automation.components.ButtonRacesGrandConcert
 import com.steve1316.uma_android_automation.components.ButtonSkip
+import com.steve1316.uma_android_automation.components.ButtonTryAgainAlt
 import com.steve1316.uma_android_automation.components.ButtonViewResults
 import com.steve1316.uma_android_automation.components.ComponentInterface
+import com.steve1316.uma_android_automation.components.DialogUtils
 import com.steve1316.uma_android_automation.components.IconRaceAgendaEmpty
 import com.steve1316.uma_android_automation.components.IconRaceDayRibbon
 import com.steve1316.uma_android_automation.components.IconRaceListFansIcon
@@ -213,7 +215,20 @@ class Racing(private val game: Game, private val campaign: Campaign) {
     val skipSummerTrainingForAgenda = SettingsHelper.getBooleanSetting("racing", "skipSummerTrainingForAgenda")
 
     /** The current number of retries available for the run. */
-    internal var raceRetries = 3
+    internal var raceRetries: Int
+        get() = retryBudget.left
+        set(value) {
+            retryBudget.left = value
+        }
+
+    internal val retryBudget =
+        CareerRetryBudget(
+            scenario = game.scenario,
+            trainee = ::currentRaceAttemptTraineeToken,
+            load = { runCatching { StartModule.queueStateValue(game.myContext, CAREER_RETRY_BUDGET_STATE_KEY) }.getOrNull() },
+            store = { runCatching { StartModule.setQueueStateValue(game.myContext, CAREER_RETRY_BUDGET_STATE_KEY, it) }.getOrDefault(false) },
+            maxAgeMs = ACTIVE_RACE_ATTEMPT_MAX_AGE_MS,
+        )
 
     /** Whether to check for the consecutive race warning. */
     internal var raceRepeatWarningCheck = false
@@ -295,8 +310,13 @@ class Racing(private val game: Game, private val campaign: Campaign) {
         var bRunningFinaleRace: Boolean = false,
         var bRetryingLostGoalRace: Boolean = false,
         var hasActiveRaceContext: Boolean = false,
+        var resultsRetry: ResultsRetry = ResultsRetry.NONE,
+        /** Whether an extra race is a career goal; null when unknown. Read it through [isGoalRace]. */
+        var extraRaceIsGoal: Boolean? = null,
         var pendingRaceLine: String? = null,
-    )
+    ) {
+        fun isGoalRace(): Boolean? = if (bRunningGoalRace || bRunningFinaleRace) true else extraRaceIsGoal
+    }
 
     internal val attemptState: RaceAttemptState = RaceAttemptState()
 
@@ -355,6 +375,24 @@ class Racing(private val game: Game, private val campaign: Campaign) {
         set(value) {
             attemptState.bRetryingLostGoalRace = value
         }
+
+    /** True while an open Try Again dialog is the one the bot opened from the results screen, not the game's own for a failed goal. */
+    val openedTryAgainItself: Boolean get() = attemptState.resultsRetry == ResultsRetry.PRESSED
+
+    /** Why this race may not use an ordinary retry, or null. Without an active race record its grade counts as unknown. */
+    internal fun ordinaryRetryRefusal(): String? =
+        ordinaryRetryRefusal(
+            goalRace = attemptState.isGoalRace(),
+            grade = activeRaceGradeForAlarmClock(attemptState),
+            retriesThisRace = retriesThisRace,
+            maxRetriesPerRace = maxRetriesPerRace,
+            budgetKnown = retryBudget.known,
+            budgetLeft = raceRetries,
+            reserve = ordinaryRetryReserve(game.scenario),
+            alarmClockDeclined = bAlarmClockPolicySkippedThisRace,
+            disableRaceRetries = disableRaceRetries,
+            enableFreeRaceRetry = enableFreeRaceRetry,
+        )
 
     /** Tier of the LAST [lookupRaceInDatabase] call, reset at each lookup entry; read it immediately after a single lookup. */
     private var lastLookupTier: LookupTier = LookupTier.NONE
@@ -649,8 +687,10 @@ class Racing(private val game: Game, private val campaign: Campaign) {
         runningGoalRace: Boolean,
         finaleSeason: Boolean,
         grade: RaceGrade? = lastRaceGrade,
+        extraRaceIsGoal: Boolean? = null,
     ) {
         attemptState.hasActiveRaceContext = true
+        attemptState.extraRaceIsGoal = extraRaceIsGoal
         attemptState.bRunningGoalRace = runningGoalRace
         attemptState.bRunningFinaleRace = finaleSeason
         val record =
@@ -665,6 +705,8 @@ class Racing(private val game: Game, private val campaign: Campaign) {
                 raceGrade = grade,
                 atMs = System.currentTimeMillis(),
                 retryingLostGoalRace = bRetryingLostGoalRace,
+                resultsRetry = attemptState.resultsRetry,
+                extraRaceIsGoal = attemptState.extraRaceIsGoal,
             )
         runCatching { persistActiveRaceAttempt(game.myContext, record) }
     }
@@ -687,12 +729,61 @@ class Racing(private val game: Game, private val campaign: Campaign) {
                 raceGrade = lastRaceGrade ?: existing?.raceGrade,
                 atMs = nowMs,
                 retryingLostGoalRace = bRetryingLostGoalRace,
+                resultsRetry = attemptState.resultsRetry,
+                extraRaceIsGoal = attemptState.extraRaceIsGoal,
             )
         val persisted = runCatching { persistActiveRaceAttempt(game.myContext, record) }.getOrDefault(false)
         if (persisted) {
             attemptState.hasActiveRaceContext = true
         }
-        return persisted
+        return persisted && retryBudget.save()
+    }
+
+    /** Takes up the career's retry budget when [Game.start] attaches: full for a career the bot launched, the saved one otherwise. */
+    internal fun attachCareerRetryBudget() {
+        if (game.careerLaunched) return retryBudget.start()
+        if (retryBudget.restore()) {
+            MessageLog.i(TAG, "[RACE] Restored this career's retry budget: $raceRetries left.")
+        } else {
+            MessageLog.i(TAG, "[RACE] No saved retry budget for this career. Only failed goal races are retried.")
+        }
+    }
+
+    /** Gives back the retry an ordinary race was counted for when the Alarm Clock purchase was declined, since nothing was spent. */
+    internal fun markAlarmClockDeclined() {
+        if (openedTryAgainItself && !bAlarmClockPolicySkippedThisRace && retriesThisRace > 0) raceRetries++
+        bAlarmClockPolicySkippedThisRace = true
+    }
+
+    /** Called on every race control: after a results-screen Try Again these prove that the race restarted. */
+    private fun noteRaceReplaying() {
+        if (!openedTryAgainItself) return
+        attemptState.resultsRetry = ResultsRetry.REPLAYING
+        // The race restarted although no dialog counted the retry.
+        if (retriesThisRace == 0) {
+            retriesThisRace = 1
+            raceRetries = (raceRetries - 1).coerceAtLeast(0)
+        }
+        persistActiveRaceAttemptProgress()
+    }
+
+    /** Presses the results screen's Try Again on the frame it was judged on. */
+    private fun openTryAgainFromResults(bitmap: Bitmap): Boolean {
+        MessageLog.i(TAG, "[RACE] Finished this $lastRaceGrade race below 1st. Pressing Try Again on the results screen.")
+        val opened =
+            pressResultsTryAgain(
+                setStage = { attemptState.resultsRetry = it },
+                saveProgress = { persistActiveRaceAttemptProgress() },
+                press = { ButtonTryAgainAlt.click(game.imageUtils, sourceBitmap = bitmap) },
+                waitForDialog = {
+                    (1..10).any {
+                        game.wait(0.5, skipWaitingForLoading = true)
+                        DialogUtils.getDialog(game.imageUtils) != null || !ButtonNext.check(game.imageUtils)
+                    }
+                },
+            )
+        if (!opened) MessageLog.w(TAG, "[RACE] Not retrying this race: Try Again did not open. Pressing Next.")
+        return opened
     }
 
     /** Applies a matching persisted race attempt on resume (covering both open Try Again and paddock resumes). */
@@ -808,8 +899,11 @@ class Racing(private val game: Game, private val campaign: Campaign) {
     private val goalFacts: GrandConcertFanFacts? by lazy { GrandConcertFanFacts.loadFromAssets(game.myContext) }
 
     /** The trainee's goal race names for [turn], empty when the trainee or the turn has none. */
-    private fun goalRaceNamesForTurn(turn: Int): Set<String> {
-        val match = goalFacts?.match(campaign.trainee.name) as? GrandConcertFanFacts.Match.Matched ?: return emptySet()
+    private fun goalRaceNamesForTurn(turn: Int): Set<String> = knownGoalRaceNamesForTurn(turn).orEmpty()
+
+    /** Null when the trainee is not known, so that "no goal race" is never a guess. */
+    private fun knownGoalRaceNamesForTurn(turn: Int): Set<String>? {
+        val match = goalFacts?.match(campaign.trainee.name) as? GrandConcertFanFacts.Match.Matched ?: return null
         return goalRaceNames(match.facts.mandatoryGates, turn)
     }
 
@@ -1133,6 +1227,7 @@ class Racing(private val game: Game, private val campaign: Campaign) {
         }
 
         internal const val ACTIVE_RACE_ATTEMPT_STATE_KEY: String = "activeRaceAttempt"
+        internal const val CAREER_RETRY_BUDGET_STATE_KEY: String = "careerRetryBudget"
         internal const val ACTIVE_RACE_ATTEMPT_MAX_AGE_MS: Long = 24 * 60 * 60 * 1000L
 
         internal data class ActiveRaceAttemptRecord(
@@ -1146,6 +1241,8 @@ class Racing(private val game: Game, private val campaign: Campaign) {
             val raceGrade: RaceGrade?,
             val atMs: Long,
             val retryingLostGoalRace: Boolean = false,
+            val resultsRetry: ResultsRetry = ResultsRetry.NONE,
+            val extraRaceIsGoal: Boolean? = null,
         )
 
         @Volatile
@@ -1186,6 +1283,8 @@ class Racing(private val game: Game, private val campaign: Campaign) {
                 .put("raceGrade", record.raceGrade?.name ?: org.json.JSONObject.NULL)
                 .put("atMs", record.atMs)
                 .put("retryingLostGoalRace", record.retryingLostGoalRace)
+                .put("resultsRetry", record.resultsRetry.name)
+                .put("extraRaceIsGoal", record.extraRaceIsGoal ?: JSONObject.NULL)
                 .toString()
 
         internal fun parseActiveRaceAttemptRecord(raw: String?, nowMs: Long): ActiveRaceAttemptRecord? {
@@ -1215,6 +1314,8 @@ class Racing(private val game: Game, private val campaign: Campaign) {
                     raceGrade = raceGrade,
                     atMs = atMs,
                     retryingLostGoalRace = json.optBoolean("retryingLostGoalRace", false),
+                    resultsRetry = ResultsRetry.entries.firstOrNull { it.name == json.optString("resultsRetry", "") } ?: ResultsRetry.NONE,
+                    extraRaceIsGoal = json.opt("extraRaceIsGoal") as? Boolean,
                 )
             } catch (_: Exception) {
                 null
@@ -1261,6 +1362,8 @@ class Racing(private val game: Game, private val campaign: Campaign) {
                         raceGrade = disk.raceGrade ?: mem.raceGrade,
                         atMs = maxOf(mem.atMs, disk.atMs),
                         retryingLostGoalRace = mem.retryingLostGoalRace || disk.retryingLostGoalRace,
+                        resultsRetry = maxOf(mem.resultsRetry, disk.resultsRetry),
+                        extraRaceIsGoal = mem.extraRaceIsGoal ?: disk.extraRaceIsGoal,
                     )
             }
         }
@@ -1288,6 +1391,10 @@ class Racing(private val game: Game, private val campaign: Campaign) {
             StartModule.setQueueStateValue(context, ACTIVE_RACE_ATTEMPT_STATE_KEY, "")
         }
 
+        internal fun resetCareerRetryBudget(context: android.content.Context) {
+            StartModule.setQueueStateValue(context, CAREER_RETRY_BUDGET_STATE_KEY, "")
+        }
+
         internal fun restoreActiveRaceAttempt(
             context: android.content.Context,
             scenario: String,
@@ -1307,6 +1414,8 @@ class Racing(private val game: Game, private val campaign: Campaign) {
             state.bRunningGoalRace = state.bRunningGoalRace || record.runningGoalRace
             state.bRunningFinaleRace = state.bRunningFinaleRace || record.finaleSeason
             state.bRetryingLostGoalRace = state.bRetryingLostGoalRace || record.retryingLostGoalRace
+            state.resultsRetry = maxOf(state.resultsRetry, record.resultsRetry)
+            state.extraRaceIsGoal = state.extraRaceIsGoal ?: record.extraRaceIsGoal
             if (state.lastRaceGrade == null && record.raceGrade != null) {
                 state.lastRaceGrade = record.raceGrade
             }
@@ -1326,6 +1435,8 @@ class Racing(private val game: Game, private val campaign: Campaign) {
             state.bRunningGoalRace = false
             state.bRunningFinaleRace = false
             state.bRetryingLostGoalRace = false
+            state.resultsRetry = ResultsRetry.NONE
+            state.extraRaceIsGoal = null
             state.bAlarmClockPolicySkippedThisRace = false
             state.retriesThisRace = 0
         }
@@ -1357,6 +1468,8 @@ class Racing(private val game: Game, private val campaign: Campaign) {
             state.bRunningGoalRace = false
             state.bRunningFinaleRace = false
             state.bRetryingLostGoalRace = false
+            state.resultsRetry = ResultsRetry.NONE
+            state.extraRaceIsGoal = null
             state.pendingRaceLine = null
         }
 
@@ -2342,13 +2455,6 @@ class Racing(private val game: Game, private val campaign: Campaign) {
 
         /** Finale losses stay out: the finale win count records them (quality FINALE_LOST). */
         internal fun declinedRetryFailsGoal(runningGoalRace: Boolean, finaleSeason: Boolean): Boolean = runningGoalRace && !finaleSeason
-    }
-
-    init {
-        if (game.scenario == "Trackblazer") {
-            // Total pool of retries for the entire run.
-            raceRetries = 5
-        }
     }
 
     // //////////////////////////////////////////////////////////////////////////////////////////////////
@@ -3538,6 +3644,7 @@ class Racing(private val game: Game, private val campaign: Campaign) {
 
         // Flag used to prevent us from attempting to select a running style after we've already successfully selected a running style once.
         var bDidSelectRaceStrategy = false
+        var lookedAtResults = false
         // Reset the shared per-race retry counter on fresh race entry; preserve it when resuming
         // an in-progress special race on the same Game so retry caps cannot be exceeded by +1.
         val preserveRetries = preserveRetriesOnNextStandaloneRun.also { preserveRetriesOnNextStandaloneRun = false }
@@ -3616,6 +3723,7 @@ class Racing(private val game: Game, private val campaign: Campaign) {
                 ButtonChangeRunningStyle.check(game.imageUtils, sourceBitmap = bitmap) ||
                     ButtonViewResults.check(game.imageUtils, sourceBitmap = bitmap) -> {
                     MessageLog.i(TAG, "[RACE] Detected ButtonChangeRunningStyle. Handling race prep screen...")
+                    noteRaceReplaying()
 
                     // Always handle race strategy at this screen in case it hasn't been handled yet.
                     // Latch the result so we don't continuously try to handle strategy.
@@ -3667,16 +3775,19 @@ class Racing(private val game: Game, private val campaign: Campaign) {
 
                 ButtonRace.click(game.imageUtils, sourceBitmap = bitmap) -> {
                     MessageLog.i(TAG, "[RACE] Dismissed the list of participants.")
+                    noteRaceReplaying()
                     stallTracker.onControlActivity(System.currentTimeMillis())
                 }
 
                 ButtonRaceExclamation.click(game.imageUtils, sourceBitmap = bitmap) -> {
                     MessageLog.i(TAG, "[RACE] Dismissed the list of participants.")
+                    noteRaceReplaying()
                     stallTracker.onControlActivity(System.currentTimeMillis())
                 }
 
                 ButtonSkip.click(game.imageUtils, sourceBitmap = bitmap) -> {
                     MessageLog.i(TAG, "[RACE] Clicked skip button.")
+                    noteRaceReplaying()
                     stallTracker.onSkipPressed(System.currentTimeMillis())
                 }
 
@@ -3690,6 +3801,24 @@ class Racing(private val game: Game, private val campaign: Campaign) {
                 }
 
                 ButtonNext.check(game.imageUtils, sourceBitmap = bitmap) -> {
+                    val pressedBefore = attemptState.resultsRetry != ResultsRetry.NONE
+                    val refusal = ordinaryRetryRefusal() ?: "Try Again was already pressed for this race".takeIf { pressedBefore }
+                    val tryAgainLit = ButtonTryAgainAlt.checkDisabled(game.imageUtils, sourceBitmap = bitmap) == false
+                    val wonRace = LabelFirstPlace.check(game.imageUtils, sourceBitmap = bitmap)
+                    when (resultsScreenStep(refusal, lookedAtResults, tryAgainLit, wonRace)) {
+                        ResultsScreenStep.LOOK_AGAIN -> {
+                            lookedAtResults = true
+                            game.wait(1.0, skipWaitingForLoading = true)
+                            continue
+                        }
+                        ResultsScreenStep.PRESS_TRY_AGAIN ->
+                            if (openTryAgainFromResults(bitmap)) {
+                                stallTracker.onControlActivity(System.currentTimeMillis())
+                                continue
+                            }
+                        ResultsScreenStep.LEAVE ->
+                            if (refusal != null && tryAgainLit && !wonRace) MessageLog.i(TAG, "[RACE] Not retrying this race: $refusal. Pressing Next.")
+                    }
                     MessageLog.i(TAG, "[RACE] Reached race results screen. Exiting race retry loop...")
                     runCatching { clearStallRestartBudgetAfterCompletedRace(game.myContext, currentQueueRun, game.scenario, currentTurnObserved) }
                     return true
@@ -4906,7 +5035,7 @@ class Racing(private val game: Game, private val campaign: Campaign) {
         game.waitForLoading()
 
         // Skip the race if possible, otherwise run it manually.
-        beginActiveRaceAttempt(runningGoalRace = false, finaleSeason = campaign.date.bIsFinaleSeason)
+        beginActiveRaceAttempt(runningGoalRace = false, finaleSeason = campaign.date.bIsFinaleSeason, extraRaceIsGoal = false)
         val raceCompleted = runRaceWithRetries()
         val resultsFinalized = if (raceCompleted) finalizeRaceResults(isExtra = true) else false
         val succeeded = raceCompleted && resultsFinalized
@@ -5351,6 +5480,7 @@ class Racing(private val game: Game, private val campaign: Campaign) {
         pendingRaceLine = null
         var scheduledEntry: EnteredRace? = null
         var scheduledRaceName: String? = null
+        var extraRaceIsGoal: Boolean? = false
 
         // If there is a scheduled race pending, proceed to run it immediately.
         if (!isScheduledRace) {
@@ -5478,10 +5608,12 @@ class Racing(private val game: Game, private val campaign: Campaign) {
 
             // Detect the scheduled race's grade on every scenario: the alarm-clock policies need it and Trackblazer times its shop checks off it.
             run {
+                var raceNames = emptyList<String>()
                 val predictionAnchors = findPredictionAnchors(includeSingles = true)
                 if (predictionAnchors.isNotEmpty()) {
                     val raceName = game.imageUtils.extractRaceName(predictionAnchors[0].location)
                     val raceDataList = lookupRaceInDatabase(campaign.date.day, raceName)
+                    raceNames = raceDataList.map { it.name }
                     scheduledEntry = enteredRaceFromLookup(EnteredRacePath.SCHEDULED, campaign.date.day, raceDataList)
                     scheduledRaceName = plainRaceNames(raceDataList)
                     if (raceDataList.isNotEmpty()) {
@@ -5492,6 +5624,8 @@ class Racing(private val game: Game, private val campaign: Campaign) {
                         MessageLog.i(TAG, "[RACE] Detected scheduled race grade: $lastRaceGrade.")
                     }
                 }
+                val exactTurn = exactObservedTurnForStallBudget(campaign.date.dayObserved, campaign.date.lastUpdateDayExact, campaign.date.day)
+                extraRaceIsGoal = scheduledRaceIsGoal(game.scenario, exactTurn?.let { knownGoalRaceNamesForTurn(it) }, raceNames)
             }
 
             // Let the campaign handle any necessary logic on the scheduled race's Race Prep screen (e.g. using race items).
@@ -5511,7 +5645,7 @@ class Racing(private val game: Game, private val campaign: Campaign) {
         game.wait(2.0)
 
         // Skip the race if possible, otherwise run it manually.
-        beginActiveRaceAttempt(runningGoalRace = false, finaleSeason = campaign.date.bIsFinaleSeason)
+        beginActiveRaceAttempt(runningGoalRace = false, finaleSeason = campaign.date.bIsFinaleSeason, extraRaceIsGoal = extraRaceIsGoal)
         val raceCompleted = runRaceWithRetries()
         val resultsFinalized = if (raceCompleted) finalizeRaceResults(isExtra = true) else false
         val succeeded = raceCompleted && resultsFinalized

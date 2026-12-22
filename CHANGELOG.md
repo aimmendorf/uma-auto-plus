@@ -10,6 +10,10 @@ New releases start with a one-line summary, then list what you need to do, what 
 
 ## [Unreleased]
 
+### Fixed
+
+- **Race retries:** the bot now uses the Try Again button after a lost G1, G2 or G3 race that is not a career goal, once per race, with the daily free retry or an Alarm Clock you hold. Before, it always pressed Next and only retried failed goal races. A goal race passed below 1st is still left as it is. The bot keeps 1 of the career's 3 retries (2 of 5 in Trackblazer) for goal races and the finale, and spends Carats only if your Alarm Clock Carat Policy allows it for that race. To keep your Alarm Clocks, turn on Disable Race Retries in Racing Settings; the bot then also stops when a goal race fails, unless Complete Career on Failure is on.
+
 ## [1.10.3] - 2026-12-21
 
 A hotfix for the Agnes Tachyon event, whose "Research Gauge UP!" popup stopped Daily Races on 1.10.2, with presets for Daiichi Ruby and Symboli Kris S, skill plans that give priority to skills ready to evolve, and steadier Daily Races, Team Trials, Grand Concert and Grandmasters.

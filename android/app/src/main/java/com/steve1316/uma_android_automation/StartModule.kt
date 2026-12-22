@@ -1643,7 +1643,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
 
         /**
          * Clears all persisted per-career in-flight state (career-end dedup key, finale progress
-         * snapshot, stall-restart budget, active race attempt, Grandmasters special-race marker,
+         * snapshot, stall-restart budget, active race attempt, race retry budget, Grandmasters special-race marker,
          * and any stale launch-deck record from an earlier unfinished career) as soon as a newly
          * launched career replaces the slot, even if navigation later fails or is stopped before
          * the run attaches.
@@ -1653,6 +1653,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             runCatching { setQueueStateValue(context, CAREER_PROGRESS_SETTING, "") }
             runCatching { Racing.resetStallRestartBudget(context) }
             runCatching { Racing.resetActiveRaceAttempt(context) }
+            runCatching { Racing.resetCareerRetryBudget(context) }
             runCatching { Grandmasters.clearPendingSpecialRace(context) }
             runCatching { GrandConcert.clearPersistedLessonVisitState(context) }
             runCatching { clearStalePersistedLaunchDeck(context) }

@@ -24,7 +24,7 @@ If UMA Auto+ saves you time, a star on GitHub helps other players find it.
 - Keeps going overnight: restarts a wedged game and rides out the daily reset and lost connections.
 - Does your dailies too if you want them: Daily Races, Team Trials, Missions and Presents, the Club item request and the Daily Sales.
 - Optional live dashboard to watch the queue from your PC's browser.
-- Free: no ads, no account, no paid version, open source under the GPL v3. No Carats are spent by default. TP restore (Carats last) and Alarm Clock retries stay off until you turn them on.
+- Free: no ads, no account, no paid version, open source under the GPL v3. No Carats are spent by default. TP restore (Carats last) and buying Alarm Clocks stay off until you turn them on.
 
 **Get started:** download the [latest release](https://github.com/lhceist41/uma-auto-plus/releases/latest), then follow the [setup steps](#instructions). Use at your own risk: read the [disclaimer](#disclaimer).
 

@@ -318,6 +318,7 @@ class CareerEndRecordOnceTest {
                     clearHelper.contains("CAREER_PROGRESS_SETTING") &&
                     clearHelper.contains("Racing.resetStallRestartBudget(context)") &&
                     clearHelper.contains("Racing.resetActiveRaceAttempt(context)") &&
+                    clearHelper.contains("Racing.resetCareerRetryBudget(context)") &&
                     clearHelper.contains("Grandmasters.clearPendingSpecialRace(context)"),
                 "clearPriorCareerInFlightState must clear every persisted per-career row",
             )
@@ -325,7 +326,8 @@ class CareerEndRecordOnceTest {
             assertTrue(
                 duplicateReturnBlock.contains("CAREER_PROGRESS_SETTING") &&
                     duplicateReturnBlock.contains("Racing.resetStallRestartBudget(game.myContext)") &&
-                    duplicateReturnBlock.contains("Racing.resetActiveRaceAttempt(game.myContext)"),
+                    duplicateReturnBlock.contains("Racing.resetActiveRaceAttempt(game.myContext)") &&
+                    duplicateReturnBlock.contains("Racing.resetCareerRetryBudget(game.myContext)"),
                 "duplicate career-end return must still clear per-career progress, stall budget, and active race attempt",
             )
 

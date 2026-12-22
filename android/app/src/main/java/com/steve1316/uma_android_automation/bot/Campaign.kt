@@ -1741,6 +1741,7 @@ abstract class Campaign(game: Game) : Task(game) {
             runCatching { StartModule.setQueueStateValue(game.myContext, CAREER_PROGRESS_SETTING, "") }
             runCatching { Racing.resetStallRestartBudget(game.myContext) }
             runCatching { Racing.resetActiveRaceAttempt(game.myContext) }
+            runCatching { Racing.resetCareerRetryBudget(game.myContext) }
         }
     }
 
@@ -1748,6 +1749,9 @@ abstract class Campaign(game: Game) : Task(game) {
     internal fun resetActiveRaceAttemptForFreshCareer() {
         racing.clearActiveRaceAttempt()
     }
+
+    /** Takes up the career's race retry budget when [Game.start] attaches to the career. */
+    internal fun attachCareerRetryBudget() = racing.attachCareerRetryBudget()
 
     /** Hook for scenario subclasses to clear scenario-scoped race markers whenever an active race attempt finishes. */
     internal open fun onActiveRaceAttemptCleared() {}
@@ -2978,6 +2982,7 @@ abstract class Campaign(game: Game) : Task(game) {
      */
     open fun shouldRetryRace(dialog: DialogInterface, args: Map<String, Any>, lostGoalRace: Boolean): Boolean {
         if (racing.bAlarmClockPolicySkippedThisRace) return false
+        if (racing.openedTryAgainItself && racing.ordinaryRetryRefusal() != null) return false
         val raceLimit = Racing.raceRetryLimit(lostGoalRace, racing.retriesThisRace, racing.raceRetries, racing.maxRetriesPerRace)
         if (Racing.retryAllowed(lostGoalRace, racing.retriesThisRace, racing.raceRetries, racing.maxRetriesPerRace)) {
             val policy = SettingsHelper.getStringSetting("racing", "alarmClockPolicy", "Never")
@@ -3102,16 +3107,20 @@ abstract class Campaign(game: Game) : Task(game) {
     private fun handleStandardTryAgainDialog(dialog: DialogInterface, args: Map<String, Any>): DialogHandlerResult {
         // All branches need a slight delay to allow the dialog to close since the runRaceWithRetries() loop handles dialogs at the start of each iteration.
         // Can cause problem where we handle one branch then immediately handle dialogs again and handle a second branch for the same dialog instance.
+        // A dialog the bot opened from the results screen is an ordinary retry: closing it fails no goal.
+        val ownDialog = racing.openedTryAgainItself
+        val runningGoalRace = racing.bRunningGoalRace && !ownDialog
+        val ordinaryRefusal = if (ownDialog) racing.ordinaryRetryRefusal() else null
         if (racing.disableRaceRetries) {
             val freeRetryShown = racing.enableFreeRaceRetry && IconOneFreePerDayTooltip.check(game.imageUtils)
             when (
                 decideDisabledRetriesTryAgainAction(
                     enableFreeRaceRetry = racing.enableFreeRaceRetry,
                     freeRetryShown = freeRetryShown,
-                    runningGoalRace = racing.bRunningGoalRace,
+                    runningGoalRace = runningGoalRace,
                     enableCompleteCareerOnFailure = racing.enableCompleteCareerOnFailure,
                     alarmClockPolicySkipped = racing.bAlarmClockPolicySkippedThisRace,
-                    raceRetriesRemaining = racing.raceRetries,
+                    raceRetriesRemaining = if (ordinaryRefusal != null) 0 else racing.raceRetries,
                 )
             ) {
                 DisabledRetriesTryAgainAction.USE_FREE_RETRY -> {
@@ -3136,11 +3145,12 @@ abstract class Campaign(game: Game) : Task(game) {
                 }
                 DisabledRetriesTryAgainAction.COMPLETE_CAREER_ON_FAILURE -> {
                     MessageLog.i(TAG, "[RACE] Failed a mandatory race and no retries remaining. Completing career...")
-                    if (Racing.declinedRetryFailsGoal(racing.bRunningGoalRace, date.bIsFinaleSeason || racing.bRunningFinaleRace)) {
+                    if (Racing.declinedRetryFailsGoal(runningGoalRace, date.bIsFinaleSeason || racing.bRunningFinaleRace)) {
                         markCareerForceEnded("MANDATORY_RACE_LOST")
                     }
                     // Manually set retries to -1 to break the race retry loop.
                     racing.raceRetries = -1
+                    racing.retryBudget.save()
                     dialog.close(game.imageUtils)
                     game.wait(0.5)
                     return DialogHandlerResult.Handled(dialog)
@@ -3158,15 +3168,19 @@ abstract class Campaign(game: Game) : Task(game) {
             }
         }
 
-        // The game offers Try Again on a goal race only when the goal failed.
-        val lostGoalRace = racing.bRunningGoalRace
+        // The game offers Try Again by itself on a goal race only when the goal failed.
+        val lostGoalRace = runningGoalRace
         if (shouldRetryRace(dialog, args, lostGoalRace)) {
             // Retry was initiated by the hook.
         } else {
             val policy = SettingsHelper.getStringSetting("racing", "alarmClockPolicy", "Never")
             val raceLimit = Racing.raceRetryLimit(lostGoalRace, racing.retriesThisRace, racing.raceRetries, racing.maxRetriesPerRace)
-            MessageLog.i(TAG, Racing.raceRetryDeclinedText(racing.bAlarmClockPolicySkippedThisRace, racing.retriesThisRace, raceLimit, racing.raceRetries, policy))
-            if (Racing.declinedRetryFailsGoal(racing.bRunningGoalRace, date.bIsFinaleSeason || racing.bRunningFinaleRace)) markCareerForceEnded("MANDATORY_RACE_LOST")
+            MessageLog.i(
+                TAG,
+                ordinaryRefusal?.let { "[RACE] Not retrying the failed race: $it. Closing the Try Again dialog." }
+                    ?: Racing.raceRetryDeclinedText(racing.bAlarmClockPolicySkippedThisRace, racing.retriesThisRace, raceLimit, racing.raceRetries, policy),
+            )
+            if (Racing.declinedRetryFailsGoal(runningGoalRace, date.bIsFinaleSeason || racing.bRunningFinaleRace)) markCareerForceEnded("MANDATORY_RACE_LOST")
             dialog.close(game.imageUtils)
         }
 
@@ -3851,7 +3865,7 @@ abstract class Campaign(game: Game) : Task(game) {
 
     /** Lets [DialogHandler]'s purchase_alarm_clock branch set Racing's protected skipped flag; reset in Racing's post-race cleanup. */
     fun markAlarmClockPolicySkipped() {
-        racing.bAlarmClockPolicySkippedThisRace = true
+        racing.markAlarmClockDeclined()
         if (racing.hasActiveRaceContext) {
             racing.persistActiveRaceAttemptProgress()
         }
@@ -5069,6 +5083,7 @@ abstract class Campaign(game: Game) : Task(game) {
 
         Racing.exactObservedTurnForStallBudget(date.dayObserved, date.lastUpdateDayExact, date.day)?.let { exactTurn ->
             runCatching { Racing.clearStallRestartBudgetIfTurnAdvanced(game.myContext, exactTurn) }
+            racing.retryBudget.onTurn(exactTurn)
         }
         runCatching { racing.clearActiveRaceAttempt() }
 
@@ -5918,6 +5933,7 @@ abstract class Campaign(game: Game) : Task(game) {
                 runCatching { StartModule.setQueueStateValue(game.myContext, LAUNCH_DECK_OBSERVATION_SETTING, "") }
                 runCatching { Racing.resetStallRestartBudget(game.myContext) }
                 runCatching { Racing.resetActiveRaceAttempt(game.myContext) }
+                runCatching { Racing.resetCareerRetryBudget(game.myContext) }
                 runCatching { com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.clearPersistedLessonVisitState(game.myContext) }
             }
             return "[CAREER_END] Already recorded for this career ($resolvedName, $scenarioToken); not recording it again. Re-read: fans=${trainee.fans} " +
@@ -5975,6 +5991,7 @@ abstract class Campaign(game: Game) : Task(game) {
             runCatching { StartModule.setQueueStateValue(game.myContext, CAREER_PROGRESS_SETTING, "") }
             runCatching { Racing.resetStallRestartBudget(game.myContext) }
             runCatching { Racing.resetActiveRaceAttempt(game.myContext) }
+            runCatching { Racing.resetCareerRetryBudget(game.myContext) }
             runCatching { com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.clearPersistedLessonVisitState(game.myContext) }
         }
 
