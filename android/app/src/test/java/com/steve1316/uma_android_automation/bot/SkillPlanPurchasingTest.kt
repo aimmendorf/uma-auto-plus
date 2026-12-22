@@ -3315,6 +3315,8 @@ class SkillPlanPurchasingTest {
             Game::class.java.getDeclaredField("myContext").apply { isAccessible = true }.set(game, context)
 
             var selected = false
+            var confirmLands = false
+            var stopOnLook = false
             var looks: MutableList<Boolean>? = null
             var resets = 0
             var confirms = 0
@@ -3336,7 +3338,11 @@ class SkillPlanPurchasingTest {
 
                         override fun waitAfterConfirm() {}
 
-                        override fun handleDialogStep(): DialogHandlerResult = DialogHandlerResult.NoDialogDetected
+                        override fun handleDialogStep(): DialogHandlerResult {
+                            if (!confirmLands || !selected) return DialogHandlerResult.NoDialogDetected
+                            selected = false
+                            return DialogHandlerResult.Handled(com.steve1316.uma_android_automation.components.DialogSkillsLearned)
+                        }
 
                         override fun isDialogVisible(): Boolean = false
 
@@ -3346,13 +3352,16 @@ class SkillPlanPurchasingTest {
 
                         override fun waitSettle() {}
 
-                        override fun isStillOnSkillListOrDialog(): Boolean = true
+                        override fun isStillOnSkillListOrDialog(): Boolean = !confirmLands
 
                         override fun isCleanSkillListWithoutDialog(): Boolean = true
 
-                        override fun isNothingSelected(): Boolean = looks?.removeFirstOrNull() ?: !selected
+                        override fun isNothingSelected(): Boolean {
+                            if (stopOnLook) start.queueStopRequested = true
+                            return looks?.removeFirstOrNull() ?: !selected
+                        }
 
-                        override fun isStopped(): Boolean = false
+                        override fun isStopped(): Boolean = start.queueStopRequested
 
                         override fun onConfirmFailed(maxAttempts: Int) {}
                     }
@@ -3435,6 +3444,16 @@ class SkillPlanPurchasingTest {
                 assertEquals("CAREER_END_PICKS_KEPT", start.queueStopKey)
                 assertEquals(0, resets + retryPlans.size)
 
+                // The player's Stop during the looks stays the player's stop, and the picks stay known.
+                clearStop()
+                stopOnLook = true
+                assertNotNull(play(newRun(retryPlans, stagesPicks = false), 1))
+                stopOnLook = false
+                assertNull(start.queueStopKey, "not the bot's own stop")
+                assertNull(start.queueStopReason)
+                assertTrue(start.skillPicksPending(context))
+                assertEquals(0, resets + retryPlans.size)
+
                 // Two empty looks between looks that show a pick are no proof.
                 clearStop()
                 looks = mutableListOf(true, true, false, true, true, false)
@@ -3461,6 +3480,14 @@ class SkillPlanPurchasingTest {
                 assertFalse(start.skillPicksPending(context))
                 assertNull(play(newRun(retryPlans, stagesPicks = false), 1))
                 assertEquals(3, retryPlans.size)
+
+                // A Confirm retry that lands ends the picks for later runs too.
+                val stagingRun = newRun(mutableListOf(), stagesPicks = true)
+                assertNull(play(stagingRun, 1))
+                assertTrue(start.skillPicksPending(context))
+                confirmLands = true
+                assertNull(play(stagingRun, 1))
+                assertFalse(start.skillPicksPending(context), "bought picks are not pending")
             } finally {
                 start.testQueueState = null
                 com.steve1316.automation_library.utils.BotService.isRunning = prevRunning

@@ -11,7 +11,6 @@ import com.steve1316.uma_android_automation.bot.markCareerEndKeyCredited
 import com.steve1316.uma_android_automation.bot.parseCareerEndKey
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.File
@@ -1479,7 +1478,8 @@ class DuplicateCareerEndWindowTest {
                     else -> CareerLaunchNavigator.LaunchScreenState.UNKNOWN.also { StartModule.queueStopRequested = true }
                 }
             }
-            assertNotEquals("CAREER_NOT_FINISHED", finished.navigate(reuseLastLaunchSetup = true).reasonKey)
+            finished.testScreenHandler = { CareerLaunchNavigator.TransitionResult.Continue }
+            assertEquals(CareerLaunchNavigator.STOPPED_DURING_NAVIGATION, finished.navigate(reuseLastLaunchSetup = true).failureReason)
 
             // The next navigation of the same navigator starts without the finished career's screens.
             fun nextPill(screen: CareerLaunchNavigator.LaunchScreenState): CareerLaunchNavigator.LaunchScreenState? {
@@ -1542,7 +1542,7 @@ class DuplicateCareerEndWindowTest {
         val prompt = CareerLaunchNavigator.LaunchScreenState.QUICK_MODE_PROMPT
         val body = CareerLaunchNavigator.LaunchScreenState.TAP_TO_CONTINUE
 
-        /** Shows [screens] in turn (null = a Skip pill), then stops. Returns how the pills were read and the reason the pass ended. */
+        /** Shows [screens] in turn (null = a Skip pill), then stops. Returns how the pills were read and how the pass ended: a refusal's key, STOPPED or LAUNCHED. */
         fun pass(
             screens: List<CareerLaunchNavigator.LaunchScreenState?>,
             refuse: Boolean = false,
@@ -1551,6 +1551,7 @@ class DuplicateCareerEndWindowTest {
             StartModule.queueStopRequested = false
             val nav = CareerLaunchNavigator(ctx)
             nav.refuseUnfinishedCareerOnColdStart = refuse
+            nav.testScreenHandler = { state -> CareerLaunchNavigator.TransitionResult.Continue.takeIf { state != training } }
             val pills = mutableListOf<CareerLaunchNavigator.LaunchScreenState?>()
             var look = 0
             nav.testScreenDetector = { _, _ ->
@@ -1561,7 +1562,14 @@ class DuplicateCareerEndWindowTest {
                     CareerLaunchNavigator.LaunchScreenState.UNKNOWN
                 }
             }
-            return pills to nav.navigate(reuseLastLaunchSetup = true, previousCareerComplete = followsFinished).reasonKey
+            val result = nav.navigate(reuseLastLaunchSetup = true, previousCareerComplete = followsFinished)
+            val end =
+                when {
+                    result.careerLaunched -> "LAUNCHED"
+                    result.failureReason == CareerLaunchNavigator.STOPPED_DURING_NAVIGATION -> "STOPPED"
+                    else -> result.reasonKey
+                }
+            return pills to end
         }
 
         /** The resume's own probe: the state it reads from a Skip pill, and whether the queue halts on it. */
@@ -1586,11 +1594,13 @@ class DuplicateCareerEndWindowTest {
                 withQueueState("lastCreditedRun" to "1") {
                     pass(listOf(end), refuse = !followsFinished, followsFinished = followsFinished)
                     assertEquals(body to false, probeHalts(), "$end, followsFinished=$followsFinished")
-                    val (pills, reason) = pass(listOf(null, null), refuse = true)
-                    assertEquals(listOf(body, body), pills, "$end, followsFinished=$followsFinished")
-                    assertNotEquals("CAREER_NOT_FINISHED", reason)
+                    assertEquals(listOf(body, body) to "STOPPED", pass(listOf(null, null), refuse = true), "$end, followsFinished=$followsFinished")
                     // A further attempt still knows it.
                     assertEquals(listOf(body), pass(listOf(null), refuse = true).first)
+                    assertEquals("1", it["lastCreditedRun"])
+                    // Past Home the queue's next career launches, and the finished one keeps its credit.
+                    val launch = listOf(null, home, CareerLaunchNavigator.LaunchScreenState.PRE_RUN_CONFIRMATION, null, training)
+                    assertEquals(listOf(body, prompt) to "LAUNCHED", pass(launch, refuse = true), "$end, followsFinished=$followsFinished")
                     assertEquals("1", it["lastCreditedRun"])
                 }
             }
