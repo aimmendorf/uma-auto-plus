@@ -628,6 +628,19 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
 
         internal fun skillPicksPending(context: Context): Boolean = queueStateValue(context, SKILL_PICKS_PENDING_SETTING) == "1"
 
+        /** The queueState row naming the credited run whose end screens a navigation has seen and not yet left for Home. */
+        private const val FINISHED_CAREER_END_RUN_SETTING = "finishedCareerEndRun"
+
+        internal fun saveFinishedCareerEndSeen(context: Context, seen: Boolean) {
+            setQueueStateValue(context, FINISHED_CAREER_END_RUN_SETTING, if (seen) queueStateValue(context, LAST_CREDITED_RUN_SETTING).orEmpty() else "")
+        }
+
+        /** False once the bot starts a new career, which clears the credited run. */
+        internal fun finishedCareerEndSeen(context: Context): Boolean {
+            val creditedRun = queueStateValue(context, LAST_CREDITED_RUN_SETTING)?.toIntOrNull() ?: return false
+            return queueStateValue(context, FINISHED_CAREER_END_RUN_SETTING)?.toIntOrNull() == creditedRun
+        }
+
         /** Test hook: stands in for the queueState table in [setQueueStateValue] and [queueStateValue]. */
         @Volatile
         internal var testQueueState: MutableMap<String, String>? = null
@@ -1596,13 +1609,17 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                             writeQueueStateValueInDb(db, CAREER_END_KEY_SETTING, careerEndKeyValue(updated))
                         }
                         writeQueueStateValueInDb(db, LAST_CREDITED_RUN_SETTING, creditedRun.toString())
+                        writeQueueStateValueInDb(db, FINISHED_CAREER_END_RUN_SETTING, "")
                     }
                 },
                 writeLastCreditedFallback = {
                     executeMarkCareerEndCreditFallback(
                         expectedKey = expectedKey,
                         creditedRun = creditedRun,
-                        writeLastCredited = { setQueueStateValue(context, LAST_CREDITED_RUN_SETTING, creditedRun.toString()) },
+                        writeLastCredited = {
+                            saveFinishedCareerEndSeen(context, false)
+                            setQueueStateValue(context, LAST_CREDITED_RUN_SETTING, creditedRun.toString())
+                        },
                         readSavedKey = { parseCareerEndKey(queueStateValue(context, CAREER_END_KEY_SETTING)) },
                         writeCreditedKey = { updated -> setQueueStateValue(context, CAREER_END_KEY_SETTING, careerEndKeyValue(updated)) },
                     )
@@ -4376,6 +4393,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     // the expensive part, and navigate() resets all session-scoped flags itself.
                     val coldStartNavigator = if (isMiscMode) null else CareerLaunchNavigator(context)
                     try {
+                        if (priorLaunchingRunCredited) coldStartNavigator?.restoreFinishedCareerEndSeen()
                         if (!coldStartLaunchingCareerNotFinished && coldStartNavigator != null && coldStartNavigator.isOnHomeScreen()) {
                             if (priorLaunchingRunCredited && coldStartNavigator.isHomeCareerInProgress()) {
                                 coldStartLaunchingCareerNotFinished = true

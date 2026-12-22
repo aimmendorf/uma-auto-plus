@@ -2334,8 +2334,13 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
     // legitimate between-run results Next that precedes Home.
     private var launchFlowEntered: Boolean = false
 
-    /** This pass refuses an unfinished career and has seen the finished one's end screen, so that career's screens follow until Home. */
+    /** The finished career's end screen was seen, by this pass or by an earlier one that never reached Home, so that career's screens follow until Home. */
     private var finishedCareerEndSeen: Boolean = false
+
+    /** For the [isOnHomeScreen] probe of a resume after a credited run; [navigate] restores it itself. */
+    internal fun restoreFinishedCareerEndSeen() {
+        finishedCareerEndSeen = StartModule.finishedCareerEndSeen(context)
+    }
     // Bounded settle-and-reprobe counter for the roster-liveness expectation. Reset per navigate() and
     // whenever a fresh probe re-recognizes the roster or scenario screen.
     private var rosterExpectationReprobes: Int = 0
@@ -2739,7 +2744,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         rosterSelectionPending =
             RosterLivenessPolicy.rosterSelectionPending(finalizeToHome, rotationEnabled, singleRunTraineeTarget.isNotBlank())
         launchFlowEntered = false
-        finishedCareerEndSeen = false
+        finishedCareerEndSeen = refuseUnfinishedCareerOnColdStart && StartModule.finishedCareerEndSeen(context)
         rosterExpectationReprobes = 0
 
         // Smart Borrow must never pick a support of the ACTIVE TRAINEE's character: the game
@@ -3081,9 +3086,13 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 // career-creation flow; this arms the roster-liveness expectation (handlePostRunResults)
                 // without ever suppressing the legitimate between-run results Next that precedes Home.
                 if (detectedState == LaunchScreenState.HOME_SCREEN) {
+                    if (!launchFlowEntered) StartModule.saveFinishedCareerEndSeen(context, false)
                     launchFlowEntered = true
                 }
-                if (refuseUnfinishedCareerOnColdStart && detectedState in FINISHED_CAREER_END_STATES) finishedCareerEndSeen = true
+                if (!finishedCareerEndSeen && (refuseUnfinishedCareerOnColdStart || followsFinishedCareer) && detectedState in FINISHED_CAREER_END_STATES) {
+                    finishedCareerEndSeen = true
+                    StartModule.saveFinishedCareerEndSeen(context, true)
+                }
                 betweenRunRecovery.onScreen(detectedState)
                 betweenRunRecovery.dataDownloadDone(detectedState, SystemClock.elapsedRealtime())?.let {
                     MessageLog.i(TAG, "[NAV] The game data download finished after ${it / 1000}s.")
