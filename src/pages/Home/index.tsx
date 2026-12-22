@@ -28,7 +28,9 @@ import { useBugReport } from "../../hooks/useBugReport"
 import { avoidAdvisoryFor, characterPresets, trainerAdvisories } from "../../data/characterPresets"
 import { bumpSettingsRevision, createSingleFlight, isSameQueue, rowsFromSettingsObject } from "../../lib/launchConfig"
 import { presetCharacter } from "../../data/presetMeta"
-import { deriveInGameName, deriveExcludeOutfits, presetLine, presetSubtitle } from "../../lib/rotationSnapshots"
+import { applyCustomPresetToSettings, isCustomPresetKey, parseCustomPresetId } from "../../lib/customPresets"
+import { customPresetsStore, useCustomPresets, useCustomPresetsHydrated } from "../../lib/customPresetsStore"
+import { deriveInGameName, deriveExcludeOutfits, presetLine, presetSubtitle, presetTraineeName } from "../../lib/rotationSnapshots"
 import { presetObjectiveOf } from "../../lib/adaptiveSkillPolicy"
 import { presetMoodFloorOf } from "../../lib/moodFloorPolicy"
 import { keepPersonalSettings } from "../../lib/personalSettings"
@@ -173,8 +175,12 @@ const Home = () => {
     const keyboardUp = useKeyboardHeight() > 0
 
     const bsc = useContext(BotStateContext)
+    const latestSettingsRef = useRef(bsc.settings)
+    latestSettingsRef.current = bsc.settings
     const mlc = useContext(MessageLogContext)
     const { flushAndVerifyLaunchConfig, prepareTraineeRotation } = useSettings()
+    const customPresets = useCustomPresets()
+    const customPresetsHydrated = useCustomPresetsHydrated()
 
     /** Shows a Home snackbar with an explicit success/error tone, decided by the caller. */
     const showSnackbar = (message: string, tone: SnackbarState["tone"]) => {
@@ -412,8 +418,18 @@ const Home = () => {
      * picker choice when there is one, otherwise the last applied preset recorded in the
      * racing snapshot (written on every apply).
      */
-    const appliedPreset: { name: string; scenario: string } | null = useMemo(() => {
-        if (selectedPreset) return { name: selectedPreset, scenario: bsc.settings.general.scenario }
+    const appliedPreset: { key: string; name: string; scenario: string; isCustom: boolean; traineeName: string } | null = useMemo(() => {
+        if (selectedPreset) {
+            if (isCustomPresetKey(selectedPreset)) {
+                const customId = parseCustomPresetId(selectedPreset)
+                const live = customId && customPresetsHydrated ? customPresets.find((p) => p.id === customId) : undefined
+                if (live) {
+                    return { key: selectedPreset, name: live.name, scenario: bsc.settings.general.scenario || live.scenario, isCustom: true, traineeName: live.traineeName }
+                }
+            } else {
+                return { key: selectedPreset, name: selectedPreset, scenario: bsc.settings.general.scenario, isCustom: false, traineeName: selectedPreset }
+            }
+        }
         try {
             const rawSnapshot: unknown = bsc.settings.racing.appliedRacingSnapshot
             const snapshot =
@@ -425,13 +441,32 @@ const Home = () => {
                       ? rawSnapshot
                       : null
             if (typeof snapshot?.presetName === "string" && snapshot.presetName) {
-                return { name: snapshot.presetName, scenario: typeof snapshot.scenario === "string" ? snapshot.scenario : "" }
+                const snapshotKey = typeof snapshot.presetKey === "string" ? snapshot.presetKey : ""
+                const isCustom = snapshot.isCustom === true || isCustomPresetKey(snapshotKey)
+                if (isCustom) {
+                    const customId = parseCustomPresetId(snapshotKey)
+                    const live = customId && customPresetsHydrated ? customPresets.find((p) => p.id === customId) : undefined
+                    return {
+                        key: snapshotKey,
+                        name: live?.name ?? snapshot.presetName,
+                        scenario: typeof snapshot.scenario === "string" ? snapshot.scenario : (live?.scenario ?? ""),
+                        isCustom: true,
+                        traineeName: live?.traineeName ?? (typeof snapshot.traineeName === "string" ? snapshot.traineeName : ""),
+                    }
+                }
+                return {
+                    key: snapshot.presetName,
+                    name: snapshot.presetName,
+                    scenario: typeof snapshot.scenario === "string" ? snapshot.scenario : "",
+                    isCustom: false,
+                    traineeName: snapshot.presetName,
+                }
             }
         } catch {
             // A malformed snapshot only loses the restored card label; applying a preset rewrites it.
         }
         return null
-    }, [selectedPreset, bsc.settings.racing.appliedRacingSnapshot, bsc.settings.general.scenario])
+    }, [selectedPreset, customPresets, customPresetsHydrated, bsc.settings.racing.appliedRacingSnapshot, bsc.settings.general.scenario])
 
     /**
      * Computes whether the current (preset, scenario) combination is a known mismatch
@@ -443,7 +478,7 @@ const Home = () => {
         if (!appliedPreset) return null
         const scenario = bsc.settings.general.scenario
         if (!scenario) return null
-        const advisories = trainerAdvisories[appliedPreset.name]
+        const advisories = trainerAdvisories[appliedPreset.traineeName]
         if (!advisories) return null
         const avoidEntry = advisories.avoid?.find((a) => a.scenario === scenario)
         if (avoidEntry) return { kind: "avoid", reason: avoidEntry.reason }
@@ -505,6 +540,35 @@ const Home = () => {
     const handlePresetChange = async (presetName: string | undefined, scenarioOverride?: string) => {
         setSelectedPreset(presetName)
         if (!presetName) return
+
+        if (isCustomPresetKey(presetName)) {
+            const customId = parseCustomPresetId(presetName)
+            const custom = customId ? (customPresets.find((p) => p.id === customId) ?? (await customPresetsStore.getById(customId))) : null
+            if (!custom) {
+                setSelectedPreset(undefined)
+                showSnackbar("That custom preset could not be found. It may have been deleted.", "error")
+                return
+            }
+
+            let merged = applyCustomPresetToSettings(latestSettingsRef.current, custom)
+            startGate.cancel()
+            merged = bumpSettingsRevision(merged)
+
+            bsc.setSettings(merged)
+            setPresetSaveState("saving")
+            logWithTimestamp(`[SETTINGS] preset_apply_requested preset="custom:${custom.id}" name="${custom.name}" scenario="${custom.scenario}" revision=${merged.general.settingsRevision}`)
+            const result = await flushAndVerifyLaunchConfig(merged)
+            if (result.ok) {
+                setPresetSaveState("saved")
+                logWithTimestamp(`[SETTINGS] readback_verified preset="custom:${custom.id}" trainee="${result.persisted?.trainee}" revision=${result.persisted?.revision} hash=${result.persisted?.hash}`)
+                showSnackbar(`Custom preset "${custom.name}" applied`, "success")
+            } else {
+                setPresetSaveState("failed")
+                logErrorWithTimestamp(`[SETTINGS] persistence failed at ${result.stage}: ${result.reason}`)
+                showSnackbar(`Could not save custom preset "${custom.name}". Tap the preset again to retry.`, "error")
+            }
+            return
+        }
 
         const scenario = scenarioOverride ?? bsc.settings.general.scenario
         const preset = characterPresets.find((p) => p.name === presetName && p.scenario === scenario)
@@ -666,17 +730,24 @@ const Home = () => {
      * known mismatch (e.g. a Turf=G trainee dropped into a turf scenario) can't launch silently.
      */
     const collectAvoidWarnings = (): { label: string; reason: string }[] => {
+        const visibleCustomPresets = customPresetsHydrated ? customPresets : undefined
         if (bsc.settings.runQueue.enableTraineeRotation) {
             const out: { label: string; reason: string }[] = []
             bsc.settings.runQueue.traineeRotation.forEach((entry, i) => {
                 if (!entry.presetKey) return
-                const avoid = avoidAdvisoryFor(entry.presetKey, entry.scenario)
-                if (avoid) out.push({ label: `#${i + 1} ${presetLine(entry.presetKey, entry.scenario)}`, reason: avoid.reason })
+                const targetTrainee = presetTraineeName(entry.presetKey, visibleCustomPresets)
+                const avoid = targetTrainee ? avoidAdvisoryFor(targetTrainee, entry.scenario) : null
+                if (avoid) out.push({ label: `#${i + 1} ${presetLine(entry.presetKey, entry.scenario, visibleCustomPresets, entry.customPresetName)}`, reason: avoid.reason })
             })
             return out
         }
         if (presetAdvisory?.kind === "avoid") {
-            return [{ label: appliedPreset ? presetLine(appliedPreset.name, bsc.settings.general.scenario) : `This trainee · ${bsc.settings.general.scenario}`, reason: presetAdvisory.reason }]
+            const label = appliedPreset
+                ? appliedPreset.isCustom
+                    ? presetLine(appliedPreset.key, bsc.settings.general.scenario, visibleCustomPresets, appliedPreset.name)
+                    : presetLine(appliedPreset.name, bsc.settings.general.scenario)
+                : `This trainee · ${bsc.settings.general.scenario}`
+            return [{ label, reason: presetAdvisory.reason }]
         }
         return []
     }
@@ -805,7 +876,12 @@ const Home = () => {
                 return
             }
             if (missing.length > 0) {
-                const detail = missing.map((m) => `#${m.index + 1} ${m.presetKey} (${m.scenario})`).join(", ")
+                const detail = missing
+                    .map((m) => {
+                        const label = m.displayName ?? (isCustomPresetKey(m.presetKey) ? "Deleted custom preset" : m.presetKey)
+                        return `#${m.index + 1} ${label} (${m.scenario})`
+                    })
+                    .join(", ")
                 showSnackbar(`Rotation has unresolved presets: ${detail}. Fix the rotation list before starting.`, "error")
                 return
             }
@@ -1120,9 +1196,26 @@ If your phone is not 1080 wide, switch its screen resolution to FHD+ if it offer
                         <View style={{ flex: 1 }}>
                             {appliedPreset ? (
                                 <>
-                                    <Text style={{ fontSize: 11, color: colors.foreground, opacity: 0.55 }}>Trainee Preset</Text>
-                                    <Text style={{ fontSize: 15, fontWeight: "600", color: colors.foreground }}>{presetCharacter(appliedPreset.name)}</Text>
-                                    <Text style={{ fontSize: 12, color: colors.foreground, opacity: 0.6 }}>{presetSubtitle(appliedPreset.name, appliedPreset.scenario)}</Text>
+                                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                                        <Text style={{ fontSize: 11, color: colors.foreground, opacity: 0.55 }}>Trainee Preset</Text>
+                                        {appliedPreset.isCustom && (
+                                            <View style={{ paddingHorizontal: 5, paddingVertical: 1, borderRadius: 4, backgroundColor: "rgba(139, 92, 246, 0.18)" }}>
+                                                <Text style={{ fontSize: 10, fontWeight: "700", color: "#8b5cf6" }}>Custom</Text>
+                                            </View>
+                                        )}
+                                    </View>
+                                    <Text style={{ fontSize: 15, fontWeight: "600", color: colors.foreground }}>
+                                        {appliedPreset.isCustom ? appliedPreset.name : presetCharacter(appliedPreset.name)}
+                                    </Text>
+                                    <Text style={{ fontSize: 12, color: colors.foreground, opacity: 0.6 }}>
+                                        {appliedPreset.isCustom
+                                            ? appliedPreset.traineeName.trim() === ""
+                                                ? ["Any Trainee", "Universal", appliedPreset.scenario].filter(Boolean).join(" · ")
+                                                : [presetCharacter(appliedPreset.traineeName), presetSubtitle(appliedPreset.key || appliedPreset.traineeName, appliedPreset.scenario, customPresetsHydrated ? customPresets : undefined) || appliedPreset.scenario]
+                                                      .filter(Boolean)
+                                                      .join(" · ")
+                                            : presetSubtitle(appliedPreset.name, appliedPreset.scenario)}
+                                    </Text>
                                 </>
                             ) : (
                                 <Text style={{ fontSize: 14, color: colors.foreground, opacity: 0.7 }}>Select Trainee Preset...</Text>

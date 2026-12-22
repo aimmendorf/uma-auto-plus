@@ -1,4 +1,4 @@
-import { useMemo, useContext, useRef, useState } from "react"
+import { useEffect, useMemo, useContext, useRef, useState } from "react"
 import { View, ScrollView, StyleSheet, TextInput, Text, TouchableOpacity } from "react-native"
 import { ChevronRight, TriangleAlert } from "lucide-react-native"
 import { useTheme } from "../../context/ThemeContext"
@@ -12,7 +12,9 @@ import CustomTitle from "../../components/CustomTitle"
 import PageHeader from "../../components/PageHeader"
 import WarningContainer from "../../components/WarningContainer"
 import { avoidAdvisoryFor } from "../../data/characterPresets"
-import { patchRotationEntryForPreset, presetLine } from "../../lib/rotationSnapshots"
+import { deriveExcludeOutfitsFromTrainee, isCustomPresetKey, parseCustomPresetId } from "../../lib/customPresets"
+import { useCustomPresets, useCustomPresetsHydrated } from "../../lib/customPresetsStore"
+import { patchRotationEntryForPreset, presetLine, presetTraineeName, reconcileRotationEntriesForCustomPresets } from "../../lib/rotationSnapshots"
 import { SearchPageProvider } from "../../context/SearchPageContext"
 import { usePerformanceLogging } from "../../hooks/usePerformanceLogging"
 
@@ -88,8 +90,18 @@ const RunQueueSettings = () => {
 
     // Which rotation row the preset picker is currently open for, or null when closed.
     const [pickerForRow, setPickerForRow] = useState<number | null>(null)
+    const customPresets = useCustomPresets()
+    const customPresetsHydrated = useCustomPresetsHydrated()
 
     const rotation = runQueueSettings.traineeRotation
+
+    useEffect(() => {
+        if (!customPresetsHydrated) return
+        const reconciled = reconcileRotationEntriesForCustomPresets(rotation, customPresets)
+        if (reconciled.changed) {
+            updateSetting("traineeRotation", reconciled.rotation)
+        }
+    }, [customPresetsHydrated, customPresets, rotation])
     const rotationDeckOptions = useMemo(
         () => [
             { value: "0", label: "Use queue default" },
@@ -279,9 +291,24 @@ const RunQueueSettings = () => {
                                                 description="How many consecutive careers each trainee plays before the queue switches to the next. With 3 trainees and a value of 3, a 9-run queue plays 3 careers each."
                                             />
 
-                                            {rotation.map((entry, i) => (
+                                            {rotation.map((entry, i) => {
+                                                const isCustom = isCustomPresetKey(entry.presetKey)
+                                                const customId = parseCustomPresetId(entry.presetKey)
+                                                const resolvedCustom = customId ? customPresets.find((p) => p.id === customId) : undefined
+                                                const isOrphanedCustom = customPresetsHydrated && isCustom && !resolvedCustom
+                                                const advisoryTarget = entry.presetKey ? presetTraineeName(entry.presetKey, customPresetsHydrated ? customPresets : undefined) : ""
+                                                const avoid = advisoryTarget ? avoidAdvisoryFor(advisoryTarget, entry.scenario) : null
+
+                                                return (
                                                 <View key={i} style={styles.rotationCard}>
-                                                    <Text style={styles.rotationHeader}>Trainee #{i + 1}</Text>
+                                                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 8 }}>
+                                                        <Text style={[styles.rotationHeader, { marginBottom: 0 }]}>Trainee #{i + 1}</Text>
+                                                        {isCustom && (
+                                                            <View style={{ paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, backgroundColor: "rgba(139, 92, 246, 0.18)" }}>
+                                                                <Text style={{ fontSize: 10, fontWeight: "700", color: "#8b5cf6" }}>Custom</Text>
+                                                            </View>
+                                                        )}
+                                                    </View>
 
                                                     <Text style={styles.inputLabel}>Preset (character + scenario)</Text>
                                                     <TouchableOpacity
@@ -293,48 +320,71 @@ const RunQueueSettings = () => {
                                                             paddingVertical: 9,
                                                             borderRadius: 6,
                                                             borderWidth: 1,
-                                                            borderColor: colors.border,
+                                                            borderColor: isOrphanedCustom ? "#eab308" : colors.border,
                                                             backgroundColor: colors.background,
                                                         }}
                                                     >
                                                         <Text style={{ flex: 1, fontSize: 13, color: colors.foreground, opacity: entry.presetKey ? 1 : 0.6 }}>
-                                                            {entry.presetKey ? presetLine(entry.presetKey, entry.scenario) : "Pick a preset..."}
+                                                            {entry.presetKey ? presetLine(entry.presetKey, entry.scenario, customPresetsHydrated ? customPresets : undefined, entry.customPresetName) : "Pick a preset..."}
                                                         </Text>
                                                         <ChevronRight size={16} color={colors.foreground} opacity={0.5} />
                                                     </TouchableOpacity>
 
-                                                    {entry.presetKey
-                                                        ? (() => {
-                                                              const avoid = avoidAdvisoryFor(entry.presetKey, entry.scenario)
-                                                              return avoid ? (
-                                                                  <View
-                                                                      style={{
-                                                                          flexDirection: "row",
-                                                                          alignItems: "flex-start",
-                                                                          marginTop: 10,
-                                                                          paddingHorizontal: 10,
-                                                                          paddingVertical: 8,
-                                                                          backgroundColor: "rgba(234, 179, 8, 0.15)",
-                                                                          borderLeftWidth: 3,
-                                                                          borderLeftColor: "#eab308",
-                                                                          borderRadius: 6,
-                                                                      }}
-                                                                  >
-                                                                      <TriangleAlert size={16} color="#eab308" style={{ marginRight: 6, marginTop: 2 }} />
-                                                                      <Text style={{ flex: 1, fontSize: 12, color: colors.foreground, lineHeight: 16 }}>
-                                                                          <Text style={{ fontWeight: "700", color: "#eab308" }}>Mismatch: </Text>
-                                                                          {avoid.reason}
-                                                                      </Text>
-                                                                  </View>
-                                                              ) : null
-                                                          })()
-                                                        : null}
+                                                    {isOrphanedCustom && (
+                                                        <View
+                                                            style={{
+                                                                flexDirection: "row",
+                                                                alignItems: "flex-start",
+                                                                marginTop: 10,
+                                                                paddingHorizontal: 10,
+                                                                paddingVertical: 8,
+                                                                backgroundColor: "rgba(234, 179, 8, 0.15)",
+                                                                borderLeftWidth: 3,
+                                                                borderLeftColor: "#eab308",
+                                                                borderRadius: 6,
+                                                            }}
+                                                        >
+                                                            <TriangleAlert size={16} color="#eab308" style={{ marginRight: 6, marginTop: 2 }} />
+                                                            <Text style={{ flex: 1, fontSize: 12, color: colors.foreground, lineHeight: 16 }}>
+                                                                Custom preset &quot;{entry.customPresetName || "Unknown"}&quot; was deleted. Pick a replacement preset before starting.
+                                                            </Text>
+                                                        </View>
+                                                    )}
+
+                                                    {avoid ? (
+                                                        <View
+                                                            style={{
+                                                                flexDirection: "row",
+                                                                alignItems: "flex-start",
+                                                                marginTop: 10,
+                                                                paddingHorizontal: 10,
+                                                                paddingVertical: 8,
+                                                                backgroundColor: "rgba(234, 179, 8, 0.15)",
+                                                                borderLeftWidth: 3,
+                                                                borderLeftColor: "#eab308",
+                                                                borderRadius: 6,
+                                                            }}
+                                                        >
+                                                            <TriangleAlert size={16} color="#eab308" style={{ marginRight: 6, marginTop: 2 }} />
+                                                            <Text style={{ flex: 1, fontSize: 12, color: colors.foreground, lineHeight: 16 }}>
+                                                                <Text style={{ fontWeight: "700", color: "#eab308" }}>Mismatch: </Text>
+                                                                {avoid.reason}
+                                                            </Text>
+                                                        </View>
+                                                    ) : null}
 
                                                     <Text style={styles.inputLabel}>In-Game Name</Text>
                                                     <TextInput
                                                         style={styles.textInput}
                                                         value={entry.inGameName}
-                                                        onChangeText={(text) => updateRotationEntry(i, { inGameName: text })}
+                                                        onChangeText={(text) => {
+                                                            const isUniversalCustom = isCustom && resolvedCustom?.traineeName.trim() === ""
+                                                            if (isUniversalCustom && text.trim() !== entry.inGameName.trim()) {
+                                                                updateRotationEntry(i, { inGameName: text, excludeOutfits: deriveExcludeOutfitsFromTrainee(text) })
+                                                            } else {
+                                                                updateRotationEntry(i, { inGameName: text })
+                                                            }
+                                                        }}
                                                         placeholder="e.g. [Kukulkan Warrior] El Condor Pasa"
                                                         placeholderTextColor={colors.foreground + "55"}
                                                         autoCapitalize="none"
@@ -379,7 +429,8 @@ const RunQueueSettings = () => {
                                                         {`Remove Trainee #${i + 1}`}
                                                     </CustomButton>
                                                 </View>
-                                            ))}
+                                                )
+                                            })}
 
                                             <CustomButton variant="outline" style={{ marginTop: 12 }} onPress={addRotationEntry}>
                                                 + Add Trainee
@@ -387,13 +438,14 @@ const RunQueueSettings = () => {
 
                                             <PresetPicker
                                                 visible={pickerForRow !== null}
+                                                mode="rotation"
                                                 onClose={() => setPickerForRow(null)}
                                                 onApply={(presetName, scenario) => {
                                                     const row = pickerForRow
                                                     setPickerForRow(null)
                                                     if (row === null || row >= rotation.length) return
                                                     const entry = rotation[row]
-                                                    updateRotationEntry(row, patchRotationEntryForPreset(entry, presetName, scenario))
+                                                    updateRotationEntry(row, patchRotationEntryForPreset(entry, presetName, scenario, customPresets))
                                                 }}
                                             />
 
