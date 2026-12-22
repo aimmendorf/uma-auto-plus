@@ -13,6 +13,7 @@ import com.steve1316.uma_android_automation.types.SkillEvolveState
 import com.steve1316.uma_android_automation.types.SkillList
 import com.steve1316.uma_android_automation.types.SkillListEntry
 import com.steve1316.uma_android_automation.types.SkillScanUnnamedHistory
+import com.steve1316.uma_android_automation.types.SkillType
 import com.steve1316.uma_android_automation.types.TrackDistance
 import com.steve1316.uma_android_automation.types.TrackSurface
 import com.steve1316.uma_android_automation.utils.CAREER_END_SCAN_BUDGET_MS
@@ -44,6 +45,20 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
 
     /** When true, the rank objective's career-end tail may buy any skill for rating, not only skills the trainee's running style and track surface can activate. */
     private val careerEndBuyAnySkill = SettingsHelper.getBooleanSetting("skills", "careerEndBuyAnySkill", false)
+    private val course = CourseConditionFilter.fromSettings(
+        rotation = SettingsHelper.getStringSetting("skills", "preferredCourseRotation", "any"),
+        groundCondition = SettingsHelper.getStringSetting("skills", "preferredGroundCondition", "any"),
+        season = SettingsHelper.getStringSetting("skills", "preferredSeason", "any"),
+        weather = SettingsHelper.getStringSetting("skills", "preferredWeather", "any"),
+        distanceStandard = SettingsHelper.getStringSetting("skills", "preferredDistanceStandard", "any"),
+        trackId = SettingsHelper.getIntSetting("skills", "preferredTrackId", 0),
+    )
+
+    // Only a knapsack pass can relax eligibility. Both exhaustion checks must use that same pass's policy.
+    private var sessionCourseTail = CareerEndTailFilter.PROFILE
+
+    /** When true, Grandmasters mid-career high-water checks ramp to 5 distinct velocity skill chains before Pre-Finals. */
+    internal val grandmastersMidCareerVelocityRamp: Boolean = SettingsHelper.getBooleanSetting("scenarioOverrides", "grandmastersMidCareerVelocityRamp", true)
 
     /** The preferred track distance override for training. */
     private val trainingSettingTrackDistanceString = SettingsHelper.getStringSetting("training", "preferredDistanceOverride")
@@ -57,6 +72,17 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
     /** Live cost of the cheapest Grand Concert gold this session held SP for; null when nothing was held. Campaign re-arms high water on it. */
     var sessionHeldGoldCost: Int? = null
         private set
+
+    /** Distinct velocity skill chains confirmed owned at the end of a Grandmasters HIGH_WATER session, or null otherwise. */
+    var sessionGmVelocityChainsOwned: Int? = null
+        private set
+
+    /** True when the active Grandmasters HIGH_WATER plan still has explicit unowned non-velocity planned skills. */
+    var sessionGmHasPendingNonVelocityPlan: Boolean = false
+        private set
+
+    /** Real (non-virtual) obtained skill names observed before planning/buys on this plan instance. */
+    private val confirmedObservedSkills: MutableSet<String> = mutableSetOf()
 
     /** True only when the constrained career-end fallback ran; null otherwise so the telemetry field is omitted. */
     private var sessionCareerEndFallback: Boolean? = null
@@ -83,8 +109,9 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
     private var sessionRecoverySkill: String? = null
     private var sessionRecoveryObservedPrice: Int? = null
 
-    /** Names whose purchase was VERIFIED (Skill Points moved); they survive each round's simulation reset. */
-    private val sessionVerifiedBuys: MutableSet<String> = mutableSetOf()
+    /** SP drops are pending selections until the shop actually commits. Never publish a cancelled round. */
+    private val pendingSpend = linkedMapOf<String, Pair<Int, Boolean>>()
+    private val sessionVerifiedBuys: Set<String> get() = pendingSpend.keys
 
     /** Staged buys awaiting Confirm commit; applied to ownedSkillNames and onSkillBought only after Confirm succeeds. */
     private val stagedSessionBuys: MutableList<StagedSkillBuy> = mutableListOf()
@@ -136,6 +163,19 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
             MessageLog.w(TAG, "[WARN] skillPlans:: Could not parse skill plan settings: ${e.message}")
             emptyMap()
         }
+
+    /** Candidate entry for Grandmasters mid-career velocity ramp selection. */
+    data class VelocityRampCandidate(
+        val name: String,
+        val price: Int,
+        val discount: Double,
+        val evaluationPoints: Int,
+        val priorityIndex: Int,
+        val isVelocity: Boolean,
+    ) {
+        val discountPercent: Int get() = Math.round(discount * 100.0).toInt()
+        val evaluationPointRatio: Double get() = if (price > 0) evaluationPoints.toDouble() / price.toDouble() else 0.0
+    }
 
     /** The strategy used for spending skill points. */
     enum class SpendingStrategy {
@@ -225,6 +265,151 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
          */
         internal const val SKILL_POINTS_EARLY_EXIT_FLOOR = 42
 
+        /** Target distinct velocity skill chains for the Grandmasters mid-career velocity ramp. */
+        internal const val GRANDMASTERS_MID_CAREER_VELOCITY_TARGET: Int = 5
+
+        /** Early high-water check for an incomplete Grandmasters velocity ramp. */
+        internal const val GRANDMASTERS_VELOCITY_RAMP_SP_THRESHOLD: Int = 500
+
+        /** Before this turn in Grandmasters, mid-career velocity ramp buys only discounted (hinted) skills to preserve SP. */
+        internal const val GRANDMASTERS_DISCOUNT_PREFERENCE_CUTOFF_DAY: Int = 36
+
+        /** Minimum turns between incomplete Grandmasters velocity ramp re-checks when SP stays above threshold. */
+        internal const val GRANDMASTERS_VELOCITY_RAMP_REARM_COOLDOWN_TURNS: Int = 6
+
+        private val VELOCITY_ICON_FAMILIES: Set<Int> = setOf(2001, 2010, 2014, 2015, 2016, 2019)
+
+        private val VELOCITY_DESC_REGEX: Regex =
+            Regex("\\b(increas\\w+ (?:own |their )?velocity|surge ahead|steal velocity)\\b", RegexOption.IGNORE_CASE)
+
+        private val VELOCITY_INHERITED_DESC_REGEX: Regex =
+            Regex("\\b(velocity|surge ahead|kick forward|increasing vigor)\\b", RegexOption.IGNORE_CASE)
+
+        private val VELOCITY_NEGATIVE_DESC_REGEX: Regex =
+            Regex("\\b(decreas\\w+|reduc\\w+|lower\\w+)\\s+(?:\\w+\\s+){0,2}velocity\\b", RegexOption.IGNORE_CASE)
+
+        /**
+         * Whether [skill] is a positive speed/velocity skill for the Grandmasters mid-career
+         * velocity ramp. Excludes passive greens, purple/red debuffs, pure recoveries, and pure
+         * acceleration skills.
+         */
+        fun isVelocitySkill(skill: SkillData): Boolean {
+            if (skill.type == SkillType.GREEN || skill.bIsNegative || skill.iconId % 10 == 5) return false
+            val family = skill.iconId / 10
+            if (family in VELOCITY_ICON_FAMILIES) {
+                return if (skill.bIsInheritedUnique) {
+                    VELOCITY_INHERITED_DESC_REGEX.containsMatchIn(skill.description) &&
+                        !VELOCITY_NEGATIVE_DESC_REGEX.containsMatchIn(skill.description)
+                } else {
+                    true
+                }
+            }
+            return VELOCITY_DESC_REGEX.containsMatchIn(skill.description)
+        }
+
+        /**
+         * Canonical identifier for [skillName]'s upgrade chain so ○, ◎, and Gold tiers of the same
+         * skill count as a single chain (upgrading an owned velocity skill does not add a new
+         * distinct velocity chain).
+         */
+        fun canonicalSkillChainKey(skillName: String, upgradeChains: Map<String, List<String>>): String {
+            val chain = upgradeChains[skillName]
+            return if (!chain.isNullOrEmpty()) chain.min() else skillName
+        }
+
+        /**
+         * True when [skillName] is already owned or superseded by a strictly higher tier in [upgradeChains]
+         * (chains are ordered lowest-to-highest tier, so owning ◎/Gold satisfies ○, while owning ○ never satisfies ◎).
+         */
+        internal fun isPlannedSkillSatisfiedByOwned(
+            skillName: String,
+            ownedNames: Set<String>,
+            upgradeChains: Map<String, List<String>>,
+        ): Boolean {
+            if (skillName in ownedNames) return true
+            val chain = upgradeChains[skillName] ?: return false
+            val idx = chain.indexOf(skillName)
+            if (idx < 0) return false
+            return (idx + 1 until chain.size).any { chain[it] in ownedNames }
+        }
+
+        /** Counts distinct velocity skill chains present in [skillNames]. */
+        fun countDistinctVelocityChains(
+            skillNames: Iterable<String>,
+            skillDataOf: (String) -> SkillData?,
+            upgradeChains: Map<String, List<String>>,
+        ): Int =
+            skillNames
+                .asSequence()
+                .filter { name -> skillDataOf(name)?.let { isVelocitySkill(it) } == true }
+                .map { name -> canonicalSkillChainKey(name, upgradeChains) }
+                .toSet()
+                .size
+
+        /**
+         * Pure selector for Grandmasters mid-career HIGH_WATER velocity ramp purchases.
+         *
+         * - Deduplicates by upgrade chain so ○, ◎, and Gold of the same skill never double-count or
+         *   spend SP upgrading an already-owned velocity chain mid-career.
+         * - Prioritizes explicitly planned velocity skills ahead of strategy-pool skills among eligible
+         *   candidates. Before [GRANDMASTERS_DISCOUNT_PREFERENCE_CUTOFF_DAY], buys only hinted (discounted)
+         *   velocity skills; from that day onward, allows unhinted velocity skills while still sorting
+         *   planned skills first, then deepest discount and lowest SP price.
+         * - Caps total owned + purchased distinct velocity chains at [targetDistinctChains].
+         */
+        fun selectGrandmastersMidCareerVelocitySkills(
+            candidates: List<VelocityRampCandidate>,
+            ownedSkillNames: Set<String>,
+            skillDataOf: (String) -> SkillData?,
+            upgradeChains: Map<String, List<String>>,
+            budget: Int,
+            day: Int,
+            targetDistinctChains: Int = GRANDMASTERS_MID_CAREER_VELOCITY_TARGET,
+        ): List<Pair<String, Int>> {
+            if (budget <= 0 || targetDistinctChains <= 0) return emptyList()
+
+            val ownedChains: MutableSet<String> =
+                ownedSkillNames
+                    .asSequence()
+                    .filter { name -> skillDataOf(name)?.let { isVelocitySkill(it) } == true }
+                    .mapTo(mutableSetOf()) { name -> canonicalSkillChainKey(name, upgradeChains) }
+            var remainingSlots = (targetDistinctChains - ownedChains.size).coerceAtLeast(0)
+            if (remainingSlots == 0) return emptyList()
+
+            val requireDiscount = day < GRANDMASTERS_DISCOUNT_PREFERENCE_CUTOFF_DAY
+            val eligible =
+                candidates
+                    .filter { cand ->
+                        cand.isVelocity &&
+                            cand.price > 0 &&
+                            !isDoubleCircleUpgrade(cand.name) &&
+                            (!requireDiscount || cand.discountPercent > 0) &&
+                            canonicalSkillChainKey(cand.name, upgradeChains) !in ownedChains
+                    }
+                    .sortedWith(
+                        compareBy<VelocityRampCandidate> { it.priorityIndex == Int.MAX_VALUE }
+                            .thenByDescending { it.discountPercent }
+                            .thenBy { it.price }
+                            .thenBy { it.priorityIndex }
+                            .thenByDescending { it.evaluationPointRatio }
+                            .thenBy { it.name },
+                    )
+
+            val picks = mutableListOf<Pair<String, Int>>()
+            var remainingBudget = budget
+            for (cand in eligible) {
+                if (remainingSlots <= 0) break
+                val chainKey = canonicalSkillChainKey(cand.name, upgradeChains)
+                if (chainKey in ownedChains) continue
+                if (cand.price > remainingBudget) continue
+                picks.add(cand.name to cand.price)
+                ownedChains.add(chainKey)
+                remainingBudget -= cand.price
+                remainingSlots--
+            }
+            return picks
+        }
+
         /** The ◎ upgrade of an ○ skill, by the name suffix the OCR pass appends. */
         fun isDoubleCircleUpgrade(name: String): Boolean = name.trimEnd().endsWith("◎")
 
@@ -279,6 +464,37 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
                 CareerEndTailFilter.PROFILE -> matchesPreference(skillDistance, skillStyle, skillInferredStyles, skillSurface, prefDistance, prefStyle, prefSurface)
             }
 
+        internal fun matchesPreference(
+            skill: SkillData,
+            distance: TrackDistance?,
+            style: RunningStyle?,
+            surface: TrackSurface?,
+            course: CourseConditionFilter,
+        ): Boolean {
+            if (!course.allows(skill, surface, distance)) return false
+            // With a course, raw branches already checked distance and surface. The legacy summaries
+            // take only the first value, which would reject a valid second branch (e.g. Medium OR Long).
+            val legacy = course === CourseConditionFilter.ANY
+            return matchesPreference(
+                skill.trackDistance, skill.runningStyle, skill.inferredRunningStyles, skill.trackSurface,
+                if (legacy) distance else null, style, if (legacy) surface else null,
+            )
+        }
+
+        internal fun knapsackTailAllows(
+            filter: CareerEndTailFilter,
+            skill: SkillData,
+            distance: TrackDistance?,
+            style: RunningStyle?,
+            surface: TrackSurface?,
+            course: CourseConditionFilter,
+        ): Boolean {
+            if (course === CourseConditionFilter.ANY) {
+                return knapsackTailAllows(filter, skill.trackDistance, skill.runningStyle, skill.inferredRunningStyles, skill.trackSurface, distance, style, surface)
+            }
+            return filter == CareerEndTailFilter.ANY_SKILL || matchesPreference(skill, distance, style, surface, course)
+        }
+
         /**
          * Stricter than the knapsack set: negatives and inherited uniques are excluded (their toggles own them), plus
          * the double-circle skip and Style axes.
@@ -302,21 +518,11 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
             prefDistance: TrackDistance?,
             prefStyle: RunningStyle?,
             prefSurface: TrackSurface?,
+            course: CourseConditionFilter = CourseConditionFilter.ANY,
         ): Boolean {
             if (recoveryClassOf(skillData.iconId) == RecoveryClass.NONE) return false
             if (skillData.bIsInheritedUnique || skillData.bIsNegative) return false
-            if (!matchesPreference(
-                    skillData.trackDistance,
-                    skillData.runningStyle,
-                    skillData.inferredRunningStyles,
-                    skillData.trackSurface,
-                    prefDistance,
-                    prefStyle,
-                    prefSurface,
-                )
-            ) {
-                return false
-            }
+            if (!matchesPreference(skillData, prefDistance, prefStyle, prefSurface, course)) return false
             val committed = skillData.trackDistance != null || skillData.runningStyle != null || skillData.trackSurface != null
             return committed || skillData.id in GENERAL_RECOVERY_IDS
         }
@@ -948,10 +1154,13 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
         var remainingSkillPoints = availableSkillPoints
 
         val entries: Map<String, SkillListEntry> = skillList.getInheritedUniqueSkills()
+        val axes = if (course === CourseConditionFilter.ANY) null else resolvePreferredAxes()
         for ((name, entry) in entries) {
             if (name in skillsToBuy || name in result) {
                 continue
             }
+            // The blanket inherited-unique option is automatic; explicitly named skills remain user-controlled.
+            if (axes != null && name !in skillPlanSettings.skillNames && !course.allows(entry.skillData, axes.trackSurface, axes.trackDistance)) continue
 
             if (entry.bIsAvailable && name !in skillList.deadTapSkills && entry.screenPrice <= remainingSkillPoints) {
                 result[name] = entry.screenPrice
@@ -1144,7 +1353,7 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
                         entry.screenPrice > 0 &&
                         // Same dead-tap exclusion as every other candidate source.
                         entry.name !in skillList.deadTapSkills &&
-                        isRecoveryInjectionCandidate(entry.skillData, axes.trackDistance, axes.runningStyle, axes.trackSurface)
+                        isRecoveryInjectionCandidate(entry.skillData, axes.trackDistance, axes.runningStyle, axes.trackSurface, course)
                 }
                 .map { RecoveryCandidate(it.name, recoveryClassOf(it.skillData.iconId), it.screenPrice, it.skillData.id) }
         val choice: RecoveryCandidate? = pickRecoveryCandidate(candidates)
@@ -1291,15 +1500,7 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
             skillList.getAvailableSkills().filterValues { entry ->
                 entry.name !in skillList.deadTapSkills &&
                     entry.screenPrice <= remainingSkillPoints &&
-                    matchesPreference(
-                        entry.trackDistance,
-                        entry.runningStyle,
-                        entry.inferredRunningStyles,
-                        entry.trackSurface,
-                        preferredTrackDistance,
-                        preferredRunningStyle,
-                        preferredTrackSurface,
-                    )
+                    matchesPreference(entry.skillData, preferredTrackDistance, preferredRunningStyle, preferredTrackSurface, course)
             }
 
         // Iterate until no more affordable skills are found, as purchasing can unlock new options.
@@ -1402,19 +1603,7 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
                 // Strictly respect the Style preference (no_preference resolves to null and never restricts);
                 // otherwise OPTIMIZE_RANK bought purely by ratio and off-preference skills leaked in via the
                 // leftover tail.
-                if (!matchesPreference(
-                        entry.trackDistance,
-                        entry.runningStyle,
-                        entry.inferredRunningStyles,
-                        entry.trackSurface,
-                        preferredTrackDistance,
-                        preferredRunningStyle,
-                        preferredTrackSurface,
-                    )
-                ) {
-                    continue
-                }
-
+                if (!matchesPreference(entry.skillData, preferredTrackDistance, preferredRunningStyle, preferredTrackSurface, course)) continue
                 if (entry.screenPrice > remainingSkillPoints) {
                     continue
                 }
@@ -1461,11 +1650,14 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
         availableSkillPoints: Int,
     ): Map<String, Int> {
         val result: MutableMap<String, Int> = mutableMapOf()
-        if (availableSkillPoints <= 0) return result.toMap()
 
         // Same Style-preference gate as Optimize Skills/Rank (upstream's gate omitted the knapsack).
+        // Record the active tail before the zero-budget early return so post-dead-tap exhaustion checks
+        // and finalization evidence still honor careerEndBuyAnySkill=true when common purchases hit 0 SP.
         val (preferredRunningStyle, preferredTrackDistance, preferredTrackSurface) = resolvePreferredAxes()
         val tailFilter = careerEndTailFilter(campaign.skillSpendObjective, sessionEffectiveTrigger, careerEndBuyAnySkill, preferredRunningStyle != null)
+        if (course !== CourseConditionFilter.ANY) sessionCourseTail = tailFilter
+        if (availableSkillPoints <= 0) return result.toMap()
         when (tailFilter) {
             CareerEndTailFilter.RUNNING_STYLE ->
                 MessageLog.i(
@@ -1489,13 +1681,7 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
                     (!skipDoubleCircleUpgrades || !isDoubleCircleUpgrade(entry.name)) &&
                     knapsackTailAllows(
                         tailFilter,
-                        entry.trackDistance,
-                        entry.runningStyle,
-                        entry.inferredRunningStyles,
-                        entry.trackSurface,
-                        preferredTrackDistance,
-                        preferredRunningStyle,
-                        preferredTrackSurface,
+                        entry.skillData, preferredTrackDistance, preferredRunningStyle, preferredTrackSurface, course,
                     )
             }
         if (available.isEmpty()) {
@@ -1585,16 +1771,7 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
                         isInheritedUnique = entry.skillData.bIsInheritedUnique,
                         isDoubleCircle = isDoubleCircleUpgrade(entry.name),
                         skipDoubleCircleUpgrades = skipDoubleCircleUpgrades,
-                        matchesAxes =
-                            matchesPreference(
-                                entry.trackDistance,
-                                entry.runningStyle,
-                                entry.inferredRunningStyles,
-                                entry.trackSurface,
-                                preferredTrackDistance,
-                                preferredRunningStyle,
-                                preferredTrackSurface,
-                            ),
+                        matchesAxes = matchesPreference(entry.skillData, preferredTrackDistance, preferredRunningStyle, preferredTrackSurface, course),
                     )
             }
         if (available.isEmpty()) {
@@ -1701,9 +1878,24 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
         val planSkillPoints: Int = availableSkillPoints - reservedSkillPoints
 
         // Execute common skill checks first.
+        val isGmMidCareerHighWater =
+            grandmastersMidCareerVelocityRamp &&
+                GrandmastersScenario.matches(game.scenario) &&
+                sessionEffectiveTrigger == SkillCheckTrigger.HIGH_WATER &&
+                campaign.date.day in 1..PRE_FINALS_DAY
+        val commonSettings: SkillPlanSettings =
+            if (isGmMidCareerHighWater) {
+                val nonVelocityPlan =
+                    skillPlanSettings.skillNames.filter { name ->
+                        game.skillDatabase.getSkillData(name)?.let { !isVelocitySkill(it) } ?: true
+                    }
+                skillPlanSettings.copy(skillNames = nonVelocityPlan)
+            } else {
+                skillPlanSettings
+            }
         result +=
             getSkillsToBuyCommon(
-                skillPlanSettings = skillPlanSettings,
+                skillPlanSettings = commonSettings,
                 skillList = skillList,
                 skillsToBuy = result.keys.toList(),
                 availableSkillPoints = planSkillPoints - result.values.sum(),
@@ -1719,7 +1911,16 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
                 careerEndConstrainedFallbackAllowed(campaign.resolvedSkillThreshold.mode, campaign.skillSpendObjective, sessionEffectiveTrigger)
         sessionStrategyTailAllowed = bAllowStrategyTail
         sessionCareerEndFallback = if (bCareerEndFallback) true else null
-        if (!bAllowStrategyTail) {
+        if (isGmMidCareerHighWater) {
+            result +=
+                getGrandmastersMidCareerVelocitySkills(
+                    skillPlanSettings = skillPlanSettings,
+                    skillList = skillList,
+                    alreadySelected = result.keys,
+                    availableSkillPoints = planSkillPoints - result.values.sum(),
+                    allowStrategyPool = bAllowStrategyTail,
+                )
+        } else if (!bAllowStrategyTail) {
             if (bCareerEndFallback) {
                 MessageLog.i(
                     TAG,
@@ -1733,8 +1934,8 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
             }
         }
 
-        // Execute strategy-specific checks.
-        if (bAllowStrategyTail) {
+        // Execute strategy-specific checks (Grandmasters mid-career HIGH_WATER is capped by the velocity ramp above).
+        if (!isGmMidCareerHighWater && bAllowStrategyTail) {
             result +=
                 when (skillPlanSettings.strategy) {
                     SpendingStrategy.DEFAULT -> {
@@ -1773,7 +1974,7 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
                         )
                     }
                 }
-        } else if (bCareerEndFallback) {
+        } else if (!isGmMidCareerHighWater && bCareerEndFallback) {
             // Always the knapsack: the one path that enforces the Style-preference axes.
             result +=
                 getSkillsToBuyCareerEndFallback(
@@ -1794,6 +1995,120 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
         MessageLog.v(TAG, "================================================")
 
         return result.toMap()
+    }
+
+    /**
+     * Grandmasters mid-career velocity ramp: buys at most [GRANDMASTERS_MID_CAREER_VELOCITY_TARGET]
+     * distinct velocity skill chains (preferring deeply hinted / cheapest options first and respecting
+     * preferred style/distance/surface axes when using the strategy pool) to reach 5 distinct
+     * velocity skill chains quickly and cheaply starting in Junior Year through Pre-Finals without
+     * draining end-of-career SP.
+     */
+    private fun getGrandmastersMidCareerVelocitySkills(
+        skillPlanSettings: SkillPlanSettings,
+        skillList: SkillList,
+        alreadySelected: Set<String>,
+        availableSkillPoints: Int,
+        allowStrategyPool: Boolean,
+    ): Map<String, Int> {
+        if (availableSkillPoints <= 0) return emptyMap()
+        val dataOf: (String) -> SkillData? = { game.skillDatabase.getSkillData(it) }
+        val chains = game.skillDatabase.skillUpgradeChains
+        val ownedNames: Set<String> =
+            skillList.getObtainedSkills().keys + confirmedObservedSkills + campaign.trainee.ownedSkillNames + sessionVerifiedBuys + alreadySelected
+        val available = skillList.getAvailableSkills()
+        val planVelocityNames =
+            skillPlanSettings.skillNames.filter { name ->
+                dataOf(name)?.let { isVelocitySkill(it) } == true
+            }
+        val (preferredRunningStyle, preferredTrackDistance, preferredTrackSurface) = resolvePreferredAxes()
+
+        val plannedCandidates: List<VelocityRampCandidate> =
+            planVelocityNames.mapIndexedNotNull { index, name ->
+                val entry = available[name] ?: return@mapIndexedNotNull null
+                if (!entry.bIsAvailable || entry.name in alreadySelected || entry.name in skillList.deadTapSkills) {
+                    return@mapIndexedNotNull null
+                }
+                VelocityRampCandidate(
+                    name = entry.name,
+                    price = entry.screenPrice,
+                    discount = entry.discount,
+                    evaluationPoints = entry.evaluationPoints,
+                    priorityIndex = index,
+                    isVelocity = isVelocitySkill(entry.skillData),
+                )
+            }
+        val plannedCandidateNames: Set<String> = plannedCandidates.mapTo(mutableSetOf()) { it.name }
+        val poolCandidates: List<VelocityRampCandidate> =
+            if (allowStrategyPool) {
+                available.values
+                    .filter { entry ->
+                        entry.bIsAvailable &&
+                            entry.name !in alreadySelected &&
+                            entry.name !in skillList.deadTapSkills &&
+                            entry.name !in plannedCandidateNames &&
+                            !entry.skillData.bIsNegative &&
+                            !entry.skillData.bIsInheritedUnique &&
+                            isVelocitySkill(entry.skillData) &&
+                            matchesPreference(entry.skillData, preferredTrackDistance, preferredRunningStyle, preferredTrackSurface, course)
+                    }
+                    .map { entry ->
+                        VelocityRampCandidate(
+                            name = entry.name,
+                            price = entry.screenPrice,
+                            discount = entry.discount,
+                            evaluationPoints = entry.evaluationPoints,
+                            priorityIndex = Int.MAX_VALUE,
+                            isVelocity = true,
+                        )
+                    }
+            } else {
+                emptyList()
+            }
+        val candidates: List<VelocityRampCandidate> = plannedCandidates + poolCandidates
+
+        val picks =
+            selectGrandmastersMidCareerVelocitySkills(
+                candidates = candidates,
+                ownedSkillNames = ownedNames,
+                skillDataOf = dataOf,
+                upgradeChains = chains,
+                budget = availableSkillPoints,
+                day = campaign.date.day,
+            )
+        val result: MutableMap<String, Int> = mutableMapOf()
+        for ((name, _) in picks) {
+            val entry = available[name] ?: continue
+            if (!entry.bIsAvailable) continue
+            entry.buy()
+            result[name] = entry.screenPrice
+        }
+        val ownedAfter = countDistinctVelocityChains(ownedNames + result.keys, dataOf, chains)
+        MessageLog.i(
+            TAG,
+            "[SKILLS] Grandmasters mid-career velocity ramp (day=${campaign.date.day}): picked=${result.size} chains=$ownedAfter/$GRANDMASTERS_MID_CAREER_VELOCITY_TARGET.",
+        )
+        return result.toMap()
+    }
+
+    /** Only independently read chains count. The mutable list also contains simulated buys and pending taps. */
+    private fun updateGrandmastersVelocityRampState(skillPlanSettings: SkillPlanSettings, ownedNames: Set<String>, ownedAtParse: Set<String>) {
+        if (!grandmastersMidCareerVelocityRamp ||
+            !GrandmastersScenario.matches(game.scenario) ||
+            sessionEffectiveTrigger != SkillCheckTrigger.HIGH_WATER ||
+            campaign.date.day !in 1..PRE_FINALS_DAY
+        ) {
+            return
+        }
+        val dataOf: (String) -> SkillData? = { game.skillDatabase.getSkillData(it) }
+        val chains = game.skillDatabase.skillUpgradeChains
+        val planOwnedNames: Set<String> = ownedNames + ownedAtParse
+        sessionGmVelocityChainsOwned = countDistinctVelocityChains(ownedNames, dataOf, chains)
+        sessionGmHasPendingNonVelocityPlan =
+            skillPlanSettings.skillNames.any { name ->
+                val data = dataOf(name)
+                data != null && !isVelocitySkill(data) && !isPlannedSkillSatisfiedByOwned(name, planOwnedNames, chains)
+            }
     }
 
     /**
@@ -1844,8 +2159,9 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
                 val purchaseResult: SkillListEntry? = skillList.buySkill(name, point)
                 if (purchaseResult != null) {
                     MessageLog.i(TAG, "[INFO] Buying \"${purchaseResult.name}\" for ${purchaseResult.price} pts")
-                    sessionVerifiedBuys.add(purchaseResult.name)
-                    stagedSessionBuys.add(StagedSkillBuy(purchaseResult.name, spBeforeBuy - skillList.skillPoints, purchaseResult.skillData.bIsGold))
+                    val spSpent: Int = spBeforeBuy - skillList.skillPoints
+                    pendingSpend[purchaseResult.name] = spSpent to purchaseResult.skillData.bIsGold
+                    stagedSessionBuys.add(StagedSkillBuy(purchaseResult.name, spSpent, purchaseResult.skillData.bIsGold))
                 } else {
                     break
                 }
@@ -1855,8 +2171,9 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
             val purchaseResult: SkillListEntry? = skillList.buySkill(entry.name, point)
             if (purchaseResult != null) {
                 MessageLog.i(TAG, "[INFO] Buying \"${purchaseResult.name}\" for ${purchaseResult.price} pts")
-                sessionVerifiedBuys.add(purchaseResult.name)
-                stagedSessionBuys.add(StagedSkillBuy(purchaseResult.name, spBeforeBuy - skillList.skillPoints, purchaseResult.skillData.bIsGold))
+                val spSpent: Int = spBeforeBuy - skillList.skillPoints
+                pendingSpend[purchaseResult.name] = spSpent to purchaseResult.skillData.bIsGold
+                stagedSessionBuys.add(StagedSkillBuy(purchaseResult.name, spSpent, purchaseResult.skillData.bIsGold))
             }
         }
 
@@ -1886,6 +2203,7 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
         sessionStrategyTailAllowed = null
         sessionCareerEndFallback = null
         sessionEffectiveTrigger = null
+        sessionCourseTail = CareerEndTailFilter.PROFILE
         sessionHeldGoldCost = null
         sessionPlanningScanComplete = null
         sessionWaivedUnnamedRow = null
@@ -1893,9 +2211,11 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
         sessionRecoveryRequired = null
         sessionRecoverySkill = null
         sessionRecoveryObservedPrice = null
-        sessionVerifiedBuys.clear()
+        pendingSpend.clear()
         stagedSessionBuys.clear()
         lastSpendOutcome = null
+        sessionGmVelocityChainsOwned = null
+        sessionGmHasPendingNonVelocityPlan = false
 
         val initialBitmap: Bitmap = game.imageUtils.getSourceBitmap()
 
@@ -2034,7 +2354,9 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
 
         // Screen-confirmed ownership: the post-planning reset must not clear it or upgrade-chain pricing and
         // ownership reads corrupt.
-        val ownedAtParse: Set<String> = skillList.getObtainedSkills().keys
+        val ownedAtParse = skillList.getObtainedSkills().keys.toSet()
+        confirmedObservedSkills -= skillList.getAllSkills().filterValues { !it.bIsObtained && !it.bIsVirtual && it.screenPrice > 0 }.keys
+        confirmedObservedSkills += skillList.getObtainedSkills().filterValues { !it.bIsVirtual }.keys
         skillList.getAllSkills().values.forEach {
             if (!it.bIsObtained && !it.bIsVirtual) campaign.onSkillOffered(it.name, it.screenPrice, Math.round(it.discount * 100).toInt(), sessionPlanningScanComplete == true)
         }
@@ -2049,6 +2371,7 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
 
         // Exit if no skills were identified for purchase.
         if (skillsToPurchase.isEmpty()) {
+            updateGrandmastersVelocityRampState(skillPlanSettings, confirmedObservedSkills.toSet(), ownedAtParse)
             recordSkillSpend(
                 SkillSpendOutcome.NOTHING_TO_BUY,
                 effectiveTrigger,
@@ -2170,7 +2493,7 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
 
         // Every pass blind and nothing bought: do not blind-confirm (a misplaced Confirm/Back sequence silently
         // loses selections).
-        val boughtAny: Boolean = allPlannedNames.any { it in skillList.getObtainedSkills() && it !in ownedAtParse }
+        val boughtAny = pendingSpend.isNotEmpty()
         if (!boughtAny && totalEntriesSeen == 0) {
             MessageLog.e(TAG, "[ERROR] start:: All buy passes processed zero entries and nothing was bought. Not confirming; aborting the skill plan.")
             recordSkillSpend(
@@ -2181,7 +2504,7 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
                 spBefore = skillPoints,
                 spAfter = skillList.skillPoints,
                 proposed = proposedByName.values.toList(),
-                confirmed = confirmedPurchases(skillList, allPlannedNames, ownedAtParse),
+                confirmed = emptyList(),
                 skillList = skillList,
             )
             campaign.trainee.skillPoints = skillList.skillPoints
@@ -2229,7 +2552,10 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
                 onCommitSkillPoints = { campaign.trainee.skillPoints = it },
             )
         if (serverCommitted) {
+            confirmedObservedSkills += commitSummary.confirmedNames
+            pendingSpend.clear()
             stagedSessionBuys.clear()
+            updateGrandmastersVelocityRampState(skillPlanSettings, commitSummary.confirmedNames.toSet(), ownedAtParse)
         }
         recordSkillSpend(
             commitSummary.outcome,
@@ -2261,7 +2587,7 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
      */
     private fun confirmedPurchases(skillList: SkillList, planned: Set<String>, ownedAtParse: Set<String>): List<String> {
         val obtained: Map<String, SkillListEntry> = skillList.getObtainedSkills()
-        return planned.filter { it in obtained && it !in ownedAtParse }
+        return planned.filter { it in sessionVerifiedBuys && it in obtained && it !in ownedAtParse }
     }
 
     /** Best-effort: runCatching so a corpus failure cannot change what [start] returns. */
@@ -2387,16 +2713,7 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
                 isNegative = entry.skillData.bIsNegative,
                 isInheritedUnique = entry.skillData.bIsInheritedUnique,
                 isDoubleCircle = isDoubleCircleUpgrade(name),
-                matchesAxes =
-                    matchesPreference(
-                        entry.trackDistance,
-                        entry.runningStyle,
-                        entry.inferredRunningStyles,
-                        entry.trackSurface,
-                        axes.trackDistance,
-                        axes.runningStyle,
-                        axes.trackSurface,
-                    ),
+                matchesAxes = knapsackTailAllows(sessionCourseTail, entry.skillData, axes.trackDistance, axes.runningStyle, axes.trackSurface, course),
                 deadTapExhausted = name in skillList.deadTapSkills,
             )
         }

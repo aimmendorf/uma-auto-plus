@@ -424,6 +424,22 @@ const ScenarioOverridesSettings = () => {
                             ]}
                         />
                     </View>
+
+                    <Divider className="my-4" />
+
+                    <View className="m-1">
+                        <CustomTitle title="Grandmasters Overrides" description="Specific overrides for the Grandmasters scenario." />
+
+                        <View style={styles.section}>
+                            <CustomCheckbox
+                                searchId="grandmasters-mid-career-velocity-ramp"
+                                checked={scenarioOverrides.grandmastersMidCareerVelocityRamp}
+                                onCheckedChange={(checked) => updateOverrideSetting("grandmastersMidCareerVelocityRamp", checked)}
+                                label="Mid-Career Velocity Ramp"
+                                description="During Grandmasters (Junior Year through Pre-Finals), mid-career Skill Point Check sessions prioritize up to 5 distinct discounted/cheapest velocity skill chains and conserve remaining SP for Finale discounts. Turn off to use standard mid-career skill spending."
+                            />
+                        </View>
+                    </View>
                 </ScrollView>
             </SearchPageProvider>
         </View>

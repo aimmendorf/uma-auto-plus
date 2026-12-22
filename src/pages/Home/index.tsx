@@ -30,6 +30,7 @@ import { bumpSettingsRevision, createSingleFlight, isSameQueue, rowsFromSettings
 import { presetCharacter } from "../../data/presetMeta"
 import { deriveInGameName, deriveExcludeOutfits, presetLine, presetSubtitle } from "../../lib/rotationSnapshots"
 import { presetObjectiveOf } from "../../lib/adaptiveSkillPolicy"
+import { presetCourseOf } from "../../lib/courseConditions"
 import { presetMoodFloorOf } from "../../lib/moodFloorPolicy"
 import { keepPersonalSettings } from "../../lib/personalSettings"
 import { normalizeSkillPlanDefaults } from "../../lib/settingsUtils"
@@ -550,6 +551,7 @@ const Home = () => {
         // Restore the user's skill-spend threshold + on/off switch (captured above) so the preset's
         // uniform 350 never overrides the user's Skill Settings choice.
         if (merged.skills) {
+            merged.skills = { ...merged.skills, ...presetCourseOf(preset.settings) }
             merged.skills.skillPointCheck = preservedSkillPointCheck
             merged.skills.enableSkillPointCheck = preservedEnableSkillPointCheck
             // Stamp the preset's objective on EVERY apply (absent -> "rank"): the spread above

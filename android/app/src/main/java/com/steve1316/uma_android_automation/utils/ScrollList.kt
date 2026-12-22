@@ -403,11 +403,34 @@ class ScrollList private constructor(private val game: Game, private val bboxLis
                 return null
             }
 
+            if (!isPlausibleListBoundingBox(bbox, bitmap.width, bitmap.height)) {
+                MessageLog.w(
+                    TAG,
+                    "[WARN] getListBoundingRegion:: Implausibly small scroll list region $bbox on ${bitmap.width}x${bitmap.height} screen. Falling back to component detection.",
+                )
+                return null
+            }
+
             if (game.debugMode) {
                 game.imageUtils.saveBitmapWithBbox(bitmap, "getListBoundingRegion_$debugString", bbox)
             }
 
             return bbox
+        }
+
+        /** Minimum fraction of screen width a real game scroll list spans (rejects false-positive decorative boxes such as w=272 on 1080px). */
+        internal const val MIN_LIST_WIDTH_RATIO: Double = 0.45
+
+        /** Minimum fraction of screen height a real game scroll list spans (rejects short false-positive boxes such as h=220 on 1920px). */
+        internal const val MIN_LIST_HEIGHT_RATIO: Double = 0.12
+
+        /** True when [bbox] is wide and tall enough to represent a real scroll-list container on a [screenWidth]x[screenHeight] frame. */
+        internal fun isPlausibleListBoundingBox(bbox: BoundingBox, screenWidth: Int, screenHeight: Int): Boolean {
+            if (bbox.w <= 0 || bbox.h <= 0 || screenWidth <= 0 || screenHeight <= 0) return false
+            val viewportWidth = if (screenWidth > screenHeight) (screenHeight * 9) / 16 else screenWidth
+            val minWidth = (viewportWidth * MIN_LIST_WIDTH_RATIO).toInt()
+            val minHeight = (screenHeight * MIN_LIST_HEIGHT_RATIO).toInt()
+            return bbox.w >= minWidth && bbox.h >= minHeight
         }
 
         /**

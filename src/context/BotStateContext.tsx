@@ -131,6 +131,12 @@ export interface Settings {
         preferredRunningStyle: string
         preferredTrackDistance: string
         preferredTrackSurface: string
+        preferredCourseRotation: string
+        preferredGroundCondition: string
+        preferredSeason: string
+        preferredWeather: string
+        preferredDistanceStandard: string
+        preferredTrackId: number
         // When true, the purchaser buys only the ○ version of a skill and skips its ◎ upgrade, spreading the SP budget across more distinct skills.
         skipDoubleCircleUpgrades: boolean
         // Career end only: when true, leftover points may buy any skill for rating, not only those the running style can activate. Presets never set it.
@@ -476,6 +482,10 @@ export interface Settings {
         // game shows when a Grand Concert career starts. Wire values: "dont_use", "shorten_all",
         // "scenario_only", "trainee_only".
         grandConcertQuickMode: string
+        // In Grandmasters, mid-career Skill Point Check sessions ramp up to 5 distinct velocity skill
+        // chains (hinted/cheapest first, starting from Junior Year through Pre-Finals) and conserve
+        // remaining SP for Finale discounts. Turn off for standard mid-career skill spending.
+        grandmastersMidCareerVelocityRamp: boolean
     }
 }
 
@@ -578,6 +588,12 @@ export const defaultSettings: Settings = {
         preferredRunningStyle: "inherit",
         preferredTrackDistance: "inherit",
         preferredTrackSurface: "no_preference",
+        preferredCourseRotation: "any",
+        preferredGroundCondition: "any",
+        preferredSeason: "any",
+        preferredWeather: "any",
+        preferredDistanceStandard: "any",
+        preferredTrackId: 0,
         skipDoubleCircleUpgrades: false,
         careerEndBuyAnySkill: false,
         plans: Object.keys(skillPlanSettingsPages).reduce(
@@ -998,6 +1014,7 @@ export const defaultSettings: Settings = {
         // "Don't use Quick Mode" preserves the event presentation every validated career ran
         // with; shortening is an opt-in. The bot taps this choice on the dialog at career start.
         grandConcertQuickMode: "dont_use",
+        grandmastersMidCareerVelocityRamp: true,
     },
 }
 

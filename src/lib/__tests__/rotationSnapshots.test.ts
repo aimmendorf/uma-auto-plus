@@ -146,6 +146,29 @@ describe("buildRotationSnapshotRows", () => {
         expect(enableRow?.value).toBe(false)
     })
 
+    it("clears every course axis when rotating from a configured course to a bundled preset without one", () => {
+        const skills = {
+            ...baseSettings.skills,
+            preferredCourseRotation: "right",
+            preferredGroundCondition: "heavy",
+            preferredSeason: "spring",
+            preferredWeather: "rainy",
+            preferredDistanceStandard: "non_standard",
+            preferredTrackId: 10008,
+        }
+        const { rows, missing } = buildRotationSnapshotRows({ ...baseSettings, skills }, [{ inGameName: "Test", presetKey: preset.name, scenario: preset.scenario }])
+        expect(missing).toEqual([])
+        const stamped = Object.fromEntries(rows.filter((r) => r.category === "rot0_skills").map((r) => [r.key, r.value]))
+        expect(stamped).toMatchObject({
+            preferredCourseRotation: "any",
+            preferredGroundCondition: "any",
+            preferredSeason: "any",
+            preferredWeather: "any",
+            preferredDistanceStandard: "any",
+            preferredTrackId: 0,
+        })
+    })
+
     it("stamps rank for an objective-less preset even when the base carries another objective", () => {
         // The leakage bug this stamp prevents: apply Copano URA (race_reward), then snapshot an
         // old preset - the spread over the base would carry race_reward onto a preset that never

@@ -41,6 +41,24 @@ data class SkillCheckDecision(
     }
 }
 
+/** Lower the high-water bar for an unfinished ramp, never for a user's plan-disabled breakpoint. */
+internal fun effectiveHighWaterThreshold(
+    globalThreshold: Int,
+    scenario: String,
+    day: Int,
+    velocityRampEnabled: Boolean,
+    highWaterPlanEnabled: Boolean,
+    midCareerVelocityRampComplete: Boolean,
+    rampThreshold: Int = SkillPlan.GRANDMASTERS_VELOCITY_RAMP_SP_THRESHOLD,
+): Int =
+    if (GrandmastersScenario.matches(scenario) && day in 1..PRE_FINALS_DAY &&
+        velocityRampEnabled && highWaterPlanEnabled && !midCareerVelocityRampComplete
+    ) {
+        minOf(globalThreshold, rampThreshold)
+    } else {
+        globalThreshold
+    }
+
 /**
  * Pure decision behind the mid-career skill checks in `Campaign.performGlobalChecks`: whether to open the
  * skill screen and which plan to run, never which skills to buy. Pre-Finals wins over high-water when both
@@ -59,6 +77,7 @@ fun decideSkillCheck(
     criticalRaceDue: Boolean = false,
     affordableSkillDue: Boolean = false,
     longGoalRecoveryDue: Boolean = false,
+    suppressHighWaterPlan: Boolean = false,
 ): SkillCheckDecision {
     if (!alreadyHandledPreFinals && day == PRE_FINALS_DAY && preFinalsPlanEnabled) {
         return SkillCheckDecision(SkillCheckAction.RUN_PLAN, SkillCheckTrigger.SCENARIO_FINALS, PLAN_PRE_FINALS)
@@ -78,13 +97,60 @@ fun decideSkillCheck(
 
     if (!alreadyHandledHighWater && enableSkillPointCheck && skillPoints >= highWaterThreshold) {
         return if (highWaterPlanEnabled) {
-            SkillCheckDecision(SkillCheckAction.RUN_PLAN, SkillCheckTrigger.HIGH_WATER, PLAN_SKILL_POINT_CHECK)
+            if (suppressHighWaterPlan) {
+                SkillCheckDecision.none
+            } else {
+                SkillCheckDecision(SkillCheckAction.RUN_PLAN, SkillCheckTrigger.HIGH_WATER, PLAN_SKILL_POINT_CHECK)
+            }
         } else {
             SkillCheckDecision(SkillCheckAction.BREAKPOINT_STOP, SkillCheckTrigger.HIGH_WATER)
         }
     }
 
     return SkillCheckDecision.none
+}
+
+/**
+ * Suppresses mid-career HIGH_WATER runs in Grandmasters once either:
+ * 1. The career has entered the 5-turn GM Finale week (days 73..77) with a careerComplete plan enabled,
+ *    preserving SP for final Turn 78 hints/discounts and end-of-career optimization; or
+ * 2. During mid-career (Junior through Senior Year, days 1..72) while the velocity ramp setting is enabled,
+ *    the mid-career velocity ramp target is already met with no non-velocity planned skills pending.
+ */
+fun shouldSuppressGrandmastersHighWater(
+    scenario: String,
+    day: Int,
+    careerCompletePlanEnabled: Boolean,
+    midCareerVelocityRampComplete: Boolean,
+    velocityRampEnabled: Boolean = true,
+): Boolean {
+    if (!GrandmastersScenario.matches(scenario)) return false
+    if (day in 73..77 && careerCompletePlanEnabled) return true
+    return velocityRampEnabled && day in 1..PRE_FINALS_DAY && midCareerVelocityRampComplete
+}
+
+/**
+ * Re-arms an incomplete Grandmasters mid-career velocity ramp after a bounded cooldown (or upon reaching
+ * the discount-preference cutoff day) so a session that waited for hints or spent only partial SP can
+ * complete the 5-chain ramp without opening the Skills screen every turn.
+ */
+fun shouldRearmGrandmastersVelocityRamp(
+    alreadyHandledHighWater: Boolean,
+    scenario: String,
+    day: Int,
+    lastRampCheckDay: Int?,
+    rampComplete: Boolean,
+    skillPoints: Int,
+    highWaterThreshold: Int,
+    velocityRampEnabled: Boolean = true,
+): Boolean {
+    if (!velocityRampEnabled || !alreadyHandledHighWater || !GrandmastersScenario.matches(scenario) || rampComplete) return false
+    if (day !in 1..PRE_FINALS_DAY || skillPoints < highWaterThreshold) return false
+    val lastDay = lastRampCheckDay ?: return false
+    val reachedCutoff =
+        lastDay < SkillPlan.GRANDMASTERS_DISCOUNT_PREFERENCE_CUTOFF_DAY &&
+            day >= SkillPlan.GRANDMASTERS_DISCOUNT_PREFERENCE_CUTOFF_DAY
+    return reachedCutoff || (day - lastDay) >= SkillPlan.GRANDMASTERS_VELOCITY_RAMP_REARM_COOLDOWN_TURNS
 }
 
 /**
@@ -109,6 +175,23 @@ fun shouldRearmAtCareerEnd(
     grandConcert: Boolean,
     day: Int,
 ): Boolean = alreadyHandledHighWater && heldGoldCost != null && grandConcert && day == GrandConcert.CAREER_END_TURN
+
+/**
+ * True when a Grandmasters trainee's Guts-adjusted Stamina already clears a mandatory 3000m+
+ * goal race's unassisted floor, so [SkillCheckTrigger.LONG_GOAL_RECOVERY] does not spend mid-career
+ * SP on an off-spec recovery skill. Fails closed (`false`) when Stamina is unread (`<= 0`) or
+ * outside Grandmasters so URA/Unity/Grand Concert behavior is unchanged.
+ */
+internal fun shouldSkipLongGoalRecoveryForStamina(
+    scenario: String,
+    distanceMeters: Int,
+    stamina: Int,
+    guts: Int,
+): Boolean {
+    if (!GrandmastersScenario.matches(scenario) || stamina <= 0) return false
+    val required = LongGoalStaminaFloor.fullFloorFor(distanceMeters, hasUsableRecovery = false)
+    return Training.effectiveStaminaForGoalFloor(stamina, guts) >= required
+}
 
 const val PRE_FINALS_DAY: Int = 72
 

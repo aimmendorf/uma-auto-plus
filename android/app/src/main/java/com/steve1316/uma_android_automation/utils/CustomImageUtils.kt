@@ -30,6 +30,7 @@ import com.steve1316.uma_android_automation.components.IconEventTitleSpacer
 import com.steve1316.uma_android_automation.components.IconRaceDayRibbon
 import com.steve1316.uma_android_automation.components.IconRaceListPredictionDoubleStar
 import com.steve1316.uma_android_automation.components.IconRaceListPredictionSingleStar
+import com.steve1316.uma_android_automation.components.IconRecreationDateOpen
 import com.steve1316.uma_android_automation.components.IconStatBlockGroup
 import com.steve1316.uma_android_automation.components.IconStatBlockGuts
 import com.steve1316.uma_android_automation.components.IconStatBlockPower
@@ -43,6 +44,7 @@ import com.steve1316.uma_android_automation.components.IconStatSupportYayoiAkika
 import com.steve1316.uma_android_automation.components.IconUnityCupSpiritExplosion
 import com.steve1316.uma_android_automation.components.IconUnityCupSpiritTraining
 import com.steve1316.uma_android_automation.components.LabelEnergy
+import com.steve1316.uma_android_automation.components.LabelEventProgress
 import com.steve1316.uma_android_automation.components.LabelHomeMenu
 import com.steve1316.uma_android_automation.components.LabelRivalRacer
 import com.steve1316.uma_android_automation.components.LabelStatMaxed
@@ -69,6 +71,7 @@ import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.LockSupport
 import kotlin.collections.component1
 import kotlin.collections.component2
+import kotlin.math.abs
 import kotlin.math.sqrt
 import kotlin.random.Random
 import kotlin.text.replace
@@ -363,6 +366,10 @@ class CustomImageUtils(context: Context, private val game: Game) : ImageUtils(co
         /** Whether this bar belongs to a trainer support character. */
         val isTrainerSupport: Boolean
             get() = statBlock != null && statBlock.name == "trainer_support"
+
+        /** Whether this bar belongs to a group support card (detected via [IconStatBlockGroup]). */
+        val isGroupSupport: Boolean
+            get() = statBlock != null && statBlock.name == "group"
 
         /** The name of the trainer associated with this bar. */
         val trainerName: String?
@@ -4575,6 +4582,99 @@ class CustomImageUtils(context: Context, private val game: Game) : ImageUtils(co
     }
 
     /**
+     * Reads the recreation "Event Progress" chain position by segmenting the chevron row to the right of the [LabelEventProgress] pill.
+     * Each outing is one chevron: a filled (blue) chevron is completed and a hollow (gray) one is pending, giving `(completed, total)`
+     * (e.g. one blue before four gray -> `1/5`). Works for chevron-only group/pal cards that display no "X/Y" text.
+     */
+    fun countEventProgressChevrons(sourceBitmap: Bitmap? = null): Pair<Int, Int>? {
+        val currentBitmap = sourceBitmap ?: getSourceBitmap()
+        val pill = LabelEventProgress.findImageWithBitmap(this, sourceBitmap = currentBitmap)
+        if (pill == null) {
+            MessageLog.w(TAG, "[WARN] countEventProgressChevrons:: Could not find the Event Progress pill. Falling back to X/Y OCR or per-run counter.")
+            return null
+        }
+        val pillTemplate = LabelEventProgress.template.getBitmap(this)
+        if (pillTemplate == null) {
+            MessageLog.w(TAG, "[WARN] countEventProgressChevrons:: Could not load the Event Progress template. Falling back to X/Y OCR or per-run counter.")
+            return null
+        }
+
+        val rowStartX = relX(0.0, (pill.x + pillTemplate.width / 2.0).toInt() + 12).coerceIn(0, (currentBitmap.width - 1).coerceAtLeast(0))
+        val rowStartY = relY(pill.y, -40).coerceAtLeast(0)
+        val rowHeight = relHeight(80)
+        var rowEndX = minOf(currentBitmap.width - relWidth(96), rowStartX + relWidth(520))
+        val openIcon = IconRecreationDateOpen.findImageWithBitmap(this, sourceBitmap = currentBitmap)
+        if (openIcon != null && abs(openIcon.y - pill.y) <= relHeight(96)) {
+            val openTemplate = IconRecreationDateOpen.template.getBitmap(this)
+            if (openTemplate != null) {
+                val openLeft = relX(0.0, (openIcon.x - openTemplate.width / 2.0).toInt() - 8)
+                if (openLeft > rowStartX) {
+                    rowEndX = minOf(rowEndX, openLeft)
+                }
+            }
+        }
+        val rowWidth = rowEndX - rowStartX
+        if (rowWidth < relWidth(28)) return null
+
+        val rowBitmap = createSafeBitmap(currentBitmap, rowStartX, rowStartY, rowWidth, rowHeight, "countEventProgressChevrons") ?: return null
+
+        val blueLower = Scalar(90.0, 80.0, 80.0)
+        val blueUpper = Scalar(125.0, 255.0, 255.0)
+        val minColumnPixels = 5
+        val minRunWidth = relWidth(28)
+        val maxRunWidth = relWidth(96)
+
+        val rgbaMat = Mat()
+        val rgbMat = Mat()
+        val hsvMat = Mat()
+        val chevronMask = Mat()
+        val blueMask = Mat()
+        val chevronColumns = Mat()
+        val blueColumns = Mat()
+        val sums: IntArray
+        val blueSums: IntArray
+        try {
+            if (debugMode) {
+                saveBitmap(bitmap = rowBitmap, filename = "debug_eventProgressRow", fullRes = true)
+            }
+            Utils.bitmapToMat(rowBitmap, rgbaMat)
+            Imgproc.cvtColor(rgbaMat, rgbMat, Imgproc.COLOR_RGBA2RGB)
+            Imgproc.cvtColor(rgbMat, hsvMat, Imgproc.COLOR_RGB2HSV)
+            Core.inRange(hsvMat, Scalar(0.0, 0.0, 95.0), Scalar(179.0, 50.0, 225.0), chevronMask)
+            Core.inRange(hsvMat, blueLower, blueUpper, blueMask)
+            Core.bitwise_or(chevronMask, blueMask, chevronMask)
+
+            Core.reduce(chevronMask, chevronColumns, 0, Core.REDUCE_SUM, CvType.CV_32S)
+            sums = IntArray(chevronMask.cols()).also { chevronColumns.get(0, 0, it) }
+            Core.reduce(blueMask, blueColumns, 0, Core.REDUCE_SUM, CvType.CV_32S)
+            blueSums = IntArray(blueMask.cols()).also { blueColumns.get(0, 0, it) }
+        } finally {
+            listOf(rgbaMat, rgbMat, hsvMat, chevronMask, blueMask, chevronColumns, blueColumns).forEach { it.release() }
+            rowBitmap.recycle()
+        }
+
+        val progress =
+            classifyChevronProgress(
+                sums,
+                blueSums,
+                minColumnPixels = minColumnPixels,
+                minRunWidth = minRunWidth,
+                maxRunWidth = maxRunWidth,
+            )
+        if (progress == null) {
+            MessageLog.w(
+                TAG,
+                "[WARN] countEventProgressChevrons:: Found Event Progress pill at (${pill.x.toInt()}, ${pill.y.toInt()}) but did not segment >=2 chevrons in " +
+                    "[$rowStartX, $rowStartY, $rowWidth, $rowHeight]. Falling back to X/Y OCR or per-run counter.",
+            )
+            return null
+        }
+
+        MessageLog.d(TAG, "[DEBUG] countEventProgressChevrons:: segmented chevron progress -> ${progress.first}/${progress.second}.")
+        return progress
+    }
+
+    /**
      * Calculates the relative luminance at a specific pixel in a bitmap.
      *
      * @param x The X-coordinate of the pixel.
@@ -4633,4 +4733,63 @@ class CustomImageUtils(context: Context, private val game: Game) : ImageUtils(co
             0
         }
     }
+}
+
+/**
+ * Groups column sums of a 0/255 mask into runs of consecutive active columns, dropping any run narrower than [minRunWidth] or wider than [maxRunWidth].
+ * Pure helper for [CustomImageUtils.countEventProgressChevrons].
+ */
+internal fun segmentChevronRuns(
+    columnSums: IntArray,
+    minColumnPixels: Int,
+    minRunWidth: Int,
+    maxRunWidth: Int = Int.MAX_VALUE,
+): List<IntRange> {
+    val minColumnSum = minColumnPixels * 255
+    val runs = mutableListOf<IntRange>()
+    var x = 0
+    while (x < columnSums.size) {
+        if (columnSums[x] < minColumnSum) {
+            x++
+            continue
+        }
+        val start = x
+        while (x < columnSums.size && columnSums[x] >= minColumnSum) x++
+        val runWidth = x - start
+        if (runWidth in minRunWidth..maxRunWidth) runs.add(start until x)
+    }
+    return runs
+}
+
+/**
+ * Classifies segmented chevron runs into `(completed, total)` while enforcing blue-before-gray monotonicity.
+ * Requires between [minTotalChevrons] and [maxTotalChevrons] runs so a single-step row or border artifact never overwrites a multi-outing chain length.
+ */
+internal fun classifyChevronProgress(
+    totalSums: IntArray,
+    blueSums: IntArray,
+    minColumnPixels: Int = 3,
+    minRunWidth: Int = 24,
+    blueRunFractionMin: Double = 0.5,
+    minTotalChevrons: Int = 2,
+    maxRunWidth: Int = 100,
+    maxTotalChevrons: Int = 10,
+): Pair<Int, Int>? {
+    if (totalSums.size != blueSums.size || totalSums.isEmpty()) return null
+    val runs = segmentChevronRuns(totalSums, minColumnPixels, minRunWidth, maxRunWidth)
+    if (runs.size !in minTotalChevrons..maxTotalChevrons) return null
+    val blueFlags =
+        runs.map { run ->
+            val total = run.sumOf { totalSums[it] }
+            total > 0 && run.sumOf { blueSums[it] }.toDouble() / total >= blueRunFractionMin
+        }
+    var sawGray = false
+    for (isBlue in blueFlags) {
+        if (!isBlue) {
+            sawGray = true
+        } else if (sawGray) {
+            return null
+        }
+    }
+    return blueFlags.count { it } to runs.size
 }
