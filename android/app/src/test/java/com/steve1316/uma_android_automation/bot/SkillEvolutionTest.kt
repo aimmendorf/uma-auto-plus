@@ -1136,6 +1136,27 @@ class SkillEvolutionTest {
         }
 
         @Test
+        fun `the runner's own Confirm tap outlives its look at the main dialog, a tap or first look that throws adds nothing`() {
+            fun run(picks: SkillEvolutionPicks, device: FakeSkillEvolutionDevice) = runCatching { SkillEvolutionRunner.resolve(device, onMainDialog = picks::enterDialog) {} }
+
+            val confirmed = SkillEvolutionPicks()
+            assertTrue(run(confirmed, FakeSkillEvolutionDevice(oneSkill(), onConfirmTap = { confirmed.onConfirmTap(it, true) })).isSuccess)
+            assertFalse(refuses(confirmed), "Confirm landed")
+
+            val landed = SkillEvolutionPicks()
+            assertTrue(run(landed, FakeSkillEvolutionDevice(oneSkill(), throwAfterConfirm = true, onConfirmTap = { landed.onConfirmTap(it, true) })).isFailure)
+            assertFalse(refuses(landed), "the capture after Confirm threw")
+
+            // An earlier Confirm: kept while nothing new is seen, dropped once the main dialog is seen again.
+            val unseen = SkillEvolutionPicks().apply { onConfirmTap(tapped = true, evolveSkills = true) }
+            assertTrue(run(unseen, FakeSkillEvolutionDevice(oneSkill(), throwAfterConfirm = true).apply { confirmTaps = 1 }).isFailure)
+            assertFalse(refuses(unseen), "the first look threw")
+            val seen = SkillEvolutionPicks().apply { onConfirmTap(tapped = true, evolveSkills = true) }
+            assertTrue(run(seen, FakeSkillEvolutionDevice(oneSkill(), onConfirmTap = { error("tap failed") })).isFailure)
+            assertTrue(refuses(seen), "the tap threw")
+        }
+
+        @Test
         fun `leaving the dialog before Confirm does not count as confirmed picks`() {
             val picks = SkillEvolutionPicks()
             val device = FakeSkillEvolutionDevice(oneSkill(), onConfirmTap = { picks.onConfirmTap(it, true) }).apply { stopRequested = true }

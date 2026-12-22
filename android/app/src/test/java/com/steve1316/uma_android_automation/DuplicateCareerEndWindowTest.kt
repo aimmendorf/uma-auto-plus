@@ -1481,6 +1481,21 @@ class DuplicateCareerEndWindowTest {
             }
             assertNotEquals("CAREER_NOT_FINISHED", finished.navigate(reuseLastLaunchSetup = true).reasonKey)
 
+            // The next navigation of the same navigator starts without the finished career's screens.
+            fun nextPill(screen: CareerLaunchNavigator.LaunchScreenState): CareerLaunchNavigator.LaunchScreenState? {
+                StartModule.queueStopRequested = false
+                val pills = mutableListOf<CareerLaunchNavigator.LaunchScreenState?>()
+                finished.testScreenDetector = { _, _ ->
+                    pills += finished.classifySkipPillOnScreen(pill) { false }
+                    if (pills.size > 1) StartModule.queueStopRequested = true
+                    screen
+                }
+                finished.navigate(reuseLastLaunchSetup = true)
+                return pills.first()
+            }
+            nextPill(CareerLaunchNavigator.LaunchScreenState.CAREER_SUMMARY)
+            assertEquals(CareerLaunchNavigator.LaunchScreenState.QUICK_MODE_PROMPT, nextPill(CareerLaunchNavigator.LaunchScreenState.UNKNOWN))
+
             // An unfinished career is refused, also when its end screen was read before.
             for (screens in listOf(
                 listOf(CareerLaunchNavigator.LaunchScreenState.ACTIVE_TRAINING_MENU),
@@ -1521,6 +1536,12 @@ class DuplicateCareerEndWindowTest {
 
         // A career this run launched, with the same trainee, is a new one; so is one whose launch cleared the credit.
         assertFalse(reenters(after = key(80_000, creditedRun = null), launched = true))
+        for (evidence in listOf("saved phase", "launch tap", "run flag")) {
+            val handoff = StartModule.Companion.LaunchingPhaseCareerHandoff(launchingPriorRunCreditedNow = true, saveQueueState = { evidence == "saved phase" }, onPersisted = {})
+            assertFalse(handoff.replacementCareerLaunched(lastRunCareerLaunched = false))
+            if (evidence != "run flag") handoff.onNewCareerLaunched()
+            assertTrue(handoff.replacementCareerLaunched(lastRunCareerLaunched = evidence == "run flag"), "$evidence alone proves the launch")
+        }
         assertFalse(reenters(lastCreditedRun = null))
         assertFalse(reenters(lastCreditedRun = 2))
         assertFalse(reenters(priorRun = null))

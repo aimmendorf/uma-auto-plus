@@ -40,6 +40,40 @@ class SkillListSelectionEmptyTest {
     }
 
     @Test
+    fun `a Confirm that is darkened but not green is some other button`() {
+        val nothing = buttons("learn_buttons_nothing_selected.png")
+        val grey =
+            SparkPixelSampler { x, y ->
+                val p = nothing.argb(x, y)
+                if (x < 740) (p and 0xFF.inv()) or (((p shr 8) and 0xFF) - 5) else p
+            }
+        assertFalse(grey.isEmpty())
+    }
+
+    @Test
+    fun `one look that still shows a pick forbids the empty verdict`() {
+        fun emptyConfirmed(nothingSelected: List<Boolean>): Boolean {
+            val looks = nothingSelected.iterator()
+            var confirmed = false
+            confirmAndExitSkillList(
+                maxAttempts = nothingSelected.size,
+                clickConfirm = { true },
+                waitAfterConfirm = {},
+                drainDialogs = { emptyList() },
+                clickBack = { true },
+                waitAfterBack = {},
+                waitSettle = {},
+                isStillOnSkillList = { true },
+                isNothingSelected = { looks.next() },
+                onEmptySelectionConfirmed = { confirmed = true },
+            )
+            return confirmed
+        }
+        assertTrue(emptyConfirmed(listOf(true, true, true)))
+        for (picked in 0..2) assertFalse(emptyConfirmed(List(3) { it != picked }), "look $picked")
+    }
+
+    @Test
     fun `the check follows the screen width`() {
         val half = buttons("learn_buttons_nothing_selected.png").let { full -> SparkPixelSampler { x, y -> full.argb(x * 2, y * 2) } }
         assertTrue(half.isEmpty(width = 540, height = 850, confirm = 270 to 810, reset = 465 to 810))
