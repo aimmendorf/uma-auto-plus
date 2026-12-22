@@ -341,12 +341,16 @@ class DailyRaceTask(game: Game) : MiscTask(game) {
     /** Consecutive UNKNOWN frames dismissed as Research Gauge UP!; capped so a stuck popup falls through to stuck handling. */
     private var consecutiveResearchGaugeDismissals: Int = 0
 
+    override fun allowIncidentalResearchGaugeDismissal(): Boolean =
+        consecutiveResearchGaugeDismissals < MAX_RESEARCH_GAUGE_DISMISSALS
+
+    override fun onIncidentalResearchGaugeDismissed() {
+        consecutiveResearchGaugeDismissals += 1
+    }
+
     internal fun tryDismissUnknownResearchGaugeUpPopup(dismiss: () -> Boolean): Boolean {
         if (consecutiveResearchGaugeDismissals >= MAX_RESEARCH_GAUGE_DISMISSALS) return false
-        if (!dismiss()) {
-            consecutiveResearchGaugeDismissals = 0
-            return false
-        }
+        if (!dismiss()) return false
         consecutiveResearchGaugeDismissals += 1
         consecutiveUnknowns = 0
         return true

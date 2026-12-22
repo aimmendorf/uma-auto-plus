@@ -110,18 +110,51 @@ abstract class MiscTask(game: Game) : Task(game) {
         }
     }
 
+    protected open fun allowIncidentalResearchGaugeDismissal(): Boolean = true
+
+    protected open fun onIncidentalResearchGaugeDismissed() {}
+
     /** Dismisses incidental popups (login bonus, gift, announcement) that can interrupt any misc flow; subclasses may override. */
     protected open fun handleIncidentalPopups(): Boolean {
-        if (dismissUmaOutingPopup(game.imageUtils, game.imageUtils.getSourceBitmap())) {
-            game.wait(1.5)
-            return true
-        }
-        if (dismissResearchGaugeUpPopup(game.imageUtils, game.imageUtils.getSourceBitmap())) {
-            game.wait(1.5)
+        if (dismissIncidentalOverlaysWith(
+                dismissUmaOuting = { dismissUmaOutingPopup(game.imageUtils, game.imageUtils.getSourceBitmap()) },
+                dismissResearchGauge = { dismissResearchGaugeUpPopup(game.imageUtils, game.imageUtils.getSourceBitmap()) },
+                waitAfterPopup = { game.wait(1.5) },
+            )
+        ) {
             return true
         }
         // Let unhandled dialogs propagate to Task.start() from in-loop callers; the post-run Legend Race follow-up catches them in handleLegendRacePopup().
         return tryHandleAllDialogs(timeoutMs = 5000)
+    }
+
+    internal fun handleIncidentalPopupsWith(
+        dismissUmaOuting: () -> Boolean,
+        dismissResearchGauge: () -> Boolean,
+        waitAfterPopup: () -> Unit,
+        handleDialogs: () -> Boolean,
+    ): Boolean {
+        if (dismissIncidentalOverlaysWith(dismissUmaOuting, dismissResearchGauge, waitAfterPopup)) {
+            return true
+        }
+        return handleDialogs()
+    }
+
+    private fun dismissIncidentalOverlaysWith(
+        dismissUmaOuting: () -> Boolean,
+        dismissResearchGauge: () -> Boolean,
+        waitAfterPopup: () -> Unit,
+    ): Boolean {
+        if (dismissUmaOuting()) {
+            waitAfterPopup()
+            return true
+        }
+        if (allowIncidentalResearchGaugeDismissal() && dismissResearchGauge()) {
+            onIncidentalResearchGaugeDismissed()
+            waitAfterPopup()
+            return true
+        }
+        return false
     }
 
     protected fun trackProgress(stateName: String, isUnknown: Boolean) {
