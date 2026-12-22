@@ -892,8 +892,9 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
 
         /**
          * True when the saved last run was already credited, so only its way back to Home is missing (the app died after Finish):
-         * Start finishes that career instead of playing the run again. A credit from a queue-off run ([creditedBySingleRun]) is not
-         * this queue's. The summary and the skill screen stay with the campaign, which may still have points to spend.
+         * Start finishes that career instead of playing the run again. A queue-off session plays run 1 of 1, so only in a queue of
+         * one can the credit be such a session's ([creditedBySingleRun]) instead of this queue's. The summary and the skill screen
+         * stay with the campaign, which may still have points to spend.
          * [probeState] reads the screen, so it is asked only when everything else holds.
          */
         internal inline fun resumesFinishedLastRun(
@@ -909,7 +910,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                 !isMiscMode &&
                 startFromRun == totalRuns &&
                 lastCreditedRun == totalRuns &&
-                !creditedBySingleRun &&
+                !(creditedBySingleRun && totalRuns == 1) &&
                 probeState() !in setOf(CareerLaunchNavigator.LaunchScreenState.CAREER_SUMMARY, CareerLaunchNavigator.LaunchScreenState.CAREER_END_SKILL_SCREEN)
 
         /** True when the newest session report is a queue-off run's. An unreadable or missing report does not say so. */

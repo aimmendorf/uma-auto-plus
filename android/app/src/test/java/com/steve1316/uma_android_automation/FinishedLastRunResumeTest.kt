@@ -44,6 +44,8 @@ class FinishedLastRunResumeTest {
         @Test
         fun `the career is finished before the cold start can launch one`() {
             assertTrue(settle.contains("navigateWithDeadline(coldStartReuse, coldStartNavigator, finalizeToHome = true, previousCareerComplete = lastRunCredited)"), settle)
+            val guard = between("\n                        if (lastRunCredited) {\n", "navigateWithDeadline(", settle)
+            assertEquals(1, guard.split("if (").size - 1, "the finalize depends on the decision alone")
             assertTrue(coldStart.contains("if (lastRunSettled) {"), "a settled last run skips the launch branch")
             assertTrue(coldStart.indexOf("if (lastRunSettled) {") < coldStart.indexOf(launchProbe))
         }
@@ -130,6 +132,15 @@ class FinishedLastRunResumeTest {
             assertFalse(resumes(reEnters = false), "a launch point or a fresh queue")
             assertFalse(resumes(misc = true), "Daily Races and Team Trials")
             assertFalse(resumes(from = 1, total = 1, credited = 1, single = true), "a queue-off run took the credit")
+        }
+
+        @Test
+        fun `a queue-off session hides the credit of a queue of one only`() {
+            // A queue-off session plays run 1 of 1, so a credit of 2 or more is the queue's own.
+            for (last in listOf(2, 3, 20)) assertTrue(resumes(from = last, total = last, credited = last, single = true), "$last runs")
+            assertFalse(resumes(from = 1, total = 1, credited = 1, single = true), "a queue of one")
+            assertFalse(resumes(credited = 1, single = true), "run 3 is still owed")
+            assertTrue(start.contains("""val totalRuns = if (enableRunQueue) SettingsHelper.getIntSetting("runQueue", "totalRuns", 5) else 1"""), "queue off is one run")
         }
 
         @Test
