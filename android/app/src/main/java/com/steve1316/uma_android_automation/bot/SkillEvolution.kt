@@ -142,7 +142,7 @@ internal class SkillEvolutionPicks {
     var followUpLeftOpen = false
         private set
 
-    /** The main dialog is up, so any earlier Confirm tap did not land. */
+    /** The runner sees the main dialog before its own Confirm, so any earlier Confirm tap did not land. */
     fun enterDialog() {
         confirmed = false
     }
@@ -589,7 +589,8 @@ private fun isFiveArrowRow(sampler: SparkPixelSampler, width: Int, y: Int): Bool
  * Drives the post-career Skill Evolution dialog: selects the first evolution option for every
  * evolvable skill (scrolling as needed) when [evolveSkills] is true, or "Don't evolve" for every
  * skill when false, confirms once Confirm enables, and handles any follow-up confirmation dialog.
- * Falls back to selecting "Don't evolve" when evolution options cannot be read.
+ * Falls back to selecting "Don't evolve" when evolution options cannot be read. [resolve] reports each
+ * look at the main dialog before Confirm through its onMainDialog parameter.
  */
 internal object SkillEvolutionRunner {
     private const val MAX_SCROLLS = 6
@@ -601,6 +602,7 @@ internal object SkillEvolutionRunner {
     fun resolve(
         device: SkillEvolutionDevice,
         evolveSkills: Boolean = true,
+        onMainDialog: () -> Unit = {},
         log: (String) -> Unit,
     ): SkillEvolutionOutcome {
         var fallbackMode = !evolveSkills
@@ -688,6 +690,7 @@ internal object SkillEvolutionRunner {
                 // Never confirm an unrelated dialog that appeared before Confirm was tapped; hand back to the navigator.
                 return SkillEvolutionOutcome.LeftDialog
             }
+            onMainDialog()
 
             if (frame.confirmEnabled) {
                 return confirmAndHandleFollowUp(isFallback = evolveSkills && fallbackMode)

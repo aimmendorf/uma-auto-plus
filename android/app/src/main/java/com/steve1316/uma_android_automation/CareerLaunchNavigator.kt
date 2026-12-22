@@ -4415,7 +4415,6 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
      */
     private fun handleSkillEvolutionDialog(): TransitionResult {
         val evolveSkills = SettingsHelper.getBooleanSetting("runQueue", "evolveSkillsOnCompletion", true)
-        skillEvolutionPicks.enterDialog()
         val device =
             object : SkillEvolutionDevice {
                 override fun captureFrame(): SkillEvolutionFrame {
@@ -4512,7 +4511,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 override fun shouldStop(): Boolean = !BotService.isRunning || StartModule.queueStopRequested
             }
 
-        val outcome = SkillEvolutionRunner.resolve(device, evolveSkills = evolveSkills) { MessageLog.i(TAG, it) }
+        val outcome = SkillEvolutionRunner.resolve(device, evolveSkills = evolveSkills, onMainDialog = skillEvolutionPicks::enterDialog) { MessageLog.i(TAG, it) }
         val failure = skillEvolutionPicks.failureAfter(outcome) ?: return TransitionResult.Continue
         return TransitionResult.Failed(
             reason = failure,
