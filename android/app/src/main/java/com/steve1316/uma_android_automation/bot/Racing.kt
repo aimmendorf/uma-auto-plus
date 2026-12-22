@@ -376,8 +376,11 @@ class Racing(private val game: Game, private val campaign: Campaign) {
             attemptState.bRetryingLostGoalRace = value
         }
 
-    /** True while an open Try Again dialog is the one the bot opened from the results screen, not the game's own for a failed goal. */
-    val openedTryAgainItself: Boolean get() = attemptState.resultsRetry == ResultsRetry.PRESSED
+    /**
+     * True while an open Try Again dialog is the one the bot opened from the results screen, not the game's own for a failed goal.
+     * The bot never presses for a goal race, so there a pressed stage is left over from an older record.
+     */
+    val openedTryAgainItself: Boolean get() = attemptState.resultsRetry == ResultsRetry.PRESSED && attemptState.isGoalRace() != true
 
     /** Why this race may not use an ordinary retry, or null. Without an active race record its grade counts as unknown. */
     internal fun ordinaryRetryRefusal(): String? =

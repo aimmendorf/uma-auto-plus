@@ -31,8 +31,17 @@ class ResultsScreenRetryTest {
 
     private fun source(relative: String): String = repoFile(relative).readText().replace("\r\n", "\n")
 
+    /** A real [Racing] that holds only this race's state: its constructor needs a running game. */
+    private fun racingWith(state: Racing.RaceAttemptState): Racing {
+        val unsafeClass = Class.forName("sun.misc.Unsafe")
+        val unsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+        val racing = unsafeClass.getMethod("allocateInstance", Class::class.java).invoke(unsafe, Racing::class.java) as Racing
+        Racing::class.java.getDeclaredField("attemptState").apply { isAccessible = true }.set(racing, state)
+        return racing
+    }
+
     /** The results screen and its dialog, driven by the production rule, step, press, count and record functions. */
-    private class FakeRace(
+    private inner class FakeRace(
         var budget: Int,
         val scenario: String = "URA Finale",
         val grade: RaceGrade? = RaceGrade.G1,
@@ -64,6 +73,8 @@ class ResultsScreenRetryTest {
 
         private fun lost() = lostSoFar < losses
 
+        private fun openedByBot() = racingWith(state).openedTryAgainItself
+
         fun save(): Boolean {
             if (!saveWorks) return false
             disk =
@@ -82,7 +93,7 @@ class ResultsScreenRetryTest {
                         extraRaceIsGoal = state.extraRaceIsGoal,
                     ),
                 )
-            return saveRetryProgress(ownRetry = state.resultsRetry == ResultsRetry.PRESSED, raceSaved = true) { budgetSaveWorks }
+            return saveRetryProgress(ownRetry = openedByBot(), raceSaved = true) { budgetSaveWorks }
         }
 
         fun refusal(): String? =
@@ -139,7 +150,7 @@ class ResultsScreenRetryTest {
         /** The dialog as [Campaign] judges it, opened by the bot or by the game. */
         fun answerDialog() {
             dialogOpen = false
-            val own = state.resultsRetry == ResultsRetry.PRESSED
+            val own = openedByBot()
             val lostGoal = goalRace && !own
             val ownRefusal = if (own) refusal() else null
             val allowed =
@@ -375,14 +386,13 @@ class ResultsScreenRetryTest {
 
         @Test
         fun `a restart between press and dialog keeps the dialog the bot's own`() {
-            val passedGoal =
-                FakeRace(budget = 1, goalRace = true).apply {
+            val atReserve =
+                FakeRace(budget = 1).apply {
                     state.resultsRetry = ResultsRetry.PRESSED
                     save()
                 }.restart()
-            assertTrue(passedGoal.state.bRunningGoalRace)
-            passedGoal.answerDialog()
-            assertEquals(0 to false, passedGoal.replays to passedGoal.forceEnded, "declined at the reserve, and the career goes on")
+            atReserve.answerDialog()
+            assertEquals(0 to false, atReserve.replays to atReserve.forceEnded, "declined at the reserve, and the career goes on")
 
             val ordinary =
                 FakeRace(budget = 3).apply {
@@ -392,6 +402,34 @@ class ResultsScreenRetryTest {
             ordinary.answerDialog()
             assertEquals(1 to 2, ordinary.replays to ordinary.budget)
             assertEquals(0, ordinary.run().presses, "no second press after the restart")
+        }
+
+        @Test
+        fun `an ordinary race's old record never makes a lost goal race's dialog the bot's own`() {
+            val old =
+                FakeRace(budget = 3).run {
+                    state.resultsRetry = ResultsRetry.PRESSED
+                    save()
+                    Racing.parseActiveRaceAttemptRecord(disk, 2_000L)!!
+                }
+
+            fun goalRace(budget: Int, clocks: Int = 9, budgetSaveWorks: Boolean = true) =
+                FakeRace(budget, goalRace = true, clocks = clocks, budgetSaveWorks = budgetSaveWorks).apply {
+                    Racing.applyRestoredActiveRaceAttemptToState(state, old)
+                    assertEquals(ResultsRetry.PRESSED, state.resultsRetry)
+                    answerDialog()
+                }
+
+            val spent = goalRace(budget = 0)
+            assertEquals(0 to true, spent.replays to spent.forceEnded, "the career ended with the lost goal")
+            val retried = goalRace(budget = 1, budgetSaveWorks = false)
+            assertEquals(1 to 0, retried.replays to retried.budget, "no reserve and no saved budget row is asked of a goal race")
+            val noClock = goalRace(budget = 2, clocks = 0)
+            assertEquals(1 to true, noClock.budget to noClock.forceEnded, "a declined purchase does not give a goal race's retry back")
+
+            fun own(goal: Boolean?, finale: Boolean = false) =
+                racingWith(Racing.RaceAttemptState(bRunningFinaleRace = finale, resultsRetry = ResultsRetry.PRESSED, extraRaceIsGoal = goal)).openedTryAgainItself
+            assertEquals(listOf(false, false, true, true), listOf(own(true), own(false, finale = true), own(false), own(null)))
         }
 
         @Test
@@ -704,6 +742,26 @@ class ResultsScreenRetryTest {
                 assertTrue(loop.contains("$control\")\n                    noteRaceReplaying()"), control)
             }
             assertEquals(2, Regex("Dismissed the list of participants\\.\"\\)\n +noteRaceReplaying\\(\\)").findAll(loop).count())
+        }
+
+        @Test
+        fun `a replay the dialog already counted is not counted again`() {
+            val replaying = source("$botDir/Racing.kt").substringAfter("private fun noteRaceReplaying() {").substringBefore("\n    }\n")
+            assertTrue(replaying.contains("if (retriesThisRace == 0) {\n            retriesThisRace = 1\n            raceRetries = (raceRetries - 1).coerceAtLeast(0)\n        }"))
+            assertEquals(1, Regex("raceRetries = ").findAll(replaying).count())
+        }
+
+        @Test
+        fun `the press saves the race record first`() {
+            val press = source("$botDir/Racing.kt").substringAfter("private fun openTryAgainFromResults(").substringBefore("\n    }\n")
+            assertTrue(press.contains("saveProgress = { persistActiveRaceAttemptProgress() },"))
+        }
+
+        @Test
+        fun `entering a race stores whether it is a goal before its record is built`() {
+            val begin = source("$botDir/Racing.kt").substringAfter("internal fun beginActiveRaceAttempt(").substringBefore("\n    }\n")
+            val stored = begin.indexOf("attemptState.extraRaceIsGoal = extraRaceIsGoal\n")
+            assertTrue(stored in 0 until begin.indexOf("ActiveRaceAttemptRecord("))
         }
 
         @Test
