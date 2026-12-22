@@ -228,7 +228,8 @@ fun resolveVeteranRank(
 
 /** "Career Record   Races: 18  Wins: 13" -> (18, 13). Rejects wins>races as an impossible read. */
 fun parseCareerRecord(raw: String): Pair<Int, Int>? {
-    val m = Regex("""Races:?\s*(\d+)\s+Wins:?\s*(\d+)""", RegexOption.IGNORE_CASE).find(raw.replace("\n", " ")) ?: return null
+    val m = Regex("""(?:Career\s+Record:?\s+)?Races:?\s*(\d+)\s+Wins:?\s*(\d+)""", RegexOption.IGNORE_CASE)
+        .matchEntire(raw.trim()) ?: return null
     val races = m.groupValues[1].toIntOrNull() ?: return null
     val wins = m.groupValues[2].toIntOrNull() ?: return null
     return (races to wins).takeIf { wins <= races }
@@ -255,8 +256,8 @@ fun parseCareerScenario(raw: String): String? {
  * range still rejects a wrong-tab crop (verified live: the Skills-tab crop at this position carries no
  * such number). */
 fun parseCareerRatingValue(raw: String): Int? {
-    val digits = Regex("""\d[\d,]{3,}""").find(raw)?.value?.replace(",", "") ?: return null
-    return digits.toIntOrNull()?.takeIf { it in 1000..999_999 }
+    val value = raw.trim().replaceFirst(Regex("""^Rating:?\s+""", RegexOption.IGNORE_CASE), "")
+    return parseRating(value)?.takeIf { it >= 1000 }
 }
 
 /** "Date Acquired   Aug 10, 2026" (or just "Aug 10, 2026") -> "2026-08-10". The "Date Acquired" label

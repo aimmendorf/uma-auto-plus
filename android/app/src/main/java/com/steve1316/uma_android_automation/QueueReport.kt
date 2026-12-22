@@ -196,6 +196,8 @@ internal data class RunRecord(
     val reasonOutfit: String? = null,
     /** The career was played to its end, but the game kept it: the Finish never went through, so the run is not a finished one. */
     val finishLost: Boolean = false,
+    val actualScore: Int? = null,
+    val actualRank: String? = null,
 )
 
 /**
@@ -222,6 +224,9 @@ internal data class KeptSpark(val name: String, val type: String, val stars: Int
 
 /** The kept sparks the career-end flow recorded, tagged with the career-end sequence they followed. */
 internal data class CareerEndSparks(val seq: Long, val sparks: List<KeptSpark>, val note: String?)
+
+/** A null pair records an attempted but unreadable Details header, not permission to read it again. */
+internal data class CareerEndActualScore(val seq: Long, val actualScore: Int?, val actualRank: String?)
 
 /** The career-end facts `Campaign.careerEndLedgerLine` stashed, with the sequence number it bumped. */
 internal data class CareerEndStash(val seq: Long, val trainee: String?, val scenario: String?, val outcome: String?, val turn: Int?, val traineeName: String? = null, val result: CareerResult? = null)
@@ -268,6 +273,9 @@ internal fun sparksNoteFor(rerolled: Boolean, kept: SparkSetSide?): String? =
 
 /** The kept sparks belonging to the run whose career end had sequence [runCareerEndSeq], or null (no career end, or sparks from another career). */
 internal fun sparksForRun(runCareerEndSeq: Long?, stash: CareerEndSparks?): CareerEndSparks? = stash?.takeIf { runCareerEndSeq != null && it.seq == runCareerEndSeq }
+
+internal fun actualScoreForRun(runCareerEndSeq: Long?, stash: CareerEndActualScore?): CareerEndActualScore? =
+    stash?.takeIf { it.seq > 0 && it.seq == runCareerEndSeq }
 
 /**
  * The career-end facts belonging to a run, or null. The stash outlives its run on purpose (the
@@ -529,6 +537,13 @@ internal class SessionLedger(val sessionId: String, val startedAt: Long, val app
     }
 
     @Synchronized
+    fun recordCareerEndActualScore(run: Int, actual: CareerEndActualScore): RunRecord? {
+        val index = runs.indexOfLast { it.run == run }
+        if (index < 0) return null
+        return runs[index].copy(actualScore = actual.actualScore, actualRank = actual.actualRank).also { runs[index] = it }
+    }
+
+    @Synchronized
     fun attachLaunchStop(
         run: Int,
         reasonKey: String,
@@ -700,6 +715,8 @@ internal fun runRecordJson(r: RunRecord): JSONObject =
             }
             r.sparks?.let { put("sparks", sparksJson(it)) }
             r.sparksNote?.let { put("sparksNote", it) }
+            r.actualScore?.let { put("actualScore", it) }
+            r.actualRank?.let { put("actualRank", it) }
             r.reasonKey?.let { put("reasonKey", it) }
             r.reasonTrainee?.let { put("reasonTrainee", it) }
             r.reasonOutfit?.let { put("reasonOutfit", it) }
