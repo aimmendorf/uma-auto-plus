@@ -11,6 +11,7 @@ import com.steve1316.uma_android_automation.bot.markCareerEndKeyCredited
 import com.steve1316.uma_android_automation.bot.parseCareerEndKey
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.File
@@ -1383,6 +1384,76 @@ class DuplicateCareerEndWindowTest {
             } else {
                 com.steve1316.uma_android_automation.bot.CareerFinalizeGate.clear()
             }
+        }
+    }
+
+    @Test
+    fun `cold-start refusal reads the finished career's own screens as previous until Home and still refuses an unfinished career`() {
+        val pill = com.steve1316.uma_android_automation.utils.PersistentSkipState.OFF
+        val prevRunning = com.steve1316.automation_library.utils.BotService.isRunning
+        val prevStop = StartModule.queueStopRequested
+        val ctx = object : android.content.ContextWrapper(null) {}
+
+        /** Shows [screens] one per look and stops after the last. Reads a Skip pill and a colour-only Start Career at each look and at the end. */
+        fun reads(refuse: Boolean, screens: List<CareerLaunchNavigator.LaunchScreenState>): List<Pair<CareerLaunchNavigator.LaunchScreenState?, Boolean>> {
+            StartModule.queueStopRequested = false
+            val nav = CareerLaunchNavigator(ctx)
+            nav.refuseUnfinishedCareerOnColdStart = refuse
+            val seen = mutableListOf<Pair<CareerLaunchNavigator.LaunchScreenState?, Boolean>>()
+            val look = { seen += nav.classifySkipPillOnScreen(pill) { false } to nav.detectPreRunConfirmationOnScreen({ false }, { true }) }
+            nav.testScreenDetector = { _, _ ->
+                look()
+                screens.getOrNull(seen.size - 1) ?: CareerLaunchNavigator.LaunchScreenState.UNKNOWN.also { StartModule.queueStopRequested = true }
+            }
+            nav.navigate(reuseLastLaunchSetup = true)
+            look()
+            return seen
+        }
+        try {
+            com.steve1316.automation_library.utils.BotService.isRunning = true
+            com.steve1316.uma_android_automation.bot.CareerFinalizeGate.clear()
+            val launchReads = CareerLaunchNavigator.LaunchScreenState.QUICK_MODE_PROMPT to true
+            val previousReads = CareerLaunchNavigator.LaunchScreenState.TAP_TO_CONTINUE to false
+            for (end in listOf(CareerLaunchNavigator.LaunchScreenState.CAREER_SUMMARY, CareerLaunchNavigator.LaunchScreenState.COMPLETE_CAREER_CONFIRMATION)) {
+                assertEquals(listOf(launchReads, previousReads), reads(refuse = true, screens = listOf(end)).take(2), "after $end")
+                val untilHome = reads(refuse = true, screens = listOf(end, CareerLaunchNavigator.LaunchScreenState.HOME_SCREEN))
+                assertEquals(listOf(launchReads, previousReads, launchReads), untilHome.take(3), "Home ends it, after $end")
+                assertEquals(listOf(launchReads, launchReads), reads(refuse = false, screens = listOf(end)).take(2), "no credited prior run, after $end")
+            }
+
+            assertEquals(launchReads, reads(refuse = true, screens = listOf(CareerLaunchNavigator.LaunchScreenState.POST_RUN_RESULTS)).last(), "a results Next proves no finished career")
+
+            // The whole pass: a Skip pill on the finished career's screens must not end it as unfinished.
+            StartModule.queueStopRequested = false
+            val finished = CareerLaunchNavigator(ctx)
+            finished.refuseUnfinishedCareerOnColdStart = true
+            var looks = 0
+            finished.testScreenDetector = { _, _ ->
+                looks++
+                when (looks) {
+                    1 -> CareerLaunchNavigator.LaunchScreenState.COMPLETE_CAREER_CONFIRMATION
+                    2 -> finished.classifySkipPillOnScreen(pill) { false }!!
+                    else -> CareerLaunchNavigator.LaunchScreenState.UNKNOWN.also { StartModule.queueStopRequested = true }
+                }
+            }
+            assertNotEquals("CAREER_NOT_FINISHED", finished.navigate(reuseLastLaunchSetup = true).reasonKey)
+
+            // An unfinished career is refused, also when its end screen was read before.
+            for (screens in listOf(
+                listOf(CareerLaunchNavigator.LaunchScreenState.ACTIVE_TRAINING_MENU),
+                listOf(CareerLaunchNavigator.LaunchScreenState.CAREER_SUMMARY, CareerLaunchNavigator.LaunchScreenState.ACTIVE_TRAINING_MENU),
+                listOf(CareerLaunchNavigator.LaunchScreenState.CAREER_SUMMARY, CareerLaunchNavigator.LaunchScreenState.CONTINUE_CAREER_DIALOG),
+            )) {
+                StartModule.queueStopRequested = false
+                val unfinished = CareerLaunchNavigator(ctx)
+                unfinished.refuseUnfinishedCareerOnColdStart = true
+                var look = 0
+                unfinished.testScreenDetector = { _, _ -> screens[minOf(look++, screens.lastIndex)] }
+                assertEquals("CAREER_NOT_FINISHED", unfinished.navigate(reuseLastLaunchSetup = true).reasonKey, "$screens")
+            }
+        } finally {
+            com.steve1316.automation_library.utils.BotService.isRunning = prevRunning
+            StartModule.queueStopRequested = prevStop
         }
     }
 

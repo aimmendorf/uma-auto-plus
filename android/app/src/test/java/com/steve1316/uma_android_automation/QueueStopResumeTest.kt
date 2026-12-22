@@ -880,7 +880,7 @@ class QueueStopResumeTest {
         fun `post-run screens of a finished career before Home do not latch careerStartTapped`() {
             val navLoop = navigator.substringAfter("fun navigate(").substringBefore("private fun detectScreenState(")
             assertTrue(
-                navLoop.contains("val previousCareerScreensAhead = (previousCareerCompleteMode || finalizeToHomeMode) && !launchFlowEntered"),
+                navLoop.contains("val previousCareerScreensAhead = previousCareerScreensAhead()"),
                 "navigate loop must compute previousCareerScreensAhead before updating launch latches",
             )
             assertTrue(

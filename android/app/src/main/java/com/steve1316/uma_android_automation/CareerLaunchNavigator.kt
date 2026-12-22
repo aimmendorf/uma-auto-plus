@@ -1666,6 +1666,9 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             return false
         }
 
+        /** Screens only a finished career shows. Post-run results are left out: their Next also matches inside a career. */
+        private val FINISHED_CAREER_END_STATES = setOf(LaunchScreenState.CAREER_SUMMARY, LaunchScreenState.COMPLETE_CAREER_CONFIRMATION)
+
         /**
          * Guards MID_CAREER_SKILL_SCREEN against continuing an unfinished career during between-run
          * navigation, marks the career as resumed and in flight on legitimate resumes, and runs the
@@ -2327,6 +2330,9 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
     // into the career-creation flow. Scopes the roster-liveness expectation so it never suppresses the
     // legitimate between-run results Next that precedes Home.
     private var launchFlowEntered: Boolean = false
+
+    /** This pass refuses an unfinished career and has seen the finished one's end screen, so that career's screens follow until Home. */
+    private var finishedCareerEndSeen: Boolean = false
     // Bounded settle-and-reprobe counter for the roster-liveness expectation. Reset per navigate() and
     // whenever a fresh probe re-recognizes the roster or scenario screen.
     private var rosterExpectationReprobes: Int = 0
@@ -2729,6 +2735,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         rosterSelectionPending =
             RosterLivenessPolicy.rosterSelectionPending(finalizeToHome, rotationEnabled, singleRunTraineeTarget.isNotBlank())
         launchFlowEntered = false
+        finishedCareerEndSeen = false
         rosterExpectationReprobes = 0
 
         // Smart Borrow must never pick a support of the ACTIVE TRAINEE's character: the game
@@ -3072,6 +3079,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 if (detectedState == LaunchScreenState.HOME_SCREEN) {
                     launchFlowEntered = true
                 }
+                if (refuseUnfinishedCareerOnColdStart && detectedState in FINISHED_CAREER_END_STATES) finishedCareerEndSeen = true
                 betweenRunRecovery.onScreen(detectedState)
                 betweenRunRecovery.dataDownloadDone(detectedState, SystemClock.elapsedRealtime())?.let {
                     MessageLog.i(TAG, "[NAV] The game data download finished after ${it / 1000}s.")
@@ -3085,7 +3093,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 // Skip button (a false positive) that would otherwise disable the roster + scenario
                 // detectors for the rest of the launch (the 2026-08-10 cold-start liveness failure).
                 // Gate the latch on the roster obligation being settled.
-                val previousCareerScreensAhead = (previousCareerCompleteMode || finalizeToHomeMode) && !launchFlowEntered
+                val previousCareerScreensAhead = previousCareerScreensAhead()
                 val updatedLatch =
                     applyLaunchStateLatch(
                         detectedState = detectedState,
@@ -4040,11 +4048,15 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         ) : TransitionResult()
     }
 
+    /** The career before this launch still has screens to show before Home. */
+    private fun previousCareerScreensAhead(): Boolean =
+        (previousCareerCompleteMode || finalizeToHomeMode || finishedCareerEndSeen) && !launchFlowEntered
+
     internal fun detectPreRunConfirmationOnScreen(
         templateMatched: () -> Boolean,
         colourProbe: () -> Boolean,
     ): Boolean {
-        val previousCareerScreensAhead = (previousCareerCompleteMode || finalizeToHomeMode) && !launchFlowEntered
+        val previousCareerScreensAhead = previousCareerScreensAhead()
         return preRunConfirmationDetected(
             templateMatched = templateMatched(),
             colourProbe = colourProbe,
@@ -4059,7 +4071,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         if (skipState.pillVisible) {
             // A frozen loading frame can keep an event's pill on screen, and no body tap advances it.
             if (isLoading()) return LaunchScreenState.GAME_LOADING
-            val previousCareerScreensAhead = (previousCareerCompleteMode || finalizeToHomeMode) && !launchFlowEntered
+            val previousCareerScreensAhead = previousCareerScreensAhead()
             if (isLaunchQuickModePrompt(resumeInProgressCareerMode || careerInFlightMode || careerResumed, skipToggleAlreadyDone, previousCareerScreensAhead)) {
                 return LaunchScreenState.QUICK_MODE_PROMPT
             }
@@ -4730,7 +4742,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                         careerStartTapped = careerStartTapped,
                         careerLaunchAccepted = careerLaunchAccepted,
                     ),
-                previousCareerScreensAhead = (previousCareerCompleteMode || finalizeToHomeMode) && !launchFlowEntered,
+                previousCareerScreensAhead = previousCareerScreensAhead(),
                 loadingConfirmsTransition = true,
             )
         careerLaunchAccepted = updatedLatch.careerLaunchAccepted

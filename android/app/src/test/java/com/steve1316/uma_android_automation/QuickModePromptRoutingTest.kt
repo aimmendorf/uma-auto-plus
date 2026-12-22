@@ -93,8 +93,9 @@ class QuickModePromptRoutingTest {
         }
 
         @Test
-        fun `only a between-run or finalize call before Home holds the prompt back`() {
-            assertTrue(nav.contains("val previousCareerScreensAhead = (previousCareerCompleteMode || finalizeToHomeMode) && !launchFlowEntered"))
+        fun `only screens of the previous career before Home hold the prompt back`() {
+            assertTrue(nav.contains("val previousCareerScreensAhead = previousCareerScreensAhead()"))
+            assertTrue(nav.contains("(previousCareerCompleteMode || finalizeToHomeMode || finishedCareerEndSeen) && !launchFlowEntered\n"))
             assertTrue(nav.contains("launchFlowEntered = false"), "reset per navigate() call")
         }
 
