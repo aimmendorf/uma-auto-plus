@@ -1683,11 +1683,14 @@ class DuplicateCareerEndWindowTest {
 
         // A career this run launched, with the same trainee, is a new one; so is one whose launch cleared the credit.
         assertFalse(reenters(after = key(80_000, creditedRun = null), launched = true))
-        for (evidence in listOf("saved phase", "launch tap", "run flag")) {
-            val handoff = StartModule.Companion.LaunchingPhaseCareerHandoff(launchingPriorRunCreditedNow = true, saveQueueState = { evidence == "saved phase" }, onPersisted = {})
-            assertFalse(handoff.replacementCareerLaunched(lastRunCareerLaunched = false))
-            if (evidence != "run flag") handoff.onNewCareerLaunched()
-            assertTrue(handoff.replacementCareerLaunched(lastRunCareerLaunched = evidence == "run flag"), "$evidence alone proves the launch")
+        for (evidence in listOf("none", "saved phase", "launch tap", "run flag")) {
+            // Without a credited run before it the phase counts as saved from the start, so no tap is needed to reach it.
+            val handoff =
+                StartModule.Companion.LaunchingPhaseCareerHandoff(launchingPriorRunCreditedNow = evidence != "saved phase", saveQueueState = { false }, onPersisted = {})
+            if (evidence == "launch tap") handoff.onNewCareerLaunched()
+            assertEquals(evidence == "saved phase", handoff.phaseCareerPersisted, evidence)
+            assertEquals(evidence == "launch tap", handoff.exportedLaunchTapAttempted, evidence)
+            assertEquals(evidence != "none", handoff.replacementCareerLaunched(lastRunCareerLaunched = evidence == "run flag"), "$evidence alone proves the launch")
         }
         assertFalse(reenters(lastCreditedRun = null))
         assertFalse(reenters(lastCreditedRun = 2))
