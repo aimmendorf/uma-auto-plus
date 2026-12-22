@@ -978,6 +978,23 @@ internal fun scenarioButtonConfidence(playerConfidence: Double): Double = SCENAR
 private const val GROUP_PROGRESS_GAP_X = 15
 private const val GROUP_PROGRESS_WIDTH = 120
 
+/** Parses a group-event outing counter such as `"1/5"` or `"3 / 4"` into `(completed, total)`, or null when unreadable or implausible. */
+internal fun parseGroupEventProgress(text: String): Pair<Int, Int>? {
+    val slashMatch = Regex("(\\d+)\\s*/\\s*(\\d+)").find(text)
+    val (completed, total) =
+        if (slashMatch != null) {
+            val c = slashMatch.groupValues[1].toIntOrNull() ?: return null
+            val t = slashMatch.groupValues[2].toIntOrNull() ?: return null
+            c to t
+        } else {
+            val numbers = Regex("\\d+").findAll(text).mapNotNull { it.value.toIntOrNull() }.toList()
+            if (numbers.size < 2) return null
+            numbers[0] to numbers[1]
+        }
+    if (total !in 1..10 || completed < 0 || completed > total) return null
+    return Pair(completed, total)
+}
+
 internal data class CriticalRaceCandidate(val raceName: String, val turnNumber: Int)
 
 internal data class CriticalRaceDue(val raceName: String, val raceTurn: Int, val turnsUntil: Int, val source: String)
@@ -1403,6 +1420,12 @@ abstract class Campaign(game: Game) : Task(game) {
     /** Whether FINALE-graded races show the 1st-place banner [Racing.finalizeRaceResults] reads. Only URA Finale is verified: Trackblazer's Climax
      * races use a different result UI and would mislabel a good career FINALE_LOST. */
     open val capturesFinaleWins: Boolean = false
+    internal open val raceObservations: GrandmastersRaceObservations? = null
+    internal open val specialRaceResult: Boolean get() = false
+    internal fun observeRaceResult(firstSeen: Boolean) {
+        val day = date.day.takeIf { date.dayObserved && date.lastUpdateSucceeded && date.lastUpdateDayExact }
+        raceObservations?.observe(day, specialRaceResult, firstSeen)
+    }
 
     private var careerEndExitAttempts: Int = 0
 
@@ -1426,6 +1449,7 @@ abstract class Campaign(game: Game) : Task(game) {
 
     /** The game refused a purchase the skill-screen balance allowed, so the ledger's skillPts may be a misread. */
     private var careerEndSkillPointsDisputed: Boolean = false
+    private var observedEndSkills: List<String>? = null
 
     /** Fallback when running outside a real career task (debug harness, helper instance); throwaway Campaigns must never mint the primary identity. */
     private val fallbackFinalizeNonce: String = java.util.UUID.randomUUID().toString().substring(0, 8)
@@ -2178,6 +2202,12 @@ abstract class Campaign(game: Game) : Task(game) {
 
     protected var heldGoldAtSkillPoints: Int = 0
 
+    /** True once a Grandmasters mid-career HIGH_WATER session confirms the velocity ramp target is met with no non-velocity planned skills pending. */
+    protected var gmVelocityRampComplete: Boolean = false
+
+    /** Last turn on which a Grandmasters HIGH_WATER velocity ramp check completed, used to pace re-checks when incomplete. */
+    protected var gmVelocityRampLastCheckDay: Int? = null
+
     /** Flag indicating if the pre-finals check has been handled. */
     protected var bHasHandledPreFinalsCheck: Boolean = false
 
@@ -2247,10 +2277,28 @@ abstract class Campaign(game: Game) : Task(game) {
         onCareerReenteredFromLobby()
     }
 
+    /** Monotonic turn-advance counter incremented on every turn-start reset and every turn-advancing action. */
+    protected var turnAdvanceEpoch: Long = 0L
+        private set
+
+    /** Advances [turnAdvanceEpoch] so scenario latches keyed on turn progress reset even when date OCR misses. */
+    protected fun advanceTurnEpoch() {
+        turnAdvanceEpoch++
+    }
+
     /** Every turn-advancing path that resets [bHasCheckedDateThisTurn] must also rearm CareerState, or that turn produces no shadow snapshot.
      * [executeAction] does this inline; overrides that bypass it (e.g. Trackblazer's TRAIN fast path) call this directly. */
     protected fun armCareerStateForNewTurn() {
         careerStateLatch.armForNewTurn()
+        advanceTurnEpoch()
+    }
+
+    /** Rearms CareerState and advances [turnAdvanceEpoch] only when the action actually advanced the game turn. */
+    protected fun armCareerStateForNewTurnIf(advanced: Boolean) {
+        careerStateLatch.armForNewTurnIf(advanced)
+        if (advanced) {
+            advanceTurnEpoch()
+        }
     }
 
     // //////////////////////////////////////////////////////////////////////////////////////////////////
@@ -3215,6 +3263,8 @@ abstract class Campaign(game: Game) : Task(game) {
         return recoverMood(sourceBitmap, targetMood = targetMood)
     }
 
+    protected open fun shouldForcePreSummerPrep(): Boolean = mustRestBeforeSummer
+
     /** Informational only. Subclasses may extend it (e.g. Trackblazer's mixed turf/dirt schedule) but should call super() first. */
     protected open fun runDeckValidation() {
         val distance = trainee.trackDistance
@@ -3381,18 +3431,19 @@ abstract class Campaign(game: Game) : Task(game) {
      * @return True if the bot is at the Main screen, false otherwise.
      */
     open fun checkMainScreen(): Boolean {
-        // One screenshot shared across the four checks; each would otherwise cost its own MediaProjection capture per process() iteration.
-        val bitmap: Bitmap = game.imageUtils.getSourceBitmap()
-
-        // If there is a dialog on the screen, then we are not directly on the Main screen.
-        if (DialogUtils.check(game.imageUtils, sourceBitmap = bitmap)) {
-            return false
-        }
-
-        return ButtonHomeFullStats.check(game.imageUtils, sourceBitmap = bitmap) &&
-            IconTazuna.check(game.imageUtils, sourceBitmap = bitmap) &&
-            ButtonTraining.check(game.imageUtils, sourceBitmap = bitmap)
+        return checkMainScreen(game.imageUtils.getSourceBitmap())
     }
+
+    protected fun checkMainScreen(sourceBitmap: Bitmap): Boolean =
+        !DialogUtils.check(game.imageUtils, sourceBitmap = sourceBitmap) &&
+            ButtonHomeFullStats.check(game.imageUtils, sourceBitmap = sourceBitmap) &&
+            IconTazuna.check(game.imageUtils, sourceBitmap = sourceBitmap) &&
+            ButtonTraining.check(game.imageUtils, sourceBitmap = sourceBitmap)
+
+    /** Observation only: a goal ribbon or a successful Back tap is not proof of Race Prep on this frame. */
+    protected fun checkMandatoryRacePrepScreen(sourceBitmap: Bitmap): Boolean =
+        IconRaceDayRibbon.check(game.imageUtils, sourceBitmap = sourceBitmap) &&
+            !DialogUtils.check(game.imageUtils, sourceBitmap = sourceBitmap)
 
     /**
      * Checks if the bot is currently at the Training Event screen with an active event.
@@ -3795,6 +3846,34 @@ abstract class Campaign(game: Game) : Task(game) {
     /** This turn's Grandmasters fragment badges and free tree slots; null outside Grandmasters or when the read failed. */
     open fun grandmastersFragmentContext(): GrandmastersFragmentContext? = null
 
+    /** Grandmasters Layer 2 context for the current turn; non-Grandmasters campaigns return null so scoring stays unchanged. */
+    open fun grandmastersPolicyContext(
+        currentStats: Map<StatName, Int> = emptyMap(),
+        statTargets: Map<StatName, Int> = emptyMap(),
+    ): GrandmastersPolicyContext? = null
+
+    /** Grandmasters only: resolves a deferred Blue/Yellow Wisdom using the live 5-facility training board. */
+    open fun maybeAbsorbDeferredGrandmastersWisdom(boardSummary: GrandmastersBoardSummary): DeferredGrandmastersWisdomOutcome =
+        DeferredGrandmastersWisdomOutcome.NOT_APPLICABLE
+
+    /** Scenario callback after a training facility is actually executed; no-op outside Grandmasters. */
+    open fun onTrainingExecuted(selected: StatName, option: Training.TrainingOption?) {}
+
+    /** Scenario callback when a support/training event is confidently recognized; no-op outside Grandmasters. */
+    open fun onSupportEventRecognized(supportName: String, eventTitle: String) {}
+
+    /** Scenario callback when a group support icon is observed during training analysis; no-op outside Grandmasters. */
+    open fun onGroupSupportObserved() {}
+
+    /** Grandmasters only: chooses the fragment color for *A Change of Pace with the Goddesses*; null outside Grandmasters. */
+    open fun chooseGrandmastersAncestorsEventOption(): GrandmastersEventChoiceResult? = null
+
+    /** Whether energy recovery should attempt a recreation date before resting; base always permits it when available. */
+    protected open fun shouldAttemptDateDuringEnergyRecovery(bitmap: Bitmap): Boolean = true
+
+    /** Whether mood recovery should attempt a recreation date before trainee recreation; base always permits it when available. */
+    protected open fun shouldAttemptDateDuringMoodRecovery(bitmap: Bitmap, targetMood: Mood): Boolean = true
+
     /** The committed goal-chain facts, loaded once; null when missing or malformed, which disables every reader (fan pressure reports UNKNOWN). */
     internal val goalChainFacts: GrandConcertFanFacts? by lazy { GrandConcertFanFacts.loadFromAssets(game.myContext) }
 
@@ -3926,6 +4005,8 @@ abstract class Campaign(game: Game) : Task(game) {
                 tryOuting = {
                     // Skip recreation date if it's already completed (will only be used for mood recovery) or could not start this turn.
                     if (recreationDateCompleted || recreationAttemptFailedThisTurn || !IconRecreationDate.check(game.imageUtils, sourceBitmap = bitmap)) {
+                        false
+                    } else if (!isScheduleActive() && !shouldAttemptDateDuringEnergyRecovery(bitmap)) {
                         false
                     } else if (
                         // With an active dating schedule the chain is the scheduler's: recover on the trainee instead of consuming a scheduled outing.
@@ -4076,7 +4157,9 @@ abstract class Campaign(game: Game) : Task(game) {
             MessageLog.v(TAG, "[MOOD] Current mood is not good (${trainee.mood}). Recovering mood now.")
 
             // Check if a date is available.
-            val dateAvailable = !recreationDateCompleted && !recreationAttemptFailedThisTurn && IconRecreationDate.check(game.imageUtils, sourceBitmap = sourceBitmap)
+            val dateAvailable =
+                !recreationDateCompleted && !recreationAttemptFailedThisTurn && IconRecreationDate.check(game.imageUtils, sourceBitmap = sourceBitmap) &&
+                    (isScheduleActive() || shouldAttemptDateDuringMoodRecovery(sourceBitmap, targetMood))
             var recovered = false
             // With an active dating schedule the chain is the scheduler's: recover on the trainee instead of consuming a scheduled outing.
             if (dateAvailable && handleRecreationDate(recoverMoodIfCompleted = true, doDateRecreation = !isScheduleActive())) {
@@ -4189,32 +4272,42 @@ abstract class Campaign(game: Game) : Task(game) {
     open fun getGroupEventProgress(sourceBitmap: Bitmap): Pair<Int, Int>? {
         val templateBitmap = LabelEventProgress.template.getBitmap(game.imageUtils) ?: return null
         val point = LabelEventProgress.findImageWithBitmap(game.imageUtils, sourceBitmap = sourceBitmap) ?: return null
+        val cropX = game.imageUtils.relX(0.0, (point.x + (templateBitmap.width / 2)).toInt() + GROUP_PROGRESS_GAP_X)
+        val cropY = game.imageUtils.relY(0.0, (point.y - (templateBitmap.height / 2) - 4).toInt())
+        val cropW = game.imageUtils.relWidth(GROUP_PROGRESS_WIDTH)
+        val cropH = game.imageUtils.relHeight(templateBitmap.height + 8)
         // The "X/Y" sits just right of the "Group Event Progress" pill, so anchor to the pill's right edge and match its height. This survives scrolling and resolution changes.
         val text =
             game.imageUtils.performOCROnRegion(
                 sourceBitmap,
-                game.imageUtils.relX(0.0, (point.x + (templateBitmap.width / 2)).toInt() + GROUP_PROGRESS_GAP_X),
-                game.imageUtils.relY(0.0, (point.y - (templateBitmap.height / 2) - 4).toInt()),
-                game.imageUtils.relWidth(GROUP_PROGRESS_WIDTH),
-                game.imageUtils.relHeight(templateBitmap.height + 8),
+                cropX,
+                cropY,
+                cropW,
+                cropH,
                 useThreshold = true,
                 useGrayscale = true,
                 scale = 2.0,
                 ocrEngine = "tesseract",
                 debugName = "GroupEventProgress",
             )
-        val numbers = Regex("\\d+").findAll(text).mapNotNull { it.value.toIntOrNull() }.toList()
-        if (numbers.size < 2) {
-            MessageLog.w(TAG, "[WARN] getGroupEventProgress:: Could not read an X/Y progress from \"$text\".")
-            return null
-        }
-        val completed = numbers[0]
-        val total = numbers[1]
-        if (total < 1 || completed < 0 || completed > total) {
-            MessageLog.w(TAG, "[WARN] getGroupEventProgress:: Implausible progress $completed/$total from \"$text\".")
-            return null
-        }
-        return Pair(completed, total)
+        parseGroupEventProgress(text)?.let { return it }
+        // Fall back to MLKit on the same crop when Tesseract thresholding drops digits or clips the pill border.
+        val mlkitText =
+            game.imageUtils.performOCROnRegion(
+                sourceBitmap,
+                cropX,
+                cropY,
+                cropW,
+                cropH,
+                useThreshold = false,
+                useGrayscale = false,
+                scale = 2.0,
+                ocrEngine = "mlkit",
+                debugName = "GroupEventProgressMlkit",
+            )
+        parseGroupEventProgress(mlkitText)?.let { return it }
+        MessageLog.w(TAG, "[WARN] getGroupEventProgress:: Could not read an X/Y progress from \"$text\" (mlkit=\"$mlkitText\").")
+        return null
     }
 
     /**
@@ -4245,6 +4338,27 @@ abstract class Campaign(game: Game) : Task(game) {
             isPartnerPickerOpen = { DialogUtils.getDialog(game.imageUtils)?.name == "choose_recreation_partner" },
         )
 
+    /** Hook notified whenever an authoritative recreation chain progress read succeeds (chevrons or X/Y OCR). */
+    protected open fun onRecreationChainProgressSynced(completed: Int, total: Int) {}
+    protected open fun onRecreationCompletionObserved() {}
+    protected open fun onRecreationDateStarted(outingsStarted: Int) {}
+
+    /** Applies an authoritative recreation chain position read from either the chevron row or X/Y text OCR. */
+    private fun applyRecreationChainProgress(source: String, progress: Pair<Int, Int>?): Boolean {
+        val (completed, total) = progress ?: return false
+        if (total <= 0 || completed !in 0..total) return false
+        if (GrandmastersScenario.matches(game.scenario) && total == GrandmastersMechanics.PG_DATES.size) {
+            val confirmed = grandmastersPolicyContext()?.pgDatesCompleted
+            if (confirmed != null && completed < confirmed) return false
+            recreationChainComplete = completed == total
+        }
+        recreationOutingsStarted = completed
+        recreationTotalOutingsKnown = total
+        MessageLog.i(TAG, "[RECREATION_DATE] Event progress read from $source as $completed/$total.")
+        onRecreationChainProgressSynced(completed, total)
+        return true
+    }
+
     /** Whether the final chain outing may be taken right now - only on the Pure Passion turn (or when the schedule or Pure Passion turn is off). */
     protected fun allowFinalOutingNow(): Boolean = DatingSchedule.allowFinalOuting(enableDatingSchedule, purePassionTurn, date.day)
 
@@ -4270,6 +4384,7 @@ abstract class Campaign(game: Game) : Task(game) {
             // Multiple tries: a single-frame check against the popup's open animation can miss and send the flow to the dead Event Progress pill below.
             if (LabelRecreationDateComplete.check(game.imageUtils, tries = 3)) {
                 MessageLog.v(TAG, "[RECREATION_DATE] Recreation date is already completed.")
+                onRecreationCompletionObserved()
                 recreationDateCompleted = true
                 recreationChainComplete = true
                 if (recoverMoodIfCompleted) {
@@ -4289,13 +4404,25 @@ abstract class Campaign(game: Game) : Task(game) {
                     false
                 }
             } else {
+                // Read chain progress from the Event Progress chevron row on the outer Recreation popup (blue = done, gray = pending).
+                // Do not apply it yet: the partner dialog may expose authoritative "X/Y" OCR text, and this serves as the fallback for
+                // chevron-only group/pal cards that show no "X/Y" text.
+                val popupBitmap = game.imageUtils.getSourceBitmap()
+                val chevronProgress =
+                    if (GrandmastersScenario.matches(game.scenario)) {
+                        game.imageUtils.countEventProgressChevrons(popupBitmap)
+                    } else {
+                        null
+                    }
+
                 // If not complete, handle both regular support dates and Group Support Card dates.
                 // Group Support Cards open a "Choose Recreation Partner" dialog.
-                if (IconRecreationDateOpen.click(game.imageUtils)) {
+                if (IconRecreationDateOpen.click(game.imageUtils, sourceBitmap = popupBitmap)) {
                     game.wait(1.0)
                     MessageLog.v(TAG, "[RECREATION_DATE] Choose Recreation Partner dialog opened.")
 
                     if (!doDateRecreation) {
+                        applyRecreationChainProgress("chevrons", chevronProgress)
                         // The schedule drives the date chain, so an opportunistic recovery recreation goes to the trainee (normal recreation) and leaves the chain alone.
                         val startedTrainee =
                             completeFallbackTraineeRecreation(
@@ -4316,14 +4443,12 @@ abstract class Campaign(game: Game) : Task(game) {
                             false
                         }
                     } else {
-                        // Authoritative chain position (e.g. "3/4"), correct even after a restart or manual play.
-                        getGroupEventProgress(game.imageUtils.getSourceBitmap())?.let { (completed, total) ->
-                            recreationOutingsStarted = completed
-                            recreationTotalOutingsKnown = total
-                            MessageLog.i(TAG, "[RECREATION_DATE] Group event progress read as $completed/$total.")
+                        // Prefer authoritative in-game "X/Y" OCR first, falling back to the outer popup chevron count only when OCR returns null.
+                        if (!applyRecreationChainProgress("the X/Y text", getGroupEventProgress(game.imageUtils.getSourceBitmap()))) {
+                            applyRecreationChainProgress("chevrons", chevronProgress)
                         }
 
-                        if (isGroupDateChainComplete(recreationOutingsStarted, recreationTotalOutingsKnown)) {
+                        if (recreationChainComplete || isGroupDateChainComplete(recreationOutingsStarted, recreationTotalOutingsKnown)) {
                             MessageLog.i(
                                 TAG,
                                 "[RECREATION_DATE] Group date chain is already complete ($recreationOutingsStarted/$recreationTotalOutingsKnown). Marking completed.",
@@ -4379,6 +4504,7 @@ abstract class Campaign(game: Game) : Task(game) {
 
                             if (bResult && dateRowTapped) {
                                 recreationOutingsStarted++
+                                onRecreationDateStarted(recreationOutingsStarted)
                                 MessageLog.v(TAG, "[RECREATION_DATE] Started a date from the partner selection dialog. Outings started this run: $recreationOutingsStarted.")
                                 game.waitForLoading()
                                 true
@@ -4392,6 +4518,7 @@ abstract class Campaign(game: Game) : Task(game) {
                     }
                 } else if (LabelEventProgress.click(game.imageUtils)) {
                     // Legacy support cards or situations where the dialog doesn't apply.
+                    applyRecreationChainProgress("chevrons", chevronProgress)
                     val closeCheckWait = maxOf(game.dialogWaitDelay, 0.5)
                     game.wait(closeCheckWait)
                     game.waitForLoading()
@@ -4408,10 +4535,14 @@ abstract class Campaign(game: Game) : Task(game) {
                     ) {
                         MessageLog.w(
                             TAG,
-                            "[RECREATION_DATE] Popup still open after tapping Event Progress - the date row is not selectable. Treating the date as completed.",
+                            "[RECREATION_DATE] Popup still open after tapping Event Progress - the date row is not selectable.",
                         )
-                        recreationDateCompleted = true
-                        recreationChainComplete = true
+                        if (GrandmastersScenario.matches(game.scenario)) {
+                            recreationAttemptFailedThisTurn = true
+                        } else {
+                            recreationDateCompleted = true
+                            recreationChainComplete = true
+                        }
                         if (recoverMoodIfCompleted) {
                             completeFallbackTraineeRecreation(
                                 clickTraineeRow = { LabelRecreationUmamusume.click(game.imageUtils) },
@@ -4443,6 +4574,7 @@ abstract class Campaign(game: Game) : Task(game) {
                         )
                     ) {
                         recreationOutingsStarted++
+                        onRecreationDateStarted(recreationOutingsStarted)
                         MessageLog.v(TAG, "[RECREATION_DATE] Recreation date can be done.")
                         true
                     } else {
@@ -4550,10 +4682,10 @@ abstract class Campaign(game: Game) : Task(game) {
      * else validates (a contaminated read once dispatched a purchase whose skill screen showed 71 points against a 350 bar). Not the skill screen:
      * opening it is the navigation this gate prevents. A rejection rewrites the trusted value so the next turn re-arms, and never marks the
      * threshold handled, so a genuine later crossing still fires. Returns true to dispatch. */
-    private fun confirmHighWaterCrossing(): Boolean {
+    private fun confirmHighWaterCrossing(threshold: Int): Boolean {
         val candidate: Int = trainee.skillPoints
         val fresh: Int = game.imageUtils.determineSkillPoints()
-        return when (confirmHighWater(fresh, skillPointsRequired)) {
+        return when (confirmHighWater(fresh, threshold)) {
             SkillPointConfirmation.CONFIRMED -> {
                 if (fresh != candidate) {
                     trainee.skillPoints = fresh
@@ -4563,7 +4695,7 @@ abstract class Campaign(game: Game) : Task(game) {
             SkillPointConfirmation.REJECTED -> {
                 MessageLog.w(
                     TAG,
-                    "[SKILLS] High-water candidate $candidate rejected: a fresh read says $fresh, below the $skillPointsRequired threshold. " +
+                    "[SKILLS] High-water candidate $candidate rejected: a fresh read says $fresh, below the $threshold threshold. " +
                         "Not opening the skill screen. The threshold stays eligible for a later crossing.",
                 )
                 trainee.skillPoints = fresh
@@ -4953,7 +5085,8 @@ abstract class Campaign(game: Game) : Task(game) {
                 recreationDateCompleted = false
                 recreationAttemptFailedThisTurn = false
 
-                // Reset scenario-specific daily flags.
+                // Advance turn epoch and reset scenario-specific daily flags.
+                advanceTurnEpoch()
                 resetDailyFlags()
 
                 // Perform parallel turn-start updates (stats, mood, energy, fans, etc.).
@@ -5226,8 +5359,19 @@ abstract class Campaign(game: Game) : Task(game) {
      * @return True if a check was handled, false otherwise.
      */
     open fun performGlobalChecks(): Boolean {
+        val highWaterPlanEnabled = skillPlan.skillPlans[PLAN_SKILL_POINT_CHECK]?.bIsEnabled ?: false
+        val effectiveThreshold =
+            effectiveHighWaterThreshold(
+                globalThreshold = skillPointsRequired,
+                scenario = game.scenario,
+                day = date.day,
+                velocityRampEnabled = skillPlan.grandmastersMidCareerVelocityRamp,
+                highWaterPlanEnabled = highWaterPlanEnabled,
+                midCareerVelocityRampComplete = gmVelocityRampComplete,
+            )
+
         // Owned here because the flag is this instance's mutable state; decideSkillCheck only reads the resulting value.
-        if (trainee.skillPoints < skillPointsRequired) {
+        if (trainee.skillPoints < effectiveThreshold) {
             bHasHandledSkillPointCheck = false
             skillPointCheckAttempts = 0
             heldGoldCost = null
@@ -5240,6 +5384,20 @@ abstract class Campaign(game: Game) : Task(game) {
             MessageLog.i(TAG, "[SKILLS] Last turn with a Grand Concert gold still held ($heldGoldCost SP). Re-arming the skill point check for the Finals.")
             bHasHandledSkillPointCheck = false
             heldGoldCost = null
+        } else if (
+            shouldRearmGrandmastersVelocityRamp(
+                alreadyHandledHighWater = bHasHandledSkillPointCheck,
+                scenario = game.scenario,
+                day = date.day,
+                lastRampCheckDay = gmVelocityRampLastCheckDay,
+                rampComplete = gmVelocityRampComplete,
+                skillPoints = trainee.skillPoints,
+                highWaterThreshold = effectiveThreshold,
+                velocityRampEnabled = skillPlan.grandmastersMidCareerVelocityRamp,
+            )
+        ) {
+            MessageLog.i(TAG, "[SKILLS] Grandmasters mid-career velocity ramp incomplete (last check day $gmVelocityRampLastCheckDay). Re-arming skill point check on day ${date.day}.")
+            bHasHandledSkillPointCheck = false
         }
 
         // The two adaptive-only trigger inputs. Everything defaults inert (manual mode, rank objective, disabled plan, OCR failure, finals adjacency).
@@ -5255,13 +5413,22 @@ abstract class Campaign(game: Game) : Task(game) {
                 null
             }
 
+        val suppressGmHighWater =
+            shouldSuppressGrandmastersHighWater(
+                scenario = game.scenario,
+                day = date.day,
+                careerCompletePlanEnabled = skillPlan.skillPlans[PLAN_CAREER_COMPLETE]?.bIsEnabled == true,
+                midCareerVelocityRampComplete = gmVelocityRampComplete,
+                velocityRampEnabled = skillPlan.grandmastersMidCareerVelocityRamp,
+            )
+
         // Pure decision: navigation, the Main-screen confirmation, the attempt counters and the flags all stay below.
         val skillCheck: SkillCheckDecision =
             decideSkillCheck(
                 skillPoints = trainee.skillPoints,
-                highWaterThreshold = skillPointsRequired,
+                highWaterThreshold = effectiveThreshold,
                 enableSkillPointCheck = enableSkillPointCheck,
-                highWaterPlanEnabled = skillPlan.skillPlans[PLAN_SKILL_POINT_CHECK]?.bIsEnabled ?: false,
+                highWaterPlanEnabled = highWaterPlanEnabled,
                 alreadyHandledHighWater = bHasHandledSkillPointCheck,
                 day = date.day,
                 preFinalsPlanEnabled = skillPlan.skillPlans[PLAN_PRE_FINALS]?.bIsEnabled ?: false,
@@ -5269,6 +5436,7 @@ abstract class Campaign(game: Game) : Task(game) {
                 criticalRaceDue = critical != null,
                 affordableSkillDue = affordableCandidate != null,
                 longGoalRecoveryDue = longGoal != null,
+                suppressHighWaterPlan = suppressGmHighWater,
             )
 
         // Handled/re-arm bookkeeping differs per trigger, so each gets its own branch instead of piggybacking on the high-water flags.
@@ -5378,7 +5546,7 @@ abstract class Campaign(game: Game) : Task(game) {
         // The confirmation gates BOTH branches: an unconfirmed reading must not open the skill screen, and must not throw the breakpoint either (with
         // the plan disabled a bad read would kill a healthy run). It only re-reads once the trigger fired; an unconfirmed turn falls through to the stop
         // checks below.
-        if (skillCheck.trigger == SkillCheckTrigger.HIGH_WATER && confirmHighWaterCrossing()) {
+        if (skillCheck.trigger == SkillCheckTrigger.HIGH_WATER && confirmHighWaterCrossing(effectiveThreshold)) {
             if (skillCheck.action == SkillCheckAction.RUN_PLAN) {
                 // Ensure we are actually at the Main screen before attempting to navigate.
                 // If not, we skip the skill purchase for now and retry on the next turn.
@@ -5387,6 +5555,9 @@ abstract class Campaign(game: Game) : Task(game) {
                     val skillPointsBeforeSession: Int = trainee.skillPoints
                     ButtonSkills.click(game.imageUtils)
                     game.wait(1.0)
+                    // A cancelled check may not report a chain count. Start its cooldown independently of ownership.
+                    val gmRampCheck = GrandmastersScenario.matches(game.scenario) && skillPlan.grandmastersMidCareerVelocityRamp && date.day in 1..PRE_FINALS_DAY
+                    if (gmRampCheck) gmVelocityRampLastCheckDay = date.day
                     if (!handleSkillListScreen(PLAN_SKILL_POINT_CHECK, SkillCheckTrigger.HIGH_WATER)) {
                         skillPointCheckAttempts++
                         if (skillPointCheckAttempts >= skillPointCheckMaxAttempts) {
@@ -5407,6 +5578,15 @@ abstract class Campaign(game: Game) : Task(game) {
                     skillPointCheckAttempts = 0
                     heldGoldCost = skillPlan.sessionHeldGoldCost
                     heldGoldAtSkillPoints = skillPointsBeforeSession
+                    if (gmRampCheck) {
+                        val ownedChains = skillPlan.sessionGmVelocityChainsOwned
+                        if (ownedChains != null) {
+                            if (ownedChains >= SkillPlan.GRANDMASTERS_MID_CAREER_VELOCITY_TARGET && !skillPlan.sessionGmHasPendingNonVelocityPlan) {
+                                gmVelocityRampComplete = true
+                                MessageLog.i(TAG, "[SKILLS] Grandmasters mid-career velocity ramp reached $ownedChains/${SkillPlan.GRANDMASTERS_MID_CAREER_VELOCITY_TARGET}; suppressing further mid-career HIGH_WATER checks.")
+                            }
+                        }
+                    }
                     return true
                 } else {
                     MessageLog.i(TAG, "[SKILLS] Skipping skill purchase check for now since we are not confirmed to be sitting on the Main screen.")
@@ -5543,6 +5723,16 @@ abstract class Campaign(game: Game) : Task(game) {
         if (trainee.skillPoints < MIN_CRITICAL_SPEND) return null
         val race = longGoalRecoveryRace(goalChainFacts, trainee.name, date.day, game.scenario == "Trackblazer") ?: return null
         if (race.goalTurn in handledCriticalRaceTurns) return null
+        if (
+            shouldSkipLongGoalRecoveryForStamina(
+                scenario = game.scenario,
+                distanceMeters = race.distanceMeters,
+                stamina = trainee.stats.stamina,
+                guts = trainee.stats.guts,
+            )
+        ) {
+            return null
+        }
         if (skillPlan.ownsUsableRecovery(trainee.ownedSkillNames)) return null
         return race
     }
@@ -5623,7 +5813,7 @@ abstract class Campaign(game: Game) : Task(game) {
             }
         }
 
-        if (mustRestBeforeSummer && (date.year == DateYear.CLASSIC || date.year == DateYear.SENIOR) && date.month == DateMonth.JUNE && date.phase == DatePhase.LATE) {
+        if (shouldForcePreSummerPrep() && (date.year == DateYear.CLASSIC || date.year == DateYear.SENIOR) && date.month == DateMonth.JUNE && date.phase == DatePhase.LATE) {
             // An explicit mandatory plan entry or a due fan goal outranks summer prep: this forced rest once consumed the turn of a mandatory planned race
             // (Unicorn Stakes) while a 5000-fan goal was due. bFanEmergencyActive carries the previous turn's evaluation, current enough across the window.
             if (racing.hasMandatoryPlannedRaceToday() || racing.bFanEmergencyActive) {
@@ -5664,7 +5854,10 @@ abstract class Campaign(game: Game) : Task(game) {
             // CareerState is rearmed only when the visit used the turn, so a forced tap on a disabled pill cannot yield a duplicate same-turn snapshot.
             bHasCheckedDateThisTurn = false
             careerStateLatch.armForNewTurnIf(bInfirmaryVisitUsedTurn)
-            if (bInfirmaryVisitUsedTurn) onInfirmaryVisitCompletedTurn()
+            if (bInfirmaryVisitUsedTurn) {
+                onInfirmaryVisitCompletedTurn()
+                advanceTurnEpoch()
+            }
             return choose(MainScreenAction.NONE, "injury handled; re-evaluating next tick")
         }
 
@@ -5717,7 +5910,7 @@ abstract class Campaign(game: Game) : Task(game) {
             bForcedWitTraining = false
             bHasCheckedDateThisTurn = false
             // Shadow-only: forced-Wit training advances to a new decision turn; rearm the CareerState build latch.
-            careerStateLatch.armForNewTurnIf(outcome.turnAdvanced)
+            armCareerStateForNewTurnIf(outcome.turnAdvanced)
             return true
         }
 
@@ -5738,7 +5931,7 @@ abstract class Campaign(game: Game) : Task(game) {
                 bLastActionTurnAdvanced = turnAdvanced
                 // Always re-evaluate the same turn (a failed race must pick another action); rearm CareerState only when the race or its fallback advanced it.
                 bHasCheckedDateThisTurn = false
-                careerStateLatch.armForNewTurnIf(turnAdvanced)
+                armCareerStateForNewTurnIf(turnAdvanced)
             }
 
             MainScreenAction.TRAIN -> {
@@ -5747,7 +5940,7 @@ abstract class Campaign(game: Game) : Task(game) {
                 bLastTrainingTurnAdvanced = outcome.turnAdvanced
                 bLastActionTurnAdvanced = outcome.turnAdvanced
                 bHasCheckedDateThisTurn = false
-                careerStateLatch.armForNewTurnIf(outcome.turnAdvanced) // shadow-only: training advances the turn
+                armCareerStateForNewTurnIf(outcome.turnAdvanced) // shadow-only: training advances the turn
             }
 
             MainScreenAction.REST -> {
@@ -5755,7 +5948,7 @@ abstract class Campaign(game: Game) : Task(game) {
                 val rested = recoverEnergy(game.imageUtils.getSourceBitmap())
                 bLastActionTurnAdvanced = rested
                 bHasCheckedDateThisTurn = false
-                careerStateLatch.armForNewTurnIf(rested) // shadow-only: resting advances the turn
+                armCareerStateForNewTurnIf(rested) // shadow-only: resting advances the turn
             }
 
             MainScreenAction.RECOVER_MOOD -> {
@@ -5770,7 +5963,7 @@ abstract class Campaign(game: Game) : Task(game) {
                     bLastActionTurnAdvanced = true
                     forcedTargetMood = null
                     // Shadow-only: a successful recovery advances the turn; a failed one re-dispatches to TRAIN, which rearms.
-                    careerStateLatch.armForNewTurn()
+                    armCareerStateForNewTurn()
                 } else if (trainee.mood >= Mood.GOOD) {
                     // Recovery made no progress while only a high floor (GREAT) is unmet: the floor is a preference, training is progress. Re-dispatch through
                     // executeAction so a scenario override's TRAIN handling stays in effect.
@@ -5789,7 +5982,7 @@ abstract class Campaign(game: Game) : Task(game) {
                     MessageLog.i(TAG, "[RECREATION_DATE] Scheduled outing did not start. Deferring to the normal action flow for the rest of this turn.")
                 }
                 bHasCheckedDateThisTurn = false
-                if (started) careerStateLatch.armForNewTurn()
+                if (started) armCareerStateForNewTurn()
             }
 
             MainScreenAction.NONE -> {
@@ -5902,6 +6095,17 @@ abstract class Campaign(game: Game) : Task(game) {
                 put("fp", careerEndFp)
                 // The launch-transaction id adopted at attachment (Game.start), joining this career's Veteran to its launch lineage read; absent for hand-played or restart-resumed careers.
                 LaunchTransactionGate.active?.id?.let { put("launchTransactionId", it) }
+                raceObservations?.let { put("raceRecord", it.report()) }
+                observedEndSkills?.let { names ->
+                    put("observedSkillNames", JSONArray(names))
+                    put("observedSkillIds", JSONArray(names.map { game.skillDatabase.getSkillData(it)?.id ?: JSONObject.NULL }))
+                }
+                if (trainee.bHasUpdatedAptitudes) {
+                    put("lastReadAptitudes", JSONObject()
+                        .put("surface", JSONObject(trainee.trackSurfaceAptitudes.entries.associate { it.key.name to it.value.name }))
+                        .put("distance", JSONObject(trainee.trackDistanceAptitudes.entries.associate { it.key.name to it.value.name }))
+                        .put("style", JSONObject(trainee.runningStyleAptitudes.entries.associate { it.key.name to it.value.name })))
+                }
                 put("result", careerLedgerResult(result.code, StartModule.queueStopReason))
                 put("outcome", outcome)
                 forceEndReason?.let { put("forceEndReason", it) }
@@ -6229,12 +6433,14 @@ abstract class Campaign(game: Game) : Task(game) {
 
                 // Re-open Details to read the owned skills from its Skills tab: the first open was consumed by the standard dialog handler. The skills and
                 // unique level feed the estimated rank. Gate on the re-click landing, else the tab tap, swipes and close-fallback would fire blind.
+                observedEndSkills = null
                 if (buttonLocation != null && ButtonDetails.click(game.imageUtils)) {
                     game.wait(1.0)
                     val ownedSkills = SkillList(game, this).parseDetailsSkillsTab()
                     // The Skills tab always holds at least the unique skill, so an empty read is a failed read: keep the purchase-tracked set rather than
                     // dropping every skill the career bought.
                     if (ownedSkills.skillNames.isNotEmpty()) {
+                        observedEndSkills = ownedSkills.skillNames.toList()
                         val owned = withPurchasedTiers(ownedSkills.skillNames, trainee.ownedSkillNames)
                         if (owned != ownedSkills.skillNames) {
                             MessageLog.i(TAG, "[CAREER_END] Verified buys raise the Details read to: ${(owned - ownedSkills.skillNames.toSet()).joinToString(", ")}")

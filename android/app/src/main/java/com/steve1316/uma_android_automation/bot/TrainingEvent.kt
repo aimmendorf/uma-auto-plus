@@ -221,6 +221,10 @@ class TrainingEvent(private val game: Game, private val campaign: Campaign) {
             minimumConfidence: Double,
         ): Boolean = confidence >= minimumConfidence && eventTitle.lowercase().contains("those who ran before")
 
+        /** Matches *Progenitors and Guides*' repeatable after-training fragment choice event by title substring. */
+        internal fun isGrandmastersAncestorsEventTitle(eventTitle: String): Boolean =
+            eventTitle.lowercase().contains("a change of pace with the goddesses")
+
         /**
          * Unity Cup's 2-option Tutorial ends on its last option. Grand Concert follows "That's all, thank you." with "Are you sure?"
          * ("Yep!" / "On second thought..."), where the last option reopens the menu. In Grand Concert, a 2-option Tutorial already
@@ -918,11 +922,25 @@ class TrainingEvent(private val game: Game, private val campaign: Campaign) {
         // Guard against acting on a sub-threshold fuzzy match (mis-read title or un-imported support card returns the wrong event's rewards); below the floor, fall through to the safe first-option default.
         val matchAccepted = shouldActOnEventMatch(eventRewards, specialEventHandled, confidence, trainingEventRecognizer.minimumConfidence)
         if (matchAccepted) {
+            campaign.onSupportEventRecognized(characterOrSupportName, eventTitle)
             if (!specialEventHandled) {
                 // Check for character, support, or scenario event overrides.
                 val characterOverride = checkCharacterEventOverride(characterOrSupportName, eventTitle)
                 val supportOverride = checkSupportEventOverride(characterOrSupportName, eventTitle)
                 val scenarioOverride = checkScenarioEventOverride(characterOrSupportName, eventTitle)
+                val gmAncestorsChoice =
+                    if (
+                        characterOverride == null &&
+                        supportOverride == null &&
+                        scenarioOverride == null &&
+                        GrandmastersScenario.matches(game.scenario) &&
+                        eventRewards.size == 3 &&
+                        isGrandmastersAncestorsEventTitle(eventTitle)
+                    ) {
+                        campaign.chooseGrandmastersAncestorsEventOption()
+                    } else {
+                        null
+                    }
 
                 if (characterOverride != null) {
                     optionSelected = characterOverride
@@ -956,6 +974,19 @@ class TrainingEvent(private val game: Game, private val campaign: Campaign) {
                     }
 
                     MessageLog.v(TAG, "[TRAINING_EVENT] Scenario event override applied.")
+                    printEventSummary(eventTitle, characterOrSupportName, eventRewards, null, optionSelected, confidence)
+                } else if (gmAncestorsChoice != null && gmAncestorsChoice.optionIndex in eventRewards.indices) {
+                    optionSelected = gmAncestorsChoice.optionIndex
+                    val scoresText =
+                        gmAncestorsChoice.scoresByColor.entries.joinToString(",") { (c, s) ->
+                            "${c.name}=${String.format(java.util.Locale.US, "%.2f", s)}"
+                        }
+                    MessageLog.i(
+                        TAG,
+                        "[GRANDMASTERS] [EVENT] \"A Change of Pace with the Goddesses\": " +
+                            "picked ${gmAncestorsChoice.chosenColor.name} (option ${optionSelected + 1}) " +
+                            "exact=${gmAncestorsChoice.usedExactSimulation} reason=${gmAncestorsChoice.reason} scores=[$scoresText].",
+                    )
                     printEventSummary(eventTitle, characterOrSupportName, eventRewards, null, optionSelected, confidence)
                 } else {
                     // Initialize the List for normal event processing.

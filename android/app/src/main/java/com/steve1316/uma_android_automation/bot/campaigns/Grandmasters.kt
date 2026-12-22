@@ -1,33 +1,63 @@
 package com.steve1316.uma_android_automation.bot.campaigns
 
 import android.content.Context
+import android.graphics.Bitmap
 import com.steve1316.automation_library.utils.MessageLog
 import com.steve1316.automation_library.utils.SettingsHelper
 import com.steve1316.uma_android_automation.MainActivity
 import com.steve1316.uma_android_automation.StartModule
 import com.steve1316.uma_android_automation.bot.Campaign
-import com.steve1316.uma_android_automation.bot.deOutfitTraineeName
+import com.steve1316.uma_android_automation.bot.DeferredGrandmastersWisdomOutcome
 import com.steve1316.uma_android_automation.bot.DialogHandlerResult
 import com.steve1316.uma_android_automation.bot.Game
+import com.steve1316.uma_android_automation.bot.GrandConcertFanFacts
 import com.steve1316.uma_android_automation.bot.GrandmastersAbsorbDecision
 import com.steve1316.uma_android_automation.bot.GrandmastersAbsorbInput
 import com.steve1316.uma_android_automation.bot.GrandmastersAbsorbPolicy
+import com.steve1316.uma_android_automation.bot.GrandmastersAbsorbVerdict
+import com.steve1316.uma_android_automation.bot.GrandmastersActivityKind
+import com.steve1316.uma_android_automation.bot.GrandmastersBoardSummary
+import com.steve1316.uma_android_automation.bot.GrandmastersEventChoiceResult
+import com.steve1316.uma_android_automation.bot.GrandmastersFanRoute
 import com.steve1316.uma_android_automation.bot.GrandmastersFragmentContext
+import com.steve1316.uma_android_automation.bot.GrandmastersKnowledgeTree
+import com.steve1316.uma_android_automation.bot.GrandmastersMechanics
+import com.steve1316.uma_android_automation.bot.GrandmastersNonTrainingAction
+import com.steve1316.uma_android_automation.bot.GrandmastersPolicy
+import com.steve1316.uma_android_automation.bot.GrandmastersPolicyContext
+import com.steve1316.uma_android_automation.bot.GrandmastersRaceObservations
+import com.steve1316.uma_android_automation.bot.GrandmastersState
+import com.steve1316.uma_android_automation.bot.GrandmastersTreeResolution
+import com.steve1316.uma_android_automation.bot.GrandmastersWisdomDecisionInput
+import com.steve1316.uma_android_automation.bot.GrandConcertFanPressure
 import com.steve1316.uma_android_automation.bot.MainScreenAction
+import com.steve1316.uma_android_automation.bot.PgDatePacingStatus
+import com.steve1316.uma_android_automation.utils.readGrandmastersMainOffers
 import com.steve1316.uma_android_automation.bot.RaceScreenAbortGuard
 import com.steve1316.uma_android_automation.bot.Racing
+import com.steve1316.uma_android_automation.bot.ScenarioState
+import com.steve1316.uma_android_automation.bot.Training
+import com.steve1316.uma_android_automation.bot.TrainingEvent
+import com.steve1316.uma_android_automation.bot.deOutfitTraineeName
+import com.steve1316.uma_android_automation.bot.recreationButtonsForScenario
+import com.steve1316.uma_android_automation.components.ButtonBack
+import com.steve1316.uma_android_automation.components.ButtonCancel
 import com.steve1316.uma_android_automation.components.ButtonClose
 import com.steve1316.uma_android_automation.components.ButtonNext
 import com.steve1316.uma_android_automation.components.ButtonRace
+import com.steve1316.uma_android_automation.components.ButtonRestAndRecreation
 import com.steve1316.uma_android_automation.components.ButtonTryAgain
 import com.steve1316.uma_android_automation.components.DialogInterface
 import com.steve1316.uma_android_automation.components.DialogUtils
 import com.steve1316.uma_android_automation.components.DialogWisdomAcquired
 import com.steve1316.uma_android_automation.components.IconOneFreePerDayTooltip
-import android.graphics.Bitmap
+import com.steve1316.uma_android_automation.components.IconRaceDayRibbon
+import com.steve1316.uma_android_automation.components.IconRecreationDate
+import com.steve1316.uma_android_automation.types.Mood
 import com.steve1316.uma_android_automation.types.StatName
 import com.steve1316.uma_android_automation.utils.FragmentRead
 import com.steve1316.uma_android_automation.utils.FragmentSlotState
+import com.steve1316.uma_android_automation.utils.FragmentStat
 import com.steve1316.uma_android_automation.utils.GoddessColor
 import com.steve1316.uma_android_automation.utils.GrandmastersGeometry
 import com.steve1316.uma_android_automation.utils.GrandmastersTryAgainAction
@@ -36,11 +66,13 @@ import com.steve1316.uma_android_automation.utils.SparkPixelSampler
 import com.steve1316.uma_android_automation.utils.decideGrandmastersTryAgain
 import com.steve1316.uma_android_automation.utils.gameY
 import com.steve1316.uma_android_automation.utils.grandmastersAbsorbConfirmPresent
+import com.steve1316.uma_android_automation.utils.grandmastersAbsorbDisabled
 import com.steve1316.uma_android_automation.utils.grandmastersInsightTreeLearnable
 import com.steve1316.uma_android_automation.utils.grandmastersInsightTreePresent
 import com.steve1316.uma_android_automation.utils.grandmastersSpecialRaceMainPresent
 import com.steve1316.uma_android_automation.utils.grandmastersWisdomAcquiredDialogPresent
 import com.steve1316.uma_android_automation.utils.grandmastersWisdomReadyLayoutOnMain
+import com.steve1316.uma_android_automation.utils.grandmastersWisdomReadyOnMain
 import com.steve1316.uma_android_automation.utils.grandmastersWisdomReadyOnRaceDay
 import com.steve1316.uma_android_automation.utils.predictWisdomColor
 import com.steve1316.uma_android_automation.utils.projectSlotsAfterTraining
@@ -60,6 +92,9 @@ import com.steve1316.uma_android_automation.utils.selectProgenitorsFragmentEvent
  */
 class Grandmasters(game: Game) : Campaign(game) {
     override val capturesFinaleWins: Boolean = true
+    internal override var raceObservations = GrandmastersRaceObservations()
+        private set
+    internal override val specialRaceResult: Boolean get() = inSpecialRace
 
     /** True while driving a standalone post-Late-Dec special race (GR, WBC, or SWBC). */
     private var inSpecialRace: Boolean = false
@@ -156,6 +191,8 @@ class Grandmasters(game: Game) : Campaign(game) {
 
     /** Clears live instance special-race state when [Game.start] launches a fresh career after init. */
     internal fun resetSpecialRaceStateForFreshCareer() {
+        raceObservations = GrandmastersRaceObservations()
+        debutPayout = null
         inSpecialRace = false
         restoredSpecialRaceRetries = 0
         specialRaceRunAbortGuard.reset()
@@ -167,6 +204,29 @@ class Grandmasters(game: Game) : Campaign(game) {
         clearAbsorbedWisdomHold()
         turnTrainingFragments = null
         lastAcquiredWisdomColor = null
+        lastObservedSlots = List(GrandmastersKnowledgeTree.MAX_SHARD_SLOTS) { null }
+        lastSlotsObserved = false
+        lastSlotReadEpoch = -1L
+        absorbedSinceLastSlotRead = false
+        lastWisdomReady = false
+        lastConfirmedTreeColor = null
+        lastAcceptEpoch = null
+        wisdomState.resetForFreshCareer()
+        pgIdentity.resetForFreshCareer()
+        passion.clear()
+        recreationOutingsStarted = 0
+        recreationChainComplete = false
+        gmVelocityRampComplete = false
+        gmVelocityRampLastCheckDay = null
+        lastExecutedTrainingOffer = null
+        lastExecutedTrainingDay = -1
+        trackedShardStats.fill(null)
+        trackedGoddessLevels =
+            mutableMapOf(
+                GoddessColor.RED to 0,
+                GoddessColor.BLUE to 0,
+                GoddessColor.YELLOW to 0,
+            )
     }
 
     override fun onActiveRaceAttemptCleared() {
@@ -183,6 +243,7 @@ class Grandmasters(game: Game) : Campaign(game) {
      * started false in `init` because the queue cold-start probe did not run).
      */
     internal fun restorePendingSpecialRaceForResumedCareer() {
+        passion.clear()
         if (inSpecialRace || game.careerLaunched) return
         val rawPersisted = StartModule.queueStateValue(game.myContext, SPECIAL_RACE_PENDING_KEY)
         val currentTrainee =
@@ -244,8 +305,429 @@ class Grandmasters(game: Game) : Campaign(game) {
         return persisted
     }
 
-    /** Turn on which a held Wisdom was already checked so the bot does not reopen the Tree repeatedly. */
+    /** Monotonic-epoch Wisdom lifecycle state (active wisdom, holds, deferral, and same-turn peek/attempt latches). */
+    private val wisdomState = GrandmastersWisdomLifecycleState()
+
+    /** Mirrors the last held-wisdom day for direct lifecycle inspection and reset on [onWisdomAbsorbed]. */
     private var lastWisdomHeldDay: Int = -1
+
+    /** P&G support-card identity and 5-date progress tracker (guards Pal-only and non-5-outing group decks). */
+    private val pgIdentity = GrandmastersPgIdentityState()
+    private val passion = PassionObservation()
+
+    // Results can also be non-support events, without a choice or a card owner.
+    // The reward table in onTrainingEventResolved describes possibilities, never effects.
+    private fun observeResult(bitmap: Bitmap) {
+        if (bitmap.width <= 0 || bitmap.height <= 0) return passion.clear()
+        val text = try {
+            game.imageUtils.performOCROnRegion(
+                bitmap, 0, 0, bitmap.width, bitmap.height, useThreshold = false,
+                useGrayscale = false, scale = 1.0, ocrEngine = "mlkit", debugName = "gm_event_effect",
+            )
+        } catch (e: InterruptedException) {
+            passion.clear()
+            throw e
+        } catch (_: RuntimeException) {
+            return passion.clear()
+        }
+        if (passion.observe(text, turnAdvanceEpoch)) {
+            MessageLog.i(TAG, "[GRANDMASTERS] P&G effect observed, active=${passion.read(turnAdvanceEpoch)}")
+        }
+    }
+
+    override fun handleTrainingEvent() {
+        super.handleTrainingEvent()
+        if (!checkTrainingEventScreen()) observeResult(game.imageUtils.getSourceBitmap())
+    }
+
+    /** Last training fragment badge actually executed, retained for diagnostics and future sidebar-timing hooks. */
+    private var lastExecutedTrainingOffer: FragmentRead? = null
+    private var lastExecutedTrainingDay: Int = -1
+
+    /** Per-slot tracked [FragmentStat] for Senior `tabletTargetStatBonus`; stays all-null on resumed careers. */
+    private val trackedShardStats: MutableList<FragmentStat?> = MutableList(GrandmastersKnowledgeTree.MAX_SHARD_SLOTS) { null }
+
+    /** Latest sidebar shard read observed at the main-screen boundary (for pure [GrandmastersState] snapshots). */
+    private var lastObservedSlots: List<GoddessColor?> = List(GrandmastersKnowledgeTree.MAX_SHARD_SLOTS) { null }
+    private var lastSlotsObserved: Boolean = false
+    private var lastSlotReadEpoch: Long = -1L
+    private var absorbedSinceLastSlotRead: Boolean = false
+    private var lastWisdomReady: Boolean = false
+    private var lastConfirmedTreeColor: GoddessColor? = null
+    private var lastAcceptEpoch: Long? = null
+    private var pendingAbsorbOnAccept: ((GoddessColor?) -> Unit)? = null
+
+    /**
+     * Tracked per-goddess Insight Levels (`0..5`). Initialized only on a freshly launched career;
+     * stays null on mid-career resumes rather than fabricating `0/0/0`.
+     */
+    private var trackedGoddessLevels: MutableMap<GoddessColor, Int>? =
+        if (game.careerLaunched) {
+            mutableMapOf(
+                GoddessColor.RED to 0,
+                GoddessColor.BLUE to 0,
+                GoddessColor.YELLOW to 0,
+            )
+        } else {
+            null
+        }
+
+    override fun resetDailyFlags() {
+        super.resetDailyFlags()
+        mainOffers = null
+        wisdomState.onResetDailyFlags()
+    }
+
+    private var mainOffers: Map<GrandmastersActivityKind, com.steve1316.uma_android_automation.utils.FragmentRead?>? = null
+
+    private var debutPayout: Int? = null
+
+    override fun considerFanRaceDeferral(): Boolean {
+        if (!racing.hasFanRequirement || racing.hasTrophyRequirement || racing.hasInsufficientGoalRacePtsRequirement) return false
+        if (!date.dayObserved || !date.lastUpdateSucceeded || !date.lastUpdateDayExact || bNeedToCheckFans || !trainee.bHasUpdatedAptitudes) return false
+        val match = goalChainFacts?.match(trainee.name) as? GrandConcertFanFacts.Match.Matched ?: return false
+        val rows = racing.raceCalendar.groupBy({ it.turnNumber }) {
+            GrandConcertFanPressure.RaceRow(it.grade, it.fans, racing.worstRaceAptitude(it))
+        }
+        val ctx = grandmastersPolicyContext(emptyMap(),emptyMap())
+        val route = GrandmastersFanRoute.afterTraining(ctx, trainee.fans, match.facts, rows, debutPayout) ?: return false
+        MessageLog.i(TAG,"[GM_FANS] day=${ctx.turn} fans=${trainee.fans} energy=${ctx.energy} offers=${ctx.nonTrainingFragments} afterTraining=$route defer=${route.defer}")
+        return route.defer
+    }
+
+    private fun mandatoryRaceTurnsForTrainee(): Set<Int> {
+        val match = goalChainFacts?.match(trainee.name) as? GrandConcertFanFacts.Match.Matched ?: return emptySet()
+        return match.facts.mandatoryGates.mapTo(mutableSetOf()) { it.turn }
+    }
+
+    private fun observedPgDatesCompleted(): Int? =
+        pgIdentity.observedPgDatesCompleted(game.careerLaunched)
+
+    private fun observedPgTotalOutings(): Int = pgIdentity.observedPgTotalOutings()
+
+    private fun observedPgDatesUnlocked(): Boolean? = pgIdentity.observedPgDatesUnlocked(recreationOutingsStarted)
+
+    override fun onGroupSupportObserved() {
+        pgIdentity.onGroupSupportObserved()
+    }
+
+    override fun onSupportEventRecognized(supportName: String, eventTitle: String) {
+        pgIdentity.onSupportEventRecognized(supportName, eventTitle)
+    }
+
+    private fun turnsUntilNextMandatoryRace(day: Int): Int? {
+        if (day <= 0) return null
+        return GrandmastersKnowledgeTree.forecastNextCareerRace(
+            currentTurn = day,
+            rawSlots = lastObservedSlots,
+            mandatoryRaceTurns = mandatoryRaceTurnsForTrainee(),
+            wisdomBlocking = lastWisdomReady || wisdomState.activeWisdomColor != null,
+        ).turnsUntilRace
+    }
+
+    override fun onRecreationChainProgressSynced(completed: Int, total: Int) {
+        pgIdentity.onGroupEventProgressSynced(total, completed)
+    }
+
+    override fun onRecreationCompletionObserved() {
+        if (pgIdentity.confirmCompletedChain()) MessageLog.i(TAG, "[RECREATION_DATE] Confirmed P&G completion from the game label.")
+    }
+
+    override fun onRecreationDateStarted(outingsStarted: Int) {
+        pgIdentity.onRecreationDateStarted(outingsStarted, careerLaunched = game.careerLaunched)
+        val total = observedPgTotalOutings()
+        val completed = observedPgDatesCompleted()
+        if (total == GrandmastersMechanics.PG_DATES.size && completed == GrandmastersMechanics.PG_DATES.size) {
+            recreationChainComplete = true
+        }
+    }
+
+    override fun grandmastersPolicyContext(
+        currentStats: Map<StatName, Int>,
+        statTargets: Map<StatName, Int>,
+    ): GrandmastersPolicyContext {
+        val day = if (date.dayObserved) date.day else -1
+        val tabletBonus =
+            if (currentStats.isNotEmpty() && statTargets.isNotEmpty()) {
+                GrandmastersPolicy.computeTabletTargetStatBonus(lastObservedSlots, trackedShardStats, currentStats, statTargets)
+            } else {
+                0
+            }
+        return GrandmastersPolicyContext(
+            turn = day,
+            rawSlots = lastObservedSlots,
+            slotsObserved = lastSlotsObserved,
+            wisdomReady = lastWisdomReady,
+            activeWisdomColor = wisdomState.activeWisdomColor,
+            goddessLevels = trackedGoddessLevels?.toMap(),
+            energy = trainee.energy,
+            mood = trainee.mood,
+            hasNegativeStatus = trainee.currentNegativeStatuses.isNotEmpty(),
+            pgDatesUnlocked = observedPgDatesUnlocked(),
+            pgDatesCompleted = observedPgDatesCompleted(),
+            pgTotalOutings = observedPgTotalOutings(),
+            purePassionActive = passion.read(turnAdvanceEpoch).takeUnless { pgIdentity.pgDateChainIncompatible },
+            enableDatingSchedule = enableDatingSchedule,
+            purePassionTurn = purePassionTurn,
+            mandatoryRaceTurns = mandatoryRaceTurnsForTrainee(),
+            nonTrainingFragments = mainOffers.takeIf { lastSlotReadEpoch == turnAdvanceEpoch && !absorbedSinceLastSlotRead },
+            // Keep safe Infirmary fallback until per-goddess partner-row selection is implemented and verified.
+            godolphinDateAvailable = false,
+            consecutiveWisdomHoldTurns = wisdomState.consecutiveWisdomHoldTurns,
+            tabletTargetStatBonus = tabletBonus,
+            pgChaseEnabled = pgIdentity.pgChaseEnabled(),
+        )
+    }
+
+    override fun chooseGrandmastersAncestorsEventOption(): GrandmastersEventChoiceResult? =
+        chooseGrandmastersAncestorsEventOptionForContext(grandmastersPolicyContext())
+
+    override fun onTrainingExecuted(selected: StatName, option: Training.TrainingOption?) {
+        val day = if (date.dayObserved) date.day else -1
+        lastExecutedTrainingDay = day
+        lastExecutedTrainingOffer = option?.gmFragment
+        val offer = option?.gmFragment ?: return
+        if (lastWisdomReady || wisdomState.activeWisdomColor != null) return
+        if (!lastSlotsObserved || GrandmastersKnowledgeTree.hasUnreadableGap(lastObservedSlots)) return
+        val filledBefore = lastObservedSlots.count { it != null }
+        val shardsToAdd = if (offer.isDouble) 2 else 1
+        for (k in 0 until shardsToAdd) {
+            val idx = filledBefore + k
+            if (idx < trackedShardStats.size) {
+                trackedShardStats[idx] = offer.stat
+            }
+        }
+    }
+
+    override fun shouldForcePreSummerPrep(): Boolean = false
+
+    override fun shouldRecoverMood(sourceBitmap: Bitmap): Boolean =
+        GrandmastersPolicy.shouldRecoverMoodInGrandmasters(
+            mood = trainee.mood,
+            moodFloor = moodFloor,
+            firstTrainingCheck = training.firstTrainingCheck,
+            recreationAttemptFailedThisTurn = recreationAttemptFailedThisTurn,
+            recreationChainComplete = recreationChainComplete,
+            recreationDateCompleted = recreationDateCompleted,
+            canUsePgDatingRules = pgIdentity.canUsePgDatingRules(),
+            energy = trainee.energy,
+            isSummerRestAndRec = { ButtonRestAndRecreation.check(game.imageUtils, sourceBitmap = sourceBitmap) },
+            hasRecreationDateIcon = { IconRecreationDate.check(game.imageUtils, sourceBitmap = sourceBitmap) },
+            shouldAttemptDate = { shouldAttemptDateDuringMoodRecovery(sourceBitmap, moodFloor) },
+        )
+
+    /** Read the outer popup only. Never enter the partner picker or start an outing for a sync. */
+    private fun readResumedPgProgress(): Pair<Int, Int>? {
+        if (recreationButtonsForScenario(game.scenario).none { it.click(game.imageUtils) }) return null
+        game.wait(1.0)
+        try {
+            return game.imageUtils.countEventProgressChevrons(game.imageUtils.getSourceBitmap())
+        } finally {
+            ButtonCancel.click(game.imageUtils, tries = 3)
+            game.wait(game.dialogWaitDelay)
+            if (!checkMainScreen()) {
+                recreationAttemptFailedThisTurn = true
+                MessageLog.w(TAG, "[GRANDMASTERS] Main not confirmed after Recreation progress check.")
+            }
+        }
+    }
+
+    override fun shouldDoRecreationToday(sourceBitmap: Bitmap?): Boolean {
+        if (!recreationChainComplete && !recreationDateCompleted && !recreationAttemptFailedThisTurn) {
+            pgIdentity.reconcileResumedDates(
+                careerLaunched = game.careerLaunched,
+                turn = if (date.dayObserved) date.day else 0,
+                raceDay = cachedMandatoryRaceDay || cachedScheduledRaceDay || racing.enableForceRacing,
+                dateAvailableOnMain = {
+                    val frame = sourceBitmap ?: game.imageUtils.getSourceBitmap()
+                    checkMainScreen(frame) && !IconRaceDayRibbon.check(game.imageUtils, sourceBitmap = frame) &&
+                        !ButtonRestAndRecreation.check(game.imageUtils, sourceBitmap = frame) &&
+                        IconRecreationDate.check(game.imageUtils, sourceBitmap = frame)
+                },
+                readProgress = ::readResumedPgProgress,
+            )?.let { completed ->
+                recreationOutingsStarted = completed
+                recreationTotalOutingsKnown = observedPgTotalOutings()
+                recreationChainComplete = completed == recreationTotalOutingsKnown
+                MessageLog.i(TAG, "[GRANDMASTERS] Resumed P&G progress: $completed/$recreationTotalOutingsKnown.")
+            }
+        }
+        if (recreationChainComplete || recreationDateCompleted || recreationAttemptFailedThisTurn) return false
+        if (super.shouldDoRecreationToday(sourceBitmap)) return true
+        if (!pgIdentity.canUsePgDatingRules()) return false
+        if (
+            !shouldAllowGrandmastersUrgentPgDate(
+                isScheduleActive = isScheduleActive(),
+                enableDatingSchedule = enableDatingSchedule,
+                allowFinalOutingNow = allowFinalOutingNow(),
+                pgDatesCompleted = observedPgDatesCompleted(),
+                pgTotalOutings = observedPgTotalOutings(),
+                cachedScheduledRaceDay = cachedScheduledRaceDay,
+                enableForceRacing = racing.enableForceRacing,
+                hasNegativeStatus = trainee.currentNegativeStatuses.isNotEmpty(),
+                pgDateChainIncompatible = pgIdentity.pgDateChainIncompatible,
+            )
+        ) {
+            return false
+        }
+        if (!date.dayObserved || date.day <= 0 || date.day in GrandmastersMechanics.SUMMER_CAMP_TURNS) return false
+        if (!date.bIsPreDebut && !trainee.bHasCompletedMaidenRace) return false
+        if (racing.hasFanRequirement || racing.hasTrophyRequirement || racing.hasInsufficientGoalRacePtsRequirement) return false
+
+        val completed = observedPgDatesCompleted()
+        val total = observedPgTotalOutings()
+        val mandatoryRaceTurns = mandatoryRaceTurnsForTrainee()
+        val pacing =
+            GrandmastersPolicy.evaluatePgDatePacing(
+                turn = date.day,
+                pgDatesCompleted = completed,
+                pgTotalOutings = total,
+                enableDatingSchedule = enableDatingSchedule,
+                purePassionTurn = purePassionTurn,
+                mandatoryRaceTurns = mandatoryRaceTurns,
+            )
+        if (pacing != PgDatePacingStatus.URGENT_DEADLINE) return false
+        if (
+            !GrandmastersPolicy.shouldForceUrgentPgDatePreTraining(
+                pacing = pacing,
+                turn = date.day,
+                pgDatesCompleted = completed,
+                pgTotalOutings = total,
+                energy = trainee.energy,
+                mood = trainee.mood,
+                mandatoryRaceTurns = mandatoryRaceTurns,
+            )
+        ) {
+            MessageLog.i(
+                TAG,
+                "[GRANDMASTERS] [DATE_PACING] Deferring urgent P&G date on turn ${date.day} " +
+                    "(completed=$completed/$total, energy=${trainee.energy}, mood=${trainee.mood}).",
+            )
+            return false
+        }
+
+        val bitmap = sourceBitmap ?: game.imageUtils.getSourceBitmap()
+        if (cachedMandatoryRaceDay || IconRaceDayRibbon.check(game.imageUtils, sourceBitmap = bitmap)) return false
+        if (!IconRecreationDate.check(game.imageUtils, sourceBitmap = bitmap)) return false
+        pgIdentity.onRecreationDateIconSeen()
+        MessageLog.i(
+            TAG,
+            "[GRANDMASTERS] [DATE_PACING] Triggering P&G date on turn ${date.day} " +
+                "(completed=${observedPgDatesCompleted()}/${observedPgTotalOutings()}, status=$pacing).",
+        )
+        return true
+    }
+
+    override fun shouldAttemptDateDuringEnergyRecovery(bitmap: Bitmap): Boolean {
+        pgIdentity.onRecreationDateIconSeen()
+        if (!pgIdentity.canUsePgDatingRules()) {
+            return super.shouldAttemptDateDuringEnergyRecovery(bitmap)
+        }
+        val ctx = grandmastersPolicyContext()
+        val ranked =
+            GrandmastersPolicy.rankNonTrainingActions(
+                ctx = ctx,
+                available = setOf(GrandmastersNonTrainingAction.PG_DATE, GrandmastersNonTrainingAction.REST),
+                moodFloor = moodFloor,
+            )
+        val top = ranked.firstOrNull()
+        val allowDate = top?.action == GrandmastersNonTrainingAction.PG_DATE
+        MessageLog.i(
+            TAG,
+            "[GRANDMASTERS] [NON_TRAINING] Energy recovery ranking: ${ranked.joinToString(" > ") { it.reason }} -> useDate=$allowDate.",
+        )
+        return allowDate
+    }
+
+    override fun shouldAttemptDateDuringMoodRecovery(bitmap: Bitmap, targetMood: Mood): Boolean {
+        pgIdentity.onRecreationDateIconSeen()
+        if (!pgIdentity.canUsePgDatingRules()) {
+            return super.shouldAttemptDateDuringMoodRecovery(bitmap, targetMood)
+        }
+        val ctx = grandmastersPolicyContext()
+        val ranked =
+            GrandmastersPolicy.rankNonTrainingActions(
+                ctx = ctx,
+                available = setOf(GrandmastersNonTrainingAction.PG_DATE, GrandmastersNonTrainingAction.NON_DATE_REC),
+                moodFloor = targetMood,
+            )
+        val top = ranked.firstOrNull()
+        val allowDate = top?.action == GrandmastersNonTrainingAction.PG_DATE
+        MessageLog.i(
+            TAG,
+            "[GRANDMASTERS] [NON_TRAINING] Mood recovery ranking (target=$targetMood): ${ranked.joinToString(" > ") { it.reason }} -> useDate=$allowDate.",
+        )
+        return allowDate
+    }
+
+    override fun maybeAbsorbDeferredGrandmastersWisdom(boardSummary: GrandmastersBoardSummary): DeferredGrandmastersWisdomOutcome {
+        val color = wisdomState.deferredWisdomColor ?: return DeferredGrandmastersWisdomOutcome.NOT_APPLICABLE
+        val day = if (date.dayObserved) date.day else -1
+        if (!lastWisdomReady || wisdomState.isSameTurnHeldOrAttempted(turnAdvanceEpoch, day)) {
+            wisdomState.clearDeferred()
+            return DeferredGrandmastersWisdomOutcome.NOT_APPLICABLE
+        }
+        val currentStats = trainee.stats.asMap()
+        val statTargets = trainee.getStatTargetsByDistance()
+        val tabletBonus = GrandmastersPolicy.computeTabletTargetStatBonus(lastObservedSlots, trackedShardStats, currentStats, statTargets)
+        val verdict =
+            GrandmastersPolicy.decideWisdomAbsorb(
+                GrandmastersWisdomDecisionInput(
+                    readyColor = color,
+                    slotsFilled = wisdomState.deferredWisdomSlotsFilled.coerceIn(0, GrandmastersKnowledgeTree.MAX_SHARD_SLOTS),
+                    day = day,
+                    energyPercent = trainee.energy,
+                    isRaceDayMain = false,
+                    isRestingOrInfirmaryTurn = boardSummary.eligibleCount == 0 && day != 77,
+                    isGmFinaleRaceDay = false,
+                    goddessLevels = trackedGoddessLevels?.toMap(),
+                    pgDatesUnlocked = observedPgDatesUnlocked() == true,
+                    turnsUntilMandatoryRace = turnsUntilNextMandatoryRace(day),
+                    consecutiveHoldTurns = wisdomState.consecutiveWisdomHoldTurns,
+                    tabletTargetStatBonus = tabletBonus,
+                    boardSummary = boardSummary,
+                ),
+            )
+        MessageLog.i(TAG, verdict.logLine)
+        if (verdict.decision == GrandmastersAbsorbDecision.HOLD) {
+            wisdomState.latchHeldOrFailed(turnAdvanceEpoch, day, countHold = true)
+            wisdomState.clearDeferred()
+            return DeferredGrandmastersWisdomOutcome.HELD_ON_TRAINING
+        }
+
+        wisdomState.clearDeferred()
+        ButtonBack.click(game.imageUtils)
+        game.wait(1.0)
+        if (!checkMainScreen()) {
+            ButtonBack.click(game.imageUtils)
+            game.wait(1.0)
+        }
+        if (!checkMainScreen()) {
+            MessageLog.w(TAG, "[GRANDMASTERS] [ABSORB] Could not confirm Main screen after backing out of Training for deferred $color Wisdom.")
+            wisdomState.latchHeldOrFailed(turnAdvanceEpoch, day, countHold = false)
+            return DeferredGrandmastersWisdomOutcome.BACKED_OUT_TO_MAIN_FAILED
+        }
+        val mainBmp = game.imageUtils.getSourceBitmap()
+        tapMapped(GrandmastersGeometry.TREE_BUTTON_NORMAL_X, GrandmastersGeometry.TREE_BUTTON_NORMAL_Y, ScreenBand.BOTTOM, mainBmp.width, mainBmp.height)
+        game.wait(1.2, skipWaitingForLoading = true)
+        pendingAbsorbOnAccept = { confirmedColor -> recordAbsorbedWisdom(confirmedColor ?: color, day) }
+        return if (absorbFromOpenInsightTree()) {
+            DeferredGrandmastersWisdomOutcome.ABSORBED_ON_MAIN
+        } else {
+            wisdomState.latchHeldOrFailed(turnAdvanceEpoch, day, countHold = false)
+            DeferredGrandmastersWisdomOutcome.BACKED_OUT_TO_MAIN_FAILED
+        }
+    }
+
+    override fun scenarioStateSnapshot(): ScenarioState =
+        GrandmastersState.snapshot(
+            fragmentSlots = lastObservedSlots,
+            slotsObserved = lastSlotsObserved,
+            wisdomReady = lastWisdomReady,
+            activeWisdomColor = wisdomState.activeWisdomColor,
+            goddessLevels = trackedGoddessLevels,
+            pgDatesCompleted = observedPgDatesCompleted(),
+        )
 
     /** Bounds consecutive failed GR/WBC/SWBC Race Details entries so a stuck special race stops cleanly. */
     private val specialRaceEntryGuard: SpecialRaceEntryGuard = SpecialRaceEntryGuard()
@@ -310,72 +792,169 @@ class Grandmasters(game: Game) : Campaign(game) {
     }
 
     override fun onMainScreenEntry() {
+        if (debutPayout == null && game.careerLaunched && date.day == 13 && date.lastUpdateSucceeded && date.lastUpdateDayExact &&
+            !bNeedToCheckFans && trainee.bHasCompletedMaidenRace && trainee.fans > 1
+        ) debutPayout = trainee.fans - 1
         inSpecialRace = false
         setPendingSpecialRace(false)
         specialRaceEntryGuard.recordSuccess()
         specialRaceRunAbortGuard.reset()
         val bitmap = game.imageUtils.getSourceBitmap()
         val sampler = SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }
+        val day = if (date.dayObserved) date.day else -1
+        wisdomState.maybeClearActiveWisdom(turnAdvanceEpoch, day)
+        if (!pgIdentity.pgDatesUnlockedObserved && !recreationDateCompleted && IconRecreationDate.check(game.imageUtils, sourceBitmap = bitmap)) {
+            pgIdentity.onRecreationDateIconSeen()
+        }
         val slotStates = readGrandmastersFragmentSlotStates(sampler, bitmap.width, bitmap.height)
         val treeLayout = grandmastersWisdomReadyLayoutOnMain(sampler, bitmap.width, bitmap.height)
-        applyMainScreenFragmentObservation(slotStates, wisdomReadyPillPresent = treeLayout != null)
+        val wisdomReady = treeLayout != null
+        applyMainScreenFragmentObservation(slotStates, wisdomReadyPillPresent = wisdomReady)
+        val slots = readGrandmastersFragmentSlots(sampler, bitmap.width, bitmap.height)
+        mainOffers = readGrandmastersMainOffers(sampler, bitmap.width, bitmap.height)
+        val slotUpdate =
+            evaluateSidebarSlotRead(
+                width = bitmap.width,
+                height = bitmap.height,
+                rawSlots = slots,
+                wisdomReady = wisdomReady,
+                prevObserved = lastSlotsObserved,
+                prevObservedSlots = lastObservedSlots,
+                sameTurn = lastSlotReadEpoch == turnAdvanceEpoch,
+                absorbedSince = absorbedSinceLastSlotRead,
+            )
+        lastObservedSlots = slotUpdate.observedSlots
+        lastSlotsObserved = slotUpdate.slotsObserved
+        lastWisdomReady = wisdomReady
+        if (slotUpdate.slotsObserved) {
+            lastSlotReadEpoch = turnAdvanceEpoch
+            absorbedSinceLastSlotRead = false
+        }
+        if (slotUpdate.shouldUpdateTrackedStats) {
+            if (GrandmastersKnowledgeTree.hasUnreadableGap(lastObservedSlots)) {
+                trackedShardStats.fill(null)
+            } else {
+                for (i in trackedShardStats.indices) {
+                    if (lastObservedSlots[i] == null) trackedShardStats[i] = null
+                }
+            }
+        }
         if (treeLayout == null) {
+            val filledCount = lastObservedSlots.count { it != null }
+            wisdomState.onNotWisdomReady(slotsObserved = lastSlotsObserved, filledCount = filledCount)
             return
         }
         wisdomReadyHeldThisTurn = true
-        val day = if (date.dayObserved) date.day else -1
-        if (day > 0 && day == lastWisdomHeldDay) return
-        val slots = carriedFragmentSlots
-
         val (treeTapX, treeTapY) = mainTreeTapPoint(treeLayout)
-        var readyColor = resolveReadyWisdomColor(slots, lastAcquiredWisdomColor)
-        var treeOpenedForPeek = false
-        if (readyColor == null) {
-            tapMapped(treeTapX, treeTapY, ScreenBand.BOTTOM, bitmap.width, bitmap.height)
-            game.wait(1.2, skipWaitingForLoading = true)
-            val treeBmp = game.imageUtils.getSourceBitmap()
-            val treeSampler = SparkPixelSampler { x, y -> treeBmp.getPixel(x, y) }
-            readyColor = readGrandmastersInsightTreeWisdomColor(treeSampler, treeBmp.width, treeBmp.height)
-            if (readyColor != null) lastAcquiredWisdomColor = readyColor
-            treeOpenedForPeek = true
-        }
-        val restingTurn = trainee.energy in 0 until REST_ENERGY_THRESHOLD
+        // If a prior turn deferred Blue/Yellow and chose a non-training action (Rest/Date/Rec/Race), count that hold once.
+        wisdomState.flushPriorDeferredHoldIfTurnChanged(turnAdvanceEpoch, day)
+        if (wisdomState.isSameTurnHeldOrAttempted(turnAdvanceEpoch, day)) return
+
         val isRaceDay = cachedMandatoryRaceDay || cachedScheduledRaceDay
-        val verdict =
-            GrandmastersAbsorbPolicy.decide(
-                GrandmastersAbsorbInput(
-                    readyColor = readyColor,
-                    slotsFilled = slots.count { it != null },
-                    day = day,
-                    energyPercent = trainee.energy,
-                    isRaceDayMain = isRaceDay,
-                    isRestingOrInfirmaryTurn = restingTurn,
-                    isGmFinaleRaceDay = date.bIsFinaleSeason && isRaceDay,
-                ),
+        val isFinaleRaceDay = date.bIsFinaleSeason && isRaceDay
+        var peekedBmp: Bitmap? = null
+        var peekedSampler: SparkPixelSampler? = null
+        val cachedPeek = wisdomState.cachedPeekColorFor(turnAdvanceEpoch, slots)
+        val outcome =
+            resolveAndDecideGrandmastersWisdom(
+                slots = slots,
+                peekWhenUnreadable = true,
+                cachedPeekColor = cachedPeek,
+                decide = { readyColor, slotsFilled ->
+                    if (wisdomState.shouldDeferBlueYellow(readyColor, day, isRaceDay, isFinaleRaceDay)) {
+                        GrandmastersAbsorbVerdict(
+                            decision = GrandmastersAbsorbDecision.HOLD,
+                            rule = DEFER_BLUE_YELLOW_TO_TRAINING_RULE,
+                            logLine =
+                                "[GRANDMASTERS] [ABSORB] Deferring ${readyColor!!.name}(${readyColor.displayName}) Wisdom " +
+                                    "decision to Training board analysis (slots=$slotsFilled/8 day=$day " +
+                                    "energy=${trainee.energy}% holds=${wisdomState.consecutiveWisdomHoldTurns}).",
+                        )
+                    } else {
+                        GrandmastersPolicy.decideWisdomAbsorb(
+                            GrandmastersWisdomDecisionInput(
+                                readyColor = readyColor,
+                                slotsFilled = slotsFilled,
+                                day = day,
+                                energyPercent = trainee.energy,
+                                isRaceDayMain = isRaceDay,
+                                isGmFinaleRaceDay = isFinaleRaceDay,
+                                goddessLevels = trackedGoddessLevels?.toMap(),
+                                pgDatesUnlocked = observedPgDatesUnlocked() == true,
+                                turnsUntilMandatoryRace = turnsUntilNextMandatoryRace(day),
+                                consecutiveHoldTurns = wisdomState.consecutiveWisdomHoldTurns,
+                            ),
+                        )
+                    }
+                },
+                openInsightTree = {
+                    tapMapped(treeTapX, treeTapY, ScreenBand.BOTTOM, bitmap.width, bitmap.height)
+                    game.wait(1.2, skipWaitingForLoading = true)
+                },
+                readOpenTreeColor = {
+                    val treeBmp = game.imageUtils.getSourceBitmap()
+                    val treeSampler = SparkPixelSampler { x, y -> treeBmp.getPixel(x, y) }
+                    peekedBmp = treeBmp
+                    peekedSampler = treeSampler
+                    readGrandmastersInsightTreeWisdomColor(treeSampler, treeBmp.width, treeBmp.height)
+                },
+                closeOpenTreeIfPresent = {
+                    val closeBmp = peekedBmp ?: game.imageUtils.getSourceBitmap()
+                    val closeSampler = peekedSampler ?: SparkPixelSampler { x, y -> closeBmp.getPixel(x, y) }
+                    closeInsightTreeIfOpen(closeSampler, closeBmp.width, closeBmp.height) {
+                        closeInsightTree(closeBmp.width, closeBmp.height)
+                    }
+                },
             )
-        MessageLog.i(TAG, verdict.logLine)
-        if (verdict.decision == GrandmastersAbsorbDecision.ABSORB) {
-            if (!treeOpenedForPeek) {
+        if (outcome.treeOpenedForPeek && outcome.resolvedColor != null) {
+            wisdomState.cachePeekColor(turnAdvanceEpoch, slots, outcome.resolvedColor)
+        }
+        if (outcome.mode == WisdomResolutionMode.PEEKED_COIN_FLIP_TIE) {
+            MessageLog.i(
+                TAG,
+                "[GRANDMASTERS] [ABSORB] 50/50 Knowledge Tree tie (${outcome.resolution.tiedColors.joinToString("/") { it.name }}); " +
+                    "peeked Insight Tree -> ${outcome.resolvedColor?.name ?: "UNKNOWN"}.",
+            )
+        }
+        MessageLog.i(TAG, outcome.verdict.logLine)
+        if (outcome.verdict.rule == DEFER_BLUE_YELLOW_TO_TRAINING_RULE) {
+            wisdomState.recordDeferred(
+                color = outcome.resolvedColor,
+                epoch = turnAdvanceEpoch,
+                day = day,
+                slotsFilled = if (outcome.resolution.isComplete) outcome.resolution.filledCount else GrandmastersKnowledgeTree.MAX_SHARD_SLOTS,
+            )
+        } else if (outcome.verdict.decision == GrandmastersAbsorbDecision.ABSORB) {
+            if (!outcome.treeOpenedForPeek) {
                 tapMapped(treeTapX, treeTapY, ScreenBand.BOTTOM, bitmap.width, bitmap.height)
                 game.wait(1.2, skipWaitingForLoading = true)
             }
+            pendingAbsorbOnAccept = { confirmedColor -> recordAbsorbedWisdom(confirmedColor ?: outcome.resolvedColor, day) }
             if (absorbFromOpenInsightTree()) {
                 // Darley's Wisdom restores energy and mood; refresh before decideNextAction() picks Rest vs Train.
                 trainee.updateEnergy(game.imageUtils)
                 trainee.updateMood(game.imageUtils)
+            } else {
+                wisdomState.latchHeldOrFailed(turnAdvanceEpoch, day, countHold = false)
             }
         } else {
-            if (treeOpenedForPeek) {
-                val peekBmp = game.imageUtils.getSourceBitmap()
-                val peekSampler = SparkPixelSampler { x, y -> peekBmp.getPixel(x, y) }
-                closeInsightTreeIfOpen(peekSampler, peekBmp.width, peekBmp.height) {
-                    closeInsightTree(peekBmp.width, peekBmp.height)
-                }
-            }
-            if (day > 0) {
-                lastWisdomHeldDay = day
+            wisdomState.latchHeldOrFailed(turnAdvanceEpoch, day, countHold = outcome.resolvedColor != null)
+        }
+    }
+
+    private fun recordAbsorbedWisdom(color: GoddessColor?, day: Int) {
+        lastObservedSlots = List(GrandmastersKnowledgeTree.MAX_SHARD_SLOTS) { null }
+        trackedShardStats.fill(null)
+        absorbedSinceLastSlotRead = true
+        lastWisdomReady = false
+        wisdomState.recordAbsorbed(color, turnAdvanceEpoch, day)
+        if (color != null) {
+            trackedGoddessLevels?.let { levels ->
+                val cur = levels[color] ?: 0
+                levels[color] = (cur + 1).coerceAtMost(GrandmastersMechanics.MAX_INSIGHT_LEVEL)
             }
         }
+        onWisdomAbsorbed()
     }
 
     override fun handleRaceEvents(isScheduledRace: Boolean): Boolean {
@@ -383,9 +962,18 @@ class Grandmasters(game: Game) : Campaign(game) {
         setPendingSpecialRace(false)
         specialRaceRunAbortGuard.reset()
         maybeAbsorbWisdomOnRaceDay()
+        if (wisdomDialogStillOpen()) return false
         val didRace = super.handleRaceEvents(isScheduledRace)
         if (didRace) clearAbsorbedWisdomHold()
         return didRace
+    }
+
+    private fun wisdomDialogStillOpen(): Boolean {
+        val bmp = game.imageUtils.getSourceBitmap()
+        val pixels = SparkPixelSampler { x, y -> bmp.getPixel(x, y) }
+        return grandmastersInsightTreePresent(pixels, bmp.width, bmp.height) ||
+            grandmastersAbsorbConfirmPresent(pixels, bmp.width, bmp.height) ||
+            grandmastersWisdomAcquiredDialogPresent(pixels, bmp.width, bmp.height)
     }
 
     override fun handleStandaloneRace(): Boolean {
@@ -412,131 +1000,212 @@ class Grandmasters(game: Game) : Campaign(game) {
      * race (Darley's +35% race stat bonus applies when absorbed from the main screen before racing).
      */
     private fun maybeAbsorbWisdomOnRaceDay() {
-        val bitmap = game.imageUtils.getSourceBitmap()
-        val sampler = SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }
-        if (!grandmastersWisdomReadyOnRaceDay(sampler, bitmap.width, bitmap.height)) return
-
-        val day = if (date.dayObserved) date.day else -1
-        wisdomReadyHeldThisTurn = true
-        val slots = readGrandmastersFragmentSlots(sampler, bitmap.width, bitmap.height)
-        val predicted = resolveReadyWisdomColor(slots, lastAcquiredWisdomColor)
-
-        // When the left Fragments panel is hidden (GM Finale race day) or the 8-slot count is tied without a dialog read,
-        // peek at the Insight Tree to read the ready goddess directly.
-        if (predicted == null) {
-            tapMapped(GrandmastersGeometry.TREE_BUTTON_RACEDAY_X, GrandmastersGeometry.TREE_BUTTON_RACEDAY_Y, ScreenBand.BOTTOM, bitmap.width, bitmap.height)
-            game.wait(1.2, skipWaitingForLoading = true)
-            val treeBmp = game.imageUtils.getSourceBitmap()
-            val treeSampler = SparkPixelSampler { x, y -> treeBmp.getPixel(x, y) }
-            val treeColor = readGrandmastersInsightTreeWisdomColor(treeSampler, treeBmp.width, treeBmp.height)
-            if (treeColor != null) lastAcquiredWisdomColor = treeColor
-            val verdict =
-                GrandmastersAbsorbPolicy.decide(
-                    GrandmastersAbsorbInput(
-                        readyColor = treeColor,
-                        slotsFilled = 8,
-                        day = day,
-                        energyPercent = trainee.energy,
-                        isRaceDayMain = true,
-                        isGmFinaleRaceDay = date.bIsFinaleSeason,
-                    ),
-                )
-            MessageLog.i(TAG, verdict.logLine)
-            if (verdict.decision == GrandmastersAbsorbDecision.ABSORB) {
-                absorbFromOpenInsightTree()
-            } else {
-                closeInsightTreeIfOpen(treeSampler, treeBmp.width, treeBmp.height) {
-                    closeInsightTree(treeBmp.width, treeBmp.height)
-                }
-            }
+        // A forced race can skip the normal main-screen date update. updateDate's
+        // Boolean means changed, not successful, so inspect the observation itself.
+        updateDate(isOnMainScreen = false)
+        if (!date.lastUpdateSucceeded || !date.dayObserved || !date.lastUpdateDayExact) {
+            MessageLog.w(TAG, "[GRANDMASTERS] [ABSORB] Race opportunity unknown: no fresh exact date.")
             return
         }
-
-        val verdict =
-            GrandmastersAbsorbPolicy.decide(
-                GrandmastersAbsorbInput(
-                    readyColor = predicted,
-                    slotsFilled = slots.count { it != null },
-                    day = day,
-                    energyPercent = trainee.energy,
-                    isRaceDayMain = true,
-                    isGmFinaleRaceDay = date.bIsFinaleSeason,
-                ),
+        val day = date.day
+        wisdomState.maybeClearActiveWisdom(turnAdvanceEpoch, day)
+        if (wisdomState.activeWisdomColor != null || lastAcceptEpoch == turnAdvanceEpoch) return
+        val bitmap = game.imageUtils.getSourceBitmap()
+        val sampler = SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }
+        if (!grandmastersWisdomReadyOnRaceDay(sampler, bitmap.width, bitmap.height)) {
+            MessageLog.i(TAG, "[GRANDMASTERS] [ABSORB] day=$day race: no ready badge observed.")
+            return
+        }
+        wisdomReadyHeldThisTurn = true
+        val slots = readGrandmastersFragmentSlots(sampler, bitmap.width, bitmap.height)
+        var peekedBmp: Bitmap? = null
+        var peekedSampler: SparkPixelSampler? = null
+        // On GM Finale race day (hidden left Fragments panel) or a 50/50 Knowledge Tree tie,
+        // peek at the Insight Tree to read the actual ready goddess before deciding absorb vs. hold.
+        val outcome =
+            resolveAndDecideGrandmastersWisdom(
+                slots = slots,
+                peekWhenUnreadable = true,
+                decide = { readyColor, slotsFilled ->
+                    GrandmastersPolicy.decideWisdomAbsorb(
+                        GrandmastersWisdomDecisionInput(
+                            readyColor = readyColor,
+                            slotsFilled = slotsFilled,
+                            day = day,
+                            energyPercent = trainee.energy,
+                            isRaceDayMain = true,
+                            isGmFinaleRaceDay = date.bIsFinaleSeason,
+                            goddessLevels = trackedGoddessLevels?.toMap(),
+                            pgDatesUnlocked = observedPgDatesUnlocked() == true,
+                            turnsUntilMandatoryRace = turnsUntilNextMandatoryRace(day),
+                            consecutiveHoldTurns = wisdomState.consecutiveWisdomHoldTurns,
+                        ),
+                    )
+                },
+                openInsightTree = {
+                    tapMapped(GrandmastersGeometry.TREE_BUTTON_RACEDAY_X, GrandmastersGeometry.TREE_BUTTON_RACEDAY_Y, ScreenBand.BOTTOM, bitmap.width, bitmap.height)
+                    game.wait(1.2, skipWaitingForLoading = true)
+                },
+                readOpenTreeColor = {
+                    val treeBmp = game.imageUtils.getSourceBitmap()
+                    val treeSampler = SparkPixelSampler { x, y -> treeBmp.getPixel(x, y) }
+                    peekedBmp = treeBmp
+                    peekedSampler = treeSampler
+                    readGrandmastersInsightTreeWisdomColor(treeSampler, treeBmp.width, treeBmp.height)
+                },
+                closeOpenTreeIfPresent = {
+                    val closeBmp = peekedBmp ?: game.imageUtils.getSourceBitmap()
+                    val closeSampler = peekedSampler ?: SparkPixelSampler { x, y -> closeBmp.getPixel(x, y) }
+                    closeInsightTreeIfOpen(closeSampler, closeBmp.width, closeBmp.height) {
+                        closeInsightTree(closeBmp.width, closeBmp.height)
+                    }
+                },
             )
-        MessageLog.i(TAG, verdict.logLine)
-        if (verdict.decision == GrandmastersAbsorbDecision.ABSORB) {
-            tapMapped(GrandmastersGeometry.TREE_BUTTON_RACEDAY_X, GrandmastersGeometry.TREE_BUTTON_RACEDAY_Y, ScreenBand.BOTTOM, bitmap.width, bitmap.height)
-            game.wait(1.2, skipWaitingForLoading = true)
-            absorbFromOpenInsightTree()
+        if (outcome.mode == WisdomResolutionMode.PEEKED_COIN_FLIP_TIE) {
+            MessageLog.i(
+                TAG,
+                "[GRANDMASTERS] [ABSORB] Race-day 50/50 Knowledge Tree tie (${outcome.resolution.tiedColors.joinToString("/") { it.name }}); " +
+                    "peeked Insight Tree -> ${outcome.resolvedColor?.name ?: "UNKNOWN"}.",
+            )
+        }
+        MessageLog.i(TAG, outcome.verdict.logLine)
+        if (outcome.verdict.decision == GrandmastersAbsorbDecision.ABSORB) {
+            pendingAbsorbOnAccept = { confirmedColor -> recordAbsorbedWisdom(confirmedColor ?: outcome.resolvedColor, day) }
+            if (outcome.treeOpenedForPeek) {
+                absorbFromOpenInsightTree()
+            } else {
+                tapMapped(GrandmastersGeometry.TREE_BUTTON_RACEDAY_X, GrandmastersGeometry.TREE_BUTTON_RACEDAY_Y, ScreenBand.BOTTOM, bitmap.width, bitmap.height)
+                game.wait(1.2, skipWaitingForLoading = true)
+                absorbFromOpenInsightTree()
+            }
         }
     }
 
     private fun absorbFromOpenInsightTree(): Boolean {
-        var treeSeen = false
-        for (attempt in 1..3) {
-            val bmp = game.imageUtils.getSourceBitmap()
-            val sampler = SparkPixelSampler { x, y -> bmp.getPixel(x, y) }
-            if (grandmastersInsightTreePresent(sampler, bmp.width, bmp.height)) {
-                treeSeen = true
-                if (!grandmastersInsightTreeLearnable(sampler, bmp.width, bmp.height)) {
-                    MessageLog.i(TAG, "[GRANDMASTERS] [ABSORB] Insight Tree is not Learnable; closing cleanly.")
-                    closeInsightTree(bmp.width, bmp.height)
-                    return false
+        lastConfirmedTreeColor = null
+        try {
+            if (lastAcceptEpoch == turnAdvanceEpoch) {
+                val b = game.imageUtils.getSourceBitmap()
+                closeInsightTreeIfOpen(SparkPixelSampler { x, y -> b.getPixel(x, y) }, b.width, b.height) {
+                    closeInsightTree(b.width, b.height)
                 }
-                tapMapped(GrandmastersGeometry.TREE_ABSORB_X, GrandmastersGeometry.TREE_BUTTON_Y, ScreenBand.BOTTOM, bmp.width, bmp.height)
-                game.wait(1.2, skipWaitingForLoading = true)
-                break
+                return false
             }
-            game.wait(0.8, skipWaitingForLoading = true)
-        }
-        if (!treeSeen) return false
-
-        // Confirm the Absorb Confirmation dialog, then wait for the absorb banner and close the
-        // reopened Active Insight Tree so callers never act with the modal covering the screen.
-        for (attempt in 1..3) {
-            val bmp = game.imageUtils.getSourceBitmap()
-            val sampler = SparkPixelSampler { x, y -> bmp.getPixel(x, y) }
-            if (grandmastersAbsorbConfirmPresent(sampler, bmp.width, bmp.height)) {
-                tapMapped(GrandmastersGeometry.ABSORB_CONFIRM_ACCEPT_X, GrandmastersGeometry.ABSORB_CONFIRM_BUTTON_Y, ScreenBand.DIALOG, bmp.width, bmp.height)
-                MessageLog.i(TAG, "[GRANDMASTERS] [ABSORB] Confirmed Divine Wisdom absorption.")
-                val outcome =
-                    closeInsightTreeAfterAbsorb(
-                        initialWait = { game.wait(1.5, skipWaitingForLoading = true) },
-                        pollWait = { game.wait(0.8, skipWaitingForLoading = true) },
-                        isInsightTreeOpen = {
-                            val pollBmp = game.imageUtils.getSourceBitmap()
-                            val pollSampler = SparkPixelSampler { x, y -> pollBmp.getPixel(x, y) }
-                            grandmastersInsightTreePresent(pollSampler, pollBmp.width, pollBmp.height)
-                        },
-                        isMainOrRaceDayVisible = { checkMainScreen() || super.checkMandatoryRacePrepScreen() },
-                        tapCloseTree = {
-                            val closeBmp = game.imageUtils.getSourceBitmap()
-                            closeInsightTree(closeBmp.width, closeBmp.height)
-                        },
-                    )
-                when (outcome) {
-                    PostAbsorbTreeCloseOutcome.CLOSED_REOPENED_TREE ->
-                        MessageLog.i(TAG, "[GRANDMASTERS] [ABSORB] Closed reopened Active Insight Tree.")
-                    PostAbsorbTreeCloseOutcome.DID_NOT_REOPEN ->
-                        MessageLog.i(TAG, "[GRANDMASTERS] [ABSORB] Insight Tree did not reopen; main screen already visible.")
-                    PostAbsorbTreeCloseOutcome.TIMED_OUT -> {
-                        MessageLog.w(TAG, "[GRANDMASTERS] [ABSORB] Post-absorb Insight Tree close timed out; skipping energy/mood refresh.")
+            var treeSeen = false
+            for (attempt in 1..3) {
+                val bmp = game.imageUtils.getSourceBitmap()
+                val sampler = SparkPixelSampler { x, y -> bmp.getPixel(x, y) }
+                if (grandmastersInsightTreePresent(sampler, bmp.width, bmp.height)) {
+                    treeSeen = true
+                    lastConfirmedTreeColor = readGrandmastersInsightTreeWisdomColor(sampler, bmp.width, bmp.height)
+                    if (!grandmastersInsightTreeLearnable(sampler, bmp.width, bmp.height)) {
+                        MessageLog.i(TAG, "[GRANDMASTERS] [ABSORB] Insight Tree is not Learnable; closing cleanly.")
+                        closeInsightTree(bmp.width, bmp.height)
                         return false
                     }
+                    tapMapped(GrandmastersGeometry.TREE_ABSORB_X, GrandmastersGeometry.TREE_BUTTON_Y, ScreenBand.BOTTOM, bmp.width, bmp.height)
+                    game.wait(1.2, skipWaitingForLoading = true)
+                    break
                 }
-                onWisdomAbsorbed()
-                return true
+                game.wait(0.8, skipWaitingForLoading = true)
             }
-            game.wait(0.8, skipWaitingForLoading = true)
+            if (!treeSeen) return false
+
+            // Reserve this attempt before tapping. A dialog click is not proof of consumption.
+            for (attempt in 1..3) {
+                val bmp = game.imageUtils.getSourceBitmap()
+                val sampler = SparkPixelSampler { x, y -> bmp.getPixel(x, y) }
+                if (grandmastersAbsorbConfirmPresent(sampler, bmp.width, bmp.height)) {
+                    lastAcceptEpoch = turnAdvanceEpoch
+                    tapMapped(GrandmastersGeometry.ABSORB_CONFIRM_ACCEPT_X, GrandmastersGeometry.ABSORB_CONFIRM_BUTTON_Y, ScreenBand.DIALOG, bmp.width, bmp.height)
+                    var consumed = false
+                    var closeOutcome = PostAbsorbTreeCloseOutcome.TIMED_OUT
+                    val result = finalizeWisdomAbsorbAfterAccept(
+                        consumptionObserved = { consumed },
+                        onAcceptConfirmed = {
+                            val cb = pendingAbsorbOnAccept
+                            pendingAbsorbOnAccept = null
+                            if (cb != null) {
+                                cb.invoke(lastConfirmedTreeColor)
+                            } else {
+                                onWisdomAbsorbed()
+                            }
+                        },
+                        closeAfterAbsorb = {
+                            closeOutcome =
+                                closeInsightTreeAfterAbsorb(
+                                    initialWait = { game.wait(1.5, skipWaitingForLoading = true) },
+                                    pollWait = { game.wait(0.8, skipWaitingForLoading = true) },
+                                    isInsightTreeOpen = {
+                                        val pollBmp = game.imageUtils.getSourceBitmap()
+                                        val pollSampler = SparkPixelSampler { x, y -> pollBmp.getPixel(x, y) }
+                                        val open = grandmastersInsightTreePresent(pollSampler, pollBmp.width, pollBmp.height)
+                                        if (open && lastConfirmedTreeColor != null &&
+                                            grandmastersAbsorbDisabled(pollSampler, pollBmp.width, pollBmp.height) &&
+                                            readGrandmastersInsightTreeWisdomColor(pollSampler, pollBmp.width, pollBmp.height) == lastConfirmedTreeColor
+                                        ) consumed = true
+                                        open
+                                    },
+                                    isMainOrRaceDayVisible = {
+                                        val frameBmp = game.imageUtils.getSourceBitmap()
+                                        val main = checkMainScreen(frameBmp)
+                                        val frame =
+                                            evaluatePostAbsorbMainOrRaceDayFrame(
+                                                main = main,
+                                                raceDay = !main && checkMandatoryRacePrepScreen(frameBmp),
+                                                sampler = SparkPixelSampler { x, y -> frameBmp.getPixel(x, y) },
+                                                width = frameBmp.width,
+                                                height = frameBmp.height,
+                                            )
+                                        if (frame.consumed) consumed = true
+                                        frame.visible
+                                    },
+                                    tapCloseTree = {
+                                        val closeBmp = game.imageUtils.getSourceBitmap()
+                                        closeInsightTree(closeBmp.width, closeBmp.height)
+                                    },
+                                )
+                            closeOutcome = settleAfterInsightTreeClose(
+                                outcome = closeOutcome,
+                                waitForFrame = { game.wait(0.2, skipWaitingForLoading = true) },
+                                isReady = {
+                                    val frame = game.imageUtils.getSourceBitmap()
+                                    checkMainScreen(frame) || checkMandatoryRacePrepScreen(frame)
+                                },
+                            )
+                            closeOutcome
+                        },
+                    )
+                    if (result == PostAcceptAbsorbResult.NOT_ABSORBED) {
+                        MessageLog.w(TAG, "[GRANDMASTERS] [ABSORB] Accept sent, consumption unverified; not crediting or repeating.")
+                        return false
+                    }
+                    MessageLog.i(TAG, "[GRANDMASTERS] [ABSORB] Observed learnable → inactive button for $lastConfirmedTreeColor.")
+                    when (closeOutcome) {
+                        PostAbsorbTreeCloseOutcome.CLOSED_REOPENED_TREE ->
+                            MessageLog.i(TAG, "[GRANDMASTERS] [ABSORB] Closed reopened Active Insight Tree.")
+                        PostAbsorbTreeCloseOutcome.DID_NOT_REOPEN ->
+                            MessageLog.i(TAG, "[GRANDMASTERS] [ABSORB] Insight Tree did not reopen; main screen already visible.")
+                        PostAbsorbTreeCloseOutcome.TIMED_OUT -> {
+                            MessageLog.w(TAG, "[GRANDMASTERS] [ABSORB] Post-absorb Insight Tree close timed out; skipping energy/mood refresh.")
+                            return false
+                        }
+                    }
+                    return true
+                }
+                game.wait(0.8, skipWaitingForLoading = true)
+            }
+            // Close the Insight Tree if Absorb Confirmation never opened so callers do not act on a modal.
+            val afterBmp = game.imageUtils.getSourceBitmap()
+            val afterSampler = SparkPixelSampler { x, y -> afterBmp.getPixel(x, y) }
+            if (grandmastersInsightTreePresent(afterSampler, afterBmp.width, afterBmp.height)) {
+                MessageLog.w(TAG, "[GRANDMASTERS] [ABSORB] Absorb confirmation timed out; closing Insight Tree.")
+                closeInsightTree(afterBmp.width, afterBmp.height)
+            }
+            return false
+        } finally {
+            pendingAbsorbOnAccept = null
         }
-        // Close the Insight Tree if Absorb Confirmation never opened so callers do not act on a modal.
-        val afterBmp = game.imageUtils.getSourceBitmap()
-        val afterSampler = SparkPixelSampler { x, y -> afterBmp.getPixel(x, y) }
-        if (grandmastersInsightTreePresent(afterSampler, afterBmp.width, afterBmp.height)) {
-            MessageLog.w(TAG, "[GRANDMASTERS] [ABSORB] Absorb confirmation timed out; closing Insight Tree.")
-            closeInsightTree(afterBmp.width, afterBmp.height)
-        }
-        return false
     }
 
     /**
@@ -546,6 +1215,7 @@ class Grandmasters(game: Game) : Campaign(game) {
      */
     internal fun onWisdomAbsorbed() {
         lastWisdomHeldDay = -1
+        wisdomState?.clearHold()
         lastAcquiredWisdomColor = null
         wisdomAbsorbedThisTurn = true
         wisdomAbsorbedExactDay = exactFreshObservedDay()
@@ -683,6 +1353,8 @@ class Grandmasters(game: Game) : Campaign(game) {
     private fun runSpecialRace(width: Int, height: Int): Boolean {
         MessageLog.i(TAG, "[GRANDMASTERS] Special race day (GR/WBC/SWBC) detected; running pre-race stop checks.")
         runSpecialRacePreChecks()
+        if (!inSpecialRace) maybeAbsorbWisdomOnRaceDay()
+        if (wisdomDialogStillOpen()) return false
         // Clear stale grade, fans, goal-race, and retry-declined flags from the prior race so a lost
         // GR/WBC/SWBC never inherits G1/goal status and buys an Alarm Clock with Carats against policy.
         // Preserve restored special-race retries or a declined-purchase flag if re-entering an already-started special race.
@@ -851,8 +1523,8 @@ class Grandmasters(game: Game) : Campaign(game) {
     companion object {
         private val TAG: String = "[${MainActivity.loggerTag}]Grandmasters"
 
-        /** Energy threshold below which a turn is treated as a likely Rest turn when deciding Blue/Yellow absorbs. */
-        private const val REST_ENERGY_THRESHOLD = 35
+        /** Internal rule token when Blue/Yellow Wisdom defers from main-screen entry to live Training board analysis. */
+        private const val DEFER_BLUE_YELLOW_TO_TRAINING_RULE = "blue_yellow_defer_to_training_board"
 
         /** Maximum consecutive failed Race Details entries on GR/WBC/SWBC before stopping cleanly. */
         internal const val MAX_SPECIAL_RACE_ENTRY_FAILURES = 4
@@ -1072,6 +1744,542 @@ internal fun closeInsightTreeIfOpen(
     return true
 }
 
+internal enum class WisdomResolutionMode {
+    /** Sidebar slots deterministically fixed the ready Wisdom color without opening the Insight Tree. */
+    DETERMINISTIC_SIDEBAR,
+
+    /** Sidebar slots were an exact 50/50 coin-flip tie; peeked at the open Insight Tree. */
+    PEEKED_COIN_FLIP_TIE,
+
+    /** Sidebar slots were incomplete/hidden (e.g., GM Finale race day); peeked at the open Insight Tree. */
+    PEEKED_UNREADABLE_SIDEBAR,
+
+    /** Sidebar slots were incomplete/unreadable on a path that does not peek; held safely. */
+    UNREADABLE_SIDEBAR_NO_PEEK,
+}
+
+internal data class WisdomPeekAndDecideResult(
+    val mode: WisdomResolutionMode,
+    val resolution: GrandmastersTreeResolution,
+    val resolvedColor: GoddessColor?,
+    val verdict: GrandmastersAbsorbVerdict,
+    val treeOpenedForPeek: Boolean,
+    val closedTreeOnHold: Boolean,
+)
+
+/**
+ * Resolves the ready Divine Wisdom color using Layer 1 [GrandmastersKnowledgeTree.resolve].
+ *
+ * Unlike left-biased prediction, an exact 50/50 [GrandmastersResolutionOutcome.COIN_FLIP_TIE]
+ * opens the Insight Tree to read the real ready goddess before running [decide], and closes the
+ * modal cleanly via [closeOpenTreeIfPresent] if the verdict is [GrandmastersAbsorbDecision.HOLD].
+ */
+internal fun resolveAndDecideGrandmastersWisdom(
+    slots: List<GoddessColor?>,
+    peekWhenUnreadable: Boolean,
+    decide: (readyColor: GoddessColor?, slotsFilled: Int) -> GrandmastersAbsorbVerdict,
+    openInsightTree: () -> Unit,
+    readOpenTreeColor: () -> GoddessColor?,
+    closeOpenTreeIfPresent: () -> Boolean,
+    cachedPeekColor: GoddessColor? = null,
+): WisdomPeekAndDecideResult {
+    val resolution = GrandmastersKnowledgeTree.resolve(slots)
+    val sidebarColor = if (resolution.isComplete && !resolution.isTie) resolution.guaranteedWinner else null
+    val shouldPeek = resolution.isTie || (sidebarColor == null && peekWhenUnreadable)
+    if (!shouldPeek) {
+        val mode =
+            if (sidebarColor != null) {
+                WisdomResolutionMode.DETERMINISTIC_SIDEBAR
+            } else {
+                WisdomResolutionMode.UNREADABLE_SIDEBAR_NO_PEEK
+            }
+        val verdict = decide(sidebarColor, resolution.filledCount)
+        return WisdomPeekAndDecideResult(
+            mode = mode,
+            resolution = resolution,
+            resolvedColor = sidebarColor,
+            verdict = verdict,
+            treeOpenedForPeek = false,
+            closedTreeOnHold = false,
+        )
+    }
+
+    val slotsForVerdict = if (resolution.isComplete) resolution.filledCount else GrandmastersKnowledgeTree.MAX_SHARD_SLOTS
+    val peekMode = if (resolution.isTie) WisdomResolutionMode.PEEKED_COIN_FLIP_TIE else WisdomResolutionMode.PEEKED_UNREADABLE_SIDEBAR
+    if (cachedPeekColor != null) {
+        val verdict = decide(cachedPeekColor, slotsForVerdict)
+        return WisdomPeekAndDecideResult(
+            mode = peekMode,
+            resolution = resolution,
+            resolvedColor = cachedPeekColor,
+            verdict = verdict,
+            treeOpenedForPeek = false,
+            closedTreeOnHold = false,
+        )
+    }
+
+    openInsightTree()
+    val treeColor = readOpenTreeColor()
+    val verdict = decide(treeColor, slotsForVerdict)
+    val closedTree =
+        if (verdict.decision == GrandmastersAbsorbDecision.HOLD) {
+            closeOpenTreeIfPresent()
+        } else {
+            false
+        }
+    return WisdomPeekAndDecideResult(
+        mode = peekMode,
+        resolution = resolution,
+        resolvedColor = treeColor,
+        verdict = verdict,
+        treeOpenedForPeek = true,
+        closedTreeOnHold = closedTree,
+    )
+}
+
+internal enum class PostAcceptAbsorbResult {
+    /** Absorb confirmed and reopened Insight Tree closed (or did not reopen). */
+    ABSORBED_AND_CLOSED,
+
+    /** Consumption observed, but post-absorb tree close timed out (skip energy/mood refresh). */
+    ABSORBED_CLOSE_TIMED_OUT,
+
+    /** Absorb was never confirmed (tree not learnable or confirm dialog timed out). */
+    NOT_ABSORBED,
+}
+
+/**
+ * Coordinates post-Accept confirmation recording and post-absorb Insight Tree closing.
+ * Require a post-tap observation, independent of whether the modal subsequently closes.
+ */
+internal fun finalizeWisdomAbsorbAfterAccept(
+    onAcceptConfirmed: () -> Unit,
+    closeAfterAbsorb: () -> PostAbsorbTreeCloseOutcome,
+    consumptionObserved: () -> Boolean,
+): PostAcceptAbsorbResult {
+    val close = closeAfterAbsorb()
+    if (!consumptionObserved()) return PostAcceptAbsorbResult.NOT_ABSORBED
+    onAcceptConfirmed()
+    return when (close) {
+        PostAbsorbTreeCloseOutcome.CLOSED_REOPENED_TREE,
+        PostAbsorbTreeCloseOutcome.DID_NOT_REOPEN,
+        -> PostAcceptAbsorbResult.ABSORBED_AND_CLOSED
+        PostAbsorbTreeCloseOutcome.TIMED_OUT -> PostAcceptAbsorbResult.ABSORBED_CLOSE_TIMED_OUT
+    }
+}
+
+/**
+ * Pure per-career Divine Wisdom lifecycle state (active wisdom, hold counter, deferral, and
+ * same-turn peek/attempt latches) keyed on monotonic [Campaign.turnAdvanceEpoch] so date OCR
+ * misses never cause same-turn infinite loops, stale active-wisdom lockouts, or dropped holds.
+ */
+internal class GrandmastersWisdomLifecycleState {
+    var activeWisdomColor: GoddessColor? = null
+        private set
+    var activeWisdomDay: Int = -1
+        private set
+    var activeWisdomEpoch: Long = -1L
+        private set
+    var lastWisdomHeldDay: Int = -1
+        private set
+    var lastWisdomHeldEpoch: Long = -1L
+        private set
+    var consecutiveWisdomHoldTurns: Int = 0
+        private set
+    var lastWisdomHoldCountedDay: Int = -1
+        private set
+    var lastWisdomHoldCountedEpoch: Long = -1L
+        private set
+    var deferredWisdomColor: GoddessColor? = null
+        private set
+    var deferredWisdomDay: Int = -1
+        private set
+    var deferredWisdomEpoch: Long = -1L
+        private set
+    var deferredWisdomSlotsFilled: Int = 0
+        private set
+    var cachedPeekEpoch: Long = -1L
+        private set
+    var cachedPeekSlots: List<GoddessColor?>? = null
+        private set
+    var cachedPeekColor: GoddessColor? = null
+        private set
+
+    fun resetForFreshCareer() {
+        activeWisdomColor = null
+        activeWisdomDay = -1
+        activeWisdomEpoch = -1L
+        lastWisdomHeldDay = -1
+        lastWisdomHeldEpoch = -1L
+        consecutiveWisdomHoldTurns = 0
+        lastWisdomHoldCountedDay = -1
+        lastWisdomHoldCountedEpoch = -1L
+        clearDeferred()
+        clearPeekCache()
+    }
+
+    fun onResetDailyFlags() {
+        activeWisdomColor = null
+        activeWisdomDay = -1
+        activeWisdomEpoch = -1L
+    }
+
+    fun clearDeferred() {
+        deferredWisdomColor = null
+        deferredWisdomDay = -1
+        deferredWisdomEpoch = -1L
+        deferredWisdomSlotsFilled = 0
+    }
+
+    fun clearPeekCache() {
+        cachedPeekEpoch = -1L
+        cachedPeekSlots = null
+        cachedPeekColor = null
+    }
+
+    fun maybeClearActiveWisdom(epoch: Long, day: Int) {
+        if (activeWisdomColor == null) return
+        val epochChanged = epoch != activeWisdomEpoch
+        val observedDayChanged = day > 0 && activeWisdomDay > 0 && day != activeWisdomDay
+        if (epochChanged || observedDayChanged) {
+            activeWisdomColor = null
+            activeWisdomDay = -1
+            activeWisdomEpoch = -1L
+        }
+    }
+
+    fun isSameTurnHeldOrAttempted(epoch: Long, day: Int): Boolean =
+        lastWisdomHeldEpoch >= 0L && epoch == lastWisdomHeldEpoch
+
+    fun shouldDeferBlueYellow(
+        readyColor: GoddessColor?,
+        day: Int,
+        isRaceDay: Boolean,
+        isFinaleRaceDay: Boolean,
+    ): Boolean =
+        (readyColor == GoddessColor.BLUE || readyColor == GoddessColor.YELLOW) &&
+            day > 0 &&
+            day != 77 &&
+            !(isRaceDay || isFinaleRaceDay)
+
+    fun cachedPeekColorFor(epoch: Long, slots: List<GoddessColor?>): GoddessColor? {
+        val color = cachedPeekColor ?: return null
+        if (epoch != cachedPeekEpoch) return null
+        return if (cachedPeekSlots == GrandmastersKnowledgeTree.normalizeSlots(slots)) color else null
+    }
+
+    fun cachePeekColor(epoch: Long, slots: List<GoddessColor?>, color: GoddessColor?) {
+        if (color == null) return
+        cachedPeekEpoch = epoch
+        cachedPeekSlots = GrandmastersKnowledgeTree.normalizeSlots(slots)
+        cachedPeekColor = color
+    }
+
+    fun onNotWisdomReady(slotsObserved: Boolean, filledCount: Int) {
+        val absorbed = activeWisdomColor != null
+        if (absorbed || (slotsObserved && filledCount < GrandmastersKnowledgeTree.MAX_SHARD_SLOTS)) {
+            consecutiveWisdomHoldTurns = 0
+            lastWisdomHoldCountedDay = -1
+            lastWisdomHoldCountedEpoch = -1L
+        }
+        clearDeferred()
+    }
+
+    fun flushPriorDeferredHoldIfTurnChanged(epoch: Long, day: Int) {
+        if (deferredWisdomColor != null && deferredWisdomEpoch >= 0L && deferredWisdomEpoch != epoch) {
+            recordHold(deferredWisdomEpoch, deferredWisdomDay)
+            clearDeferred()
+        }
+    }
+
+    fun recordDeferred(color: GoddessColor?, epoch: Long, day: Int, slotsFilled: Int) {
+        deferredWisdomColor = color
+        deferredWisdomEpoch = epoch
+        deferredWisdomDay = day
+        deferredWisdomSlotsFilled = slotsFilled
+    }
+
+    fun recordHold(epoch: Long, day: Int) {
+        if (epoch != lastWisdomHoldCountedEpoch) {
+            consecutiveWisdomHoldTurns++
+            lastWisdomHoldCountedEpoch = epoch
+            lastWisdomHoldCountedDay = day
+        }
+    }
+
+    fun latchHeldOrFailed(epoch: Long, day: Int, countHold: Boolean) {
+        lastWisdomHeldEpoch = epoch
+        lastWisdomHeldDay = day
+        if (countHold) {
+            recordHold(epoch, day)
+        }
+    }
+
+    fun clearHold() {
+        lastWisdomHeldDay = -1
+        lastWisdomHeldEpoch = -1L
+    }
+
+    fun recordAbsorbed(color: GoddessColor?, epoch: Long, day: Int) {
+        activeWisdomColor = color
+        activeWisdomDay = day
+        activeWisdomEpoch = epoch
+        lastWisdomHeldDay = -1
+        lastWisdomHeldEpoch = -1L
+        consecutiveWisdomHoldTurns = 0
+        lastWisdomHoldCountedDay = -1
+        lastWisdomHoldCountedEpoch = -1L
+        clearDeferred()
+        clearPeekCache()
+    }
+}
+
+internal data class SidebarSlotUpdateResult(
+    val slotsObserved: Boolean,
+    val observedSlots: List<GoddessColor?>,
+    val shouldUpdateTrackedStats: Boolean,
+)
+
+/** Evaluates whether a main-screen sidebar fragment read is plausible and honest to record. */
+internal fun evaluateSidebarSlotRead(
+    width: Int,
+    height: Int,
+    rawSlots: List<GoddessColor?>,
+    wisdomReady: Boolean,
+    prevObserved: Boolean,
+    prevObservedSlots: List<GoddessColor?>,
+    sameTurn: Boolean,
+    absorbedSince: Boolean,
+): SidebarSlotUpdateResult {
+    val prevNormalized = GrandmastersKnowledgeTree.normalizeSlots(prevObservedSlots)
+    if (width < 720 || height < 1280) {
+        return SidebarSlotUpdateResult(
+            slotsObserved = false,
+            observedSlots = prevNormalized,
+            shouldUpdateTrackedStats = false,
+        )
+    }
+    val normalized = GrandmastersKnowledgeTree.normalizeSlots(rawSlots)
+    val filledCount = normalized.count { it != null }
+    if (wisdomReady && filledCount < GrandmastersKnowledgeTree.MAX_SHARD_SLOTS) {
+        return SidebarSlotUpdateResult(
+            slotsObserved = false,
+            observedSlots = prevNormalized,
+            shouldUpdateTrackedStats = false,
+        )
+    }
+    val prevFilled = prevNormalized.count { it != null }
+    if (prevObserved && !absorbedSince && filledCount < prevFilled) {
+        val impossibleToClearInOneTurn = prevFilled + 3 < GrandmastersKnowledgeTree.MAX_SHARD_SLOTS
+        if (sameTurn || impossibleToClearInOneTurn) {
+            return SidebarSlotUpdateResult(
+                slotsObserved = false,
+                observedSlots = prevNormalized,
+                shouldUpdateTrackedStats = false,
+            )
+        }
+    }
+    return SidebarSlotUpdateResult(
+        slotsObserved = true,
+        observedSlots = normalized,
+        shouldUpdateTrackedStats = true,
+    )
+}
+
+/**
+ * Evaluates whether Grandmasters' urgent P&G date pacing gate is allowed to override the main-screen action
+ * (extracted for direct unit testing of schedule-precedence and abandoned-schedule guards).
+ */
+internal fun shouldAllowGrandmastersUrgentPgDate(
+    isScheduleActive: Boolean,
+    enableDatingSchedule: Boolean,
+    allowFinalOutingNow: Boolean,
+    pgDatesCompleted: Int?,
+    pgTotalOutings: Int,
+    cachedScheduledRaceDay: Boolean,
+    enableForceRacing: Boolean,
+    hasNegativeStatus: Boolean,
+    pgDateChainIncompatible: Boolean,
+): Boolean {
+    if (pgDateChainIncompatible) return false
+    if (isScheduleActive) return false
+    if (cachedScheduledRaceDay || enableForceRacing || hasNegativeStatus) return false
+    if (enableDatingSchedule && !allowFinalOutingNow && (pgDatesCompleted ?: 0) >= pgTotalOutings - 1) return false
+    return true
+}
+
+/**
+ * Pure P&G identity and dating-progress tracker (guards Pal-only and non-5-outing group decks).
+ */
+internal class GrandmastersPgIdentityState {
+    private var resumeProbeAttempted = false
+    private var confirmedDates: Int? = null
+    var pgSupportConfirmed: Boolean = false
+        private set
+    var groupSupportObserved: Boolean = false
+        private set
+    var pgDatesUnlockedObserved: Boolean = false
+        private set
+    var pgDateChainIncompatible: Boolean = false
+        private set
+    var pgProgressSyncedByOcr: Boolean = false
+        private set
+    var recreationTotalOutingsKnown: Int = GrandmastersMechanics.PG_DATES.size
+        private set
+    private var consecutiveIncompatibleTotalReads: Int = 0
+
+    fun resetForFreshCareer() {
+        pgSupportConfirmed = false
+        resumeProbeAttempted = false
+        confirmedDates = null
+        groupSupportObserved = false
+        pgDatesUnlockedObserved = false
+        pgDateChainIncompatible = false
+        pgProgressSyncedByOcr = false
+        consecutiveIncompatibleTotalReads = 0
+        recreationTotalOutingsKnown = GrandmastersMechanics.PG_DATES.size
+    }
+
+    fun onGroupSupportObserved() {
+        groupSupportObserved = true
+    }
+
+    fun onSupportEventRecognized(supportName: String, eventTitle: String) {
+        val isPgSupport = supportName.contains("progenitors and guides", ignoreCase = true)
+        val isUnlockEvent = eventTitle.contains("goddess see, goddess do", ignoreCase = true)
+        val isAncestorsEvent = TrainingEvent.isGrandmastersAncestorsEventTitle(eventTitle)
+        if (isPgSupport || isUnlockEvent || isAncestorsEvent) {
+            pgSupportConfirmed = true
+        }
+        if (isUnlockEvent) {
+            if (confirmedDates == null) confirmedDates = 0
+            pgDateChainIncompatible = false
+            consecutiveIncompatibleTotalReads = 0
+            pgDatesUnlockedObserved = true
+        }
+    }
+
+    /** Reserve the single probe before opening Recreation. A failed read is not evidence of zero dates. */
+    fun reconcileResumedDates(
+        careerLaunched: Boolean,
+        turn: Int,
+        raceDay: Boolean,
+        dateAvailableOnMain: () -> Boolean,
+        readProgress: () -> Pair<Int, Int>?,
+    ): Int? {
+        if (careerLaunched || confirmedDates != null || resumeProbeAttempted || !canUsePgDatingRules()) return null
+        if (turn <= 0 || turn in GrandmastersMechanics.SUMMER_CAMP_TURNS || raceDay || !dateAvailableOnMain()) return null
+        resumeProbeAttempted = true
+        val (completed, total) = readProgress() ?: return null
+        if (total != GrandmastersMechanics.PG_DATES.size || completed !in 0..total) return null
+        onGroupEventProgressSynced(total, completed)
+        return confirmedDates
+    }
+
+    fun onGroupEventProgressSynced(totalOutings: Int, completed: Int? = null) {
+        if (completed != null && completed !in 0..totalOutings) return
+        if (totalOutings == GrandmastersMechanics.PG_DATES.size && completed != null) {
+            confirmedDates = maxOf(confirmedDates ?: 0, completed)
+        }
+        pgProgressSyncedByOcr = true
+        recreationTotalOutingsKnown = totalOutings
+        if (totalOutings == GrandmastersMechanics.PG_DATES.size) {
+            consecutiveIncompatibleTotalReads = 0
+            pgDateChainIncompatible = false
+            if (pgSupportConfirmed || groupSupportObserved) {
+                pgDatesUnlockedObserved = true
+            }
+        } else {
+            consecutiveIncompatibleTotalReads++
+            if (!pgSupportConfirmed || consecutiveIncompatibleTotalReads >= 2) {
+                pgDateChainIncompatible = true
+                pgDatesUnlockedObserved = false
+            }
+        }
+    }
+
+    fun onRecreationDateIconSeen() {
+        if (!pgDateChainIncompatible && (pgSupportConfirmed || groupSupportObserved)) {
+            pgDatesUnlockedObserved = true
+        }
+    }
+
+    fun onRecreationDateStarted(outingsStarted: Int, careerLaunched: Boolean) {
+        if (!canUsePgDatingRules() || outingsStarted <= 0) return
+        val total = observedPgTotalOutings()
+        val current = confirmedDates
+        confirmedDates =
+            when {
+                current != null -> maxOf(current, maxOf(current + 1, if (careerLaunched) outingsStarted else 0).coerceAtMost(total))
+                careerLaunched -> outingsStarted.coerceAtMost(total)
+                else -> null
+            }
+        if (!pgDateChainIncompatible) {
+            pgDatesUnlockedObserved = true
+        }
+    }
+
+    /** A generic complete badge alone doesn't identify a particular support or the chain length. */
+    fun confirmCompletedChain(): Boolean {
+        val total = GrandmastersMechanics.PG_DATES.size
+        if (!pgSupportConfirmed || pgDateChainIncompatible || !pgProgressSyncedByOcr || recreationTotalOutingsKnown != total ||
+            confirmedDates == null || confirmedDates == total) return false
+        confirmedDates = total
+        return true
+    }
+
+    fun canUsePgDatingRules(): Boolean = !pgDateChainIncompatible && (pgSupportConfirmed || groupSupportObserved)
+
+    fun pgChaseEnabled(): Boolean = !pgDateChainIncompatible
+
+    fun observedPgDatesCompleted(careerLaunched: Boolean): Int? = when {
+        pgDateChainIncompatible -> null
+        confirmedDates != null -> confirmedDates
+        careerLaunched -> 0
+        else -> null
+    }
+
+    fun observedPgTotalOutings(): Int =
+        if (pgProgressSyncedByOcr) recreationTotalOutingsKnown else GrandmastersMechanics.PG_DATES.size
+
+    fun observedPgDatesUnlocked(recreationOutingsStarted: Int): Boolean? =
+        when {
+            pgDateChainIncompatible -> false
+            pgDatesUnlockedObserved -> true
+            recreationOutingsStarted > 0 && canUsePgDatingRules() -> true
+            else -> null
+        }
+}
+
+/** Resolves *A Change of Pace with the Goddesses* option choice, or null when deferring to normal stat/SP scoring. */
+internal fun chooseGrandmastersAncestorsEventOptionForContext(
+    ctx: GrandmastersPolicyContext,
+): GrandmastersEventChoiceResult? {
+    if (ctx.wisdomBlocking) return null
+    return GrandmastersPolicy.chooseAncestorsEventColor(
+        ctx = ctx,
+        // Keep pendingTrainingShardsKnown = false until sidebar-update timing on event open is verified.
+        pendingTrainingShards = emptyList(),
+        pendingTrainingShardsKnown = false,
+    )
+}
+
+internal data class PostAbsorbFrame(val visible: Boolean, val consumed: Boolean)
+
+/** Missing pink pixels mean consumption only on a recognized screen, in that screen's pill region. */
+internal fun evaluatePostAbsorbMainOrRaceDayFrame(
+    main: Boolean,
+    raceDay: Boolean,
+    sampler: SparkPixelSampler,
+    width: Int,
+    height: Int,
+): PostAbsorbFrame =
+    when {
+        main -> PostAbsorbFrame(visible = true, consumed = !grandmastersWisdomReadyOnMain(sampler, width, height))
+        raceDay -> PostAbsorbFrame(visible = true, consumed = !grandmastersWisdomReadyOnRaceDay(sampler, width, height))
+        else -> PostAbsorbFrame(visible = false, consumed = false)
+    }
+
 internal enum class PostAbsorbTreeCloseOutcome {
     /** Reopened Active Insight Tree was detected and closed. */
     CLOSED_REOPENED_TREE,
@@ -1081,6 +2289,20 @@ internal enum class PostAbsorbTreeCloseOutcome {
 
     /** Neither the Insight Tree nor the main screen appeared within the poll budget. */
     TIMED_OUT,
+}
+
+/** Tree disappearance alone can be a fading modal. Readiness must not change the consumption observation. */
+internal fun settleAfterInsightTreeClose(
+    outcome: PostAbsorbTreeCloseOutcome,
+    waitForFrame: () -> Unit,
+    isReady: () -> Boolean,
+): PostAbsorbTreeCloseOutcome {
+    if (outcome != PostAbsorbTreeCloseOutcome.CLOSED_REOPENED_TREE) return outcome
+    repeat(5) {
+        waitForFrame()
+        if (isReady()) return outcome
+    }
+    return PostAbsorbTreeCloseOutcome.TIMED_OUT
 }
 
 /**

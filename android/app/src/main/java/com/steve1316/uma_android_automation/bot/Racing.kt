@@ -3824,14 +3824,18 @@ class Racing(private val game: Game, private val campaign: Campaign) {
 
         // Close the outcome loop for the finale: read the gold "1st" laurel on the results screen, NOT the text banner (the URA Qualifier and
         // Semi-Final show "You did it!", only the Finals "Congratulations!", so the banner undercounts). Double-read: the graphic can lag a frame.
+        fun firstSeen(): Boolean {
+            if (LabelFirstPlace.check(game.imageUtils)) return true
+            game.wait(0.5, skipWaitingForLoading = true)
+            return LabelFirstPlace.check(game.imageUtils)
+        }
         if (lastRaceGrade == RaceGrade.FINALE && campaign.capturesFinaleWins) {
-            var wonFinaleRace = LabelFirstPlace.check(game.imageUtils)
-            if (!wonFinaleRace) {
-                game.wait(0.5, skipWaitingForLoading = true)
-                wonFinaleRace = LabelFirstPlace.check(game.imageUtils)
-            }
+            val wonFinaleRace = firstSeen()
+            campaign.observeRaceResult(wonFinaleRace)
             campaign.noteFinaleRaceResult(wonFinaleRace)
             MessageLog.i(TAG, "[RACE] Finale race result recorded: ${if (wonFinaleRace) "1st place (won)" else "below 1st"}.")
+        } else if (campaign.raceObservations != null) {
+            campaign.observeRaceResult(firstSeen())
         }
 
         // Max time limit for the while loop to attempt to finalize race results.
