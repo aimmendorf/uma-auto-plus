@@ -1649,6 +1649,101 @@ class DuplicateCareerEndWindowTest {
     }
 
     @Test
+    fun `a new career's setup screen ends the finished career and a screen that only looks like one does not`() {
+        val ctx = object : android.content.ContextWrapper(null) {}
+        val summary = CareerLaunchNavigator.LaunchScreenState.CAREER_SUMMARY
+        val deck = CareerLaunchNavigator.LaunchScreenState.SUPPORT_DECK_SCREEN
+        val startCareer = CareerLaunchNavigator.LaunchScreenState.PRE_RUN_CONFIRMATION
+        val cinematic = CareerLaunchNavigator.LaunchScreenState.CINEMATIC_INTRO
+        val training = CareerLaunchNavigator.LaunchScreenState.ACTIVE_TRAINING_MENU
+        val prompt = CareerLaunchNavigator.LaunchScreenState.QUICK_MODE_PROMPT
+        val body = CareerLaunchNavigator.LaunchScreenState.TAP_TO_CONTINUE
+        val ended = listOf("lastCreditedRun" to "1", "finishedCareerEndRun" to "1").toTypedArray()
+
+        /** Shows [screens] in turn (null = an Off Skip pill), each handled without a tap, then stops. Returns the pill reads and the result. */
+        fun pass(
+            vararg screens: CareerLaunchNavigator.LaunchScreenState?,
+            followsFinished: Boolean = false,
+            onHandled: (CareerLaunchNavigator.LaunchScreenState) -> Unit = {},
+        ): Pair<List<CareerLaunchNavigator.LaunchScreenState?>, NavigationResult> {
+            StartModule.queueStopRequested = false
+            val nav = CareerLaunchNavigator(ctx)
+            nav.refuseUnfinishedCareerOnColdStart = !followsFinished
+            nav.testScreenHandler = { state ->
+                onHandled(state)
+                CareerLaunchNavigator.TransitionResult.Continue.takeIf { state != training }
+            }
+            val pills = mutableListOf<CareerLaunchNavigator.LaunchScreenState?>()
+            var look = 0
+            nav.testScreenDetector = { _, _ ->
+                if (look < screens.size) {
+                    screens[look++] ?: nav.classifySkipPillOnScreen(com.steve1316.uma_android_automation.utils.PersistentSkipState.OFF) { false }!!.also { pills += it }
+                } else {
+                    StartModule.queueStopRequested = true
+                    CareerLaunchNavigator.LaunchScreenState.UNKNOWN
+                }
+            }
+            return pills to nav.navigate(reuseLastLaunchSetup = true, previousCareerComplete = followsFinished)
+        }
+
+        fun assertLaunched(outcome: Pair<List<CareerLaunchNavigator.LaunchScreenState?>, NavigationResult>, order: String) {
+            assertEquals(listOf(prompt), outcome.first, order)
+            assertEquals(true to true, outcome.second.success to outcome.second.careerLaunched, "$order: ${outcome.second.reasonKey} ${outcome.second.failureReason}")
+        }
+
+        val setups = listOf(CareerLaunchNavigator.LaunchScreenState.SCENARIO_SELECT, CareerLaunchNavigator.LaunchScreenState.LEGACY_SELECT_SCREEN, deck, startCareer)
+        for (setup in setups) {
+            // The player went on past Home to the next career's setup, then pressed Start.
+            withQueueState(*ended) {
+                assertLaunched(pass(setup, startCareer, cinematic, null, training), "$setup")
+                assertEquals("", it["finishedCareerEndRun"], "$setup")
+                assertEquals("1", it["lastCreditedRun"], "$setup takes no credit back")
+            }
+            // Stopped or killed on it, or its launch retried: the saved mark is gone too.
+            withQueueState(*ended) {
+                pass(setup)
+                assertEquals("", it["finishedCareerEndRun"], "$setup")
+                assertLaunched(pass(startCareer, cinematic, null, training), "$setup, second attempt")
+            }
+        }
+        // The end screen seen by the same attempt, and by the pass that follows a finished run.
+        withQueueState("lastCreditedRun" to "1") {
+            assertLaunched(pass(summary, deck, startCareer, cinematic, null, training), "same attempt")
+            pass(summary, deck, followsFinished = true)
+            assertEquals("", it["finishedCareerEndRun"])
+        }
+        // Stopped after the bot's Start Career tap: the next attempt reads the new career's own prompt.
+        withQueueState(*ended) {
+            pass(startCareer, onHandled = { state -> if (state == startCareer) it["lastCreditedRun"] = "" })
+            assertEquals(listOf(prompt), pass(cinematic, null).first)
+        }
+        // A setup screen launches nothing by itself, so a career in the slot is still refused.
+        withQueueState(*ended) { assertEquals("CAREER_NOT_FINISHED", pass(deck, training).second.reasonKey) }
+
+        // Read from text, or also shown between results: the finished career's screens go on.
+        for (other in listOf(
+            CareerLaunchNavigator.LaunchScreenState.POST_RUN_RESULTS,
+            CareerLaunchNavigator.LaunchScreenState.TRAINEE_SELECT_SCREEN,
+            CareerLaunchNavigator.LaunchScreenState.TP_RESTORE_DIALOG,
+            CareerLaunchNavigator.LaunchScreenState.RECOVER_TP_QUANTITY,
+            CareerLaunchNavigator.LaunchScreenState.VETERAN_UMAMUSUME_MAX,
+        )) {
+            withQueueState(*ended) {
+                assertEquals(listOf(body), pass(other, null).first, "$other")
+                assertEquals("1", it["finishedCareerEndRun"], "$other")
+                assertEquals("CAREER_NOT_FINISHED", pass(other, training).second.reasonKey, "$other")
+            }
+        }
+        // A results banner in the colours of the Start Career tabs is no setup screen while the mark stands.
+        withQueueState(*ended) {
+            val nav = CareerLaunchNavigator(ctx)
+            nav.restoreFinishedCareerEndSeen()
+            assertFalse(nav.detectPreRunConfirmationOnScreen({ false }, { true }))
+            assertTrue(nav.detectPreRunConfirmationOnScreen({ true }, { false }))
+        }
+    }
+
+    @Test
     fun `the resume probe asks for the finished career only after a credited run, and a new credit forgets it`() {
         val start = startModuleSrc()
         val restore = start.indexOf("if (priorLaunchingRunCredited) coldStartNavigator?.restoreFinishedCareerEndSeen()")

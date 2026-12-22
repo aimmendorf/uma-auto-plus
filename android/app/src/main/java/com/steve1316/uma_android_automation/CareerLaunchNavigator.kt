@@ -1674,6 +1674,19 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         private val FINISHED_CAREER_END_STATES = setOf(LaunchScreenState.CAREER_SUMMARY, LaunchScreenState.COMPLETE_CAREER_CONFIRMATION)
 
         /**
+         * Setup screens found by their own template, so they prove a new career's setup. Trainee Select is an OCR read, and the TP and
+         * Veteran popups are not the setup's alone; Start Career follows all of them. While a finished career's screens are ahead,
+         * Start Career itself is template-only ([preRunConfirmationDetected]).
+         */
+        private val NEW_CAREER_SETUP_STATES =
+            setOf(
+                LaunchScreenState.SCENARIO_SELECT,
+                LaunchScreenState.LEGACY_SELECT_SCREEN,
+                LaunchScreenState.SUPPORT_DECK_SCREEN,
+                LaunchScreenState.PRE_RUN_CONFIRMATION,
+            )
+
+        /**
          * Guards MID_CAREER_SKILL_SCREEN against continuing an unfinished career during between-run
          * navigation, marks the career as resumed and in flight on legitimate resumes, and runs the
          * Skill List exit action.
@@ -2338,7 +2351,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
     // legitimate between-run results Next that precedes Home.
     private var launchFlowEntered: Boolean = false
 
-    /** The finished career's end screen was seen, by this pass or by an earlier one that never reached Home, so that career's screens follow until Home. */
+    /** The finished career's end screen was seen, by this pass or by an earlier one that never reached Home, so that career's screens follow until Home or a new career's setup. */
     private var finishedCareerEndSeen: Boolean = false
 
     /** For the [isOnHomeScreen] probe of a resume after a credited run; [navigate] restores it itself. */
@@ -2433,6 +2446,8 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
     private val iu: CustomImageUtils get() = imageUtils!!
 
     internal var testScreenDetector: ((deepHomeProbe: Boolean, allowSharedRaceControls: Boolean) -> LaunchScreenState)? = null
+    /** Stands in for the screen handlers behind [handleState]'s refusals, which need a real capture; null leaves a state to its handler. */
+    internal var testScreenHandler: ((LaunchScreenState) -> TransitionResult?)? = null
     internal var testBackPress: (() -> Boolean)? = null
     internal var testBackSettle: ((Double) -> Unit)? = null
 
@@ -3091,6 +3106,11 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 // without ever suppressing the legitimate between-run results Next that precedes Home.
                 if (detectedState == LaunchScreenState.HOME_SCREEN) {
                     launchFlowEntered = true
+                    StartModule.saveFinishedCareerEndSeen(context, false)
+                }
+                // The player can go on past Home by hand; the launch from here is a new career's.
+                if (detectedState in NEW_CAREER_SETUP_STATES) {
+                    finishedCareerEndSeen = false
                     StartModule.saveFinishedCareerEndSeen(context, false)
                 }
                 if (!finishedCareerEndSeen && (refuseUnfinishedCareerOnColdStart || followsFinishedCareer) && detectedState in FINISHED_CAREER_END_STATES) {
@@ -4200,6 +4220,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 return careerNotFinished("${state.name} -> (the career is still in progress)")
             }
         }
+        testScreenHandler?.invoke(state)?.let { return it }
         return when (state) {
             LaunchScreenState.ACTIVE_TRAINING_MENU ->
                 if (careerStillInSlotAfterFinish(followsFinishedCareer, newCareerLaunched) { true }) {
@@ -13207,6 +13228,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
      * during navigator retry loops (which use their own sleep instead of [Game.wait]).
      */
     private fun waitSafe(seconds: Double) {
+        if (testScreenHandler != null) return
         val totalMs = (seconds * 1000).toLong()
         val checkInterval = 100L
         var remaining = totalMs
