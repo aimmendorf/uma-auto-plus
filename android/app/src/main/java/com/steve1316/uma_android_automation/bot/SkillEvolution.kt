@@ -65,6 +65,9 @@ internal sealed interface SkillEvolutionOutcome {
 
     data object LeftDialog : SkillEvolutionOutcome
 
+    /** The looks ran out with the follow-up dialog still up: the navigator takes it from there. */
+    data object FollowUpOpen : SkillEvolutionOutcome
+
     data class Failed(val reason: String) : SkillEvolutionOutcome
 }
 
@@ -104,6 +107,66 @@ internal fun isSkillEvolutionFollowUpTitle(title: String?): Boolean = title == D
 
 /** An evolution is confirmed only with the setting on and picks the runner itself confirmed. */
 internal fun mayConfirmSkillEvolutionFollowUp(evolveSkills: Boolean, picksConfirmed: Boolean): Boolean = evolveSkills && picksConfirmed
+
+/** True when the generic post-run handler must leave a Confirm alone: it commits evolutions the bot may not confirm. */
+internal fun refusesSkillEvolutionConfirm(evolveSkills: Boolean, picksConfirmed: Boolean, evolves: () -> Boolean, confirmVisible: () -> Boolean): Boolean =
+    !mayConfirmSkillEvolutionFollowUp(evolveSkills, picksConfirmed) && evolves() && confirmVisible()
+
+/** The runner's reading of a frame without the Skill Evolution dialog. */
+internal fun skillEvolutionFollowUpFrame(
+    hasDialog: Boolean,
+    title: String?,
+    confirmReady: Boolean,
+    okVisible: () -> Boolean,
+    evolves: () -> Boolean,
+): SkillEvolutionFrame {
+    val ready = hasDialog && isAllowedSkillEvolutionFollowUpTitle(title) && (confirmReady || okVisible())
+    return SkillEvolutionFrame(
+        isSkillEvolutionDialog = false,
+        isFollowUpConfirmDialog = ready,
+        confirmEnabled = false,
+        blocks = emptyList(),
+        dontEvolveRows = emptyList(),
+        isFollowUpPending = hasDialog && !ready && isSkillEvolutionFollowUpTitle(title),
+        followUpEvolves = ready && evolves(),
+    )
+}
+
+/** What one navigation knows about its own Skill Evolution picks. */
+internal class SkillEvolutionPicks {
+    /** The runner tapped Confirm on its picks with the setting on. */
+    var confirmed = false
+        private set
+
+    /** The runner handed back an open follow-up dialog; it may do so once per navigation. */
+    var followUpLeftOpen = false
+        private set
+
+    /** The main dialog is up, so any earlier Confirm tap did not land. */
+    fun enterDialog() {
+        confirmed = false
+    }
+
+    /** Recorded at the tap: a later capture may throw, and the follow-up is still the bot's own. */
+    fun onConfirmTap(tapped: Boolean, evolveSkills: Boolean): Boolean {
+        confirmed = tapped && evolveSkills
+        return tapped
+    }
+
+    /** The reason to fail the navigation after [outcome], or null to go on. */
+    fun failureAfter(outcome: SkillEvolutionOutcome): String? =
+        when (outcome) {
+            is SkillEvolutionOutcome.Failed -> outcome.reason
+            SkillEvolutionOutcome.FollowUpOpen -> {
+                val again = followUpLeftOpen
+                followUpLeftOpen = true
+                if (again) SKILL_EVOLUTION_FOLLOW_UP_STUCK else null
+            }
+            SkillEvolutionOutcome.Confirmed, SkillEvolutionOutcome.FallbackConfirmed, SkillEvolutionOutcome.LeftDialog -> null
+        }
+}
+
+internal const val SKILL_EVOLUTION_FOLLOW_UP_STUCK = "The skill evolution confirmation dialog stayed open and could not be confirmed."
 
 /** Matches OCR of the exact green "Skill Evolution" header while rejecting follow-up confirmations and other dialogs. */
 internal fun isSkillEvolutionTitle(raw: String?): Boolean {
@@ -533,6 +596,7 @@ internal object SkillEvolutionRunner {
     private const val MAX_STEPS = 24
     // 0.8s initial pause + 19 * 0.5s = 10.3s max wait for server response after Confirm.
     private const val FOLLOW_UP_POLLS = 19
+    private const val EVOLVES_WITH_SETTING_OFF = "Evolve Skills On Completion is off, but the game asks to confirm evolutions."
 
     fun resolve(
         device: SkillEvolutionDevice,
@@ -589,7 +653,7 @@ internal object SkillEvolutionRunner {
                 if (after.isFollowUpConfirmDialog) {
                     if (device.shouldStop()) return SkillEvolutionOutcome.LeftDialog
                     if (after.followUpEvolves && !evolveSkills) {
-                        return SkillEvolutionOutcome.Failed("Evolve Skills On Completion is off, but the game asks to confirm evolutions.")
+                        return SkillEvolutionOutcome.Failed(EVOLVES_WITH_SETTING_OFF)
                     }
                     if (device.tapFollowUpConfirm()) {
                         log("[CAREER_END] Skill Evolution: confirmed follow-up dialog.")
@@ -606,7 +670,12 @@ internal object SkillEvolutionRunner {
             if (device.shouldStop()) return SkillEvolutionOutcome.LeftDialog
             val finalFrame = device.captureFrame()
             return when {
-                !finalFrame.isSkillEvolutionDialog && !finalFrame.isFollowUpConfirmDialog ->
+                finalFrame.followUpEvolves && !evolveSkills -> SkillEvolutionOutcome.Failed(EVOLVES_WITH_SETTING_OFF)
+                finalFrame.isFollowUpConfirmDialog || finalFrame.isFollowUpPending -> {
+                    log("[CAREER_END] Skill Evolution: the follow-up dialog is still open; handing back to the navigator.")
+                    SkillEvolutionOutcome.FollowUpOpen
+                }
+                !finalFrame.isSkillEvolutionDialog ->
                     if (isFallback) SkillEvolutionOutcome.FallbackConfirmed else SkillEvolutionOutcome.Confirmed
                 else -> SkillEvolutionOutcome.Failed("Skill Evolution dialog stayed open after tapping Confirm.")
             }

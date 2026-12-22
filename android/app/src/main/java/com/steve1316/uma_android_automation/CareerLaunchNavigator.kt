@@ -21,15 +21,15 @@ import com.steve1316.uma_android_automation.bot.navigatorStuckKey
 import com.steve1316.uma_android_automation.bot.EvolutionOcrBlock
 import com.steve1316.uma_android_automation.bot.SkillEvolutionDevice
 import com.steve1316.uma_android_automation.bot.SkillEvolutionFrame
-import com.steve1316.uma_android_automation.bot.SkillEvolutionOutcome
+import com.steve1316.uma_android_automation.bot.SKILL_EVOLUTION_FOLLOW_UP_STUCK
+import com.steve1316.uma_android_automation.bot.SkillEvolutionPicks
 import com.steve1316.uma_android_automation.bot.SkillEvolutionRunner
 import com.steve1316.uma_android_automation.bot.analyzeSkillEvolutionFrameDetailed
-import com.steve1316.uma_android_automation.bot.isAllowedSkillEvolutionFollowUpTitle
 import com.steve1316.uma_android_automation.bot.isSkillEvolutionConfirmEnabled
-import com.steve1316.uma_android_automation.bot.isSkillEvolutionFollowUpTitle
 import com.steve1316.uma_android_automation.bot.isSkillEvolutionTitle
-import com.steve1316.uma_android_automation.bot.mayConfirmSkillEvolutionFollowUp
+import com.steve1316.uma_android_automation.bot.refusesSkillEvolutionConfirm
 import com.steve1316.uma_android_automation.bot.skillEvolutionFollowUpEvolves
+import com.steve1316.uma_android_automation.bot.skillEvolutionFollowUpFrame
 import com.steve1316.uma_android_automation.types.BoundingBox
 import com.steve1316.uma_android_automation.bot.GAME_NOT_RESPONDING
 import com.steve1316.uma_android_automation.bot.GameReopen
@@ -686,10 +686,25 @@ internal enum class PostEvolutionCutInStep { TAP, SKIP_ALREADY_GONE }
 internal fun postEvolutionCutInStep(stillCutIn: Boolean): PostEvolutionCutInStep =
     if (stillCutIn) PostEvolutionCutInStep.TAP else PostEvolutionCutInStep.SKIP_ALREADY_GONE
 
-/** Looks a POST_RUN_RESULTS screen gets without a tap before the navigation fails on it. */
-internal const val MAX_POST_RUN_REDETECTS = 3
+/** Looks in a row a POST_RUN_RESULTS screen gets without a tap before the navigation fails on it. */
+internal class PostRunRedetects {
+    var used = 0
+        private set
 
-internal fun mayRedetectPostRun(redetects: Int): Boolean = redetects < MAX_POST_RUN_REDETECTS
+    fun tryAgain(): Boolean {
+        if (used >= MAX) return false
+        used++
+        return true
+    }
+
+    fun reset() {
+        used = 0
+    }
+
+    companion object {
+        const val MAX = 3
+    }
+}
 
 /**
  * Matches OCR text from the game's close/quit confirmation dialog (Global 1.36.0 header
@@ -2266,11 +2281,9 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
     private var postRunLabelBefore: String? = null
     private var lastPostRunLabel: String? = null
 
-    /** Consecutive POST_RUN_RESULTS looks that ended without a tap ([mayRedetectPostRun]). */
-    private var postRunRedetects = 0
+    private var postRunRedetects = PostRunRedetects()
 
-    /** True once the Skill Evolution runner confirmed its picks in this navigation, with the setting on. */
-    private var skillEvolutionPicksConfirmed = false
+    private var skillEvolutionPicks = SkillEvolutionPicks()
 
     // --- Cold-start Trainee Select liveness (2026-08-10) ---
     // True while THIS launch still owes a roster verification: rotation is on, or a single-run target
@@ -2558,8 +2571,8 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         dialogTappedOnThisScreen = false
         postRunLabelBefore = null
         lastPostRunLabel = null
-        postRunRedetects = 0
-        skillEvolutionPicksConfirmed = false
+        postRunRedetects = PostRunRedetects()
+        skillEvolutionPicks = SkillEvolutionPicks()
         trainingSelectionBackPressed = false
         autoFillAlreadyDone = false
         skipToggleAlreadyDone = false
@@ -2894,7 +2907,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                     dialogTappedOnThisScreen = false
                     postRunLabelBefore = null
                     lastPostRunLabel = null
-                    postRunRedetects = 0
+                    postRunRedetects.reset()
                 }
                 val oscillationExempt =
                     detectedState == LaunchScreenState.ACTIVE_TRAINING_MENU ||
@@ -3090,7 +3103,12 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                     return NavigationResult(
                         success = false,
                         lastDetectedState = LaunchScreenState.UNKNOWN.name,
-                        failureReason = "Could not identify the current screen after $unknownLimit consecutive attempts. No known buttons or UI elements matched.",
+                        failureReason =
+                            if (currentState == LaunchScreenState.SKILL_EVOLUTION_DIALOG && skillEvolutionPicks.followUpLeftOpen) {
+                                SKILL_EVOLUTION_FOLLOW_UP_STUCK
+                            } else {
+                                "Could not identify the current screen after $unknownLimit consecutive attempts. No known buttons or UI elements matched."
+                            },
                         failedTransition = "${currentState.name} -> UNKNOWN",
                         isRecoverable = true,
                         recommendedAction = "Manually navigate to the in-career training screen and restart the queue.",
@@ -4291,7 +4309,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
      */
     private fun handleSkillEvolutionDialog(): TransitionResult {
         val evolveSkills = SettingsHelper.getBooleanSetting("runQueue", "evolveSkillsOnCompletion", true)
-        skillEvolutionPicksConfirmed = false
+        skillEvolutionPicks.enterDialog()
         val device =
             object : SkillEvolutionDevice {
                 override fun captureFrame(): SkillEvolutionFrame {
@@ -4303,16 +4321,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                         val confirmReady = confirmPt != null && isSkillEvolutionConfirmEnabled(sampler, bitmap.width, bitmap.height, confirmPt.x, confirmPt.y)
                         val hasDialog = DialogUtils.check(iu, sourceBitmap = bitmap)
                         val title = if (hasDialog) DialogUtils.getTitle(iu, bitmap, logOnMiss = false) else null
-                        val followUp = hasDialog && isAllowedSkillEvolutionFollowUpTitle(title) && (confirmReady || ButtonOk.check(iu, sourceBitmap = bitmap))
-                        return SkillEvolutionFrame(
-                            isSkillEvolutionDialog = false,
-                            isFollowUpConfirmDialog = followUp,
-                            confirmEnabled = false,
-                            blocks = emptyList(),
-                            dontEvolveRows = emptyList(),
-                            isFollowUpPending = hasDialog && !followUp && isSkillEvolutionFollowUpTitle(title),
-                            followUpEvolves = followUp && showsEvolutionsToConfirm(bitmap),
-                        )
+                        return skillEvolutionFollowUpFrame(hasDialog, title, confirmReady, { ButtonOk.check(iu, sourceBitmap = bitmap) }, { showsEvolutionsToConfirm(bitmap) })
                     }
                     val confirmEnabled = confirmPt != null && isSkillEvolutionConfirmEnabled(sampler, bitmap.width, bitmap.height, confirmPt.x, confirmPt.y)
                     val listTopY = gameY(260.0, ScreenBand.DIALOG, bitmap.width, bitmap.height).toInt().coerceIn(0, (bitmap.height - 2).coerceAtLeast(0))
@@ -4364,7 +4373,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                     return true
                 }
 
-                override fun tapConfirm(): Boolean = ButtonConfirm.click(iu)
+                override fun tapConfirm(): Boolean = skillEvolutionPicks.onConfirmTap(ButtonConfirm.click(iu), evolveSkills)
 
                 override fun tapFollowUpConfirm(): Boolean = ButtonConfirm.click(iu) || ButtonOk.click(iu) || ButtonClose.click(iu)
 
@@ -4397,23 +4406,15 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 override fun shouldStop(): Boolean = !BotService.isRunning || StartModule.queueStopRequested
             }
 
-        return when (val outcome = SkillEvolutionRunner.resolve(device, evolveSkills = evolveSkills) { MessageLog.i(TAG, it) }) {
-            SkillEvolutionOutcome.Confirmed,
-            SkillEvolutionOutcome.FallbackConfirmed,
-            -> {
-                skillEvolutionPicksConfirmed = evolveSkills
-                TransitionResult.Continue
-            }
-            SkillEvolutionOutcome.LeftDialog -> TransitionResult.Continue
-            is SkillEvolutionOutcome.Failed ->
-                TransitionResult.Failed(
-                    reason = outcome.reason,
-                    transition = "SKILL_EVOLUTION_DIALOG -> next screen",
-                    isRecoverable = true,
-                    recommendedAction = "Select skill evolutions in the game and confirm, then restart the queue.",
-                    reasonKey = STUCK_ON_SCREEN,
-                )
-        }
+        val outcome = SkillEvolutionRunner.resolve(device, evolveSkills = evolveSkills) { MessageLog.i(TAG, it) }
+        val failure = skillEvolutionPicks.failureAfter(outcome) ?: return TransitionResult.Continue
+        return TransitionResult.Failed(
+            reason = failure,
+            transition = "SKILL_EVOLUTION_DIALOG -> next screen",
+            isRecoverable = true,
+            recommendedAction = "Select skill evolutions in the game and confirm, then restart the queue.",
+            reasonKey = STUCK_ON_SCREEN,
+        )
     }
 
     /** True when [bitmap] lists evolutions to commit, as "Proceed with the selected evolutions?" does. */
@@ -7451,10 +7452,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         }
 
         val evolveSkills = SettingsHelper.getBooleanSetting("runQueue", "evolveSkillsOnCompletion", true)
-        if (!mayConfirmSkillEvolutionFollowUp(evolveSkills, skillEvolutionPicksConfirmed) &&
-            showsEvolutionsToConfirm(bitmap) &&
-            ButtonConfirm.check(iu, sourceBitmap = bitmap)
-        ) {
+        if (refusesSkillEvolutionConfirm(evolveSkills, skillEvolutionPicks.confirmed, { showsEvolutionsToConfirm(bitmap) }, { ButtonConfirm.check(iu, sourceBitmap = bitmap) })) {
             if (redetectPostRun("a skill evolution this run did not pick is waiting for Confirm")) return TransitionResult.Continue
             return TransitionResult.Failed(
                 reason = "The game asks to confirm skill evolutions the bot did not pick.",
@@ -7539,16 +7537,15 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             )
         }
         lastPostRunLabel = clickedButton
-        postRunRedetects = 0
+        postRunRedetects.reset()
         MessageLog.i(TAG, "[NAV] Post-run results screen: clicked '$clickedButton' to advance.")
         return TransitionResult.Continue
     }
 
-    /** Waits without a tap so the next loop reads the screen again; false once [MAX_POST_RUN_REDETECTS] looks are used up. */
+    /** Waits without a tap so the next loop reads the screen again; false once the looks are used up. */
     private fun redetectPostRun(why: String): Boolean {
-        if (!mayRedetectPostRun(postRunRedetects)) return false
-        postRunRedetects++
-        MessageLog.i(TAG, "[NAV] Post-run results: $why; looking again ($postRunRedetects of $MAX_POST_RUN_REDETECTS).")
+        if (!postRunRedetects.tryAgain()) return false
+        MessageLog.i(TAG, "[NAV] Post-run results: $why; looking again (${postRunRedetects.used} of ${PostRunRedetects.MAX}).")
         waitSafe(1.0)
         return true
     }
