@@ -12859,14 +12859,32 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
     }
 
     private fun readLegacyDetailsIdentity(detailsBmp: android.graphics.Bitmap): Pair<String, Int> {
-        // Crop strictly to the "Trainer <Name> (i)" pill band (avoids epithet banner above).
+        // Crop strictly to the "Trainer <Name>" band left of the circular "(i)" info button so
+        // ML Kit never glues "i" / "i)" / ")" onto trainer names (e.g. "Trainer Moxannai").
+        val bandX = 380
+        val bandY = 382
+        val maxBandW = 560.coerceAtMost(detailsBmp.width - bandX).coerceAtLeast(0)
+        val bandH = 70.coerceAtMost(detailsBmp.height - bandY).coerceAtLeast(0)
+        val clippedW =
+            if (maxBandW >= 240 && bandH >= 40) {
+                LegacyParentPicker.findTrainerInfoIconLeftX(
+                    width = maxBandW,
+                    height = bandH,
+                    rgbAt = { x, y ->
+                        val px = detailsBmp.getPixel(bandX + x, bandY + y)
+                        Triple((px shr 16) and 0xFF, (px shr 8) and 0xFF, px and 0xFF)
+                    },
+                ) ?: maxBandW
+            } else {
+                maxBandW
+            }
         var trainerOcr =
             iu.performOCROnRegion(
                 detailsBmp,
-                380,
-                382,
-                560,
-                70,
+                bandX,
+                bandY,
+                clippedW,
+                bandH,
                 useThreshold = false,
                 useGrayscale = true,
                 scale = 2.0,
@@ -12877,10 +12895,10 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             val colorFallback =
                 iu.performOCROnRegion(
                     detailsBmp,
-                    380,
-                    382,
-                    560,
-                    70,
+                    bandX,
+                    bandY,
+                    clippedW,
+                    bandH,
                     useThreshold = false,
                     useGrayscale = false,
                     scale = 2.0,
@@ -12889,6 +12907,23 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 )
             if (LegacyParentPicker.extractTrainerName(colorFallback).isNotEmpty()) {
                 trainerOcr = colorFallback
+            } else if (clippedW < maxBandW) {
+                val fullFallback =
+                    iu.performOCROnRegion(
+                        detailsBmp,
+                        bandX,
+                        bandY,
+                        maxBandW,
+                        bandH,
+                        useThreshold = false,
+                        useGrayscale = true,
+                        scale = 2.0,
+                        ocrEngine = "mlkit",
+                        debugName = "legacy_details_trainer_full",
+                    )
+                if (LegacyParentPicker.extractTrainerName(fullFallback).isNotEmpty()) {
+                    trainerOcr = fullFallback
+                }
             }
         }
         val ratingOcr =

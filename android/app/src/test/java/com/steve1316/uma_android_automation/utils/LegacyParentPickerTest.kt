@@ -539,4 +539,38 @@ class LegacyParentPickerTest {
         val readCells = navigatorSource().substringAfter("private fun readVisibleLegacyRatingCells(").substringBefore("private fun scrollLegacyGrid(")
         assertTrue(readCells.contains("LegacyParentPicker.hasRatingPillAt("), "readVisibleLegacyRatingCells must gate OCR per cell with hasRatingPillAt")
     }
+
+    @Test
+    fun findTrainerInfoIconLeftXLocatesSlateRingAndIgnoresWarmBrownTrainerText() {
+        // Synthetic 560x70 Trainer banner: warm-brown name text at x=180..280, circular slate (i) ring at x=290..340.
+        val rgb: (Int, Int) -> Triple<Int, Int, Int> = { x, y ->
+            val dx = x - 315.0
+            val dy = y - 35.0
+            val dist = kotlin.math.hypot(dx, dy)
+            when {
+                // Dark slate-purple ring (radius 22..26): cool tone (b > r, luma < 120).
+                dist in 21.5..26.5 -> Triple(88, 86, 114)
+                // Warm-brown trainer name glyphs at x=180..280 (r >> b): must NEVER trigger cool-ring detection.
+                x in 180..280 && y in 18..52 -> Triple(121, 64, 22)
+                // Warm-brown 'i' inside ring:
+                x in 312..318 && y in 20..50 -> Triple(121, 64, 22)
+                else -> Triple(240, 238, 232)
+            }
+        }
+        val cutX = LegacyParentPicker.findTrainerInfoIconLeftX(560, 70, rgb)
+        assertNotNull(cutX, "Must locate the circular slate (i) ring left edge")
+        assertTrue(cutX!! in 285..292, "Cut X=$cutX must land strictly between trainer text (<=280) and (i) ring (>=290)")
+
+        // Without any (i) ring, returns null so caller keeps full crop width.
+        val noRing =
+            LegacyParentPicker.findTrainerInfoIconLeftX(
+                width = 560,
+                height = 70,
+                rgbAt = { x, y -> if (x in 180..280 && y in 18..52) Triple(121, 64, 22) else Triple(240, 238, 232) },
+            )
+        assertNull(noRing)
+
+        val readDetails = navigatorSource().substringAfter("private fun readLegacyDetailsIdentity(").substringBefore("private fun dismissSkillDetailsOverlayIfOpen(")
+        assertTrue(readDetails.contains("LegacyParentPicker.findTrainerInfoIconLeftX("), "readLegacyDetailsIdentity must clip OCR left of the (i) info icon")
+    }
 }

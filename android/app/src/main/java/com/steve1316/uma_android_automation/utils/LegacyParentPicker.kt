@@ -690,6 +690,50 @@ object LegacyParentPicker {
     }
 
     private val trainerField = Regex("""Trainer\s+(.+)""", RegexOption.IGNORE_CASE)
+
+    /**
+     * Locates the left X coordinate (relative to the `Trainer <Name> (i)` crop region) of the
+     * circular dark-slate `(i)` info-button ring so OCR crops strictly to the left of `(i)` and
+     * never glues `i` / `i)` / `)` onto trainer names (e.g. `Trainer Moxannai`).
+     */
+    fun findTrainerInfoIconLeftX(
+        width: Int,
+        height: Int,
+        rgbAt: (x: Int, y: Int) -> Triple<Int, Int, Int>,
+        minLeftX: Int = 170,
+    ): Int? {
+        if (width < 240 || height < 40) return null
+        val coolCounts = IntArray(width)
+        val startX = minLeftX.coerceIn(0, width - 1)
+        for (x in startX until width) {
+            var count = 0
+            for (y in 0 until height) {
+                val (r, g, b) = rgbAt(x, y)
+                val luma = (r * 77 + g * 150 + b * 29) shr 8
+                if (luma < 135 && b >= r - 2) count++
+            }
+            coolCounts[x] = count
+        }
+        val minArc = (height * 10 / 70).coerceAtLeast(6)
+        val minSpanPx = (height * 40 / 70).coerceAtLeast(24)
+        val maxSpanPx = (height * 62 / 70).coerceAtLeast(36)
+        for (left in startX until (width - minSpanPx)) {
+            if (coolCounts[left] < minArc) continue
+            for (span in minSpanPx..maxSpanPx) {
+                val right = left + span
+                if (right >= width) break
+                if (coolCounts[right] < minArc) continue
+                var ringCols = 0
+                for (x in left..right) {
+                    if (coolCounts[x] >= 4) ringCols++
+                }
+                if (ringCols * 4 >= (span + 1) * 3) {
+                    return (left - 2).coerceAtLeast(minLeftX)
+                }
+            }
+        }
+        return null
+    }
     private val infoIcon =
         Regex(
             """\s*(?:[\(\[\{]\s*[i1l!|j]\s*[\)\]\}]?|[i1l!|j]\s*[\)\]\}]|[ⓘℹ①©®])[\s\p{Punct}]*$""",
