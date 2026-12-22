@@ -1,5 +1,12 @@
 import type { Settings } from "../context/BotStateContext"
+import { CUSTOM_PRESET_BUNDLE_KIND, CUSTOM_PRESET_SCHEMA_VERSION, CUSTOM_PRESET_SINGLE_KIND } from "./customPresets"
 import { applyMigrations, BUNDLED_DATA_KEYS, deepMerge, withBundledData } from "./settingsUtils"
+
+export const CUSTOM_PRESET_IMPORT_MISROUTE_MESSAGE = "This file is a custom preset export, not a full settings file. Import it from Select Trainee > Import."
+
+export function isCustomPresetMisrouteError(error: unknown): boolean {
+    return error instanceof Error && error.message === CUSTOM_PRESET_IMPORT_MISROUTE_MESSAGE
+}
 
 /** The true outcome of a settings import: the player must be able to tell these apart (see docs/UI_TRUTHFULNESS.md rule 3). */
 export type ImportSettingsOutcome = "success" | "partial" | "failure"
@@ -147,6 +154,16 @@ const deepEqual = (a: any, b: any): boolean => {
 export function prepareSettingsForImport(rawParsed: unknown, defaults: Settings, current: Settings): { settings: Settings; profileCount: number } {
     if (!isPlainObject(rawParsed)) {
         throw new Error("Settings file must contain a JSON object.")
+    }
+
+    const isBareCustomPreset =
+        rawParsed.kind === undefined &&
+        rawParsed.schemaVersion === CUSTOM_PRESET_SCHEMA_VERSION &&
+        typeof rawParsed.name === "string" &&
+        typeof rawParsed.scenario === "string" &&
+        isPlainObject(rawParsed.overrides)
+    if (rawParsed.kind === CUSTOM_PRESET_SINGLE_KIND || rawParsed.kind === CUSTOM_PRESET_BUNDLE_KIND || isBareCustomPreset) {
+        throw new Error(CUSTOM_PRESET_IMPORT_MISROUTE_MESSAGE)
     }
 
     const { profiles, ...settingsPayload } = rawParsed

@@ -452,7 +452,15 @@ export interface Settings {
         // presets) the in-game Trainee Select matcher must skip. A bare base-name target is
         // outfit-insensitive, so without this the bot can pick the wrong owned outfit. Derived on
         // preset pick; empty/absent for outfit-specific entries and pre-existing configs.
-        traineeRotation: { inGameName: string; presetKey: string; scenario: string; excludeOutfits?: string[]; supportDeckIndex?: number; preferredBorrowName?: string }[]
+        traineeRotation: {
+            inGameName: string
+            presetKey: string
+            scenario: string
+            excludeOutfits?: string[]
+            supportDeckIndex?: number
+            preferredBorrowName?: string
+            customPresetName?: string
+        }[]
     }
 
     // Scenario specific overrides

@@ -1,14 +1,32 @@
 import { Settings } from "../context/BotStateContext"
 import { characterPresets } from "../data/characterPresets"
 import characterOutfits from "../data/character_outfits.json"
-import { parsePresetName, presetTraineeName } from "./presetNames"
+import {
+    isCustomPresetKey,
+    parseCustomPresetId,
+    parsePresetName,
+    presetTraineeName,
+    type CustomPresetRef,
+} from "./presetNames"
+import { applyCustomPresetToSettings, type CustomPreset } from "./customPresets"
 import { presetObjectiveOf } from "./adaptiveSkillPolicy"
 import { formatSettingsForLog } from "./formatSettingsForLog"
 import { presetMoodFloorOf } from "./moodFloorPolicy"
 import { keepPersonalSettings } from "./personalSettings"
 import { BUNDLED_DATA_KEYS, convertSettingsToBatch, normalizeSkillPlanDefaults } from "./settingsUtils"
 
-export { parsePresetName, presetLine, presetOutfitLabel, presetSubtitle, presetTraineeName } from "./presetNames"
+export {
+    CUSTOM_PRESET_KEY_PREFIX,
+    isCustomPresetKey,
+    parseCustomPresetId,
+    parsePresetName,
+    presetLine,
+    presetOutfitLabel,
+    presetSubtitle,
+    presetTraineeName,
+    toCustomPresetKey,
+    type CustomPresetRef,
+} from "./presetNames"
 
 /**
  * One trainee in a rotation cycle. Mirrors `Settings["runQueue"]["traineeRotation"]`.
@@ -30,6 +48,8 @@ export interface RotationEntry {
     supportDeckIndex?: number
     /** Optional preferred Smart Borrow card or character name for this rotation entry; blank falls back to the queue borrow. */
     preferredBorrowName?: string
+    /** Cached display name when presetKey is "custom:<id>", used only for UI/error copy if the custom preset is later deleted. */
+    customPresetName?: string
 }
 
 /** Base character name, for "did the picked character actually change?" comparisons. */
@@ -43,8 +63,10 @@ export function baseCharacter(presetName: string): string {
  * outfit-insensitive in the Kotlin matcher). Resolves `traineeName` first, so a variant display name
  * never leaks a phantom "[Variant] Name" outfit into the selection target.
  */
-export function deriveInGameName(presetName: string): string {
-    const { base, outfit } = parsePresetName(presetTraineeName(presetName))
+export function deriveInGameName(presetName: string, customPresets?: readonly CustomPresetRef[]): string {
+    const canonical = presetTraineeName(presetName, customPresets)
+    if (!canonical) return ""
+    const { base, outfit } = parsePresetName(canonical)
     return outfit ? `[${outfit}] ${base}` : base
 }
 
@@ -54,8 +76,9 @@ const squashName = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, ""
  * Outfits a bare base-name target must skip: all the outfit data (unreleased included) or presets name,
  * except the base card. Outfit targets get none; build-variant presets ("(Some Build)") count as bare.
  */
-export function deriveExcludeOutfits(presetName: string): string[] {
-    const canonical = presetTraineeName(presetName)
+export function deriveExcludeOutfits(presetName: string, customPresets?: readonly CustomPresetRef[]): string[] {
+    const canonical = presetTraineeName(presetName, customPresets)
+    if (!canonical) return []
     if (parsePresetName(canonical).outfit) return []
     const base = baseCharacter(canonical)
     const outfits = new Set<string>()
@@ -80,19 +103,91 @@ export function deriveExcludeOutfits(presetName: string): string[] {
  *
  * Updates `inGameName` whenever the field is blank or the selected character/outfit changes
  * (including switching between outfits of the same character), while preserving a user-customized
- * name when only the scenario changes for the same character and outfit.
+ * name when only the scenario changes for the same character and outfit. Universal custom presets
+ * (empty `traineeName`) preserve the row's existing `inGameName` and `excludeOutfits`.
  */
-export function patchRotationEntryForPreset(entry: RotationEntry, presetName: string, scenario: string): Partial<RotationEntry> {
-    const nextInGameName = deriveInGameName(presetName)
+export function patchRotationEntryForPreset(
+    entry: RotationEntry,
+    presetName: string,
+    scenario: string,
+    customPresets?: readonly CustomPresetRef[]
+): Partial<RotationEntry> {
+    const customId = parseCustomPresetId(presetName)
+    const customPreset = customId !== null ? customPresets?.find((p) => p.id === customId) : undefined
+    const customPresetName = customPreset?.name
+    const isUniversalCustom = customPreset !== undefined && customPreset.traineeName.trim() === ""
     const patch: Partial<RotationEntry> = {
         presetKey: presetName,
         scenario,
-        excludeOutfits: deriveExcludeOutfits(presetName),
+        customPresetName,
     }
-    if (!entry.inGameName.trim() || deriveInGameName(entry.presetKey) !== nextInGameName) {
-        patch.inGameName = nextInGameName
+    if (!isUniversalCustom) {
+        const nextInGameName = deriveInGameName(presetName, customPresets)
+        patch.excludeOutfits = deriveExcludeOutfits(presetName, customPresets)
+        if (!entry.inGameName.trim() || deriveInGameName(entry.presetKey, customPresets) !== nextInGameName) {
+            patch.inGameName = nextInGameName
+        }
     }
     return patch
+}
+
+/**
+ * Reconciles rotation entries that reference custom presets against the latest custom preset metadata.
+ *
+ * When a trainee-specific custom preset is overwritten to target a different base character (or a slot's
+ * `inGameName` is blank), refreshes `inGameName` and `excludeOutfits` from the preset. Also keeps
+ * `customPresetName` synchronized with `custom.name`. Preserves original entry references when unchanged.
+ */
+export function reconcileRotationEntriesForCustomPresets(
+    rotation: readonly RotationEntry[],
+    customPresets: readonly CustomPresetRef[],
+): { rotation: RotationEntry[]; changed: boolean } {
+    let changed = false
+    const nextRotation = rotation.map((entry) => {
+        if (!isCustomPresetKey(entry.presetKey)) return entry
+        const customId = parseCustomPresetId(entry.presetKey)
+        const custom = customId ? customPresets.find((p) => p.id === customId) : undefined
+        if (!custom) return entry
+
+        let nextInGameName = entry.inGameName
+        let nextExcludeOutfits = entry.excludeOutfits
+        let entryChanged = false
+
+        const customTrainee = custom.traineeName.trim()
+        if (customTrainee !== "") {
+            const strippedInGame = entry.inGameName.trim().replace(/^\[[^\]]+\]\s*/, "")
+            if (!entry.inGameName.trim() || squashName(baseCharacter(strippedInGame)) !== squashName(baseCharacter(customTrainee))) {
+                const derivedInGame = deriveInGameName(entry.presetKey, customPresets)
+                const derivedExcludes = deriveExcludeOutfits(entry.presetKey, customPresets)
+                if (nextInGameName !== derivedInGame) {
+                    nextInGameName = derivedInGame
+                    entryChanged = true
+                }
+                const prevExcludes = entry.excludeOutfits ?? []
+                const excludesEqual = prevExcludes.length === derivedExcludes.length && prevExcludes.every((val, idx) => val === derivedExcludes[idx])
+                if (!excludesEqual) {
+                    nextExcludeOutfits = derivedExcludes
+                    entryChanged = true
+                }
+            }
+        }
+
+        let nextCustomPresetName = entry.customPresetName
+        if (nextCustomPresetName !== custom.name) {
+            nextCustomPresetName = custom.name
+            entryChanged = true
+        }
+
+        if (!entryChanged) return entry
+        changed = true
+        return {
+            ...entry,
+            inGameName: nextInGameName,
+            ...(nextExcludeOutfits !== undefined ? { excludeOutfits: nextExcludeOutfits } : {}),
+            customPresetName: nextCustomPresetName,
+        }
+    })
+    return { rotation: nextRotation, changed }
 }
 
 export interface RotationBatchRow {
@@ -101,11 +196,19 @@ export interface RotationBatchRow {
     value: unknown
 }
 
+export interface MissingRotationPreset {
+    index: number
+    presetKey: string
+    scenario: string
+    reason?: "deleted_custom_preset" | "scenario_mismatch"
+    displayName?: string
+}
+
 export interface BuildRotationResult {
     /** Namespaced rows to persist: `rot{i}_{category}` so the Kotlin queue can copy them verbatim. */
     rows: RotationBatchRow[]
     /** Entries whose (presetKey, scenario) did not resolve to a preset — a config error to surface. */
-    missing: { index: number; presetKey: string; scenario: string }[]
+    missing: MissingRotationPreset[]
 }
 
 // Categories that must NEVER be swapped per-trainee: they hold the queue/rotation control state
@@ -141,11 +244,52 @@ const SNAPSHOT_KEY_DENYLIST = new Set([...BUNDLED_DATA_KEYS.map(([category, key]
  * @param base     the settings to merge each preset onto (the user's live settings at queue start).
  * @param rotation the ordered trainee cycle.
  */
-export function buildRotationSnapshotRows(base: Settings, rotation: RotationEntry[]): BuildRotationResult {
+export function buildRotationSnapshotRows(base: Settings, rotation: RotationEntry[], customPresets: readonly CustomPreset[] = []): BuildRotationResult {
     const rows: RotationBatchRow[] = []
     const missing: BuildRotationResult["missing"] = []
 
     rotation.forEach((entry, i) => {
+        if (isCustomPresetKey(entry.presetKey)) {
+            const customId = parseCustomPresetId(entry.presetKey)
+            const custom = customId ? customPresets.find((p) => p.id === customId) : undefined
+            if (!custom) {
+                missing.push({
+                    index: i,
+                    presetKey: entry.presetKey,
+                    scenario: entry.scenario,
+                    reason: "deleted_custom_preset",
+                    ...(entry.customPresetName ? { displayName: entry.customPresetName } : {}),
+                })
+                return
+            }
+            if (custom.scenario !== entry.scenario) {
+                missing.push({
+                    index: i,
+                    presetKey: entry.presetKey,
+                    scenario: entry.scenario,
+                    reason: "scenario_mismatch",
+                    displayName: custom.name,
+                })
+                return
+            }
+
+            const effectiveEntry = reconcileRotationEntriesForCustomPresets([entry], customPresets).rotation[0]
+            const merged = applyCustomPresetToSettings(base, custom, { rotationEntry: effectiveEntry })
+            if (merged.misc) {
+                try {
+                    merged.misc.formattedSettingsString = formatSettingsForLog(merged)
+                } catch {
+                    merged.misc.formattedSettingsString = ""
+                }
+            }
+
+            const batch = convertSettingsToBatch(merged).filter((r) => !SNAPSHOT_DENYLIST.has(r.category) && !SNAPSHOT_KEY_DENYLIST.has(`${r.category}.${r.key}`))
+            for (const r of batch) {
+                rows.push({ category: `rot${i}_${r.category}`, key: r.key, value: r.value })
+            }
+            return
+        }
+
         const preset = characterPresets.find((p) => p.name === entry.presetKey && p.scenario === entry.scenario)
         if (!preset) {
             missing.push({ index: i, presetKey: entry.presetKey, scenario: entry.scenario })

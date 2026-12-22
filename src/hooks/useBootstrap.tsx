@@ -5,6 +5,7 @@ import { MessageLogContext, MessageLogProviderProps } from "../context/MessageLo
 import { useSettings } from "../context/SettingsContext"
 import { logWithTimestamp, logErrorWithTimestamp } from "../lib/logger"
 import { databaseManager, DatabaseRace, DatabaseRaceVenue, DatabaseSkill } from "../lib/database"
+import { customPresetsStore } from "../lib/customPresetsStore"
 import racesData from "../data/races.json"
 import skillsData from "../data/skills.json"
 import charactersData from "../data/characters.json"
@@ -41,6 +42,11 @@ export const useBootstrap = () => {
             try {
                 logWithTimestamp("[Bootstrap] Initializing database and populating table data...")
                 await databaseManager.initialize()
+                try {
+                    await customPresetsStore.hydrate()
+                } catch (error) {
+                    logErrorWithTimestamp("[Bootstrap] Failed to hydrate custom presets:", error)
+                }
                 await populateRacesData()
                 await populateSkillsData()
                 await populateEventData()

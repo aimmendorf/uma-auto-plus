@@ -10,6 +10,7 @@ import { startTiming } from "../lib/performanceLogger"
 import { logWithTimestamp, logErrorWithTimestamp } from "../lib/logger"
 import { deepMerge, convertSettingsToBatch, applyMigrations, withBundledData, changedSettingsRows, rememberPersistedRows, PersistedSettingsRows, BUNDLED_DATA_KEYS } from "../lib/settingsUtils"
 import { buildRotationSnapshotRows, BuildRotationResult } from "../lib/rotationSnapshots"
+import { customPresetsStore } from "../lib/customPresetsStore"
 import { LaunchBarrierResult, launchConfigIdentity, identityFromRows, verifyLaunchConfigPersisted } from "../lib/launchConfig"
 import { performSettingsImport, ImportSettingsResult, ImportedProfile } from "../lib/settingsImport"
 import { diagnosticRequest, markDiagnosticClearedByImport, requestDiagnostic } from "../lib/diagnosticLaunch"
@@ -611,7 +612,9 @@ export const useSettingsManager = () => {
             if (!rq?.enableTraineeRotation || !rq.traineeRotation?.length) {
                 return []
             }
-            const { rows, missing } = buildRotationSnapshotRows(live, rq.traineeRotation)
+            const customPresets = await customPresetsStore.getAll()
+            if (!mayPrepare()) return null
+            const { rows, missing } = buildRotationSnapshotRows(live, rq.traineeRotation, customPresets)
             if (rows.length > 0) {
                 await databaseManager.saveSettingsBatch(rows)
                 if (!mayPrepare()) return null
