@@ -2218,6 +2218,65 @@ class SkillPlanPurchasingTest {
         private val paceChaserSavvy = data(201532, "Pace Chaser Savvy ○", 20011, "distance_rate>=50&order_rate<=60")
 
         // The validation career's axes: Long / Late Surger / Turf.
+        @Test
+        fun `automatic recovery respects raw weather precondition without rejecting a compatible alternate distance`() {
+            val rainy = CourseConditionFilter.fromSettings(weather = "rainy")
+            fun accepts(skill: SkillData) = isRecoveryInjectionCandidate(skill, TrackDistance.LONG, RunningStyle.LATE_SURGER, TrackSurface.TURF, rainy)
+            assertFalse(accepts(deepBreaths.copy(precondition = "weather==1")))
+            assertTrue(accepts(deepBreaths.copy(precondition = "weather==3")))
+            assertTrue(accepts(deepBreaths.copy(condition = "distance_type==3@distance_type==4&phase>=1")))
+            assertTrue(candidateUnderLongLate(deepBreaths.copy(precondition = "weather==1")))
+        }
+
+        @Test
+        fun `excluded green cannot block adaptive Finish but an active unrestricted knapsack tail can spend it`() {
+            val course = CourseConditionFilter.fromSettings(rotation = "right")
+            val green = data(1, "Green", 10011, "rotation==2")
+            fun decision(tail: CareerEndTailFilter, expectedAffordable: Int, filter: CourseConditionFilter = course): FinalizeDecision {
+                val allowed = SkillPlan.knapsackTailAllows(tail, green, null, null, null, filter)
+                val candidate = RemainingCandidate(green.name, 100, false, false, false, false, false, allowed)
+                val remaining = classifyRemainingCandidates(listOf(candidate), 250, false)
+                assertEquals(expectedAffordable, remaining.affordableCount)
+                val evidence = FinalizeEvidence(
+                    sessionOutcome = SkillSpendOutcome.NOTHING_TO_BUY, trigger = SkillCheckTrigger.CAREER_COMPLETE, planKey = "careerComplete",
+                    scanComplete = true, plannerComplete = true, confirmationComplete = true, fallbackAttempted = false, verifiedRemainingSp = 250,
+                    eligibleCandidateCount = remaining.eligibleCount, affordableEligibleCandidateCount = remaining.affordableCount,
+                    cheapestAffordableEligibleName = remaining.cheapestAffordableName, cheapestAffordableEligiblePrice = remaining.cheapestAffordablePrice,
+                    cheapestEligiblePrice = remaining.cheapestEligiblePrice, excludedByReason = remaining.excludedByReason, timestampMs = 1L,
+                )
+                return evaluateCareerFinalization(SkillSpendMode.ADAPTIVE, 250, evidence, retryUsed = false).decision
+            }
+            val rank = SkillSpendObjective.RANK
+            val end = SkillCheckTrigger.CAREER_COMPLETE
+            assertEquals(FinalizeDecision.FINISH, decision(careerEndTailFilter(rank, end, false, true), 0))
+            assertEquals(FinalizeDecision.FINISH, decision(careerEndTailFilter(SkillSpendObjective.SPARKS, end, true, true), 0))
+            assertEquals(FinalizeDecision.FINISH, decision(careerEndTailFilter(rank, SkillCheckTrigger.HIGH_WATER, true, true), 0))
+            assertEquals(FinalizeDecision.RETRY_SPEND, decision(careerEndTailFilter(rank, end, true, true), 1))
+            assertEquals(FinalizeDecision.RETRY_SPEND, decision(CareerEndTailFilter.PROFILE, 1, CourseConditionFilter.ANY))
+        }
+
+        @Test
+        fun `knapsack records sessionCourseTail before the zero-budget early return`() {
+            val skillPlanPath =
+                listOf(
+                    java.io.File("src/main/java/com/steve1316/uma_android_automation/bot/SkillPlan.kt"),
+                    java.io.File("app/src/main/java/com/steve1316/uma_android_automation/bot/SkillPlan.kt"),
+                    java.io.File("android/app/src/main/java/com/steve1316/uma_android_automation/bot/SkillPlan.kt"),
+                ).first { it.isFile }
+            val body =
+                skillPlanPath.readText()
+                    .substringAfter("private fun getSkillsToBuyOptimizeKnapsackStrategy(")
+                    .substringBefore("private fun getSkillsToBuyCareerEndFallback(")
+            val recordIdx = body.indexOf("sessionCourseTail = tailFilter")
+            val zeroBudgetIdx = body.indexOf("if (availableSkillPoints <= 0) return")
+            assertTrue(recordIdx >= 0, "knapsack must record sessionCourseTail")
+            assertTrue(zeroBudgetIdx >= 0, "knapsack must retain zero-budget early return")
+            assertTrue(
+                recordIdx < zeroBudgetIdx,
+                "sessionCourseTail must be recorded before the zero-budget return so a dead tap after 0-SP planned buys still honors careerEndBuyAnySkill=true",
+            )
+        }
+
         private fun candidateUnderLongLate(skill: SkillData): Boolean =
             isRecoveryInjectionCandidate(skill, TrackDistance.LONG, RunningStyle.LATE_SURGER, TrackSurface.TURF)
 
@@ -2858,6 +2917,350 @@ class SkillPlanPurchasingTest {
         fun `ready-to-evolve skills respect the budget`() {
             val result = calculateCommonPurchases(candidates(340), 300, settings)
             assertFalse(result.any { it.first == "Ready" })
+        }
+    }
+
+    @Nested
+    @DisplayName("Grandmasters mid-career velocity ramp and group progress parsing")
+    inner class GrandmastersVelocityRampTests {
+        private fun velSkill(id: Int, name: String, iconId: Int = 20011, cost: Int = 160): SkillData =
+            SkillData(
+                id = id,
+                name = name,
+                description = "Increase velocity.",
+                iconId = iconId,
+                cost = cost,
+                evalPt = 217,
+                condition = "",
+                precondition = "",
+                bIsInheritedUnique = false,
+                communityTier = 1,
+                upgrade = null,
+                downgrade = null,
+            )
+
+        private val chains: Map<String, List<String>> =
+            mapOf(
+                "Medium Straightaways ○" to listOf("Medium Straightaways ○", "Medium Straightaways ◎"),
+                "Medium Straightaways ◎" to listOf("Medium Straightaways ○", "Medium Straightaways ◎"),
+                "Fast-Paced" to listOf("Fast-Paced", "Escape Artist"),
+                "Escape Artist" to listOf("Fast-Paced", "Escape Artist"),
+            )
+
+        private val skillTable: Map<String, SkillData> =
+            mapOf(
+                "Medium Straightaways ○" to velSkill(201102, "Medium Straightaways ○", cost = 100),
+                "Medium Straightaways ◎" to velSkill(201101, "Medium Straightaways ◎", cost = 110),
+                "Fast-Paced" to velSkill(200542, "Fast-Paced", cost = 180),
+                "Escape Artist" to velSkill(200541, "Escape Artist", iconId = 20012, cost = 180),
+                "Straightaway Adept" to velSkill(200362, "Straightaway Adept", cost = 170),
+                "Up-Tempo" to velSkill(200722, "Up-Tempo", cost = 160),
+                "Playtime's Over!" to velSkill(201661, "Playtime's Over!", cost = 160),
+                "Graceful Gait" to velSkill(202532, "Graceful Gait", cost = 180),
+                "Corner Adept ○" to velSkill(200332, "Corner Adept ○", cost = 180),
+                "Firm Conditions ○" to
+                    SkillData(200152, "Firm Conditions ○", "Increase performance on firm ground.", 10031, 90, 129, "", "", false, 0, 200151, 200153),
+            )
+
+        @Test
+        fun `same-chain circle, double-circle, and gold count as one velocity stack and never upgrade mid-career`() {
+            // Owning ○ + ◎ + Gold of only 2 distinct chains yields 2, never 4.
+            val owned = setOf("Medium Straightaways ○", "Medium Straightaways ◎", "Fast-Paced", "Escape Artist", "Firm Conditions ○")
+            assertEquals(2, SkillPlan.countDistinctVelocityChains(owned, { skillTable[it] }, chains))
+
+            // Attempting to pick upgrades of already-owned chains or two tiers of one chain is blocked.
+            val candidates =
+                listOf(
+                    SkillPlan.VelocityRampCandidate("Medium Straightaways ◎", price = 66, discount = 0.4, evaluationPoints = 174, priorityIndex = 0, isVelocity = true),
+                    SkillPlan.VelocityRampCandidate("Escape Artist", price = 108, discount = 0.4, evaluationPoints = 508, priorityIndex = 1, isVelocity = true),
+                    SkillPlan.VelocityRampCandidate("Straightaway Adept", price = 102, discount = 0.4, evaluationPoints = 217, priorityIndex = 2, isVelocity = true),
+                    SkillPlan.VelocityRampCandidate("Up-Tempo", price = 112, discount = 0.3, evaluationPoints = 217, priorityIndex = 3, isVelocity = true),
+                    SkillPlan.VelocityRampCandidate("Playtime's Over!", price = 112, discount = 0.3, evaluationPoints = 217, priorityIndex = 4, isVelocity = true),
+                    SkillPlan.VelocityRampCandidate("Graceful Gait", price = 108, discount = 0.4, evaluationPoints = 217, priorityIndex = 5, isVelocity = true),
+                )
+            val picks =
+                SkillPlan.selectGrandmastersMidCareerVelocitySkills(
+                    candidates = candidates,
+                    ownedSkillNames = owned,
+                    skillDataOf = { skillTable[it] },
+                    upgradeChains = chains,
+                    budget = 1000,
+                    day = 28,
+                )
+            // 2 already owned -> buys at most 3 distinct new chains, prioritizing 40% discounted cheapest first, skipping ◎/Gold of owned chains.
+            assertEquals(listOf("Straightaway Adept", "Graceful Gait", "Up-Tempo"), picks.map { it.first })
+        }
+
+        @Test
+        fun `before day 36 only discounted velocity skills are bought and from day 36 unhinted fallback completes the 5-chain cap`() {
+            val candidates =
+                listOf(
+                    SkillPlan.VelocityRampCandidate("Straightaway Adept", price = 102, discount = 0.4, evaluationPoints = 217, priorityIndex = 0, isVelocity = true),
+                    SkillPlan.VelocityRampCandidate("Fast-Paced", price = 180, discount = 0.0, evaluationPoints = 217, priorityIndex = 1, isVelocity = true),
+                    SkillPlan.VelocityRampCandidate("Escape Artist", price = 180, discount = 0.0, evaluationPoints = 508, priorityIndex = 2, isVelocity = true),
+                    SkillPlan.VelocityRampCandidate("Up-Tempo", price = 112, discount = 0.3, evaluationPoints = 217, priorityIndex = 3, isVelocity = true),
+                    SkillPlan.VelocityRampCandidate("Graceful Gait", price = 180, discount = 0.0, evaluationPoints = 217, priorityIndex = 4, isVelocity = true),
+                )
+            val earlyPicks =
+                SkillPlan.selectGrandmastersMidCareerVelocitySkills(
+                    candidates = candidates,
+                    ownedSkillNames = emptySet(),
+                    skillDataOf = { skillTable[it] },
+                    upgradeChains = chains,
+                    budget = 600,
+                    day = 22,
+                )
+            assertEquals(listOf("Straightaway Adept", "Up-Tempo"), earlyPicks.map { it.first }, "early turn skips 0% unhinted skills")
+
+            // On day 36 with 3 already owned, unhinted fallback buys only 2 distinct chains (never both Fast-Paced and Escape Artist from the same chain).
+            val latePicks =
+                SkillPlan.selectGrandmastersMidCareerVelocitySkills(
+                    candidates = candidates,
+                    ownedSkillNames = setOf("Straightaway Adept", "Up-Tempo", "Playtime's Over!"),
+                    skillDataOf = { skillTable[it] },
+                    upgradeChains = chains,
+                    budget = 900,
+                    day = 36,
+                )
+            assertEquals(listOf("Fast-Paced", "Graceful Gait"), latePicks.map { it.first })
+        }
+
+        @Test
+        fun `unread date fails closed to discount-only and skips unhinted candidates`() {
+            val candidates =
+                listOf(
+                    SkillPlan.VelocityRampCandidate("Straightaway Adept", price = 102, discount = 0.4, evaluationPoints = 217, priorityIndex = 0, isVelocity = true),
+                    SkillPlan.VelocityRampCandidate("Fast-Paced", price = 180, discount = 0.0, evaluationPoints = 217, priorityIndex = 1, isVelocity = true),
+                    SkillPlan.VelocityRampCandidate("Up-Tempo", price = 112, discount = 0.3, evaluationPoints = 217, priorityIndex = 2, isVelocity = true),
+                    SkillPlan.VelocityRampCandidate("Graceful Gait", price = 180, discount = 0.0, evaluationPoints = 217, priorityIndex = 3, isVelocity = true),
+                )
+            for (unreadDay in listOf(0, -1)) {
+                val picks =
+                    SkillPlan.selectGrandmastersMidCareerVelocitySkills(
+                        candidates = candidates,
+                        ownedSkillNames = emptySet(),
+                        skillDataOf = { skillTable[it] },
+                        upgradeChains = chains,
+                        budget = 1000,
+                        day = unreadDay,
+                    )
+                assertEquals(
+                    listOf("Straightaway Adept", "Up-Tempo"),
+                    picks.map { it.first },
+                    "day $unreadDay must skip 0% unhinted candidates",
+                )
+            }
+        }
+
+        @Test
+        fun `evaluationPointRatio breaks ties regardless of input order when discount, price, and priorityIndex match`() {
+            val lowEval =
+                SkillPlan.VelocityRampCandidate(
+                    name = "Graceful Gait",
+                    price = 108,
+                    discount = 0.4,
+                    evaluationPoints = 217,
+                    priorityIndex = Int.MAX_VALUE,
+                    isVelocity = true,
+                )
+            val highEval =
+                SkillPlan.VelocityRampCandidate(
+                    name = "Up-Tempo",
+                    price = 108,
+                    discount = 0.4,
+                    evaluationPoints = 508,
+                    priorityIndex = Int.MAX_VALUE,
+                    isVelocity = true,
+                )
+            val lowFirst =
+                SkillPlan.selectGrandmastersMidCareerVelocitySkills(
+                    candidates = listOf(lowEval, highEval),
+                    ownedSkillNames = emptySet(),
+                    skillDataOf = { skillTable[it] },
+                    upgradeChains = chains,
+                    budget = 1000,
+                    day = 28,
+                )
+            val highFirst =
+                SkillPlan.selectGrandmastersMidCareerVelocitySkills(
+                    candidates = listOf(highEval, lowEval),
+                    ownedSkillNames = emptySet(),
+                    skillDataOf = { skillTable[it] },
+                    upgradeChains = chains,
+                    budget = 1000,
+                    day = 28,
+                )
+            assertEquals(listOf("Up-Tempo", "Graceful Gait"), lowFirst.map { it.first })
+            assertEquals(listOf("Up-Tempo", "Graceful Gait"), highFirst.map { it.first })
+        }
+
+        @Test
+        fun `planned velocity candidate beats equal strategy-pool candidate while pool fills remaining slots up to 5`() {
+            val poolNames =
+                setOf(
+                    "Corner Adept ○",
+                    "Fast-Paced",
+                    "Graceful Gait",
+                    "Medium Straightaways ○",
+                    "Playtime's Over!",
+                )
+            val candidates =
+                listOf(
+                    SkillPlan.VelocityRampCandidate("Corner Adept ○", price = 108, discount = 0.4, evaluationPoints = 217, priorityIndex = Int.MAX_VALUE, isVelocity = true),
+                    SkillPlan.VelocityRampCandidate("Fast-Paced", price = 108, discount = 0.4, evaluationPoints = 217, priorityIndex = Int.MAX_VALUE, isVelocity = true),
+                    SkillPlan.VelocityRampCandidate("Graceful Gait", price = 108, discount = 0.4, evaluationPoints = 217, priorityIndex = Int.MAX_VALUE, isVelocity = true),
+                    SkillPlan.VelocityRampCandidate("Medium Straightaways ○", price = 108, discount = 0.4, evaluationPoints = 217, priorityIndex = Int.MAX_VALUE, isVelocity = true),
+                    SkillPlan.VelocityRampCandidate("Playtime's Over!", price = 108, discount = 0.4, evaluationPoints = 217, priorityIndex = Int.MAX_VALUE, isVelocity = true),
+                    SkillPlan.VelocityRampCandidate("Up-Tempo", price = 108, discount = 0.4, evaluationPoints = 217, priorityIndex = 0, isVelocity = true),
+                )
+            val picks =
+                SkillPlan.selectGrandmastersMidCareerVelocitySkills(
+                    candidates = candidates,
+                    ownedSkillNames = emptySet(),
+                    skillDataOf = { skillTable[it] },
+                    upgradeChains = chains,
+                    budget = 1000,
+                    day = 28,
+                )
+            assertEquals(5, picks.size)
+            assertEquals("Up-Tempo", picks.first().first)
+            assertEquals(5, picks.map { it.first }.distinct().size)
+            assertTrue(picks.drop(1).all { it.first in poolNames })
+        }
+
+        @Test
+        fun `planned velocity candidate beats cheaper more-discounted pool candidate when slots are limited`() {
+            val candidates =
+                listOf(
+                    SkillPlan.VelocityRampCandidate(
+                        name = "Straightaway Adept",
+                        price = 102,
+                        discount = 0.4,
+                        evaluationPoints = 217,
+                        priorityIndex = Int.MAX_VALUE,
+                        isVelocity = true,
+                    ),
+                    SkillPlan.VelocityRampCandidate(
+                        name = "Fast-Paced",
+                        price = 162,
+                        discount = 0.1,
+                        evaluationPoints = 217,
+                        priorityIndex = 0,
+                        isVelocity = true,
+                    ),
+                )
+            val picks =
+                SkillPlan.selectGrandmastersMidCareerVelocitySkills(
+                    candidates = candidates,
+                    ownedSkillNames = emptySet(),
+                    skillDataOf = { skillTable[it] },
+                    upgradeChains = chains,
+                    budget = 1000,
+                    day = 20,
+                    targetDistinctChains = 1,
+                )
+            assertEquals(listOf("Fast-Paced" to 162), picks)
+        }
+
+        @Test
+        fun `isPlannedSkillSatisfiedByOwned is tier-aware along upgrade chains`() {
+            val firmChain = listOf("Firm Conditions ○", "Firm Conditions ◎", "Firm Course Menace")
+            val firmChains = firmChain.associateWith { firmChain }
+
+            assertFalse(
+                SkillPlan.isPlannedSkillSatisfiedByOwned(
+                    skillName = "Firm Conditions ◎",
+                    ownedNames = setOf("Firm Conditions ○"),
+                    upgradeChains = firmChains,
+                ),
+            )
+            assertTrue(
+                SkillPlan.isPlannedSkillSatisfiedByOwned(
+                    skillName = "Firm Conditions ○",
+                    ownedNames = setOf("Firm Conditions ◎"),
+                    upgradeChains = firmChains,
+                ),
+            )
+            assertTrue(
+                SkillPlan.isPlannedSkillSatisfiedByOwned(
+                    skillName = "Firm Conditions ◎",
+                    ownedNames = setOf("Firm Conditions ◎"),
+                    upgradeChains = firmChains,
+                ),
+            )
+            assertFalse(
+                SkillPlan.isPlannedSkillSatisfiedByOwned(
+                    skillName = "Firm Course Menace",
+                    ownedNames = setOf("Firm Conditions ◎"),
+                    upgradeChains = firmChains,
+                ),
+            )
+            assertTrue(
+                SkillPlan.isPlannedSkillSatisfiedByOwned(
+                    skillName = "Firm Conditions ○",
+                    ownedNames = setOf("Firm Course Menace"),
+                    upgradeChains = firmChains,
+                ),
+            )
+            assertTrue(
+                SkillPlan.isPlannedSkillSatisfiedByOwned(
+                    skillName = "Firm Conditions ◎",
+                    ownedNames = setOf("Firm Course Menace"),
+                    upgradeChains = firmChains,
+                ),
+            )
+        }
+
+        @Test
+        fun `isVelocitySkill rejects debuff inherited unique and accepts positive inherited unique`() {
+            val debuffUnique =
+                SkillData(
+                    id = 90001,
+                    name = "Debuff Unique",
+                    description = "Decreases velocity of runners behind.",
+                    iconId = 20011,
+                    cost = 200,
+                    evalPt = 180,
+                    condition = "",
+                    precondition = "",
+                    bIsInheritedUnique = true,
+                    communityTier = 0,
+                    upgrade = null,
+                    downgrade = null,
+                )
+            val positiveUnique =
+                SkillData(
+                    id = 90002,
+                    name = "Positive Unique",
+                    description = "Slightly increases velocity on the final corner.",
+                    iconId = 20011,
+                    cost = 200,
+                    evalPt = 180,
+                    condition = "",
+                    precondition = "",
+                    bIsInheritedUnique = true,
+                    communityTier = 0,
+                    upgrade = null,
+                    downgrade = null,
+                )
+            assertFalse(debuffUnique.bIsNegative)
+            assertFalse(positiveUnique.bIsNegative)
+            assertFalse(SkillPlan.isVelocitySkill(debuffUnique))
+            assertTrue(SkillPlan.isVelocitySkill(positiveUnique))
+        }
+
+        @Test
+        fun `parseGroupEventProgress extracts valid X slash Y counters and rejects garbage`() {
+            assertEquals(0 to 5, parseGroupEventProgress("0/5"))
+            assertEquals(1 to 5, parseGroupEventProgress("1 / 5"))
+            assertEquals(4 to 5, parseGroupEventProgress(") 4/5"))
+            assertEquals(3 to 4, parseGroupEventProgress("Progress 3/4"))
+            assertEquals(null, parseGroupEventProgress(")"))
+            assertEquals(null, parseGroupEventProgress("6/5"))
+            assertEquals(null, parseGroupEventProgress("0/0"))
+            assertEquals(null, parseGroupEventProgress("1/11"))
+            assertEquals(1 to 5, parseGroupEventProgress("4 1/5"))
+            assertEquals(1 to 5, parseGroupEventProgress("1 5"))
         }
     }
 }

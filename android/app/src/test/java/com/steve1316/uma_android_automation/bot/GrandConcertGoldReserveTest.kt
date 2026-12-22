@@ -207,7 +207,8 @@ class GrandConcertGoldReserveTest {
         assertTrue(body.contains("reserveForScenarioGolds("))
         assertTrue(body.contains("trigger = sessionEffectiveTrigger"))
         assertTrue(body.contains("price = it.screenPrice"))
-        assertEquals(6, Regex("availableSkillPoints = planSkillPoints - result.values.sum\\(\\)").findAll(body).count())
+        // 6 original phases + Grandmasters mid-career velocity ramp phase all deduct from planSkillPoints.
+        assertEquals(7, Regex("availableSkillPoints = planSkillPoints - result.values.sum\\(\\)").findAll(body).count())
         assertFalse(body.contains("availableSkillPoints = availableSkillPoints - result.values.sum()"))
     }
 

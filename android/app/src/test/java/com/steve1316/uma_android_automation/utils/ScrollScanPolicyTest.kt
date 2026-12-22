@@ -1,5 +1,6 @@
 package com.steve1316.uma_android_automation.utils
 
+import com.steve1316.uma_android_automation.types.BoundingBox
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -184,6 +185,122 @@ class ScrollScanPolicyTest {
             val noScrollbarBranch = src.substringAfter("keyExtractor != null ->").substringAfter("else -> {")
             assertTrue(noScrollbarBranch.contains("classifyNoScrollbarNoKeyExit(index)"))
             assertTrue(noScrollbarBranch.contains("return succeeded"))
+        }
+
+        @Test
+        fun `isPlausibleListBoundingBox rejects narrow or short false-positive partner boxes while accepting real lists`() {
+            // Logged false-positive anchor box on Choose Recreation Partner (1080x1920): w=272, h=220 trapped processWithFallback.
+            val bogusPartnerBox = BoundingBox(x = 477, y = 641, w = 272, h = 220)
+            assertFalse(ScrollList.isPlausibleListBoundingBox(bogusPartnerBox, screenWidth = 1080, screenHeight = 1920))
+
+            // Even a wide box that is shorter than 12% of 1920 (230px) is rejected.
+            val shortWideBox = BoundingBox(x = 60, y = 641, w = 960, h = 220)
+            assertFalse(ScrollList.isPlausibleListBoundingBox(shortWideBox, screenWidth = 1080, screenHeight = 1920))
+
+            // Real full-width dialog/skill/race lists pass.
+            val realDialogList = BoundingBox(x = 60, y = 420, w = 960, h = 760)
+            assertTrue(ScrollList.isPlausibleListBoundingBox(realDialogList, screenWidth = 1080, screenHeight = 1920))
+
+            // Zero/degenerate height also fails.
+            val flatBox = BoundingBox(x = 60, y = 420, w = 960, h = 80)
+            assertFalse(ScrollList.isPlausibleListBoundingBox(flatBox, screenWidth = 1080, screenHeight = 1920))
+
+            // Landscape/letterboxed frames (1920x1080 where a 9:16 portrait viewport is 607px wide):
+            // a 400x700 box passes, while a tiny 200x700 box still fails.
+            val letterboxedRealList = BoundingBox(x = 760, y = 190, w = 400, h = 700)
+            assertTrue(ScrollList.isPlausibleListBoundingBox(letterboxedRealList, screenWidth = 1920, screenHeight = 1080))
+            val letterboxedNarrowBox = BoundingBox(x = 760, y = 190, w = 200, h = 700)
+            assertFalse(ScrollList.isPlausibleListBoundingBox(letterboxedNarrowBox, screenWidth = 1920, screenHeight = 1080))
+        }
+
+        @Test
+        fun `classifyChevronProgress counts 0-5 through 5-5 and 7-outing chains while rejecting single-chevron rows`() {
+            fun synthRow(filledFlags: List<Boolean>, width: Int = 40, gap: Int = 14): Pair<IntArray, IntArray> {
+                val totalLen = 10 + filledFlags.size * (width + gap) + 10
+                val totalSums = IntArray(totalLen)
+                val blueSums = IntArray(totalLen)
+                var x = 10
+                for (filled in filledFlags) {
+                    for (dx in 0 until width) {
+                        totalSums[x + dx] = 30 * 255
+                        if (filled) blueSums[x + dx] = 28 * 255
+                    }
+                    x += width + gap
+                }
+                return totalSums to blueSums
+            }
+
+            // 5-outing progression: 0/5 -> 1/5 -> 4/5 -> 5/5.
+            val (t0, b0) = synthRow(listOf(false, false, false, false, false))
+            assertEquals(0 to 5, classifyChevronProgress(t0, b0))
+
+            val (t1, b1) = synthRow(listOf(true, false, false, false, false))
+            assertEquals(1 to 5, classifyChevronProgress(t1, b1))
+
+            val (t4, b4) = synthRow(listOf(true, true, true, true, false))
+            assertEquals(4 to 5, classifyChevronProgress(t4, b4))
+
+            val (t5, b5) = synthRow(listOf(true, true, true, true, true))
+            assertEquals(5 to 5, classifyChevronProgress(t5, b5))
+
+            // 7-outing chain.
+            val (t7, b7) = synthRow(listOf(true, true, true, false, false, false, false), width = 32, gap = 12)
+            assertEquals(3 to 7, classifyChevronProgress(t7, b7))
+
+            // Single-chevron individual row must return null so it never overwrites a multi-outing chain.
+            val (tSingle, bSingle) = synthRow(listOf(false))
+            assertEquals(null, classifyChevronProgress(tSingle, bSingle))
+
+            // Thin border noise (< minRunWidth) is ignored.
+            val noiseTotal = IntArray(120).apply { for (i in 10..18) this[i] = 20 * 255 }
+            assertEquals(null, classifyChevronProgress(noiseTotal, IntArray(120)))
+
+            // Non-monotonic blue-after-gray runs are rejected.
+            val (tNonMono, bNonMono) = synthRow(listOf(true, false, true, false, false))
+            assertEquals(null, classifyChevronProgress(tNonMono, bNonMono))
+
+            // More than 10 runs are rejected.
+            val (tTooMany, bTooMany) = synthRow(List(11) { it < 3 }, width = 28, gap = 8)
+            assertEquals(null, classifyChevronProgress(tTooMany, bTooMany))
+
+            // Mismatched array lengths fail closed.
+            assertEquals(null, classifyChevronProgress(IntArray(20), IntArray(10)))
+
+            // Overly wide solid dark border run (width = 140 > default maxRunWidth = 100) is dropped,
+            // leaving only 1 chevron so the row returns null.
+            val wideBorderTotal = IntArray(240)
+            val wideBorderBlue = IntArray(240)
+            for (dx in 0 until 40) {
+                wideBorderTotal[10 + dx] = 30 * 255
+                wideBorderBlue[10 + dx] = 28 * 255
+            }
+            for (dx in 0 until 140) {
+                wideBorderTotal[70 + dx] = 30 * 255
+            }
+            assertEquals(null, classifyChevronProgress(wideBorderTotal, wideBorderBlue))
+
+            // Blue fraction boundary: just below 0.5 (14/30) classifies as gray, >= 0.5 (15/30) as blue.
+            fun synthFractionPair(firstBluePerCol: Int): Pair<IntArray, IntArray> {
+                val width = 40
+                val gap = 14
+                val totalLen = 10 + 2 * (width + gap) + 10
+                val totalSums = IntArray(totalLen)
+                val blueSums = IntArray(totalLen)
+                var x = 10
+                for (i in 0 until 2) {
+                    for (dx in 0 until width) {
+                        totalSums[x + dx] = 30 * 255
+                        if (i == 0) blueSums[x + dx] = firstBluePerCol * 255
+                    }
+                    x += width + gap
+                }
+                return totalSums to blueSums
+            }
+
+            val (tBelowHalf, bBelowHalf) = synthFractionPair(14)
+            assertEquals(0 to 2, classifyChevronProgress(tBelowHalf, bBelowHalf))
+            val (tAtHalf, bAtHalf) = synthFractionPair(15)
+            assertEquals(1 to 2, classifyChevronProgress(tAtHalf, bAtHalf))
         }
 
         @Test

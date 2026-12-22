@@ -266,4 +266,277 @@ class SkillCheckPolicyTest {
             }
         }
     }
+
+    @Nested
+    @DisplayName("Grandmasters high-water hold and velocity ramp re-arm")
+    inner class GrandmastersHighWaterTests {
+        private fun threshold(
+            global: Int = 950,
+            day: Int = 20,
+            scenario: String = GrandmastersScenario.KEY,
+            ramp: Boolean = true,
+            plan: Boolean = true,
+            complete: Boolean = false,
+        ) = effectiveHighWaterThreshold(
+            globalThreshold = global,
+            scenario = scenario,
+            day = day,
+            velocityRampEnabled = ramp,
+            highWaterPlanEnabled = plan,
+            midCareerVelocityRampComplete = complete,
+        )
+
+        @Test
+        fun `an incomplete ramp opens and confirms early for manual and adaptive but never raises a lower threshold`() {
+            for ((global, expected) in listOf(950 to 500, 1000 to 500, 350 to 350)) {
+                val bar = threshold(global)
+                assertEquals(expected, bar)
+                assertEquals(SkillCheckAction.NONE, decide(expected - 1, bar).action)
+                assertEquals(SkillPointConfirmation.REJECTED, confirmHighWater(expected - 1, bar))
+                assertEquals(SkillPointConfirmation.UNREADABLE, confirmHighWater(SKILL_POINTS_UNREADABLE, bar))
+                for (sp in listOf(expected, 520, 949, global)) {
+                    val decision = decide(sp, bar)
+                    assertEquals(SkillCheckAction.RUN_PLAN, decision.action)
+                    assertEquals(SkillCheckTrigger.HIGH_WATER, decision.trigger)
+                    assertEquals(SkillPointConfirmation.CONFIRMED, confirmHighWater(sp, bar))
+                }
+                assertEquals(SkillCheckAction.NONE, decide(expected, bar, enableSkillPointCheck = false).action)
+            }
+        }
+
+        @Test
+        fun `disabled plan keeps both the breakpoint and its fresh confirmation at the global threshold`() {
+            for (global in listOf(950, 1000)) {
+                val bar = threshold(global, plan = false)
+                assertEquals(global, bar)
+                for (sp in listOf(500, 949, global - 1)) {
+                    assertEquals(SkillCheckAction.NONE, decide(sp, bar, highWaterPlanEnabled = false).action)
+                    assertEquals(SkillPointConfirmation.REJECTED, confirmHighWater(sp, bar))
+                }
+                assertEquals(SkillCheckAction.BREAKPOINT_STOP, decide(global, bar, highWaterPlanEnabled = false).action)
+                assertEquals(SkillPointConfirmation.CONFIRMED, confirmHighWater(global, bar))
+            }
+        }
+
+        @Test
+        fun `only an active GM ramp on an observed mid-career day changes the resolved threshold`() {
+            for (global in listOf(350, 950, 1000)) {
+                for (scenario in listOf("URA Finale", "Unity Cup", "Trackblazer", "Grand Concert")) {
+                    assertEquals(global, threshold(global, scenario = scenario))
+                }
+                for (day in listOf(-1, 0, 73, 74, 75, 76, 77, 78)) assertEquals(global, threshold(global, day))
+                assertEquals(global, threshold(global, ramp = false))
+                assertEquals(global, threshold(global, complete = true))
+            }
+            assertEquals(500, threshold(day = 1))
+            assertEquals(500, threshold(day = 72))
+            assertEquals(SkillCheckTrigger.SCENARIO_FINALS, decide(500, threshold(day = 72), day = 72).trigger)
+            assertEquals(SkillCheckTrigger.HIGH_WATER, decide(500, threshold(day = 72), day = 72, alreadyHandledPreFinals = true).trigger)
+            assertEquals(425, effectiveHighWaterThreshold(950, GrandmastersScenario.KEY, 20, true, true, false, rampThreshold = 425))
+        }
+
+        @Test
+        fun `zero and partial buys staying above the ramp bar wait six turns or cross the discount cutoff once`() {
+            fun atCutoff(last: Int, today: Int) =
+                shouldRearmGrandmastersVelocityRamp(true, GrandmastersScenario.KEY, today, last, false, 505, threshold(day = today))
+            assertEquals(true, atCutoff(35, 36))
+            assertEquals(false, atCutoff(36, 37))
+            for (sp in listOf(520, 505)) {
+                var lastCheck = 20
+                val reopened = mutableListOf<Int>()
+                for (day in 21..42) {
+                    val bar = threshold(day = day)
+                    val rearm =
+                        shouldRearmGrandmastersVelocityRamp(
+                            alreadyHandledHighWater = true,
+                            scenario = GrandmastersScenario.KEY,
+                            day = day,
+                            lastRampCheckDay = lastCheck,
+                            rampComplete = false,
+                            skillPoints = sp,
+                            highWaterThreshold = bar,
+                        )
+                    val decision = decide(sp, bar, alreadyHandledHighWater = !rearm, day = day)
+                    if (decision.action == SkillCheckAction.RUN_PLAN) {
+                        reopened += day
+                        lastCheck = day
+                    }
+                }
+                assertEquals(listOf(26, 32, 36, 42), reopened, "remaining SP: $sp")
+            }
+        }
+
+        @Test
+        fun `suppressHighWaterPlan holds HIGH_WATER RUN_PLAN while preserving BREAKPOINT_STOP and other triggers`() {
+            val held =
+                decideSkillCheck(
+                    skillPoints = 1500,
+                    highWaterThreshold = 500,
+                    enableSkillPointCheck = true,
+                    highWaterPlanEnabled = true,
+                    alreadyHandledHighWater = false,
+                    day = 73,
+                    preFinalsPlanEnabled = false,
+                    alreadyHandledPreFinals = false,
+                    suppressHighWaterPlan = true,
+                )
+            assertEquals(SkillCheckAction.NONE, held.action)
+
+            val breakpoint =
+                decideSkillCheck(
+                    skillPoints = 1500,
+                    highWaterThreshold = 500,
+                    enableSkillPointCheck = true,
+                    highWaterPlanEnabled = false,
+                    alreadyHandledHighWater = false,
+                    day = 73,
+                    preFinalsPlanEnabled = false,
+                    alreadyHandledPreFinals = false,
+                    suppressHighWaterPlan = true,
+                )
+            assertEquals(SkillCheckAction.BREAKPOINT_STOP, breakpoint.action)
+
+            val longGoal =
+                decideSkillCheck(
+                    skillPoints = 1500,
+                    highWaterThreshold = 500,
+                    enableSkillPointCheck = true,
+                    highWaterPlanEnabled = true,
+                    alreadyHandledHighWater = false,
+                    day = 54,
+                    preFinalsPlanEnabled = false,
+                    alreadyHandledPreFinals = false,
+                    longGoalRecoveryDue = true,
+                    suppressHighWaterPlan = true,
+                )
+            assertEquals(SkillCheckTrigger.LONG_GOAL_RECOVERY, longGoal.trigger)
+        }
+
+        @Test
+        fun `GM Finale turns 73 to 77 hold HIGH_WATER only when careerComplete is enabled and scenario is Grandmasters`() {
+            for (day in 73..77) {
+                assertEquals(true, shouldSuppressGrandmastersHighWater(GrandmastersScenario.KEY, day, careerCompletePlanEnabled = true, midCareerVelocityRampComplete = false), "GM day $day")
+                assertEquals(false, shouldSuppressGrandmastersHighWater(GrandmastersScenario.KEY, day, careerCompletePlanEnabled = false, midCareerVelocityRampComplete = false), "GM day $day without careerComplete")
+                assertEquals(false, shouldSuppressGrandmastersHighWater(GrandmastersScenario.KEY, day, careerCompletePlanEnabled = false, midCareerVelocityRampComplete = true), "GM day $day without careerComplete when ramp is complete")
+                assertEquals(false, shouldSuppressGrandmastersHighWater("URA Finale", day, careerCompletePlanEnabled = true, midCareerVelocityRampComplete = true), "non-GM day $day")
+            }
+            assertEquals(false, shouldSuppressGrandmastersHighWater(GrandmastersScenario.KEY, 72, careerCompletePlanEnabled = true, midCareerVelocityRampComplete = false))
+            assertEquals(true, shouldSuppressGrandmastersHighWater(GrandmastersScenario.KEY, 40, careerCompletePlanEnabled = true, midCareerVelocityRampComplete = true))
+            assertEquals(false, shouldSuppressGrandmastersHighWater(GrandmastersScenario.KEY, 40, careerCompletePlanEnabled = true, midCareerVelocityRampComplete = true, velocityRampEnabled = false))
+        }
+
+        @Test
+        fun `GM Finale hold follows careerCompletePlanEnabled even when velocityRampEnabled is false`() {
+            assertEquals(
+                true,
+                shouldSuppressGrandmastersHighWater(
+                    scenario = GrandmastersScenario.KEY,
+                    day = 75,
+                    careerCompletePlanEnabled = true,
+                    midCareerVelocityRampComplete = false,
+                    velocityRampEnabled = false,
+                ),
+            )
+        }
+
+        @Test
+        fun `incomplete GM velocity ramp re-arms after cooldown or cutoff day without spamming every turn`() {
+            assertEquals(
+                false,
+                shouldRearmGrandmastersVelocityRamp(
+                    alreadyHandledHighWater = true,
+                    scenario = GrandmastersScenario.KEY,
+                    day = 23,
+                    lastRampCheckDay = 20,
+                    rampComplete = false,
+                    skillPoints = 600,
+                    highWaterThreshold = 500,
+                ),
+            )
+            assertEquals(
+                true,
+                shouldRearmGrandmastersVelocityRamp(
+                    alreadyHandledHighWater = true,
+                    scenario = GrandmastersScenario.KEY,
+                    day = 26,
+                    lastRampCheckDay = 20,
+                    rampComplete = false,
+                    skillPoints = 600,
+                    highWaterThreshold = 500,
+                ),
+            )
+            assertEquals(
+                true,
+                shouldRearmGrandmastersVelocityRamp(
+                    alreadyHandledHighWater = true,
+                    scenario = GrandmastersScenario.KEY,
+                    day = 36,
+                    lastRampCheckDay = 33,
+                    rampComplete = false,
+                    skillPoints = 600,
+                    highWaterThreshold = 500,
+                ),
+                "crossing the discount cutoff day re-arms immediately",
+            )
+            assertEquals(
+                false,
+                shouldRearmGrandmastersVelocityRamp(
+                    alreadyHandledHighWater = true,
+                    scenario = GrandmastersScenario.KEY,
+                    day = 45,
+                    lastRampCheckDay = 30,
+                    rampComplete = true,
+                    skillPoints = 1200,
+                    highWaterThreshold = 500,
+                ),
+            )
+            assertEquals(
+                false,
+                shouldRearmGrandmastersVelocityRamp(
+                    alreadyHandledHighWater = true,
+                    scenario = GrandmastersScenario.KEY,
+                    day = 73,
+                    lastRampCheckDay = 30,
+                    rampComplete = false,
+                    skillPoints = 1200,
+                    highWaterThreshold = 500,
+                ),
+            )
+            assertEquals(
+                false,
+                shouldRearmGrandmastersVelocityRamp(
+                    alreadyHandledHighWater = true,
+                    scenario = GrandmastersScenario.KEY,
+                    day = 36,
+                    lastRampCheckDay = 33,
+                    rampComplete = false,
+                    skillPoints = 600,
+                    highWaterThreshold = 500,
+                    velocityRampEnabled = false,
+                ),
+                "disabled velocity ramp never re-arms on the discount cutoff day",
+            )
+        }
+
+        @Test
+        fun `GM long-goal recovery skips Deep Breaths when Guts-adjusted Stamina already clears the race floor`() {
+            // Kikuka Sho (3000m, unassisted floor 300): 344 Sta / 614 Gut -> eff 410 skips recovery.
+            assertEquals(true, shouldSkipLongGoalRecoveryForStamina(GrandmastersScenario.KEY, 3000, stamina = 344, guts = 614))
+            // Raw Stamina below 300 cleared by Guts credit (250 Sta / 600 Gut -> eff 250 + 62 = 312 >= 300).
+            assertEquals(true, shouldSkipLongGoalRecoveryForStamina(GrandmastersScenario.KEY, 3000, stamina = 250, guts = 600))
+            // Under-stamina build (220 Sta / 300 Gut -> eff 220 < 300) keeps recovery safety net.
+            assertEquals(false, shouldSkipLongGoalRecoveryForStamina(GrandmastersScenario.KEY, 3000, stamina = 220, guts = 300))
+            // Unread stamina (0 or -1) fails closed and keeps recovery.
+            assertEquals(false, shouldSkipLongGoalRecoveryForStamina(GrandmastersScenario.KEY, 3000, stamina = 0, guts = 900))
+            assertEquals(false, shouldSkipLongGoalRecoveryForStamina(GrandmastersScenario.KEY, 3000, stamina = -1, guts = 900))
+
+            // Tenno Sho Spring (3200m, unassisted floor 550): 538 Sta / 991 Gut -> eff 688 skips; 380 Sta / 600 Gut -> eff 442 keeps.
+            assertEquals(true, shouldSkipLongGoalRecoveryForStamina(GrandmastersScenario.KEY, 3200, stamina = 538, guts = 991))
+            assertEquals(false, shouldSkipLongGoalRecoveryForStamina(GrandmastersScenario.KEY, 3200, stamina = 380, guts = 600))
+
+            // Non-Grandmasters scenarios stay untouched.
+            assertEquals(false, shouldSkipLongGoalRecoveryForStamina("URA Finale", 3000, stamina = 700, guts = 900))
+            assertEquals(false, shouldSkipLongGoalRecoveryForStamina("Grand Concert", 3200, stamina = 700, guts = 900))
+        }
+    }
 }

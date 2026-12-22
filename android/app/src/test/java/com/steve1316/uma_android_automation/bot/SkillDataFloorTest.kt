@@ -1,7 +1,9 @@
 package com.steve1316.uma_android_automation.bot
 
+import com.steve1316.uma_android_automation.types.SkillData
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -67,5 +69,101 @@ class SkillDataFloorTest {
         }
         val minNonNegative = priced.filter { it.getInt("icon_id") % 10 != 4 }.minOf { it.getInt("cost") }
         assertEquals(70, minNonNegative, "the non-negative price floor moved - the 42 mid-career heuristic (70 at the deepest observed 40% discount) no longer derives")
+    }
+
+    @Test
+    fun `no purple penalty has a downgrade and all five green-Gold chains link x to circle to double to Gold`() {
+        val skills = loadSkills()
+        val byId = skills.associateBy { it.getInt("id") }
+        val penalties = skills.filter { it.getString("name_en").endsWith("×") || it.getInt("icon_id") % 10 == 4 }
+        assertTrue(penalties.isNotEmpty())
+        for (penalty in penalties) {
+            assertTrue(
+                penalty.isNull("downgrade"),
+                "\"${penalty.getString("name_en")}\" (${penalty.getInt("id")}) must never have a downgrade",
+            )
+        }
+        val chains =
+            listOf(
+                listOf(200013, 200012, 200011, 200014),
+                listOf(200063, 200062, 200061, 200064),
+                listOf(200153, 200152, 200151, 200154),
+                listOf(200173, 200172, 200171, 200174),
+                listOf(200193, 200192, 200191, 200194),
+            )
+        for ((cross, circle, dbl, gold) in chains) {
+            val crossRow = requireNotNull(byId[cross]) { "missing $cross" }
+            val circleRow = requireNotNull(byId[circle]) { "missing $circle" }
+            val dblRow = requireNotNull(byId[dbl]) { "missing $dbl" }
+            val goldRow = requireNotNull(byId[gold]) { "missing $gold" }
+            assertTrue(crossRow.isNull("downgrade"))
+            assertEquals(circle, crossRow.getInt("upgrade"))
+            assertEquals(cross, circleRow.getInt("downgrade"))
+            assertEquals(dbl, circleRow.getInt("upgrade"))
+            assertEquals(circle, dblRow.getInt("downgrade"))
+            assertEquals(gold, dblRow.getInt("upgrade"))
+            assertEquals(dbl, goldRow.getInt("downgrade"))
+            assertTrue(goldRow.isNull("upgrade"))
+        }
+    }
+
+    @Test
+    fun `isVelocitySkill distinguishes positive speed skills from greens, recoveries, pure acceleration, and debuffs`() {
+        val byName =
+            loadSkills().associate { obj ->
+                val name = obj.getString("name_en")
+                name to
+                    SkillData(
+                        id = obj.getInt("id"),
+                        name = name,
+                        description = obj.optString("desc_en", ""),
+                        iconId = obj.getInt("icon_id"),
+                        cost = obj.optInt("cost", 0),
+                        evalPt = obj.optInt("eval_pt", 0),
+                        condition = obj.optString("condition", ""),
+                        precondition = obj.optString("precondition", ""),
+                        bIsInheritedUnique = obj.optBoolean("inherited", false),
+                        communityTier = if (obj.isNull("community_tier")) null else obj.getInt("community_tier"),
+                        upgrade = if (obj.isNull("upgrade")) null else obj.getInt("upgrade"),
+                        downgrade = if (obj.isNull("downgrade")) null else obj.getInt("downgrade"),
+                    )
+            }
+        val expectedVelocity =
+            listOf(
+                "Fast-Paced",
+                "Straightaway Adept",
+                "Medium Straightaways ○",
+                "Medium Corners ○",
+                "High Speed",
+                "Steady Gait",
+                "Graceful Gait",
+                "Rushing Gale!",
+                "Adrenaline Rush",
+                "Speed Eater",
+                "Sun's Blessing",
+                "Burning Spirit GUTS",
+                "Radiant Star",
+            )
+        for (name in expectedVelocity) {
+            val skill = requireNotNull(byName[name]) { "missing $name" }
+            assertTrue(SkillPlan.isVelocitySkill(skill), "\"$name\" must classify as a velocity skill")
+        }
+        val expectedNonVelocity =
+            listOf(
+                "Firm Conditions ○",
+                "Firm Course Menace",
+                "Corner Recovery ○",
+                "Swinging Maestro",
+                "Nimble Navigator",
+                "Groundwork",
+                "Focus",
+                "KEEP IT REAL.",
+                "Corner Adept ×",
+                "Blatant Fear",
+            )
+        for (name in expectedNonVelocity) {
+            val skill = requireNotNull(byName[name]) { "missing $name" }
+            assertFalse(SkillPlan.isVelocitySkill(skill), "\"$name\" must NOT classify as a velocity skill")
+        }
     }
 }

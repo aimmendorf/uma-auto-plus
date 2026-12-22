@@ -9,6 +9,7 @@ import com.steve1316.uma_android_automation.types.Mood
 import com.steve1316.uma_android_automation.types.StatName
 import com.steve1316.uma_android_automation.types.TrackDistance
 import com.steve1316.uma_android_automation.types.Trainee
+import com.steve1316.uma_android_automation.utils.GoddessColor
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -209,6 +210,47 @@ class CareerStateSerializerTest {
         assertEquals(1, scenario.getInt("songsBoughtThisCycle"))
         assertEquals(5, scenario.getInt("songsBoughtThisCareer"))
         assertEquals(24, scenario.getInt("lastConcertBoundary"))
+    }
+
+    @Test
+    @DisplayName("Grandmasters state serializes under the grandmasters discriminator and omits unknown optional fields")
+    fun grandmastersScenarioSerializes() {
+        val gm =
+            GrandmastersState.snapshot(
+                fragmentSlots = listOf(GoddessColor.RED, GoddessColor.BLUE, GoddessColor.YELLOW, GoddessColor.BLUE, GoddessColor.RED),
+                slotsObserved = true,
+                wisdomReady = false,
+                activeWisdomColor = null,
+                goddessLevels = mapOf(GoddessColor.YELLOW to 1, GoddessColor.RED to 2, GoddessColor.BLUE to 3),
+                pgDatesCompleted = 2,
+            )
+        val scenario = serialize(build(scenario = gm)).getJSONObject("scenario")
+        assertEquals("grandmasters", scenario.getString("type"))
+        assertTrue(scenario.getBoolean("slotsObserved"))
+        assertEquals(5, scenario.getInt("filledCount"))
+        assertEquals(8, scenario.getJSONArray("fragmentSlots").length())
+        assertEquals("RED", scenario.getJSONArray("fragmentSlots").getString(0))
+        assertTrue(scenario.getJSONArray("fragmentSlots").isNull(5))
+        assertFalse(scenario.getBoolean("wisdomReady"))
+        assertEquals("SAME_ANCHOR", scenario.getString("resolutionOutcome"))
+        assertEquals("RED", scenario.getString("guaranteedWisdomColor"))
+        assertFalse(scenario.getBoolean("isTie"))
+        assertFalse(scenario.has("activeWisdomColor"))
+        assertEquals(2, scenario.getJSONObject("goddessLevels").getInt("RED"))
+        assertEquals(3, scenario.getJSONObject("goddessLevels").getInt("BLUE"))
+        assertEquals(1, scenario.getJSONObject("goddessLevels").getInt("YELLOW"))
+        assertEquals(2, scenario.getInt("pgDatesCompleted"))
+
+        val resumed =
+            GrandmastersState.snapshot(
+                fragmentSlots = emptyList(),
+                slotsObserved = false,
+                wisdomReady = false,
+            )
+        val resumedJson = serialize(build(scenario = resumed)).getJSONObject("scenario")
+        assertFalse(resumedJson.has("guaranteedWisdomColor"))
+        assertFalse(resumedJson.has("goddessLevels"))
+        assertFalse(resumedJson.has("pgDatesCompleted"))
     }
 
     @Test

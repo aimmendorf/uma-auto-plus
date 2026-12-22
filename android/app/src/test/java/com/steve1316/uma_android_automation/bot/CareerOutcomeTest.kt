@@ -14,6 +14,35 @@ import org.junit.jupiter.api.Test
  */
 @DisplayName("classifyCareerOutcome Tests")
 class CareerOutcomeTest {
+    @Test fun countResultObservationsWithoutInferringLossesOrCountingGrowth() {
+        val log = GrandmastersRaceObservations()
+        log.observe(24, true, true)
+        log.observe(48, false, false)
+        log.observe(48, true, false)
+        log.observe(48, true, true)
+        log.observe(48, true, false)
+        log.observe(72, true, true)
+        log.observe(72, false, true)
+        log.observe(null, false, true)
+        log.observe(47, true, true)
+        val report = log.report()
+        assertEquals(4, report.getInt("countedObserved"))
+        assertEquals(3, report.getInt("winsObserved"))
+        assertEquals(true, report.getBoolean("unresolvedDate"))
+        assertEquals(true, report.getJSONArray("observations").getJSONObject(1).isNull("place"))
+        assertEquals(0, GrandmastersRaceObservations().report().getInt("countedObserved"))
+    }
+
+    @Test
+    fun `Junior Growth Race remains excluded but ordinary races on the same day count`() {
+        val races = GrandmastersRaceObservations()
+        races.observe(24, special = true, firstSeen = true)
+        races.observe(24, special = false, firstSeen = true)
+        val report = races.report()
+        assertEquals(1, report.getInt("countedObserved"))
+        assertEquals(1, report.getInt("winsObserved"))
+        assertEquals(false, report.getJSONArray("observations").getJSONObject(0).getBoolean("counted"))
+    }
     @Test
     @DisplayName("COMPLETE with no force-end flag is COMPLETED (win or unflagged force-end, split later)")
     fun `complete without force-end is completed`() {

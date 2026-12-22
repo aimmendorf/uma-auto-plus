@@ -9,6 +9,7 @@ import com.steve1316.uma_android_automation.types.Mood
 import com.steve1316.uma_android_automation.types.StatName
 import com.steve1316.uma_android_automation.types.TrackDistance
 import com.steve1316.uma_android_automation.types.Trainee
+import com.steve1316.uma_android_automation.utils.GoddessColor
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -238,6 +239,45 @@ class CareerStateTest {
         val snapshot = build(scenario = gc)
         assertSame(gc, snapshot.scenario)
         assertEquals(2, (snapshot.scenario as GrandConcertState).songsBoughtThisCycle)
+    }
+
+    @Test
+    @DisplayName("The Grandmasters extension copies mutable inputs, computes resolution, and preserves null levels on resume")
+    fun grandmastersExtensionCopiedAndHonest() {
+        val liveSlots = mutableListOf<GoddessColor?>(GoddessColor.RED, GoddessColor.BLUE, GoddessColor.YELLOW, GoddessColor.RED, GoddessColor.BLUE, GoddessColor.YELLOW, GoddessColor.RED, GoddessColor.BLUE)
+        val liveLevels = mutableMapOf(GoddessColor.RED to 2, GoddessColor.BLUE to 1, GoddessColor.YELLOW to 1)
+        val gm =
+            GrandmastersState.snapshot(
+                fragmentSlots = liveSlots,
+                slotsObserved = true,
+                wisdomReady = true,
+                goddessLevels = liveLevels,
+                pgDatesCompleted = 2,
+            )
+        liveSlots[0] = GoddessColor.YELLOW
+        liveLevels[GoddessColor.RED] = 5
+
+        assertEquals(GoddessColor.RED, gm.fragmentSlots[0])
+        assertEquals(8, gm.filledCount)
+        assertEquals(GrandmastersResolutionOutcome.COIN_FLIP_TIE, gm.resolutionOutcome)
+        assertTrue(gm.isTie)
+        assertNull(gm.guaranteedWisdomColor)
+        assertEquals(2, gm.goddessLevels?.get(GoddessColor.RED))
+        assertEquals(2, gm.pgDatesCompleted)
+
+        val resumed =
+            GrandmastersState.snapshot(
+                fragmentSlots = listOf(GoddessColor.BLUE, null, null, null, null, null, null, null),
+                slotsObserved = true,
+                wisdomReady = false,
+                goddessLevels = null,
+                pgDatesCompleted = null,
+            )
+        assertNull(resumed.goddessLevels)
+        assertNull(resumed.pgDatesCompleted)
+        val snapshot = build(scenario = resumed)
+        assertSame(resumed, snapshot.scenario)
+        assertEquals(StateProvenance.OBSERVED, snapshot.provenance.scenario)
     }
 
     // ---- Race context ----

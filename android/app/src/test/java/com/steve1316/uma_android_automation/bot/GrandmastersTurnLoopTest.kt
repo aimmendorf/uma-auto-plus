@@ -1113,7 +1113,14 @@ class GrandmastersTurnLoopTest {
                 "TIMED_OUT must return false so callers do not read energy/mood over an unclosed modal",
             )
             assertTrue(absorbFn.contains("grandmastersInsightTreePresent("), "must probe for reopened Active Insight Tree")
-            assertTrue(absorbFn.contains("checkMainScreen() || super.checkMandatoryRacePrepScreen()"), "must stop polling early when training or race-day main screen is already visible")
+            val visibility = absorbFn.substringAfter("isMainOrRaceDayVisible = {").substringBefore("tapCloseTree = {")
+            assertTrue(
+                visibility.contains("val frameBmp = game.imageUtils.getSourceBitmap()") &&
+                    visibility.contains("checkMainScreen(frameBmp)") &&
+                    visibility.contains("checkMandatoryRacePrepScreen(frameBmp)") &&
+                    visibility.contains("frame.visible"),
+                "must stop polling early when the same frame shows Main or Mandatory Race Prep",
+            )
         }
 
         @Test
