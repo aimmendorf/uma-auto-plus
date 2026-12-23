@@ -6731,6 +6731,7 @@ abstract class Campaign(game: Game) : Task(game) {
                     }
                 MessageLog.w(TAG, "[RECOVERY] The game stopped responding on a screen the bot knows (its own taps still reach the screen): $tried ${reopenOutcomeWords(reopen)}.")
                 sameTurn.reset()
+                backStreak.reset()
                 consecutiveUnknownScreenCount = 0
                 lobbyReentryAttempts = 0
                 consecutiveDialogTicks = 0

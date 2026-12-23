@@ -211,6 +211,31 @@ class FrozenGameTest {
         }
 
         @Test
+        fun `after a reopen that did not help, a second frozen streak needs new frames, probes again and reaches the second try`() {
+            val watch = BackStreakWatch()
+            val key = stuckInputKey(RebindEpisode().stopKey(), OwnInputProbeResult.ARRIVED)
+            var presses = 0
+            var used = 0
+            var halted = false
+            val tripTicks = mutableListOf<Int>()
+            for (tick in 0 until 40) {
+                watch.startTick()
+                watch.backPressed(still, presses.toLong(), tick * 2_000L)
+                presses++
+                if (!watch.probeNow(tick * 2_000L) { false }) continue
+                tripTicks += tick
+                halted = !reopensUnresponsiveGame(key, careerObserved = true, reopensThisRun = used)
+                if (halted) break
+                used++
+                watch.reset()
+                presses = 0
+            }
+            assertEquals(listOf(4, 9, 14), tripTicks, "each streak collects its own frames")
+            assertEquals(MAX_UNRESPONSIVE_GAME_REOPENS_PER_RUN, used)
+            assertTrue(halted, "the third streak halts")
+        }
+
+        @Test
         fun `a LOST or INCONCLUSIVE probe keeps the old streak, one probe and then on to the 25-press stop`() {
             for (result in listOf(OwnInputProbeResult.LOST, OwnInputProbeResult.INCONCLUSIVE)) {
                 val run = drive(ticks = 30, probeResult = result)
@@ -601,6 +626,7 @@ class FrozenGameTest {
             assertEquals(3, campaign.split("sameTurn.reset()").size - 1)
             val stuck = campaign.substring(campaign.indexOf("private fun stopForStuckInput("), campaign.indexOf("private fun stopIfTapsStopped("))
             assertTrue(stuck.indexOf("game.reopenGame(attempt = 2)") in 0 until stuck.indexOf("sameTurn.reset()"))
+            assertTrue(stuck.contains("sameTurn.reset()\n                backStreak.reset()\n"), "the Back streak starts over after the same reopen")
             val unknown = campaign.substring(campaign.indexOf("private fun recoverFromUnknownScreen("))
             assertTrue(unknown.indexOf("game.relaunchAfterAnrClose()") in 0 until unknown.indexOf("sameTurn.reset()"))
             assertTrue(unknown.indexOf("game.reopenGame(gameRestartAttemptsThisEpisode)") in 0 until unknown.lastIndexOf("sameTurn.reset()"))

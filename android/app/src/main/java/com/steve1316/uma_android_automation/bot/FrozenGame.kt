@@ -240,11 +240,14 @@ internal class BackStreakWatch {
 
     /** At the start of every tick, before any handler. */
     fun startTick() {
-        if (!pressedSinceTickStart) {
-            frames.reset()
-            probed = false
-        }
+        if (!pressedSinceTickStart) reset()
         pressedSinceTickStart = false
+    }
+
+    /** Also after a reopen: a game that is still frozen presses Back on every tick, so no tick would end the streak. */
+    fun reset() {
+        frames.reset()
+        probed = false
     }
 
     /** [grid] is the frame from before this press; [presses] the streak's presses so far, one per tick. */
