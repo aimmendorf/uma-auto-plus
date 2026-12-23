@@ -121,11 +121,20 @@ class TrackblazerRecoveryFallbackTest {
         assertTrue(body.indexOf("training.firstTrainingCheck = false") > body.indexOf("?: return false"), "only a recovery that landed clears the flag")
     }
 
-    private val trackblazer by lazy {
+    @Test
+    fun `the real mood recovery refuses before the first training by answering false`() {
+        val body = source("Campaign.kt").substringAfter("open fun recoverMood(", "").substringBefore("\n    }\n")
+        val refusal = body.substringAfter("return if (training.firstTrainingCheck && trainee.mood == Mood.NORMAL && ", "").substringBefore("\n        } else if (", "")
+        assertEquals("false", refusal.trim().lines().last().trim(), "the career above refuses the same way")
+    }
+
+    private val trackblazer by lazy { source("campaigns/Trackblazer.kt") }
+
+    private fun source(file: String): String {
         var dir: File? = File(System.getProperty("user.dir") ?: ".")
-        val relative = "src/main/java/com/steve1316/uma_android_automation/bot/campaigns/Trackblazer.kt"
+        val relative = "src/main/java/com/steve1316/uma_android_automation/bot/$file"
         while (dir != null && !File(dir, relative).isFile && !File(dir, "app/$relative").isFile) dir = dir.parentFile
         val root = requireNotNull(dir) { "missing $relative" }
-        File(root, relative).takeIf { it.isFile }.let { it ?: File(root, "app/$relative") }.readText().replace("\r\n", "\n")
+        return File(root, relative).takeIf { it.isFile }.let { it ?: File(root, "app/$relative") }.readText().replace("\r\n", "\n")
     }
 }
