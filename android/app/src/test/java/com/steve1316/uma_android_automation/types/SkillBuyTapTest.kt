@@ -86,9 +86,11 @@ class SkillBuyTapTest {
 
         @Test
         fun `a balance that never becomes readable ends without a second tap`() {
-            val row = SkillListRow(747, unreadableLooks = (1..50).toSet())
-            assertEquals(BuyTapResult.Unclear(null), row.buy())
-            assertEquals(1, row.taps)
+            for (lost in listOf(emptySet(), setOf(1))) {
+                val row = SkillListRow(747, lostTaps = lost, unreadableLooks = (1..50).toSet())
+                assertEquals(BuyTapResult.Unclear(null), row.buy(), "lost taps $lost")
+                assertEquals(1, row.taps, "lost taps $lost")
+            }
         }
 
         @Test
