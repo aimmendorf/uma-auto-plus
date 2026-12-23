@@ -454,7 +454,7 @@ class GrandConcertScenarioTest {
             )
             // The cold-start pass must NOT claim it: a career launched there is driven by a campaign
             // afterwards, and the Lessons drain on a resumed end screen still belongs to it.
-            val coldStart = start.substringAfter("navigateWithDeadline(coldStartReuse")
+            val coldStart = start.substringAfter("val navResult = navigateWithDeadline(coldStartReuse")
             assertFalse(
                 coldStart.take(80).contains("previousCareerComplete"),
                 "the cold-start pass must not declare the previous career complete",

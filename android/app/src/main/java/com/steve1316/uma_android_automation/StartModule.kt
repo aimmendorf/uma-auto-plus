@@ -891,6 +891,33 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
         }
 
         /**
+         * True when the saved last run was already credited, so only its way back to Home is missing (the app died after Finish):
+         * Start finishes that career instead of playing the run again. A queue-off session plays run 1 of 1, so only in a queue of
+         * one can the credit be such a session's ([creditedBySingleRun]) instead of this queue's. The summary and the skill screen
+         * stay with the campaign, which may still have points to spend.
+         * [probeState] reads the screen, so it is asked only when everything else holds.
+         */
+        internal inline fun resumesFinishedLastRun(
+            reEntersCareer: Boolean,
+            startFromRun: Int,
+            totalRuns: Int,
+            lastCreditedRun: Int?,
+            creditedBySingleRun: Boolean,
+            isMiscMode: Boolean,
+            probeState: () -> CareerLaunchNavigator.LaunchScreenState?,
+        ): Boolean =
+            reEntersCareer &&
+                !isMiscMode &&
+                startFromRun == totalRuns &&
+                lastCreditedRun == totalRuns &&
+                !(creditedBySingleRun && totalRuns == 1) &&
+                probeState() !in setOf(CareerLaunchNavigator.LaunchScreenState.CAREER_SUMMARY, CareerLaunchNavigator.LaunchScreenState.CAREER_END_SKILL_SCREEN)
+
+        /** True when the newest session report is a queue-off run's. An unreadable or missing report does not say so. */
+        internal fun lastSessionWasSingleRun(lastReport: String?): Boolean =
+            lastReport?.let { runCatching { JSONObject(it).getBoolean("queueEnabled") }.getOrNull() } == false
+
+        /**
          * Why Start may not resume [saved] in a queue of [totalRuns] runs whose queue identity is [identity], or null when it
          * may. A record stopped by the player keeps its run for the next Start, so without the identity a later, different
          * queue of the same length resumed it: it skipped its own first run and counted the earlier queue's career as its own.
@@ -4294,6 +4321,8 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                 var coldStartConfirmedCareer = false
                 var coldStartProbeState: CareerLaunchNavigator.LaunchScreenState? = null
                 var coldStartProbeQuickModeDialog = false
+                // True once the cold start took a credited last run's career to Home: no run is left to play.
+                var lastRunFinishedOnResume = false
 
                 fun haltSkipping(run: Int, snapshotMissing: Boolean) {
                     if (snapshotMissing) {
@@ -4395,7 +4424,48 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     val coldStartNavigator = if (isMiscMode) null else CareerLaunchNavigator(context)
                     try {
                         if (priorLaunchingRunCredited) coldStartNavigator?.restoreFinishedCareerEndSeen()
-                        if (!coldStartLaunchingCareerNotFinished && coldStartNavigator != null && coldStartNavigator.isOnHomeScreen()) {
+                        var lastRunSettled = false
+                        val lastRunCredited =
+                            coldStartNavigator != null &&
+                                resumesFinishedLastRun(
+                                    reEntersCareer = resumeReEntersCareer,
+                                    startFromRun = startFromRun,
+                                    totalRuns = totalRuns,
+                                    lastCreditedRun = queueStateValue(context, LAST_CREDITED_RUN_SETTING)?.toIntOrNull(),
+                                    creditedBySingleRun = lastSessionWasSingleRun(QueueLedger.lastReport(context)),
+                                    isMiscMode = isMiscMode,
+                                ) {
+                                    coldStartNavigator.isOnHomeScreen()
+                                    coldStartNavigator.lastHomeProbeState
+                                }
+                        if (lastRunCredited) {
+                            MessageLog.i(TAG, "[RESUME] Run $startFromRun of $totalRuns was already finished. Taking its career to the home screen instead of playing it again...")
+                            sendQueueProgressEvent(startFromRun, totalRuns, "navigating")
+                            val finalizeResult = navigateWithDeadline(coldStartReuse, coldStartNavigator, finalizeToHome = true, previousCareerComplete = lastRunCredited)
+                            if (finalFinalizeReachedHome(finalizeResult.success, finalizeResult.lastDetectedState)) {
+                                lastRunSettled = true
+                                lastRunFinishedOnResume = true
+                            } else if (finalizeResult.reasonKey == "CAREER_NOT_FINISHED") {
+                                // Nothing was tapped, and navigate() starts clean on every call: the launch below re-enters the career.
+                                MessageLog.w(TAG, "[RESUME] The career of run $startFromRun is still open in the game. Going back into it.")
+                            } else {
+                                logNavigationFailure(finalizeResult)
+                                lastRunSettled = true
+                                if (finalizeResult.lastDetectedState != "STOPPED") {
+                                    queueHaltReason = "career-end navigation failed after run $totalRuns: ${finalizeResult.failureReason}"
+                                    ledger.haltEnd = SessionEnd.NAVIGATION_FAILED_BETWEEN_RUNS
+                                    ledger.reasonKey = finalizeResult.reasonKey
+                                    ledger.reasonScreen = reportableNavigationScreen(finalizeResult.lastDetectedState)
+                                    queueHaltResultCode = TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED.name
+                                    queueHaltRun = totalRuns
+                                    queueHaltCareerInFlight = navigationLeftCareer(careerExpected = true, finalizeResult)
+                                }
+                                queueStopRequested = true
+                            }
+                        }
+                        if (lastRunSettled) {
+                            // Finished, stopped or halted: there is nothing to launch.
+                        } else if (!coldStartLaunchingCareerNotFinished && coldStartNavigator != null && coldStartNavigator.isOnHomeScreen()) {
                             if (priorLaunchingRunCredited && coldStartNavigator.isHomeCareerInProgress()) {
                                 coldStartLaunchingCareerNotFinished = true
                             } else {
@@ -4472,6 +4542,19 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                 var previousRunLeftCareer = false
                 var runRetriesLeft = RUN_RETRY_BUDGET
                 for (i in startFromRun..totalRuns) {
+                    // Before the stop check, which would save this run as still to be played.
+                    if (lastRunFinishedOnResume) {
+                        MessageLog.i(TAG, "[RESUME] Run $i is finished; the game is parked on the home screen.")
+                        completedRuns++
+                        lastCareerFinished = true
+                        checkpointFinalRunAtHome(
+                            shouldClearQueueState = true,
+                            clearQueueState = { clearQueueState(context) },
+                            refreshOpenSessionToLaunching = { refreshOpenLedger(ledger, completedRuns, StartModule.PHASE_LAUNCHING) },
+                        )
+                        runDailyExtrasAfterCareer()
+                        break
+                    }
                     // Check stop flag before starting each run.
                     if (queueStopRequested || !BotService.isRunning) {
                         val loopScenario = SettingsHelper.getStringSetting("general", "scenario")
@@ -5178,6 +5261,8 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     } else if (postCareerAction == PostCareerAction.FINALIZE_TO_HOME) {
                         MessageLog.i(TAG, "[QUEUE] Career complete. Finishing the career-end flow through to the home screen...")
                         val finishedCareer = completedCareerForScenario(effectiveResult.code, runScenario)
+                        // Without the credit a kill before Home would play this run again.
+                        if (finishedCareer && !creditMarkedOnDisk) markPersistedCareerEndCredited(context, i, currentRunCareerEndKey)
                         val finalizeResult = navigateWithDeadline(reuseLastLaunchSetup, finalizeToHome = true, previousCareerComplete = finishedCareer)
                         attachCareerEndSparks(ledger, i, runCareerEndSeq)
                         if (finalFinalizeReachedHome(finalizeResult.success, finalizeResult.lastDetectedState)) {

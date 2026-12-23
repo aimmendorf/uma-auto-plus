@@ -164,7 +164,9 @@ class BotStopResumeRecordTest {
             val set = startModule.indexOf("if (finishesLastCareer(i, totalRuns, effectiveResult.code)) lastCareerFinished = true")
             val effective = startModule.indexOf("val effectiveResult =")
             assertTrue(effective in 0 until set, "decided after the run's effective result")
-            assertEquals(1, Regex("lastCareerFinished = true").findAll(startModule).count(), "set nowhere else")
+            val onResume = startModule.indexOf("lastCareerFinished = true", startModule.indexOf("if (lastRunFinishedOnResume) {"))
+            assertTrue(onResume in 0 until startModule.indexOf("runDailyExtrasAfterCareer()", startModule.indexOf("if (lastRunFinishedOnResume) {")), "or for a last run finished on resume")
+            assertEquals(2, Regex("lastCareerFinished = true").findAll(startModule).count(), "set nowhere else")
             assertFalse(startModule.contains("completedRuns < totalRuns"), "no count-based proxy")
         }
     }
