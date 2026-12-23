@@ -4056,7 +4056,7 @@ abstract class Campaign(game: Game) : Task(game) {
     }
 
     /** Reads the date into a scratch object so the turn-start date-change check still sees the change. */
-    private fun turnMovedSince(
+    protected fun turnMovedSince(
         day: Int,
         energyBefore: Int?,
         moodBefore: Mood?,

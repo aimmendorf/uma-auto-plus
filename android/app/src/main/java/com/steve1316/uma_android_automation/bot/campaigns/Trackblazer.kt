@@ -50,6 +50,7 @@ import com.steve1316.uma_android_automation.types.ScannedItem
 import com.steve1316.uma_android_automation.types.StatName
 import com.steve1316.uma_android_automation.types.TrackblazerShopList
 import com.steve1316.uma_android_automation.types.Trainee
+import com.steve1316.uma_android_automation.utils.ProgressTracker
 import com.steve1316.uma_android_automation.utils.ScrollListEntry
 import com.steve1316.uma_android_automation.utils.StatusBoard
 import org.json.JSONArray
@@ -1707,6 +1708,7 @@ class Trackblazer(game: Game) : Campaign(game) {
             if (trainingSelected != null) {
                 if (training.executeTraining(trainingSelected)) {
                     bCompletedTrainingThisTurn = true
+                    training.firstTrainingCheck = false
                     advanced = true
                 }
             } else {
@@ -1893,28 +1895,14 @@ class Trackblazer(game: Game) : Campaign(game) {
         if (trainingSelected != null) {
             if (training.executeTraining(trainingSelected)) {
                 bCompletedTrainingThisTurn = true
+                training.firstTrainingCheck = false
                 advanced = true
             }
         } else {
             // Resting is 62.5% chance of +50 energy; Shrine (clears status conditions) is 30% in recreation.
             if (trainee.mood <= Mood.NORMAL || trainee.energy <= 50) {
                 MessageLog.i(TAG, "[TRACKBLAZER] Still no suitable training found. Backing out for recovery.")
-                if (ButtonBack.click(game.imageUtils)) {
-                    game.wait(1.0)
-                    if (checkMainScreen()) {
-                        if (trainee.mood == Mood.AWFUL || (trainee.mood <= Mood.NORMAL && trainee.energy >= 20)) {
-                            MessageLog.i(TAG, "[TRACKBLAZER] Mood is ${trainee.mood}. Attempting to recover mood.")
-                            advanced = recoverMood()
-                            if (advanced) decisionTracer?.recordRecoveryExecuted("RECOVER_MOOD", "No suitable training; mood ${trainee.mood}.")
-                            if (advanced) training.firstTrainingCheck = false
-                        } else {
-                            MessageLog.i(TAG, "[TRACKBLAZER] Energy is ${trainee.energy}%. Attempting to recover energy.")
-                            advanced = recoverEnergy()
-                            if (advanced) decisionTracer?.recordRecoveryExecuted("RECOVER_ENERGY", "No suitable training; energy ${trainee.energy}%.")
-                            if (advanced) training.firstTrainingCheck = false
-                        }
-                    }
-                }
+                advanced = recoverInsteadOfTraining("No suitable training")
             } else {
                 // Force a training (Wit if stat reductions are at risk, else Speed); 80 Energy suits Wit since post events may add energy.
                 val forcedStat =
@@ -1938,23 +1926,7 @@ class Trackblazer(game: Game) : Campaign(game) {
                         TAG,
                         "[WARN] handleTrackblazerTraining:: Cannot force $forcedStat training ($forceRefusal). Backing out for recovery instead.",
                     )
-
-                    if (ButtonBack.click(game.imageUtils)) {
-                        game.wait(1.0)
-                        if (checkMainScreen()) {
-                            if (trainee.mood == Mood.AWFUL || (trainee.mood <= Mood.NORMAL && trainee.energy >= 20)) {
-                                MessageLog.i(TAG, "[TRACKBLAZER] Mood is ${trainee.mood}. Attempting to recover mood.")
-                                advanced = recoverMood()
-                                if (advanced) decisionTracer?.recordRecoveryExecuted("RECOVER_MOOD", "Cannot force $forcedStat training ($forceRefusal).")
-                                if (advanced) training.firstTrainingCheck = false
-                            } else {
-                                MessageLog.i(TAG, "[TRACKBLAZER] Energy is ${trainee.energy}%. Attempting to recover energy.")
-                                advanced = recoverEnergy()
-                                if (advanced) decisionTracer?.recordRecoveryExecuted("RECOVER_ENERGY", "Cannot force $forcedStat training ($forceRefusal).")
-                                if (advanced) training.firstTrainingCheck = false
-                            }
-                        }
-                    }
+                    advanced = recoverInsteadOfTraining("Cannot force $forcedStat training ($forceRefusal)")
                 } else {
                     MessageLog.i(
                         TAG,
@@ -1971,6 +1943,35 @@ class Trackblazer(game: Game) : Campaign(game) {
 
         bIsIrregularTraining = false
         return advanced
+    }
+
+    /** Leaves the Training screen and spends the turn on mood or energy recovery. [reason] goes to the decision trace. */
+    private fun recoverInsteadOfTraining(reason: String): Boolean {
+        if (!ButtonBack.click(game.imageUtils)) return false
+        game.wait(1.0)
+        if (!checkMainScreen()) return false
+
+        val tapsBefore = ProgressTracker.taps()
+        val recovery =
+            recoverTurnWithoutTraining(
+                mood = trainee.mood,
+                energy = trainee.energy,
+                recoverMood = {
+                    MessageLog.i(TAG, "[TRACKBLAZER] Mood is ${trainee.mood}. Attempting to recover mood.")
+                    recoverMood()
+                },
+                turnUnspent = {
+                    // Without a tap the Main screen is proof enough. After one, the outing may still be opening, so the turn must read unchanged.
+                    if (ProgressTracker.taps() == tapsBefore) checkMainScreen() else turnMovedSince(date.day, trainee.energy, trainee.mood) == false
+                },
+                recoverEnergy = {
+                    MessageLog.i(TAG, "[TRACKBLAZER] Energy is ${trainee.energy}%. Attempting to recover energy.")
+                    recoverEnergy()
+                },
+            ) ?: return false
+        decisionTracer?.recordRecoveryExecuted(recovery, "$reason; mood ${trainee.mood}, energy ${trainee.energy}%.")
+        training.firstTrainingCheck = false
+        return true
     }
 
     /**
@@ -2979,6 +2980,27 @@ internal fun shouldResetConsecutiveRacesForAction(action: MainScreenAction): Boo
         action == MainScreenAction.DATE ||
         action == MainScreenAction.REST ||
         action == MainScreenAction.RECOVER_MOOD
+
+/**
+ * Spends a turn no training is good enough for. Mood goes first when it is low and energy allows; when that did not use the turn (it may refuse
+ * before the first training) energy recovery follows, or the bot would read the same turn until it stops.
+ *
+ * @param turnUnspent Asked between the two recoveries, so one turn never gets two actions.
+ * @return The recovery that used the turn, as the decision trace names it, or null when none did.
+ */
+internal fun recoverTurnWithoutTraining(
+    mood: Mood,
+    energy: Int,
+    recoverMood: () -> Boolean,
+    turnUnspent: () -> Boolean,
+    recoverEnergy: () -> Boolean,
+): String? {
+    if (mood == Mood.AWFUL || (mood <= Mood.NORMAL && energy >= 20)) {
+        if (recoverMood()) return "RECOVER_MOOD"
+        if (!turnUnspent()) return null
+    }
+    return if (recoverEnergy()) "RECOVER_ENERGY" else null
+}
 
 internal fun applyTrackblazerMoodRecovery(
     currentConsecutiveRaceCount: Int,
