@@ -259,9 +259,117 @@ class SparkKeepConfirmationVerdictTest {
         }
     }
 
+    /** A finished career's 15-spark set whose keep dialog was read twice with one name off, so the list's end was never proven. */
+    @Nested
+    @DisplayName("a keep dialog that was not read to its end")
+    inner class IncompleteDialog {
+        private val names =
+            listOf(
+                "Japanese Oaks",
+                "Queen Elizabeth I| Cup",
+                "Firm Conditions O",
+                "Corner Recovery O",
+                "Homestretch Haste",
+                "Up-Tempo",
+                "Medium Straightaways O",
+                "Medium Corners O",
+                "Front Runner Straightaways O",
+                "Uma Stan",
+                "High Speed",
+                "Grandmasters",
+            )
+        private val rows =
+            listOf(fact("Speed", 3, SparkRowKind.STAT), fact("Mile", 2, SparkRowKind.APTITUDE), fact("Resplendent Red Ace", 1, SparkRowKind.UNIQUE)) +
+                names.map { fact(it, if (it.startsWith("Medium S")) 1 else 2, SparkRowKind.WHITE) }
+        private val first = SparkSetReading(rows, SparkScanTermination.COMPLETE_NO_PROGRESS)
+
+        private fun partial(partialRows: List<SparkRowFact>) = SparkSetReading(partialRows, SparkScanTermination.ALIGNMENT_FAILED)
+
+        private fun verdict(vararg reads: SparkSetReading, original: SparkSetReading? = first, starRetries: Int = 0) = incompleteKeepDialogVerdict(original, reads.toList(), starRetries)
+
+        private fun assertBlocked(verdict: SparkKeepVerdict, words: String) {
+            assertTrue(verdict is SparkKeepVerdict.Block && words in verdict.reason, "$verdict")
+        }
+
+        @Test
+        fun `the live frame that could not be stitched is what made the read incomplete`() {
+            val frame = rows.drop(4).mapIndexed { i, r -> if (i == 0) r.copy(name = "Queen Elizabeth Il Cup") else r }
+            assertEquals(null, SparkScrollMerge.merge(rows, frame))
+        }
+
+        @Test
+        fun `the live rows are read once more, then confirmed on the first read`() {
+            assertEquals(SparkKeepVerdict.Retry, verdict(partial(rows)))
+            assertEquals(SparkKeepVerdict.Confirm, verdict(partial(rows), partial(rows)))
+            assertEquals(SparkKeepVerdict.Confirm, verdict(partial(rows), partial(withName(rows, 4, "Queen Elizabeth Il Cup").take(11))))
+        }
+
+        @Test
+        fun `a contradicting row in either read blocks`() {
+            val otherName = partial(withName(rows, 7, "Corner Adept O"))
+            assertBlocked(verdict(partial(rows), otherName), "row 8")
+            assertBlocked(verdict(otherName, partial(rows)), "row 8")
+            val otherKind = partial(rows.mapIndexed { i, r -> if (i == 1) r.copy(kind = SparkRowKind.STAT) else r })
+            assertBlocked(verdict(partial(rows), otherKind), "row 2")
+        }
+
+        @Test
+        fun `rows in another order, not from the top, or more than the first read had block`() {
+            assertBlocked(verdict(partial(rows), partial(rows.take(3) + rows[4] + rows[3])), "row 4")
+            assertBlocked(verdict(partial(rows), partial(rows.drop(4))), "row 1")
+            assertBlocked(verdict(partial(rows), partial(rows + fact("Ramp Up", 1, SparkRowKind.WHITE))), "at least 16")
+        }
+
+        @Test
+        fun `without a complete first read nothing is read again or confirmed`() {
+            for (original in listOf(null, partial(rows))) {
+                assertBlocked(verdict(partial(rows), original = original), "could not be read completely")
+                assertBlocked(verdict(partial(rows), partial(rows), original = original), "could not be read completely")
+            }
+        }
+
+        @Test
+        fun `zero rows, or none with a name, block`() {
+            val none = SparkSetReading(emptyList(), SparkScanTermination.FAILED)
+            assertEquals(SparkKeepVerdict.Retry, verdict(none))
+            assertBlocked(verdict(none, none), "0 rows")
+            assertBlocked(verdict(partial(rows), none), "0 rows")
+            assertBlocked(verdict(partial(rows), partial(rows.take(3).map { it.copy(name = SPARK_UNREADABLE_NAME) })), "could not be read completely")
+        }
+
+        @Test
+        fun `after a star mismatch an incomplete read confirms nothing`() {
+            assertBlocked(verdict(partial(rows), starRetries = 1), "could not be read completely")
+            assertBlocked(verdict(partial(rows), partial(rows), starRetries = 1), "could not be read completely")
+        }
+    }
+
     @Nested
     @DisplayName("handler source guards")
     inner class SourceGuard {
+        @Test
+        fun `a paid reroll and a rerolled pill block before an incomplete read is judged`() {
+            val body = keepHandlerBody()
+            val judged = body.indexOf("incompleteKeepDialogVerdict(")
+            assertTrue(judged > 0)
+            for (guard in listOf("transaction.spendEverConfirmed", "pill == SparkConfirmationPill.REROLLED")) {
+                assertTrue(body.indexOf("if ($guard) {\n            return sparkSelectionBlocked(") in 0 until judged, guard)
+            }
+        }
+
+        @Test
+        fun `a stop during a scan is honoured before its partial rows are judged`() {
+            val branch = keepHandlerBody().substringAfter("if (!dialogReading.complete || dialogReading.rows.isEmpty()) {")
+            val stop = branch.indexOf("if (!BotService.isRunning || StartModule.queueStopRequested) continue")
+            assertTrue(stop in 0 until branch.indexOf("incompleteReads += dialogReading"))
+        }
+
+        @Test
+        fun `the confirmed record is the complete first read`() {
+            val confirm = keepHandlerBody().substringAfter("if (verdict is SparkKeepVerdict.Confirm && original != null) {").substringBefore("break\n")
+            assertTrue(confirm.contains("dialogReading = original"))
+        }
+
         private fun keepHandlerBody(): String {
             val nav = sourceFile("CareerLaunchNavigator.kt").readText()
             val start = nav.indexOf("private fun handleSparksKeepConfirmation")

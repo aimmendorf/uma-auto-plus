@@ -81,6 +81,7 @@ import com.steve1316.uma_android_automation.bot.SparkTextNorm
 import com.steve1316.uma_android_automation.bot.SparkTxState
 import com.steve1316.uma_android_automation.bot.SparkWhiteClass
 import com.steve1316.uma_android_automation.bot.finalizeVerdictUsable
+import com.steve1316.uma_android_automation.bot.incompleteKeepDialogVerdict
 import com.steve1316.uma_android_automation.bot.keepDialogVerdict
 import com.steve1316.uma_android_automation.bot.CompleteCareerBalances
 import com.steve1316.uma_android_automation.bot.classifyCompleteCareerBalances
@@ -958,6 +959,10 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
          * typed TIMED_OUT_PARTIAL that never authorizes a spend or a choice. */
         private const val SPARK_SCAN_MAX_SCROLLS = 6
         private const val SPARK_SCAN_BUDGET_MS = 45_000L
+
+        /** What a scan still takes after its budget ran out: one more swipe with its re-read (5 s live), the swipes
+         * back to the top (2 s each) and the Confirm. */
+        private const val SPARK_KEEP_SCAN_TAIL_MS = 25_000L
 
         /** Settle beat before the one same-position re-read of a frame whose stitch was refused.
          * Long enough for the bottom-bumper rubber-band to finish; the failing capture sits
@@ -6141,6 +6146,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
 
     private fun handleSparksKeepConfirmationInner(abandoned: java.util.concurrent.atomic.AtomicBoolean): TransitionResult {
         val transition = "SPARKS_KEEP_CONFIRMATION -> POST_RUN_RESULTS"
+        val startMs = System.currentTimeMillis()
         val transaction = SparkRerollGate.transaction
         val bitmap = iu.getSourceBitmap()
         val pill = SparkTextNorm.confirmationPill(readSparkOcrRegion(bitmap, SPARK_CONFIRMATION_SET_NAME_OCR_REGION, ScreenBand.DIALOG, "spark_keep_pill"))
@@ -6184,6 +6190,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             val original = transaction.originalRead
             val maxStarRetries = 2
             var retries = 0
+            val incompleteReads = mutableListOf<SparkSetReading>()
             var dialogReading: SparkSetReading
             while (true) {
                 if (!BotService.isRunning || StartModule.queueStopRequested) {
@@ -6208,7 +6215,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                         SparkSetReading(named, SparkScanTermination.COMPLETE_END_MARKER, 0)
                     } else {
                         // 11+ rows or an unparseable frame: the scrolling reader proves the end.
-                        readCompleteSparkSet(SPARKS_CONFIRM_GEOMETRY, "keep confirmation")
+                        readCompleteSparkSet(SPARKS_CONFIRM_GEOMETRY, "keep confirmation", budgetMs = keepDialogScanBudgetMs(System.currentTimeMillis() - startMs))
                     }
                 // The scrolling reader carries no per-slot evidence; rows below the fold get none, so their star check stays strict.
                 val evidence =
@@ -6219,12 +6226,31 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                         else -> null
                     }
                 if (!dialogReading.complete || dialogReading.rows.isEmpty()) {
-                    return sparkSelectionBlocked(
-                        transition,
-                        transaction,
-                        "the keep dialog's set could not be read completely (${dialogReading.termination.name}, ${dialogReading.rows.size} rows); " +
-                            "not confirming a set that cannot be recorded",
-                    )
+                    // A stop cuts the scan short too, and must not look like a list that cannot be read.
+                    if (!BotService.isRunning || StartModule.queueStopRequested) continue
+                    incompleteReads += dialogReading
+                    val verdict =
+                        incompleteKeepDialogVerdict(
+                            original,
+                            incompleteReads,
+                            retries,
+                            resolveName = { name, kind -> sparkNameCatalog?.resolve(name, kind)?.canonicalName },
+                        )
+                    if (verdict is SparkKeepVerdict.Retry) {
+                        MessageLog.w(TAG, "[SPARKS] keep_confirmation_reread ${dialogReading.termination.name} rows=${dialogReading.rows.size}; reading the list once more.")
+                        waitSafe(0.8)
+                        continue
+                    }
+                    if (verdict is SparkKeepVerdict.Confirm && original != null) {
+                        MessageLog.w(
+                            TAG,
+                            "[SPARKS] keep_confirmation_incomplete rows=${dialogReading.rows.size}/${original.rows.size} decision=confirm_first_read " +
+                                "(no reroll was paid, and the rows that were read match the complete SPARKS read)",
+                        )
+                        dialogReading = original
+                        break
+                    }
+                    return sparkSelectionBlocked(transition, transaction, (verdict as? SparkKeepVerdict.Block)?.reason ?: "the keep dialog's set could not be read completely; not confirming")
                 }
                 // No complete original read exists (partial SPARKS scan): nothing to fuse
                 // against. The dialog read alone is the record, as before.
@@ -6504,6 +6530,10 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
      * into a bounded, queue-stopping failure before the 180s stall watchdog would hard-kill the
      * process, and without ever tapping. */
     private val SPARK_KEEP_CONFIRM_DEADLINE_MS = 90_000L
+
+    /** Keeps a repeated scan of the keep dialog inside [SPARK_KEEP_CONFIRM_DEADLINE_MS]; at 0 the scan reads the visible rows only. */
+    private fun keepDialogScanBudgetMs(elapsedMs: Long): Long =
+        (SPARK_KEEP_CONFIRM_DEADLINE_MS - SPARK_KEEP_SCAN_TAIL_MS - elapsedMs).coerceIn(0L, SPARK_SCAN_BUDGET_MS)
 
     /** One-shot flag: the full spark set was read off the keep-set confirmation dialog. */
     private var sparksFullSetRecorded = false
