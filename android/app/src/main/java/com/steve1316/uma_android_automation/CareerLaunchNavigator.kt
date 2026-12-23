@@ -7961,7 +7961,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 val outcome =
                     SupportDeckSelector.run(
                         requested = requiredDeck,
-                        readDeck = { readDeckNumber(iu.getSourceBitmap()) },
+                        readDeck = { lookAgain { readDeckNumber(iu.getSourceBitmap()) } },
                         tapArrow = { direction -> tapDeckArrow(direction) },
                     )
             ) {
@@ -8077,7 +8077,8 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                     supportDeckPostBorrowVerified = false
                 }
                 if (!supportDeckPostBorrowVerified) {
-                    val postBorrow = readDeckNumber(bitmap)
+                    var frame: Bitmap? = bitmap
+                    val postBorrow = lookAgain { readDeckNumber(frame ?: iu.getSourceBitmap()).also { frame = null } }
                     when {
                         postBorrow == null -> {
                             MessageLog.e(TAG, "[SUPPORT_DECK] expected Deck $requiredDeck but the deck identity was unreadable after borrow; refusing Start Career.")
@@ -8239,7 +8240,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             supportDeckPostBorrowVerified = true
             MessageLog.i(TAG, "[NAV] [LAUNCH] Build-aware launch READY_TO_START_CAREER: verified borrow ${launch.intent?.displayName} (deck ${launch.deckNumberAtEnd}).")
         } else {
-            val currentDeck = readDeckNumber(iu.getSourceBitmap())
+            val currentDeck = lookAgain { readDeckNumber(iu.getSourceBitmap()) }
             val revoked = revokeCachedBuildAwareReadyIfDeckDrifted(existing, currentDeck, requiredDeck)
             if (revoked != null) {
                 lastBuildAwareLaunchResult = revoked
@@ -8747,6 +8748,10 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
     }
 
     private fun readDeckNumber(bitmap: Bitmap): Int? = readDeckNumberWithRaw(bitmap).second
+
+    /** One unreadable frame must not end a launch: looks again, without a tap, before the caller refuses. */
+    private fun <T : Any> lookAgain(read: () -> T?): T? =
+        SupportDeckSelector.readLookingAgain(pause = { waitSafe(SupportDeckSelector.LOOK_AGAIN_SECONDS) }, stopped = ::isHardStopped, read = read)
 
     /**
      * OCRs the "Deck N" selector label, returning the raw OCR text alongside the parsed 1..10 identity
@@ -12571,6 +12576,15 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             )
         }
 
+        // A Start on this screen skips Trainee Select. A launch that went through it has cleared the switch there.
+        if (rotationSwitchOwed()) {
+            return TransitionResult.Failed(
+                reason = "Trainee rotation required a switch this launch but Trainee Select was not handled before Start Career; the wrong trainee may be selected.",
+                transition = "PRE_RUN_CONFIRMATION -> CINEMATIC_INTRO",
+                recommendedAction = "Select the trainee manually in-game and restart the queue.",
+            )
+        }
+
         // Explicit-deck defense-in-depth (2026-08-13 wrong-deck incident). The required deck is
         // selected + verified on the Support Formation screen, which fails closed on a wrong/unknown
         // deck before this final Start Career. If the flow reached this screen without that
@@ -12748,11 +12762,13 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         }
     }
 
-    /** Reads the current Final Confirmation mode from a FRESH screen capture. */
-    private fun readFinalConfirmationMode(): FinalConfirmationMode {
-        val bitmap = iu.getSourceBitmap()
-        return classifyFinalConfirmationMode(SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }.onScreen(ScreenBand.DIALOG, bitmap.width, bitmap.height))
-    }
+    /** Reads the current Final Confirmation mode, each look from a FRESH screen capture. */
+    private fun readFinalConfirmationMode(): FinalConfirmationMode =
+        lookAgain {
+            val bitmap = iu.getSourceBitmap()
+            classifyFinalConfirmationMode(SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }.onScreen(ScreenBand.DIALOG, bitmap.width, bitmap.height))
+                .takeUnless { it == FinalConfirmationMode.MODE_UNRECOGNIZED }
+        } ?: FinalConfirmationMode.MODE_UNRECOGNIZED
 
     /**
      * Ticks the "Event Boost (TP Usage x2)" checkbox on the Final Confirmation screen if it is OFF.
