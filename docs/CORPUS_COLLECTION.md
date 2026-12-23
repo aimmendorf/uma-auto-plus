@@ -150,7 +150,7 @@ archive. The collector never resets or clears anything.
 
 When accumulating archived careers for broader offline evaluation, aim for:
 
-- at least 3 full careers per supported scenario family (URA, Trackblazer, Grand Concert)
+- at least 3 full careers per supported scenario family (URA, Trackblazer, Grand Concert, Grandmasters)
 - at least 3 distinct trainees overall
 - at least 150 comparable contexts and 100 ANALYSIS bot-TRAIN decisions
 - at least 20 recovery-state turns

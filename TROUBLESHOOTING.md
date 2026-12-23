@@ -82,8 +82,8 @@ Android's floating accessibility button (the "U+" bubble) can sit over the game'
 ## Grand Concert
 
 The bot pages the Scenario Select carousel to Grand Concert like any other scenario, so it works with
-the run queue, trainee rotation, and automatic TP restore the same as URA Finale, Unity Cup, or
-Trackblazer. Once the career is running, the scenario's own systems are automated on top of the shared
+the run queue, trainee rotation, and automatic TP restore the same as URA Finale, Unity Cup,
+Trackblazer, or Grandmasters. Once the career is running, the scenario's own systems are automated on top of the shared
 career loop: the lessons, all five concerts, and the career-end sequence, which spends leftover lesson
 points, buys the career-end skills, handles the spark set, and walks the game back to the home screen
 without you.
@@ -96,6 +96,24 @@ untouched, and the rest of the run queue stops with it, because the game holds o
 time. It names the concert flow and how many attempts it made, not the exact screen. Handle that screen in the game and return to the career
 screen, then press Start in UMA Auto+ and tap the overlay button to finish the same career. Nothing is
 spent when that happens.
+
+## Grandmasters
+
+The bot plays Grandmasters with the run queue, trainee rotation, and automatic TP restore, like the
+other scenarios. [How It Works](HOW_IT_WORKS.md#13-scenario-grandmasters) explains what it does in a
+career.
+
+**"... it could not enter the Grandmasters special race after several tries."** The career is kept.
+Finish the special race in the game, then press Start in UMA Auto+ and tap the overlay button.
+
+**"... the top of the screen stayed covered, so Grand Concert could not be told from Grandmasters."**
+This also happens with Grand Concert selected. The career is kept. Clear any notification or overlay
+at the top of the screen, then start the bot again.
+
+**A lost Growth Race, WBC or SWBC was not retried with a new Alarm Clock.** For these three races the
+bot buys a clock only when **Disable Race Retries** is off, **Alarm Clock Carat Policy** is **Always**
+and the career has a retry left. **Always** spends 10 carats on every Alarm Clock prompt, in every
+race. Losing one of them does not end the career.
 
 ## Skills aren't bought, or the wrong event option is picked
 
