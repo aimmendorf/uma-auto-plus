@@ -214,7 +214,7 @@ class LaunchIdentityHashTest {
         }
 
         @Test
-        fun `a race retry choice changed during a rotation queue survives the slot copy and is not drift`() {
+        fun `a race retry or Alarm Clock choice changed during a rotation queue survives the slot copy and is not drift`() {
             var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
             var startSrc: String? = null
             repeat(8) {
@@ -229,18 +229,23 @@ class LaunchIdentityHashTest {
             )
 
             assertAll(
-                listOf("false" to "true", "true" to "false").flatMap { (atStart, changedTo) ->
+                listOf(
+                    Triple("disableRaceRetries", "false", "true"),
+                    Triple("disableRaceRetries", "true", "false"),
+                    Triple("alarmClockPolicy", "Always", "Never"),
+                    Triple("alarmClockPolicy", "Never", "G1Only"),
+                ).flatMap { (choice, atStart, changedTo) ->
                     val slot =
                         listOf(
-                            Triple("racing", "disableRaceRetries", atStart),
+                            Triple("racing", choice, atStart),
                             Triple("racing", "enableRacingPlan", "true"),
                         )
-                    val live = mapOf("racing.disableRaceRetries" to changedTo, "racing.enableRacingPlan" to "true")
+                    val live = mapOf("racing.$choice" to changedTo, "racing.enableRacingPlan" to "true")
                     val beforeSwitch = live + ("racing.enableRacingPlan" to "false")
                     val copied = slot.map { "${it.first}.${it.second}" to it.third }.filterNot { (key, _) -> key in StartModule.ROTATION_LIVE_MIRROR_KEYS }
                     listOf(
-                        Executable { assertEquals(emptyList<String>(), StartModule.rotationSlotDrift(slot, live), "$atStart to $changedTo is the player's choice, not drift") },
-                        Executable { assertEquals(live, beforeSwitch + copied, "$atStart to $changedTo must hold while the rest of the slot is applied") },
+                        Executable { assertEquals(emptyList<String>(), StartModule.rotationSlotDrift(slot, live), "$choice $atStart to $changedTo is the player's choice, not drift") },
+                        Executable { assertEquals(live, beforeSwitch + copied, "$choice $atStart to $changedTo must hold while the rest of the slot is applied") },
                     )
                 },
             )
