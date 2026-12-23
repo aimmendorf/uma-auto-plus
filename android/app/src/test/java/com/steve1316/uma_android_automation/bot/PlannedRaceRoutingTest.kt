@@ -3,6 +3,7 @@ package com.steve1316.uma_android_automation.bot
 import com.steve1316.uma_android_automation.bot.Racing.Companion.usesSmartRacing
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -107,6 +108,84 @@ class PlannedRaceRoutingTest {
         // The anchor list stays parallel to the bracket list and goes through the same goal-grade filter.
         assertTrue(Regex("""extraRaceLocations\.add\(selectedExtraRace\)\s*rowAnchors\.add\(anchor\.location\)""").containsMatchIn(tail))
         assertEquals(1, Regex("""filteredAnchors = goalIndices\.map \{ rowAnchors\[it] \}""").findAll(tail).count())
+    }
+
+    /** The race list as the bot saw it on a 1080-wide screen: rows 230 px apart from y 1196, about [swipePx] per swipe, and the last row at rest at y 1424. */
+    private class RaceList(private val rows: List<String>, private val swipePx: Int = 180, private val lostSwipes: Set<Int> = emptySet(), private val failsAt: Int? = null) {
+        private var offset = 0
+        var swipes = 0
+
+        fun page(): List<Pair<Int, String>> = rows.mapIndexed { i, name -> 1196 + 230 * i - offset to name }.filter { (y, _) -> y in 1100..1530 }
+
+        fun swipe(): List<Pair<Int, String>>? {
+            swipes++
+            if (swipes == failsAt) return null
+            if (swipes !in lostSwipes) offset = minOf(offset + swipePx, maxOf(1196 + 230 * (rows.size - 1) - 1424, 2))
+            return page()
+        }
+    }
+
+    /** Null when [target] was entered, else the number of pages read without finding it. */
+    private fun pagesReadWithout(target: String, list: RaceList): Int? =
+        Racing.pageThroughRaceList(list.page(), scrollDown = { list.swipe() }) { page, _ ->
+            if (page.any { it.second == target }) return null
+        }
+
+    private val turn52 =
+        listOf(
+            "Nakayama Kinen",
+            "February Stakes",
+            "Kyoto Umamusume Stakes",
+            "Diamond Stakes",
+            "Kokura Daishoten",
+            "Hankyu Hai",
+            "Kitakyushu Tankyori Stakes",
+            "Sobu Stakes",
+        )
+
+    @Test
+    fun `a planned race is found on whichever page of the list it sits`() {
+        for (race in turn52) assertNull(pagesReadWithout(race, RaceList(turn52)), race)
+        // The fullest turns list 12 races; 160 px is below the shortest swipe seen in the logs.
+        val fullTurn = (1..12).map { "race $it" }
+        for (race in fullTurn) assertNull(pagesReadWithout(race, RaceList(fullTurn, swipePx = 160)), race)
+    }
+
+    @Test
+    fun `an absent planned race ends the search at the end of the list`() {
+        val long = RaceList(turn52)
+        assertEquals(9, pagesReadWithout("Ocean Stakes", long))
+        assertEquals(10, long.swipes, "8 swipes to the end and 2 that move nothing")
+
+        val short = RaceList(turn52.take(2))
+        assertEquals(2, pagesReadWithout("Ocean Stakes", short))
+        assertEquals(3, short.swipes)
+    }
+
+    @Test
+    fun `one lost swipe does not end the search`() {
+        assertNull(pagesReadWithout("Hankyu Hai", RaceList(turn52, lostSwipes = setOf(1, 4))))
+    }
+
+    @Test
+    fun `a failed scroll ends the search`() {
+        val list = RaceList(turn52, failsAt = 4)
+        assertEquals(4, pagesReadWithout("Hankyu Hai", list))
+        assertEquals(4, list.swipes)
+    }
+
+    @Test
+    fun `a list that never ends stops at the swipe limit`() {
+        val list = RaceList((1..100).map { "race $it" })
+        assertEquals(17, pagesReadWithout("Hankyu Hai", list))
+        assertEquals(16, list.swipes)
+    }
+
+    @Test
+    fun `the planned race search goes through the whole list and says when the race was not found`() {
+        val search = racingSource().substringAfter("private fun processSmartRacing(").substringBefore("if (currentRaces.isEmpty()) {")
+        assertTrue(search.contains("val pagesRead = pageThroughRaceList(predictionPoints, scrollDown = ::scrollToNextPage) {"), "no swipe limit of its own")
+        assertTrue(search.contains("""Planned race \"${'$'}{mandatoryExtraRaceData.name}\" was not found in the race list (${'$'}pagesRead page(s) read)"""))
     }
 
     private fun racingSource(): String = File(kotlinRoot(), "bot/Racing.kt").readText().replace("\r\n", "\n")

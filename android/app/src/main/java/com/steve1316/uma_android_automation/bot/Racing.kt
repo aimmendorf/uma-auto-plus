@@ -1949,6 +1949,35 @@ class Racing(private val game: Game, private val campaign: Campaign) {
         }
 
         /**
+         * Calls [onPage] with every page of the race list from [firstPage] down to the end of the list, a failed scroll (null) or [maxScrolls], and returns how many
+         * pages that were. [onPage] returns from the caller itself once it has picked a race. A swipe moves the list about 180 px and a row is 230 px tall, so the
+         * last of 12 rows (the fullest turns) takes up to 14 swipes.
+         */
+        internal inline fun <T : Any> pageThroughRaceList(
+            firstPage: T,
+            maxScrolls: Int = 16,
+            scrollDown: (attempt: Int) -> T?,
+            onPage: (page: T, scrollsDone: Int) -> Unit,
+        ): Int {
+            var page = firstPage
+            var pagesRead = 0
+            var unmovedSwipes = 0
+            for (scrollsDone in 0..maxScrolls) {
+                // One swipe can be lost while the accessibility service rebinds; two in a row that move nothing are the end of the list.
+                if (unmovedSwipes == 2) break
+                if (unmovedSwipes == 0) {
+                    pagesRead++
+                    onPage(page, scrollsDone)
+                }
+                if (scrollsDone == maxScrolls) break
+                val nextPage = scrollDown(scrollsDone + 1) ?: break
+                unmovedSwipes = if (nextPage == page) unmovedSwipes + 1 else 0
+                page = nextPage
+            }
+            return pagesRead
+        }
+
+        /**
          * Two captured standard-racing pages are equal only when both carry at least one anchor and
          * their anchor positions and decoded row races match. Two anchorless pages (empty anchors on
          * both sides) are treated as distinct so scroll-back recovery never mistakes an empty-to-empty
@@ -5785,12 +5814,27 @@ class Racing(private val game: Game, private val campaign: Campaign) {
                 MessageLog.i(TAG, "[RACE] Found ${raceVariants.size} variants with different fan counts.")
             }
 
-            // Search for the mandatory extra race with scroll retry logic.
-            // Some devices show fewer races due to shorter screen heights, so scroll down up to 2 times to check.
-            val maxScrollAttempts = 2
-            var currentPredictions = predictionPoints
+            fun scrollToNextPage(attempt: Int): ArrayList<Point>? {
+                MessageLog.i(TAG, "[RACE] Mandatory extra race \"${mandatoryExtraRaceData.name}\" not found on current screen. Scrolling down (attempt $attempt)...")
 
-            for (scrollAttempt in 0..maxScrollAttempts) {
+                val newPredictions = scrollRaceListAndRedetect(scrollDown = true, includeSingles = true, includeStarless = true)
+                if (newPredictions == null) {
+                    MessageLog.i(TAG, "[RACE] Stopping scroll attempts due to scroll failure.")
+                    return null
+                }
+
+                MessageLog.i(TAG, "[RACE] After scrolling, found ${newPredictions.size} race row(s).")
+                if (newPredictions.isEmpty()) {
+                    MessageLog.i(TAG, "[RACE] No race rows found after scrolling. Stopping scroll attempts.")
+                    return null
+                }
+                return newPredictions
+            }
+
+            // The list shows only two or three rows at a time, so the planned race can sit several pages down.
+            val pagesRead = pageThroughRaceList(predictionPoints, scrollDown = ::scrollToNextPage) { pagePredictions, scrollAttempt ->
+                var currentPredictions = pagePredictions
+
                 // Find the mandatory extra race on screen.
                 val mandatoryExtraRaceLocation = findRaceLocationByName(currentPredictions, mandatoryExtraRaceData.name)
 
@@ -5831,27 +5875,9 @@ class Racing(private val game: Game, private val campaign: Campaign) {
                     )
                     return selectMandatoryRace(mandatoryExtraRaceLocation)
                 }
-
-                // If not found, and we have scrolls remaining, scroll down and re-detect.
-                if (scrollAttempt < maxScrollAttempts) {
-                    MessageLog.i(TAG, "[RACE] Mandatory extra race \"${mandatoryExtraRaceData.name}\" not found on current screen. Scrolling down (attempt ${scrollAttempt + 1}/$maxScrollAttempts)...")
-
-                    val newPredictions = scrollRaceListAndRedetect(scrollDown = true, includeSingles = true, includeStarless = true)
-                    if (newPredictions == null) {
-                        MessageLog.i(TAG, "[RACE] Stopping scroll attempts due to scroll failure.")
-                        break
-                    }
-
-                    currentPredictions = newPredictions
-                    MessageLog.i(TAG, "[RACE] After scrolling, found ${currentPredictions.size} double-star prediction locations.")
-                    if (currentPredictions.isEmpty()) {
-                        MessageLog.i(TAG, "[RACE] No double-star predictions found after scrolling. Stopping scroll attempts.")
-                        break
-                    }
-                }
             }
 
-            MessageLog.v(TAG, "[RACE] Mandatory extra race \"${mandatoryExtraRaceData.name}\" not found on screen after $maxScrollAttempts scroll(s). Canceling racing process.")
+            MessageLog.w(TAG, "[RACE] Planned race \"${mandatoryExtraRaceData.name}\" was not found in the race list ($pagesRead page(s) read). Continuing the turn without it.")
             return false
         }
 
