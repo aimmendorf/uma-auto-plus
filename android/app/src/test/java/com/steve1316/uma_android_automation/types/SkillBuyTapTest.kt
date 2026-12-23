@@ -231,6 +231,7 @@ class SkillBuyTapTest {
         assertTrue(look.contains("isSkillUpButtonAt(tapTarget, frame)"))
         val row = body("types/SkillList.kt", "private fun isRowStillPlanned(")
         assertEquals(3, Regex("""\?: return false""").findAll(row).count(), "an unreadable row is no proof")
+        assertTrue(row.lines()[1].trim().startsWith("val row: Bitmap = game.imageUtils.createSafeBitmap(frame, skillRowBox(skillUp)"), "nothing answers before the row is read")
     }
 
     private fun body(file: String, signature: String): String {

@@ -164,7 +164,9 @@ class StartAfterMidLaunchStopTest {
             assertTrue(cleared < trainee.indexOf("ButtonNext.click("), "cleared before the first Next")
             // The same split as the check, so the launch that clears is the launch that asks.
             assertTrue(trainee.contains("val singleRunMode = singleRunTraineeTarget.isNotBlank()"))
-            assertTrue(block(navigator, "private fun rotationSwitchOwed(): Boolean =", "\n\n").contains("singleRunTraineeTarget.isBlank() &&"))
+            val owed = block(navigator, "private fun rotationSwitchOwed(): Boolean =", "\n\n")
+            assertTrue(owed.contains("singleRunTraineeTarget.isBlank() &&"))
+            assertTrue(owed.trimEnd().endsWith("SettingsHelper.getStringSetting(\"queueState\", \"rotationSwitchPending\") == \"true\""))
         }
 
         @Test

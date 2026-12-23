@@ -352,6 +352,7 @@ class SparkKeepConfirmationVerdictTest {
             val body = keepHandlerBody()
             val judged = body.indexOf("incompleteKeepDialogVerdict(")
             assertTrue(judged > 0)
+            assertTrue(Regex("""incompleteKeepDialogVerdict\(\s*original,\s*incompleteReads,\s*retries,""").containsMatchIn(body), "the star retries so far are handed over")
             for (guard in listOf("transaction.spendEverConfirmed", "pill == SparkConfirmationPill.REROLLED")) {
                 assertTrue(body.indexOf("if ($guard) {\n            return sparkSelectionBlocked(") in 0 until judged, guard)
             }

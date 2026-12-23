@@ -548,7 +548,12 @@ class FrozenGameTest {
             val watch = campaign.substring(campaign.indexOf("private fun watchSameTurn("), campaign.indexOf("private fun sameTurnProbe("))
             assertTrue(watch.contains("BackStreakStep.CONTINUE -> return restOnRepeatedTurn(reads)"))
             val rest = campaign.substringAfter("private fun restOnRepeatedTurn(reads: Int): Boolean {").substringBefore("\n    }\n")
-            assertTrue(rest.contains("checkMainScreen() && !IconRaceDayRibbon.check(game.imageUtils) && !LabelScheduledRace.check(game.imageUtils)"))
+            assertTrue(
+                rest.contains(
+                    "{\n                checkMainScreen() && !IconRaceDayRibbon.check(game.imageUtils) && !LabelScheduledRace.check(game.imageUtils)\n            }\n",
+                ),
+                "these three and nothing else decide",
+            )
             val act = rest.indexOf("executeAction(MainScreenAction.REST, false)")
             assertTrue(act in rest.indexOf("if (!restDue) return false") until rest.indexOf("MessageLog."), "acts, then logs")
             assertTrue(rest.trimEnd().endsWith("return true"), "no second action on this pass")
