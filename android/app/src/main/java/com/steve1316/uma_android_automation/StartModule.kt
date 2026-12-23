@@ -2079,12 +2079,14 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
          * Live mirrors written directly from `runQueue.traineeRotation` JSON by [applyRotationForRun]
          * and [resyncRotationOntoCareer]. Excluded from snapshot drift and snapshot apply so an
          * overlay start after editing a slot's deck or borrow never reverts run 1 to a stale
-         * `rot{i}_general` row.
+         * `rot{i}_general` row. The race retry choice is no mirror: it is the player's own, so a
+         * change made while the queue runs must win over the slot built at Start.
          */
         internal val ROTATION_LIVE_MIRROR_KEYS =
             setOf(
                 "general.appliedRotationSupportDeckIndex",
                 "general.appliedRotationPreferredBorrowName",
+                "racing.disableRaceRetries",
             )
 
         /** `category.key` of every snapshot row whose live value differs or is missing. `debug` and live rotation mirrors never ride a snapshot. */

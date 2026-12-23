@@ -76,8 +76,8 @@ It is stamped on every apply precisely so a strict floor cannot carry over to th
 - **Personal settings are kept from the player, not the preset.** `PERSONAL_SETTINGS` in
   `src/lib/personalSettings.ts` lists them: `general.waitDelay`, `dialogWaitDelay`,
   `enableStopBeforeFinals`, `enableStopAtDate`, `stopAtDates` and `enableCraneGameAttempt`;
-  `racing.enableStopOnMandatoryRaces`; `trainingEvent.ocrConfidence`, `enableAutomaticOCRRetry` and
-  `enableHideOCRComparisonResults`; `training.enableYoloStatDetection` and
+  `racing.enableStopOnMandatoryRaces` and `disableRaceRetries`; `trainingEvent.ocrConfidence`,
+  `enableAutomaticOCRRetry` and `enableHideOCRComparisonResults`; `training.enableYoloStatDetection` and
   `enableTrainingAnalysisValidation`; and the `misc` display keys. Both the Home apply and the queue's
   rotation snapshots put the player's values back after the merge, so a value a preset ships for one
   of them has no effect. Add a key to that list only when it belongs to the device or the player
