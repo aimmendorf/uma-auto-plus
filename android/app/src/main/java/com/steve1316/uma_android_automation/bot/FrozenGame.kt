@@ -277,6 +277,9 @@ internal class BackStreakWatch {
  */
 internal const val SAME_TURN_STOP_READS = 30
 
+/** Reads of one turn before the bot rests once, whatever it keeps choosing instead. Above the 14 that real turns can reach. */
+internal const val SAME_TURN_REST_READS = 20
+
 /**
  * The Main screen frames of one turn, one per date read. A frozen game that still shows the Main screen never moves the turn; a live one changes
  * stats, energy or the turn box between reads, which starts the frames over. The probe runs once per turn.
@@ -286,6 +289,9 @@ internal class SameTurnWatch {
     private var day: Int? = null
     private var last: IntArray? = null
     private var probed = false
+
+    /** Kept through [reset]: a turn that is read on after a reopen gets no second Rest. */
+    private var restedDay: Int? = null
 
     var reads = 0
         private set
@@ -331,6 +337,16 @@ internal class SameTurnWatch {
     ): Boolean {
         if (probed || !frames.frozen(nowMs) || otherAppInFront()) return false
         probed = true
+        return true
+    }
+
+    /** True once per turn, from [SAME_TURN_REST_READS] reads on; the caller then rests. A frame that reads frozen is left to the probe. */
+    fun restNow(
+        nowMs: Long,
+        canRest: () -> Boolean,
+    ): Boolean {
+        if (reads < SAME_TURN_REST_READS || restedDay == day || frames.frozen(nowMs) || !canRest()) return false
+        restedDay = day
         return true
     }
 

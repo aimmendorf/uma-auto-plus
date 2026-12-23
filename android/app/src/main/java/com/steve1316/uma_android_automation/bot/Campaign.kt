@@ -3900,9 +3900,9 @@ abstract class Campaign(game: Game) : Task(game) {
 
     /**
      * Counts the Main screen date reads of one turn. A frozen game is reopened once its frames read frozen and the probe shows the bot's taps
-     * arriving; a live game that never moves the turn stops at [SAME_TURN_STOP_READS].
+     * arriving; a live game that never moves the turn gets one Rest at [SAME_TURN_REST_READS] and stops at [SAME_TURN_STOP_READS].
      *
-     * @return True when the game was reopened, so this pass ends.
+     * @return True when the game was reopened or the Rest was tried, so this pass ends without another action.
      */
     private fun watchSameTurn(sourceBitmap: Bitmap): Boolean {
         val reads = sameTurn.dateRead(date.day, game.frozenFrameGridOf(sourceBitmap), ProgressTracker.taps(), System.currentTimeMillis())
@@ -3922,11 +3922,23 @@ abstract class Campaign(game: Game) : Task(game) {
                 game.notificationMessage = reason
                 throw CampaignBreakpointException(reason)
             }
-            BackStreakStep.CONTINUE -> return false
+            BackStreakStep.CONTINUE -> return restOnRepeatedTurn(reads)
         }
     }
 
     private fun sameTurnProbe(): OwnInputProbeResult? = if (sameTurn.probeNow(System.currentTimeMillis()) { game.otherAppInFront() }) game.ownInputReachesScreen() else null
+
+    private fun restOnRepeatedTurn(reads: Int): Boolean {
+        val restDue =
+            sameTurn.restNow(System.currentTimeMillis()) {
+                checkMainScreen() && !IconRaceDayRibbon.check(game.imageUtils) && !LabelScheduledRace.check(game.imageUtils)
+            }
+        if (!restDue) return false
+        // Through executeAction, so the scenario's end-of-turn counters follow.
+        executeAction(MainScreenAction.REST, false)
+        MessageLog.w(TAG, "[ENERGY] Turn ${date.day} was read $reads times without moving on, so the bot tried one Rest instead of its own choice.")
+        return true
+    }
 
     /**
      * Handles the Inheritance event if detected on the screen.

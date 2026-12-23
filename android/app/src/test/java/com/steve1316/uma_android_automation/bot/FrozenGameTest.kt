@@ -447,6 +447,77 @@ class FrozenGameTest {
             }
         }
 
+        /** A turn whose chosen action always refuses, as watchSameTurn drives it: the reads that rested, and the read that stopped. */
+        private fun refusedTurn(
+            passes: Int = 40,
+            frameOf: (Int) -> IntArray = { live(it) },
+            probeResult: OwnInputProbeResult = OwnInputProbeResult.INCONCLUSIVE,
+            dayOf: (Int) -> Int = { 9 },
+            watch: SameTurnWatch = SameTurnWatch(),
+            canRest: (Int) -> Boolean = { true },
+        ): Pair<List<Int>, Int?> {
+            val rests = mutableListOf<Int>()
+            for (pass in 0 until passes) {
+                val now = pass * 14_000L
+                val reads = watch.dateRead(dayOf(pass), frameOf(pass), pass * 4L, now)
+                val probe = if (watch.probeNow(now) { false }) probeResult else null
+                if (backStreakStep(reads, SAME_TURN_STOP_READS, probe) != BackStreakStep.CONTINUE) return rests to reads
+                if (watch.restNow(now) { canRest(reads) }) rests += reads
+            }
+            return rests to null
+        }
+
+        @Test
+        fun `a turn whose action always refuses gets exactly one Rest at read 20, then the stop at 30`() {
+            assertEquals(listOf(20) to 30, refusedTurn())
+        }
+
+        @Test
+        fun `14 real turns that read as one get no Rest`() {
+            assertEquals(emptyList<Int>() to null, refusedTurn(passes = 14))
+            assertEquals(emptyList<Int>() to null, refusedTurn(passes = 19))
+        }
+
+        @Test
+        fun `a Rest that moved the turn starts the count over, and a later turn gets its own`() {
+            assertEquals(listOf(20, 20) to 30, refusedTurn(passes = 60, dayOf = { if (it < 20) 9 else 10 }))
+        }
+
+        @Test
+        fun `a race day or an unproven Main screen gets no Rest, and one read later it can come`() {
+            assertEquals(emptyList<Int>() to 30, refusedTurn(canRest = { false }))
+            assertEquals(listOf(23) to 30, refusedTurn(canRest = { it >= 23 }))
+        }
+
+        @Test
+        fun `a frozen game goes to the reopen, and without a proven probe it gets no Rest either`() {
+            assertEquals(emptyList<Int>() to 3, refusedTurn(frameOf = { still }, probeResult = OwnInputProbeResult.ARRIVED))
+            assertEquals(emptyList<Int>() to 30, refusedTurn(frameOf = { still }, probeResult = OwnInputProbeResult.LOST))
+        }
+
+        @Test
+        fun `a reopen on the same turn does not bring a second Rest`() {
+            val watch = SameTurnWatch()
+            assertEquals(listOf(20) to null, refusedTurn(passes = 25, watch = watch))
+            watch.reset()
+            assertEquals(emptyList<Int>() to 30, refusedTurn(watch = watch))
+        }
+
+        @Test
+        fun `the Rest is wired after the reopen and the stop, on a proven Main screen without a race, and ends the pass`() {
+            val campaign = source("bot/Campaign.kt")
+            val watch = campaign.substring(campaign.indexOf("private fun watchSameTurn("), campaign.indexOf("private fun sameTurnProbe("))
+            assertTrue(watch.contains("BackStreakStep.CONTINUE -> return restOnRepeatedTurn(reads)"))
+            val rest = campaign.substringAfter("private fun restOnRepeatedTurn(reads: Int): Boolean {").substringBefore("\n    }\n")
+            assertTrue(rest.contains("checkMainScreen() && !IconRaceDayRibbon.check(game.imageUtils) && !LabelScheduledRace.check(game.imageUtils)"))
+            val act = rest.indexOf("executeAction(MainScreenAction.REST, false)")
+            assertTrue(act in rest.indexOf("if (!restDue) return false") until rest.indexOf("MessageLog."), "acts, then logs")
+            assertTrue(rest.trimEnd().endsWith("return true"), "no second action on this pass")
+            assertEquals(1, campaign.split("restOnRepeatedTurn(reads)").size - 1)
+            val restAction = campaign.substringAfter("            MainScreenAction.REST -> {\n").substringBefore("\n            }\n")
+            assertEquals(1, restAction.split("recoverEnergy(").size - 1)
+        }
+
         /** Two frozen reads of turn 30, then [between], then frozen reads of [nextDay]: how many of those reads the probe needed. */
         private fun readsToProbeAfter(
             nextDay: Int,
