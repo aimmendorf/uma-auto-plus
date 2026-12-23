@@ -9,6 +9,7 @@ import com.steve1316.uma_android_automation.bot.Campaign
 import com.steve1316.uma_android_automation.bot.campaigns.GrandConcert
 import com.steve1316.uma_android_automation.types.Aptitude
 import com.steve1316.uma_android_automation.types.RunningStyle
+import com.steve1316.uma_android_automation.types.SkillCharge
 import com.steve1316.uma_android_automation.types.SkillData
 import com.steve1316.uma_android_automation.types.SkillEvolveState
 import com.steve1316.uma_android_automation.types.SkillList
@@ -1841,24 +1842,12 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
         // Determine if there are other in-place versions of this skill that need to be purchased.
         if (entry.bIsInPlace) {
             for (name in namesBoughtOnInPlaceRow(entry, skillsToBuy, skillList.deadTapSkills)) {
-                val spBeforeBuy: Int = skillList.skillPoints
-                val purchaseResult: SkillListEntry? = skillList.buySkill(name, point)
-                if (purchaseResult != null) {
-                    MessageLog.i(TAG, "[INFO] Buying \"${purchaseResult.name}\" for ${spBeforeBuy - skillList.skillPoints} pts")
-                    sessionVerifiedBuys.add(purchaseResult.name)
-                    stagedSessionBuys.add(StagedSkillBuy(purchaseResult.name, spBeforeBuy - skillList.skillPoints, purchaseResult.skillData.bIsGold))
-                } else {
-                    break
-                }
+                // Already bought together with the tier below it.
+                if (skillList.getAllSkills()[name]?.bIsObtained == true) continue
+                recordVerifiedBuy(skillList.buySkill(name, point) ?: break)
             }
         } else {
-            val spBeforeBuy: Int = skillList.skillPoints
-            val purchaseResult: SkillListEntry? = skillList.buySkill(entry.name, point)
-            if (purchaseResult != null) {
-                MessageLog.i(TAG, "[INFO] Buying \"${purchaseResult.name}\" for ${spBeforeBuy - skillList.skillPoints} pts")
-                sessionVerifiedBuys.add(purchaseResult.name)
-                stagedSessionBuys.add(StagedSkillBuy(purchaseResult.name, spBeforeBuy - skillList.skillPoints, purchaseResult.skillData.bIsGold))
-            }
+            skillList.buySkill(entry.name, point)?.let { recordVerifiedBuy(it) }
         }
 
         // Check if all planned skills have been purchased to allow for an early exit.
@@ -1869,6 +1858,14 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
         }
 
         return false
+    }
+
+    private fun recordVerifiedBuy(charges: List<SkillCharge>) {
+        for ((entry, points) in charges) {
+            MessageLog.i(TAG, "[INFO] Buying \"${entry.name}\" for $points pts")
+            sessionVerifiedBuys.add(entry.name)
+            stagedSessionBuys.add(StagedSkillBuy(entry.name, points, entry.skillData.bIsGold))
+        }
     }
 
     // //////////////////////////////////////////////////////////////////////////////////////////////////
@@ -2296,11 +2293,11 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
 
     /**
      * On screen as obtained now and not owned at parse. Evidence, never intent: a silently missed tap must not count
-     * as a purchase.
+     * as a purchase. A next tier bought along with a planned skill counts although nobody planned it.
      */
     private fun confirmedPurchases(skillList: SkillList, planned: Set<String>, ownedAtParse: Set<String>): List<String> {
         val obtained: Map<String, SkillListEntry> = skillList.getObtainedSkills()
-        return planned.filter { it in obtained && it !in ownedAtParse }
+        return (planned + sessionVerifiedBuys).filter { it in obtained && it !in ownedAtParse }
     }
 
     /** Best-effort: runCatching so a corpus failure cannot change what [start] returns. */

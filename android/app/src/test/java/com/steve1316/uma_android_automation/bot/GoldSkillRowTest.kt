@@ -1,6 +1,7 @@
 package com.steve1316.uma_android_automation.bot
 
 import com.steve1316.uma_android_automation.bot.campaigns.UraFinale
+import com.steve1316.uma_android_automation.types.SkillCharge
 import com.steve1316.uma_android_automation.types.SkillData
 import com.steve1316.uma_android_automation.types.SkillList
 import com.steve1316.uma_android_automation.types.SkillListEntry
@@ -166,6 +167,37 @@ class GoldSkillRowTest {
     }
 
     @Test
+    fun `a buy that was charged for two tiers owns both and keeps the balance on screen`() {
+        for (id in golds) {
+            val shop = Shop(id)
+            shop.scan(shop.gold.name, shop.circle.baseCost + shop.double.baseCost + shop.gold.baseCost)
+            shop.scan(shop.circle.name, shop.circle.baseCost)
+            val spent = shop.circle.baseCost + shop.double.baseCost
+            val charges = shop.list.commitVerifiedBuy(shop.circle, 747, BuyTapResult.Bought(747 - shop.circle.baseCost, 747 - spent))
+            assertEquals(listOf(SkillCharge(shop.circle, shop.circle.baseCost), SkillCharge(shop.double, shop.double.baseCost)), charges, shop.gold.name)
+            assertEquals(747 - spent, shop.list.skillPoints, shop.gold.name)
+            assertTrue(shop.circle.bIsObtained && shop.double.bIsObtained && !shop.gold.bIsObtained, shop.gold.name)
+            assertEquals(shop.gold.baseCost, shop.gold.screenPrice, "the gold row now costs only itself: ${shop.gold.name}")
+            shop.list.sellAllSkills()
+            assertTrue(shop.circle.bIsObtained && shop.double.bIsObtained, "owned for the session: ${shop.gold.name}")
+        }
+    }
+
+    @Test
+    fun `an ordinary buy owns one tier, whatever small difference was charged`() {
+        for (id in golds) {
+            for (extra in listOf(0, 9)) {
+                val shop = Shop(id)
+                shop.scan(shop.circle.name, shop.circle.baseCost)
+                val left = 747 - shop.circle.baseCost - extra
+                assertEquals(listOf(SkillCharge(shop.circle, shop.circle.baseCost + extra)), shop.list.commitVerifiedBuy(shop.circle, 747, BuyTapResult.Bought(left, left)))
+                assertEquals(left, shop.list.skillPoints)
+                assertTrue(shop.circle.bIsObtained && !shop.double.bIsObtained, shop.gold.name)
+            }
+        }
+    }
+
+    @Test
     fun `the buy line prints the points charged, which a bought gold's own price no longer shows`() {
         for (id in golds) {
             val shop = Shop(id)
@@ -178,10 +210,9 @@ class GoldSkillRowTest {
 
         val path = "src/main/java/com/steve1316/uma_android_automation/bot/SkillPlan.kt"
         val source = listOf(File(path), File("android/app/$path")).first { it.isFile }.readText().replace("\r\n", "\n")
-        val start = source.indexOf("private fun onSkillListEntryDetected(")
+        val start = source.indexOf("private fun recordVerifiedBuy(")
         assertTrue(start >= 0)
         val buyLines = source.substring(start, source.indexOf("\n    }\n", start)).lines().filter { "Buying " in it }.map { it.trim() }
-        val charged = """MessageLog.i(TAG, "[INFO] Buying \"${'$'}{purchaseResult.name}\" for ${'$'}{spBeforeBuy - skillList.skillPoints} pts")"""
-        assertEquals(listOf(charged, charged), buyLines)
+        assertEquals(listOf("""MessageLog.i(TAG, "[INFO] Buying \"${'$'}{entry.name}\" for ${'$'}points pts")"""), buyLines)
     }
 }

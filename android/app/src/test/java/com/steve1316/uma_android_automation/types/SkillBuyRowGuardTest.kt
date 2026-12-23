@@ -114,9 +114,10 @@ class SkillBuyRowGuardTest {
 
         @Test
         fun `only a verified buy feeds the set, and the plan reset keeps it`() {
-            val buy = body("fun buySkill(")
+            assertTrue(body("fun buySkill(").contains("return commitVerifiedBuy(entry, spBefore, result)"))
+            val buy = body("internal fun commitVerifiedBuy(")
             val verified = buy.indexOf("entry.markObtained()")
-            assertTrue(verified >= 0 && buy.indexOf("ownedThisSession += namesCoveredByVerifiedBuy(name, { entries[it]?.skillData?.bIsGold == true })") > verified)
+            assertTrue(verified >= 0 && buy.indexOf("ownedThisSession += namesCoveredByVerifiedBuy(highest.name, { entries[it]?.skillData?.bIsGold == true })") > verified)
             assertEquals(1, Regex("ownedThisSession \\+=").findAll(src).count())
             assertTrue(body("fun sellAllSkills(").contains("name !in ownedThisSession"))
         }

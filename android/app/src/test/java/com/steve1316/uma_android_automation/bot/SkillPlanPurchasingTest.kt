@@ -1998,7 +1998,7 @@ class SkillPlanPurchasingTest {
             assertTrue(bodyOf("private fun getSkillsToBuyOptimizeRankStrategy(").contains("it.name !in skillList.deadTapSkills"))
             val onDetected = bodyOf("private fun onSkillListEntryDetected(")
             assertTrue(onDetected.contains("for (name in namesBoughtOnInPlaceRow(entry, skillsToBuy, skillList.deadTapSkills)) {"))
-            assertTrue(onDetected.contains("} else {\n                    break\n                }"))
+            assertTrue(onDetected.contains("recordVerifiedBuy(skillList.buySkill(name, point) ?: break)"))
         }
     }
 

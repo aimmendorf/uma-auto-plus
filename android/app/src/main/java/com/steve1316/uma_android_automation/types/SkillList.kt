@@ -6,14 +6,17 @@ import com.steve1316.automation_library.utils.BotService
 import com.steve1316.automation_library.utils.MessageLog
 import com.steve1316.uma_android_automation.MainActivity
 import com.steve1316.uma_android_automation.StartModule
+import com.steve1316.uma_android_automation.bot.BuyTapLook
+import com.steve1316.uma_android_automation.bot.BuyTapResult
 import com.steve1316.uma_android_automation.bot.Campaign
 import com.steve1316.uma_android_automation.bot.DialogHandlerResult
 import com.steve1316.uma_android_automation.bot.Game
 import com.steve1316.uma_android_automation.bot.OwnUiForeground
+import com.steve1316.uma_android_automation.bot.nextTierAlsoCharged
 import com.steve1316.uma_android_automation.bot.parseSkillListPointsText
 import com.steve1316.uma_android_automation.bot.sanitizeOcrExcerpt
 import com.steve1316.uma_android_automation.bot.skillNameAliasesFor
-import com.steve1316.uma_android_automation.bot.verifiedBalanceAfterBuyTap
+import com.steve1316.uma_android_automation.bot.tapUntilBought
 import com.steve1316.uma_android_automation.components.*
 import com.steve1316.uma_android_automation.types.BoundingBox
 import com.steve1316.uma_android_automation.types.RunningStyle
@@ -869,6 +872,31 @@ internal fun skillUpTapTargetOrSkip(name: String, bandMatches: List<Point>, comp
         warn("[WARN] buySkill:: \"$name\" has no (+) on the row within ±50px of y=${computed.y.toInt()}; not tapping. Excluded from re-planning this session.")
     }
     return nearest
+}
+
+/** Wait before each look at the Skill List after a Skill Up tap. */
+private const val BUY_TAP_LOOK_DELAY_S = 0.5
+
+/** One skill a verified buy paid for, and the Skill Points it took. */
+data class SkillCharge(val entry: SkillListEntry, val points: Int)
+
+/** The card around a row's (+), for a (+) centre in the same coordinates. */
+private fun skillRowBox(skillUp: Point): BoundingBox =
+    BoundingBox(
+        x = (skillUp.x - (CanonicalScreen.width * 0.86)).toInt(),
+        y = (skillUp.y - (CanonicalScreen.height * 0.0583)).toInt(),
+        w = (CanonicalScreen.width * 0.91).toInt(),
+        h = (CanonicalScreen.height * 0.12).toInt(),
+    )
+
+/**
+ * True when a row read again still offers the planned tier. The price tells the tiers apart (6 or more points between neighbours; a computed
+ * price may be off by one) and the name tells the rows apart. A glyph can go unread, but one above the planned tier always refuses.
+ */
+internal fun rowOffersPlannedTier(planned: String, plannedPrice: Int, readTitle: String, readSkill: String?, readPrice: Int): Boolean {
+    if (readSkill == null || skillFamily(readSkill) != skillFamily(planned)) return false
+    if (kotlin.math.abs(readPrice - plannedPrice) > 1) return false
+    return TIER_GLYPHS.none { readTitle.endsWith(it) } || skillTier(readTitle) <= skillTier(planned)
 }
 
 /**
@@ -1993,12 +2021,7 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
                     h = (CanonicalScreen.height * 0.12).toInt(),
                 )
             } else {
-                BoundingBox(
-                    x = (localPoint.x - (CanonicalScreen.width * 0.86)).toInt(),
-                    y = (localPoint.y - (CanonicalScreen.height * 0.0583)).toInt(),
-                    w = (CanonicalScreen.width * 0.91).toInt(),
-                    h = (CanonicalScreen.height * 0.12).toInt(),
-                )
+                skillRowBox(localPoint)
             }
 
         // Crop the refined skill box for analysis.
@@ -2226,17 +2249,17 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
      * Executes the purchase of a skill: taps the Skill Up (+) button, verifies the tap registered,
      * and only then commits it and decrements the committed-spend budget.
      *
-     * Verification uses two independent signals: the per-skill "−" selected-state ([isRowSelected])
-     * and the global Skill Points drop ([detectSkillPoints]). The budget ([skillPoints]) tracks
+     * Verification uses the global Skill Points drop ([detectSkillPoints]); [tapUntilBought] decides
+     * when a tap may be repeated. The budget ([skillPoints]) tracks
      * committed spend and decrements per verified buy regardless of whether the on-screen total moves
      * on selection or only at Confirm; the true post-Confirm SP is reconciled separately after Confirm.
      *
      * @param name The name of the skill to purchase.
      * @param skillUpButtonLocation The screen location where the [ButtonSkillUp] was detected.
-     * @return The updated [SkillListEntry] if the purchase was verified, or null if not found,
-     *   unaffordable, the row has no (+), or the tap did not register.
+     * @return What the verified purchase paid for: the skill, plus its next tier if that was bought with it. Null if not found,
+     *   unaffordable, the row has no (+), or no buy could be verified.
      */
-    fun buySkill(name: String, skillUpButtonLocation: Point): SkillListEntry? {
+    fun buySkill(name: String, skillUpButtonLocation: Point): List<SkillCharge>? {
         val entry: SkillListEntry? = entries[name]
         if (entry == null) {
             MessageLog.w(TAG, "[WARN] buySkill:: Skill \"$name\" not found in initialized entries mapping.")
@@ -2266,45 +2289,62 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
         // A buy landing on exactly 0 leaves no readable digit, so the row's (+) vanishing is the fallback signal.
         val zeroLandingCheckable: Boolean = entry.screenPrice == spBefore && isSkillUpButtonAt(tapTarget)
 
-        val maxAttempts = 3
-        var spAfter: Int? = null
-        var verifiedBalance: Int? = null
-        for (attempt in 1..maxAttempts) {
-            entry.buy(tapTarget)
-            game.wait(0.5, skipWaitingForLoading = true)
-            spAfter = detectSkillPoints()
-            val skillUpStillVisible: Boolean = !zeroLandingCheckable || spAfter != null || isSkillUpButtonAt(tapTarget)
-            verifiedBalance = verifiedBalanceAfterBuyTap(spBefore, entry.screenPrice, spAfter, skillUpStillVisible)
-            if (verifiedBalance != null) break
-            game.wait(0.3, skipWaitingForLoading = true)
-        }
-
-        if (verifiedBalance == null) {
-            skillPoints = spBefore // miss -> budget unchanged
+        val result: BuyTapResult =
+            tapUntilBought(spBefore, entry.screenPrice, tap = { entry.buy(tapTarget) }) {
+                game.wait(BUY_TAP_LOOK_DELAY_S, skipWaitingForLoading = true)
+                val frame: Bitmap = game.imageUtils.getSourceBitmap()
+                BuyTapLook(
+                    points = detectSkillPoints(frame),
+                    skillUpVisible = { !zeroLandingCheckable || isSkillUpButtonAt(tapTarget, frame) },
+                    rowStillPlanned = { isRowStillPlanned(entry, tapTarget, frame) },
+                )
+            }
+        if (result !is BuyTapResult.Bought) {
+            skillPoints = spBefore // no verified buy -> budget unchanged
             deadTapSkills.add(name)
+            val reason: String =
+                if (result is BuyTapResult.Missed) {
+                    "did NOT register after repeated attempts: Skill Points did not drop"
+                } else {
+                    "could not be checked, so it was not repeated: Skill Points or the row could not be read as unchanged"
+                }
             MessageLog.e(
                 TAG,
-                "[ERROR] buySkill:: \"$name\" tap at (${tapTarget.x.toInt()}, ${tapTarget.y.toInt()}) did NOT register after $maxAttempts attempts — " +
-                    "Skill Points did not drop ($spBefore -> ${spAfter ?: "unreadable"}). NOT counted as bought; excluded from re-planning this session. " +
+                "[ERROR] buySkill:: \"$name\" tap at (${tapTarget.x.toInt()}, ${tapTarget.y.toInt()}) $reason ($spBefore -> ${result.pointsRead ?: "unreadable"}). " +
+                    "NOT counted as bought; excluded from re-planning this session. " +
                     "Last Skill Points OCR: \"${sanitizeOcrExcerpt(lastSkillPointsOcrText)}\".",
             )
             return null
         }
+        return commitVerifiedBuy(entry, spBefore, result)
+    }
 
-        // Verified. Reconcile the budget with the screen: the parsed price can drift from the actual
+    /** Marks what a verified buy of [entry] really bought as owned and sets the budget. A charge for two tiers owns both. */
+    internal fun commitVerifiedBuy(entry: SkillListEntry, spBefore: Int, bought: BuyTapResult.Bought): List<SkillCharge> {
+        val name: String = entry.name
+        val plannedPrice: Int = entry.screenPrice
+        val spAfter: Int? = bought.pointsRead
+        val spent: Int? = spAfter?.let { spBefore - it }
+        val nextTier: SkillListEntry? =
+            entry.next?.takeIf { entry.bIsInPlace && it.bIsInPlace && !it.bIsObtained && spent != null && nextTierAlsoCharged(spent, plannedPrice, it.screenPrice) }
+        // Reconcile the budget with the screen: the parsed price can drift from the actual
         // charge as discount tiers shift with accumulated purchases, which once made the committed
         // tracker refuse an affordable skill (tracker at 42, screen at 55).
-        skillPoints = verifiedBalance
+        skillPoints = if (nextTier != null && spAfter != null) spAfter else bought.balance
         entry.markObtained()
-        ownedThisSession += namesCoveredByVerifiedBuy(name, { entries[it]?.skillData?.bIsGold == true }) { entries[it]?.prev?.name }
+        nextTier?.markObtained()
+        val highest: SkillListEntry = nextTier ?: entry
+        ownedThisSession += namesCoveredByVerifiedBuy(highest.name, { entries[it]?.skillData?.bIsGold == true }) { entries[it]?.prev?.name }
         if (spAfter == null) {
             MessageLog.i(TAG, "[SKILLS] buySkill:: \"$name\" spent the whole balance: Skill Points unreadable and its (+) is gone or disabled, so counted as bought with 0 left.")
         }
 
-        if (spAfter != null && (spBefore - spAfter) != entry.screenPrice) {
+        if (nextTier != null) {
+            MessageLog.w(TAG, "[WARN] buySkill:: Buying \"$name\" also bought its next tier \"${nextTier.name}\": $spent Skill Points spent instead of $plannedPrice. Both count as owned.")
+        } else if (spent != null && spent != plannedPrice) {
             MessageLog.d(
                 TAG,
-                "[DEBUG] buySkill:: \"$name\" screen SP moved ${spBefore - spAfter} vs expected ${entry.screenPrice} " +
+                "[DEBUG] buySkill:: \"$name\" screen SP moved $spent vs expected $plannedPrice " +
                     "(discount/OCR drift; committed-spend used for budget).",
             )
         }
@@ -2312,7 +2352,16 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
             TAG,
             "[INFO] Verified buy \"$name\": committed SP $spBefore -> $skillPoints (screen reads ${spAfter ?: "unreadable"}).",
         )
-        return entry
+        val total: Int = spBefore - skillPoints
+        return if (nextTier == null) listOf(SkillCharge(entry, total)) else listOf(SkillCharge(entry, plannedPrice), SkillCharge(nextTier, total - plannedPrice))
+    }
+
+    /** Whether the row whose (+) sits at [skillUp] still offers [entry] in [frame]. A row that cannot be read is no proof. */
+    private fun isRowStillPlanned(entry: SkillListEntry, skillUp: Point, frame: Bitmap): Boolean {
+        val row: Bitmap = game.imageUtils.createSafeBitmap(frame, skillRowBox(skillUp), "buyTapRow") ?: return false
+        val price: Int = getSkillListEntryPrice(row, "buyTapRow") ?: return false
+        val title: String = getSkillListEntryTitle(row, "buyTapRow") ?: return false
+        return rowOffersPlannedTier(entry.name, entry.screenPrice, title, game.skillDatabase.checkSkillName(title, fuzzySearch = true), price)
     }
 
     /**
@@ -2346,9 +2395,9 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
      * True while an enabled (+) sits within a tight band around [point]; a wider band could catch a neighbouring row's button.
      * A greyed (+) still matches the template, and after a buy that spends the whole balance the row's (+) may stay greyed rather than vanish.
      */
-    private fun isSkillUpButtonAt(point: Point): Boolean {
+    private fun isSkillUpButtonAt(point: Point, frame: Bitmap? = null): Boolean {
         val region: IntArray = intArrayOf((point.x - 60).toInt().coerceAtLeast(0), (point.y - 30).toInt().coerceAtLeast(0), 120, 60)
-        return ButtonSkillUp.findAll(game.imageUtils, region = region, ignoreDisabled = true).isNotEmpty()
+        return ButtonSkillUp.findAll(game.imageUtils, region = region, sourceBitmap = frame, ignoreDisabled = true).isNotEmpty()
     }
 
     /**
