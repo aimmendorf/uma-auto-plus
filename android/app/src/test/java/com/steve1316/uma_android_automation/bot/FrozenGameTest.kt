@@ -503,6 +503,45 @@ class FrozenGameTest {
             assertEquals(emptyList<Int>() to 30, refusedTurn(watch = watch))
         }
 
+        /**
+         * A turn with [earlier] recoveries that did not move it (false proven, null unconfirmed), whose taps work again from read [worksFrom].
+         * The energy count is cleared before the Rest only if the real `restOnRepeatedTurn` does it.
+         */
+        private fun turnWithEarlierRecoveries(earlier: List<Boolean?>, worksFrom: Int): String {
+            class Halt : RuntimeException()
+            val body = source("bot/Campaign.kt").substringAfter("private fun restOnRepeatedTurn(reads: Int): Boolean {").substringBefore("\n    }\n")
+            val clearsFirst = body.contains("\n        clearUnmovedEnergyRecoveries()\n") && body.indexOf("clearUnmovedEnergyRecoveries()") < body.indexOf("executeAction(")
+            val unmoved = UnmovedEnergyRecoveries()
+
+            fun rest(moved: Boolean?) = recoverEnergyAndConfirmTurn(9, unmoved, { false }, { true }, { false }, { moved }, {}, { false }, { throw Halt() })
+            earlier.forEach { rest(it) }
+            val watch = SameTurnWatch()
+            for (pass in 0 until 40) {
+                val now = pass * 14_000L
+                val reads = watch.dateRead(9, live(pass), pass * 4L, now)
+                if (backStreakStep(reads, SAME_TURN_STOP_READS, null) != BackStreakStep.CONTINUE) return "stopped at $reads"
+                if (watch.restNow(now) { true }) {
+                    if (clearsFirst) unmoved.clear()
+                    try {
+                        rest(earlier.last())
+                    } catch (_: Halt) {
+                        return "stopped at $reads"
+                    }
+                } else if (reads >= worksFrom) {
+                    return "moved at $reads"
+                }
+            }
+            return "never ended"
+        }
+
+        @Test
+        fun `the Rest never ends a run that would have gone on, whatever recoveries failed before it`() {
+            for (earlier in listOf(listOf(false), listOf(null, null))) {
+                assertEquals("moved at 25", turnWithEarlierRecoveries(earlier, worksFrom = 25), "$earlier")
+                assertEquals("stopped at 30", turnWithEarlierRecoveries(earlier, worksFrom = 99), "$earlier")
+            }
+        }
+
         @Test
         fun `the Rest is wired after the reopen and the stop, on a proven Main screen without a race, and ends the pass`() {
             val campaign = source("bot/Campaign.kt")

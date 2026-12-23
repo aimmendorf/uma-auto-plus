@@ -12611,7 +12611,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             return TransitionResult.Failed(
                 reason = "Trainee rotation required a switch this launch but Trainee Select was not handled before Start Career; the wrong trainee may be selected.",
                 transition = "PRE_RUN_CONFIRMATION -> CINEMATIC_INTRO",
-                recommendedAction = "Select the trainee manually in-game and restart the queue.",
+                recommendedAction = "Go back to Trainee Select or Home in the game, then press Start.",
             )
         }
 

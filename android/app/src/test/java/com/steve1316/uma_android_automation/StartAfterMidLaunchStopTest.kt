@@ -152,6 +152,8 @@ class StartAfterMidLaunchStopTest {
             assertTrue(owed >= 0)
             assertTrue(owed < confirm.indexOf("tickEventBoostIfOff()"), "before the TP doubling tick")
             assertTrue(owed < confirm.indexOf("ButtonStartCareer.click("))
+            // Picking the trainee by hand and pressing Start on this screen would only be refused again.
+            assertTrue(confirm.substring(owed).substringBefore("\n        }\n").contains("Go back to Trainee Select or Home in the game, then press Start."))
         }
 
         @Test

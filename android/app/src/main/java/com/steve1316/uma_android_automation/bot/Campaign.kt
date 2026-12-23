@@ -3934,6 +3934,8 @@ abstract class Campaign(game: Game) : Task(game) {
                 checkMainScreen() && !IconRaceDayRibbon.check(game.imageUtils) && !LabelScheduledRace.check(game.imageUtils)
             }
         if (!restDue) return false
+        // Earlier recoveries on this turn must not make this Rest the one that reaches their limit: that would end the run before SAME_TURN_STOP_READS.
+        clearUnmovedEnergyRecoveries()
         // Through executeAction, so the scenario's end-of-turn counters follow.
         executeAction(MainScreenAction.REST, false)
         MessageLog.w(TAG, "[ENERGY] Turn ${date.day} was read $reads times without moving on, so the bot tried one Rest instead of its own choice.")
