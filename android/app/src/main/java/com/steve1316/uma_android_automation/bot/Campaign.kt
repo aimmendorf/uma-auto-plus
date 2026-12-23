@@ -3237,8 +3237,9 @@ abstract class Campaign(game: Game) : Task(game) {
             return false
         }
 
-        // Allow subclasses to make item-aware mood recovery decisions.
-        if (trainee.mood <= Mood.NORMAL) {
+        // Allow subclasses to make item-aware mood recovery decisions. Only below the floor: recovery targets the floor, so at the floor it would do
+        // nothing and leave the turn unspent.
+        if (trainee.mood <= Mood.NORMAL && trainee.mood < moodFloor) {
             val itemDecision = shouldRecoverMoodFromItems(sourceBitmap)
             if (itemDecision != null) {
                 return itemDecision
