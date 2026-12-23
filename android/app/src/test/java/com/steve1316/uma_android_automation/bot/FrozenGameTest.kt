@@ -505,12 +505,14 @@ class FrozenGameTest {
 
         /**
          * A turn with [earlier] recoveries that did not move it (false proven, null unconfirmed), whose taps work again from read [worksFrom].
-         * The energy count is cleared before the Rest only if the real `restOnRepeatedTurn` does it.
+         * At the reads in [ownRests] the bot picks a Rest itself, proven unmoved. The energy count is cleared around the Rest at 20 only where the real
+         * `restOnRepeatedTurn` does it.
          */
-        private fun turnWithEarlierRecoveries(earlier: List<Boolean?>, worksFrom: Int): String {
+        private fun turnWithEarlierRecoveries(earlier: List<Boolean?>, worksFrom: Int, ownRests: Set<Int> = emptySet()): String {
             class Halt : RuntimeException()
             val body = source("bot/Campaign.kt").substringAfter("private fun restOnRepeatedTurn(reads: Int): Boolean {").substringBefore("\n    }\n")
             val clearsFirst = body.contains("\n        clearUnmovedEnergyRecoveries()\n") && body.indexOf("clearUnmovedEnergyRecoveries()") < body.indexOf("executeAction(")
+            val clearsAfter = body.contains("\n        executeAction(MainScreenAction.REST, false)\n        clearUnmovedEnergyRecoveries()\n")
             val unmoved = UnmovedEnergyRecoveries()
 
             fun rest(moved: Boolean?) = recoverEnergyAndConfirmTurn(9, unmoved, { false }, { true }, { false }, { moved }, {}, { false }, { throw Halt() })
@@ -520,15 +522,18 @@ class FrozenGameTest {
                 val now = pass * 14_000L
                 val reads = watch.dateRead(9, live(pass), pass * 4L, now)
                 if (backStreakStep(reads, SAME_TURN_STOP_READS, null) != BackStreakStep.CONTINUE) return "stopped at $reads"
-                if (watch.restNow(now) { true }) {
-                    if (clearsFirst) unmoved.clear()
-                    try {
-                        rest(earlier.last())
-                    } catch (_: Halt) {
-                        return "stopped at $reads"
+                try {
+                    if (watch.restNow(now) { true }) {
+                        if (clearsFirst) unmoved.clear()
+                        rest(if (earlier.isEmpty()) false else earlier.last())
+                        if (clearsAfter) unmoved.clear()
+                    } else if (reads >= worksFrom) {
+                        return "moved at $reads"
+                    } else if (reads in ownRests) {
+                        rest(false)
                     }
-                } else if (reads >= worksFrom) {
-                    return "moved at $reads"
+                } catch (_: Halt) {
+                    return "stopped at $reads"
                 }
             }
             return "never ended"
@@ -539,6 +544,14 @@ class FrozenGameTest {
             for (earlier in listOf(listOf(false), listOf(null, null))) {
                 assertEquals("moved at 25", turnWithEarlierRecoveries(earlier, worksFrom = 25), "$earlier")
                 assertEquals("stopped at 30", turnWithEarlierRecoveries(earlier, worksFrom = 99), "$earlier")
+            }
+        }
+
+        @Test
+        fun `the Rest at 20 does not count toward the limit of the bot's own Rests after it`() {
+            for (earlier in listOf(emptyList(), listOf(false), listOf(null, null))) {
+                assertEquals("moved at 25", turnWithEarlierRecoveries(earlier, worksFrom = 25, ownRests = setOf(22)), "$earlier")
+                assertEquals("stopped at 24", turnWithEarlierRecoveries(earlier, worksFrom = 25, ownRests = setOf(22, 24)), "$earlier")
             }
         }
 
