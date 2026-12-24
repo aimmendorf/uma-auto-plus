@@ -1577,6 +1577,21 @@ class Racing(private val game: Game, private val campaign: Campaign) {
         internal const val FANS_ICON_ROW_COLUMN_X = 457.0
         internal const val FANS_ICON_ROW_COLUMN_TOLERANCE = 25.0
 
+        /** Star anchors this far above the Race button's center belong to rows that are fully inside the list, name line and selection bracket included (1080-wide). */
+        internal const val WHOLE_ROW_HIGHEST_ABOVE_RACE_BUTTON = 491.0
+        internal const val WHOLE_ROW_LOWEST_ABOVE_RACE_BUTTON = 170.0
+
+        /** Center-to-center offset from a selected row's bottom right bracket back to its star anchor; the bracket pulses by about 4 px. */
+        internal const val SELECTION_BRACKET_TO_STAR_OFFSET_X = -140.0
+        internal const val SELECTION_BRACKET_TO_STAR_OFFSET_Y = -60.0
+
+        /** A real bracket scores 0.97 or more; the corner of an unselected row reaches 0.82 and the race header 0.81, both above the default threshold. */
+        internal const val SELECTION_BRACKET_CONFIDENCE = 0.9
+
+        private const val PLANNED_ROW_TRIES = 2
+        private const val PLANNED_ROW_MAX_SWIPES = 2
+        private const val PLANNED_ROW_PROOF_READS = 4
+
         internal fun forcesFanRace(hasFanRequirement: Boolean, deferred: Boolean): Boolean = hasFanRequirement && !deferred
 
         internal fun isFanEmergency(hasFanRequirement: Boolean, turnsRemaining: Int): Boolean {
@@ -1975,6 +1990,55 @@ class Racing(private val game: Game, private val campaign: Campaign) {
                 page = nextPage
             }
             return pagesRead
+        }
+
+        /** The star anchor of the row whose bottom right selection bracket is at [bracket]. */
+        internal fun selectedRowAnchor(bracket: Point): Point = Point(bracket.x + SELECTION_BRACKET_TO_STAR_OFFSET_X, bracket.y + SELECTION_BRACKET_TO_STAR_OFFSET_Y)
+
+        /**
+         * Taps the planned race's row only while it is fully inside the list, and returns the proof that this row ended up selected, or null after two tries.
+         *
+         * @param raceButtonY Center of the Race button, which sits at a fixed distance below the list.
+         * @param findRow The planned row's star anchor on a fresh frame, or null when its name is not readable there.
+         * @param scroll Swipes the list; false when that failed.
+         * @param readSelection Star anchor and proof of the selected row on a fresh frame, or null when it does not read as the planned race.
+         */
+        internal inline fun <T : Any> selectPlannedRow(
+            raceButtonY: Double,
+            findRow: () -> Point?,
+            scroll: (down: Boolean) -> Boolean,
+            tap: (Point) -> Unit,
+            readSelection: () -> Pair<Point, T>?,
+        ): T? {
+            for (attempt in 1..PLANNED_ROW_TRIES) {
+                var row: Point? = null
+                var previousY: Double? = null
+                var unmovedSwipes = 0
+                for (swipes in 0..PLANNED_ROW_MAX_SWIPES) {
+                    val found = findRow()
+                    val aboveButton = found?.let { raceButtonY - it.y }
+                    val cutOffBelow = aboveButton != null && aboveButton < WHOLE_ROW_LOWEST_ABOVE_RACE_BUTTON
+                    val cutOffAbove = aboveButton != null && aboveButton > WHOLE_ROW_HIGHEST_ABOVE_RACE_BUTTON
+                    unmovedSwipes = if (found != null && previousY != null && abs(found.y - previousY) < 5) unmovedSwipes + 1 else 0
+                    // A taller screen's list may start higher up: a row that no swipe back up moves is its first one, and its star is below the name just read.
+                    val atListTop = cutOffAbove && unmovedSwipes == PLANNED_ROW_MAX_SWIPES
+                    if (found != null && !cutOffBelow && (!cutOffAbove || atListTop)) {
+                        row = found
+                        break
+                    }
+                    previousY = found?.y
+                    // The search came from above, so a row that no longer reads slid out at the top.
+                    if (swipes == PLANNED_ROW_MAX_SWIPES || !scroll(cutOffBelow)) break
+                }
+                if (row == null) continue
+                tap(row)
+                for (read in 1..PLANNED_ROW_PROOF_READS) {
+                    val (selectedRow, proof) = readSelection() ?: continue
+                    // Rows are 230 px apart.
+                    if (abs(selectedRow.y - row.y) < 80) return proof
+                }
+            }
+            return null
         }
 
         /**
@@ -2924,11 +2988,12 @@ class Racing(private val game: Game, private val campaign: Campaign) {
      * @param predictionLocations List of double-prediction locations to search through.
      * @param targetRaceName The race name to find.
      * @param logMatch If true, log when a match is found.
+     * @param sourceBitmap The frame the locations were found on; a new capture per row when null.
      * @return The Point location if found, null otherwise.
      */
-    private fun findRaceLocationByName(predictionLocations: ArrayList<Point>, targetRaceName: String, logMatch: Boolean = false): Point? {
+    private fun findRaceLocationByName(predictionLocations: ArrayList<Point>, targetRaceName: String, logMatch: Boolean = false, sourceBitmap: Bitmap? = null): Point? {
         return predictionLocations.find { location ->
-            val raceName = game.imageUtils.extractRaceName(location)
+            val raceName = game.imageUtils.extractRaceName(location, sourceBitmap)
             val raceDataList = lookupRaceInDatabase(campaign.date.day, raceName)
             val match = raceDataList.any { it.name == targetRaceName }
             if (match && logMatch) {
@@ -5776,30 +5841,52 @@ class Racing(private val game: Game, private val campaign: Campaign) {
         if (mandatoryExtraRaceData != null) {
             MessageLog.v(TAG, "[RACE] Mandatory mode for extra races enabled. Looking for planned race \"${mandatoryExtraRaceData.name}\" on screen for turn ${campaign.date.day}.")
 
-            fun selectMandatoryRace(location: Point): Boolean {
-                val tappedRaceName = game.imageUtils.extractRaceName(location)
-                val tappedMatches = lookupRaceInDatabase(campaign.date.day, tappedRaceName)
+            fun findPlannedRow(): Point? {
+                val frame = game.imageUtils.getSourceBitmap()
+                val rows = findPredictionAnchors(includeSingles = true, sourceBitmap = frame, includeStarless = true)
+                return findRaceLocationByName(ArrayList(rows.map { it.location }), mandatoryExtraRaceData.name, sourceBitmap = frame)
+            }
+
+            /** The selected row's anchor and race, or null when no selected row is visible or it is not the planned race. */
+            fun readPlannedSelection(): Pair<Point, MandatoryTappedRaceResolution>? {
+                game.wait(0.4)
+                val frame = game.imageUtils.getSourceBitmap()
+                val bracket = IconRaceListSelectionBracketBottomRight.findImageWithBitmap(game.imageUtils, frame, confidence = SELECTION_BRACKET_CONFIDENCE) ?: return null
+                val selectedRow = selectedRowAnchor(bracket)
+                val tappedMatches = lookupRaceInDatabase(campaign.date.day, game.imageUtils.extractRaceName(selectedRow, frame))
                 val tappedLookupTier = lastLookupTier
-                game.tap(location.x, location.y, IconRaceListPredictionDoubleStar.template.path, ignoreWaiting = true)
+                if (tappedMatches.none { it.name == mandatoryExtraRaceData.name }) return null
                 val observedFans =
                     if (tappedMatches.size > 1) {
-                        game.wait(0.5)
-                        val (bracket, freshBitmap) = IconRaceListSelectionBracketBottomRight.find(game.imageUtils)
-                        if (bracket != null) {
-                            game.imageUtils
-                                .determineExtraRaceFans(
-                                    bracket,
-                                    freshBitmap,
-                                    forceRacing = true,
-                                    turnFanValues = tappedMatches.mapTo(mutableSetOf()) { it.fans },
-                                ).fans
-                        } else {
-                            null
-                        }
+                        game.imageUtils
+                            .determineExtraRaceFans(
+                                bracket,
+                                frame,
+                                forceRacing = true,
+                                turnFanValues = tappedMatches.mapTo(mutableSetOf()) { it.fans },
+                            ).fans
                     } else {
                         null
                     }
-                val resolved = resolveMandatoryTappedRace(campaign.date.day, tappedMatches, tappedLookupTier, observedFans)
+                return selectedRow to resolveMandatoryTappedRace(campaign.date.day, tappedMatches, tappedLookupTier, observedFans)
+            }
+
+            fun selectMandatoryRace(): Boolean {
+                val raceButtonY = ButtonRace.find(game.imageUtils).first?.y
+                val resolved =
+                    raceButtonY?.let { buttonY ->
+                        selectPlannedRow(
+                            raceButtonY = buttonY,
+                            findRow = { findPlannedRow() },
+                            scroll = { down -> scrollRaceListAndRedetect(scrollDown = down, includeSingles = true, includeStarless = true) != null },
+                            tap = { row -> game.tap(row.x, row.y, IconRaceListPredictionDoubleStar.template.path, ignoreWaiting = true) },
+                            readSelection = { readPlannedSelection() },
+                        )
+                    }
+                if (resolved == null) {
+                    MessageLog.w(TAG, "[RACE] Planned race \"${mandatoryExtraRaceData.name}\" is in the race list but could not be confirmed as the selected race. Continuing the turn without it.")
+                    return false
+                }
                 lastRaceGrade = resolved.grade
                 lastRaceFans = resolved.fans
                 stagedExtraRaceEntry = resolved.enteredRace
@@ -5850,21 +5937,13 @@ class Racing(private val game: Game, private val campaign: Campaign) {
 
                             if (higherFanLocation != null) {
                                 MessageLog.i(TAG, "[RACE] ✓ Found higher-fan variant after scrolling. Selecting it.")
-                                return selectMandatoryRace(higherFanLocation)
+                                return selectMandatoryRace()
                             } else {
                                 // Not found after scroll, scroll back up and use the first found location.
                                 MessageLog.i(TAG, "[RACE] Higher-fan variant not found after scrolling. Scrolling back up...")
                                 val restoredPredictions = scrollRaceListAndRedetect(scrollDown = false, includeSingles = true, includeStarless = true)
-                                if (restoredPredictions != null) {
-                                    currentPredictions = restoredPredictions
-                                    val relocatedLocation = findRaceLocationByName(currentPredictions, mandatoryExtraRaceData.name)
-                                    val finalLocation = relocatedLocation ?: mandatoryExtraRaceLocation
-                                    MessageLog.i(TAG, "[RACE] Mandatory extra race \"${mandatoryExtraRaceData.name}\" found. Selecting it.")
-                                    return selectMandatoryRace(finalLocation)
-                                } else {
-                                    MessageLog.i(TAG, "[RACE] Could not scroll back. Using first found position.")
-                                    return selectMandatoryRace(mandatoryExtraRaceLocation)
-                                }
+                                if (restoredPredictions == null) MessageLog.i(TAG, "[RACE] Could not scroll back.")
+                                return selectMandatoryRace()
                             }
                         }
                     }
@@ -5873,7 +5952,7 @@ class Racing(private val game: Game, private val campaign: Campaign) {
                         TAG,
                         "[RACE] Mandatory extra race \"${mandatoryExtraRaceData.name}\" found on screen with double predictions${if (scrollAttempt > 0) " after $scrollAttempt scroll(s)" else ""}. Selecting it immediately (skipping opportunity cost analysis).",
                     )
-                    return selectMandatoryRace(mandatoryExtraRaceLocation)
+                    return selectMandatoryRace()
                 }
             }
 
