@@ -337,11 +337,18 @@ describe("a trainee rotation leaves the player their own settings", () => {
             /** Versions before the skip stored the debug rows in the slots too. */
             addOldFormatRow: () => file.exec("INSERT INTO settings (category, key, value) VALUES ('ocr', 'ocrConfidence', '88')"),
             addOldDebugRow: (index: number) => file.prepare("INSERT INTO settings (category, key, value) VALUES (?, 'enableDebugMode', 'true')").run(`rot${index}_debug`),
-            /** The overlay's play button with the rotation switched off. */
-            botRestores: () => {
-                file.exec(kotlinSql("RESTORE_OWN_SETTINGS_SQL"))
-                file.exec("DELETE FROM settings WHERE category GLOB 'own_*'")
-            },
+            /** StartModule.setAppliedPresetTrainee, which every run calls, also without a switch. */
+            botNamesTheTrainee: (index: number) =>
+                inTransaction(() => {
+                    const write = KOTLIN.split("fun setAppliedPresetTrainee(")[1].split("/** Keeps the per-rotation support deck")[0]
+                    for (const [key, value] of [
+                        ["appliedPresetTrainee", rotation[index].inGameName],
+                        ["appliedPresetTraineeExcludes", ""],
+                    ]) {
+                        if (write.includes("db.execSQL(KEEP_OWN_ROW_SQL,")) file.prepare(kotlinSql("KEEP_OWN_ROW_SQL")).run("general", key)
+                        file.prepare("INSERT OR REPLACE INTO settings (category, key, value) VALUES (?, ?, ?)").run("general", key, value)
+                    }
+                }),
             /** The app process ended, for whatever reason, and starts again. */
             restartApp: async () => {
                 a = app(database)
@@ -426,22 +433,46 @@ describe("a trainee rotation leaves the player their own settings", () => {
         expect(p.settings()).toEqual({ ...own, training: { ...own.training, maximumFailureChance: 12 } })
     })
 
-    it("a session without a rotation plays them, also when the overlay starts it", async () => {
+    it("a preset picked while a trainee has more runs to play keeps its own trainee name", async () => {
+        const p = await phone()
+        await p.start()
+        p.botSwitchesTo(0)
+        p.botNamesTheTrainee(0)
+        await p.change({ "general.appliedPresetTrainee": "Kitasan Black", "general.appliedPresetTraineeExcludes": "[Other] Kitasan Black", "general.scenario": "Trackblazer" })
+        const own = p.settings()
+
+        // The next run of the same slot: the name first, then the slot again because the live rows differ.
+        p.botNamesTheTrainee(0)
+        p.botSwitchesTo(0)
+        expect(p.rows(LIVE)["general.appliedPresetTrainee"]).toBe("Mejiro Dober")
+
+        await p.restartApp()
+        expect(p.settings()).toEqual(own)
+        await p.start()
+        expect(p.rows(LIVE)["general.appliedPresetTrainee"]).toBe("Kitasan Black")
+        const write = KOTLIN.split("fun setAppliedPresetTrainee(")[1].split("db.endTransaction()")[0]
+        const order = ["db.beginTransaction()", "db.execSQL(KEEP_OWN_ROW_SQL,", '"INSERT OR REPLACE INTO settings', "db.setTransactionSuccessful()"].map((part) => write.indexOf(part))
+        expect(order[0]).toBeGreaterThan(0)
+        expect(order).toEqual([...order].sort((x, y) => x - y))
+    })
+
+    it("a Start with the rotation switched off plays them", async () => {
         const p = await phone()
         await p.start()
         const own = p.rows(LIVE)
         p.botSwitchesTo(1)
         await p.restartApp()
 
-        p.botRestores()
+        await p.change({ "runQueue.enableTraineeRotation": false })
+        await p.start()
 
-        expect(p.rows(LIVE)).toEqual(own)
+        expect(p.rows(LIVE)).toEqual({ ...own, "runQueue.enableTraineeRotation": "false", "general.settingsRevision": p.rows(LIVE)["general.settingsRevision"] })
         expect(p.rows(/^own_/)).toEqual({})
-        // Before the rows are read that the launch check compares and the session plays.
-        const read = KOTLIN.split("private fun readLaunchSnapshot(")[1]
-        const restore = read.indexOf('if (!SettingsHelper.getBooleanSetting("runQueue", "enableRunQueue", true) || !loadRotationConfig().enabled) restoreOwnSettings(context)')
-        expect(restore).toBeGreaterThan(0)
-        expect(restore).toBeLessThan(read.indexOf("db.rawQuery("))
+    })
+
+    it("a file cannot bring rows into the bot's or the put-aside categories", () => {
+        const file = { general: { scenario: "Trackblazer" }, own_queueState: { active: "true" }, own_racing: { x: 1 }, rot0_general: { x: 1 }, queueState: { active: "true" } }
+        expect(convertSettingsToBatch(file as any)).toEqual([{ category: "general", key: "scenario", value: "Trackblazer" }])
     })
 
     it("the first start after the update loads what the old version left, and the player's corrections last", async () => {

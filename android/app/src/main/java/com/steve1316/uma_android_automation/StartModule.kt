@@ -2013,25 +2013,9 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                 "SELECT 'own_' || l.category, l.key, l.value FROM settings s " +
                 "JOIN settings l ON l.category = substr(s.category, ?) AND l.key = s.key WHERE s.category GLOB ? AND l.category != 'debug'"
 
-        internal const val RESTORE_OWN_SETTINGS_SQL =
-            "INSERT OR REPLACE INTO settings (category, key, value) SELECT substr(category, 5), key, value FROM settings WHERE category GLOB 'own_*'"
-
-        /** Puts the player's own settings back for a session without a rotation: the overlay's play button starts one without saving the app's settings. */
-        private fun restoreOwnSettings(context: Context) {
-            try {
-                val db = SettingsDatabase.get(context)
-                db.beginTransaction()
-                try {
-                    db.execSQL(RESTORE_OWN_SETTINGS_SQL)
-                    db.execSQL("DELETE FROM settings WHERE category GLOB 'own_*'")
-                    db.setTransactionSuccessful()
-                } finally {
-                    db.endTransaction()
-                }
-            } catch (e: Exception) {
-                MessageLog.e(TAG, "[ROTATION] Could not put the player's own settings back: ${e.message}")
-            }
-        }
+        /** The same for one row, by category and key. */
+        internal const val KEEP_OWN_ROW_SQL =
+            "INSERT OR IGNORE INTO settings (category, key, value) SELECT 'own_' || category, key, value FROM settings WHERE category = ? AND key = ?"
 
         fun applyRotationSnapshot(context: Context, index: Int): Boolean {
             return try {
@@ -2222,14 +2206,17 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                 val dbFile = File(context.filesDir, "SQLite/settings.db")
                 if (!dbFile.exists()) return
                 val db = SettingsDatabase.get(context)
-                db.execSQL(
-                    "INSERT OR REPLACE INTO settings (category, key, value) VALUES (?, ?, ?)",
-                    arrayOf("general", "appliedPresetTrainee", inGameName),
-                )
-                db.execSQL(
-                    "INSERT OR REPLACE INTO settings (category, key, value) VALUES (?, ?, ?)",
-                    arrayOf("general", "appliedPresetTraineeExcludes", excludes.joinToString("\n")),
-                )
+                db.beginTransaction()
+                try {
+                    for ((key, value) in listOf("appliedPresetTrainee" to inGameName, "appliedPresetTraineeExcludes" to excludes.joinToString("\n"))) {
+                        // The player may have picked another preset on Home since the slot was applied.
+                        db.execSQL(KEEP_OWN_ROW_SQL, arrayOf("general", key))
+                        db.execSQL("INSERT OR REPLACE INTO settings (category, key, value) VALUES (?, ?, ?)", arrayOf("general", key, value))
+                    }
+                    db.setTransactionSuccessful()
+                } finally {
+                    db.endTransaction()
+                }
             } catch (e: Exception) {
                 Log.w(TAG, "[ROTATION] Failed to record applied-preset trainee: ${e.message}")
             }
@@ -3668,7 +3655,6 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
 
     private fun readLaunchSnapshot(): Map<String, String> {
         launchSnapshotReadStarted = true
-        if (!SettingsHelper.getBooleanSetting("runQueue", "enableRunQueue", true) || !loadRotationConfig().enabled) restoreOwnSettings(context)
         val rows = mutableMapOf<String, String>()
         SettingsDatabase.get(context).let { db ->
             // The same rows the app's Start check reads back and hashes (loadSettingsRowsSnapshot), so
