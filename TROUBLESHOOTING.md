@@ -12,7 +12,7 @@ The bot supports screens **1080 pixels wide and at least 1920 tall**: 1080×1920
 
 The advanced Veteran Roster Scan and Veteran Inspiration debug tests need exactly 1080×1920; taller screens do not work for them.
 
-On a phone, the floating button must not sit over the goal banner at the top of the career screen or over the stats and buttons at the bottom. At Start the bot checks the button's saved position and logs an `[OVERLAY]` line when it may cover them: drag the button to the top of the screen, above the goal banner.
+On a phone, the floating button must not sit over the goal banner at the top of the career screen or over the stats and buttons at the bottom. At Start the bot checks the button's saved position and logs an `[OVERLAY]` line when it may cover them: drag the button all the way up to the top edge, a little right of the middle.
 
 ### 2. The emulator killed the Accessibility service (MuMu)
 

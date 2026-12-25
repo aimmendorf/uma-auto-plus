@@ -115,7 +115,7 @@ Without the change, the app warns you and still tries. Full careers finished on 
 
 ### 1. Install the app
 
-Download the file for your device from the [latest release](https://github.com/lhceist41/uma-auto-plus/releases/latest) and open it.
+Download the file for your device from the [latest release](https://github.com/lhceist41/uma-auto-plus/releases/latest), under **Assets**, and open it. On a PC, drag the file into the MuMu or BlueStacks window. If a phone blocks the install, tap **Settings** on that message, allow it, and open the file again.
 
 | Your device | File |
 |---|---|
@@ -132,7 +132,7 @@ Later versions [install from inside the app](TROUBLESHOOTING.md#updating-from-in
 
 ### 2. Pick a trainee
 
-On **Home**, tap **Select Trainee Preset...**, pick a trainee you own in the game, then tap **Apply** on the scenario you want. The preset sets the scenario and the build. You can also choose a scenario and set up training, racing and skills yourself.
+Open UMA Auto+. On **Home**, tap **Select Trainee Preset...**, pick a trainee you own in the game, then tap **Apply** on the scenario you want. The preset sets the scenario and the build. You can also choose a scenario and set up training, racing and skills yourself.
 
 <img src="docs/assets/readme-preset-picker.webp" alt="The Select Trainee list in UMA Auto+, with a label for each of the five scenarios beside every trainee." width="450">
 
@@ -162,7 +162,7 @@ The first time, the app needs three permissions. After each one, go back to **Ho
 | **Overlay** (the floating button) | Allow it for UMA Auto+ |
 | **Battery** (keeps the app running) | Let UMA Auto+ skip battery optimization |
 
-Then Android asks to capture the screen. Choose **Entire screen** if it offers a choice.
+Then Android asks to capture the screen. Choose **Entire screen** if it offers a choice. After that, the floating button appears.
 
 > [!NOTE]
 > **Android 13 or newer says "Restricted setting"?** Open `Settings`, `Apps`, `UMA Auto+`, tap the three dots at the top right and choose `Allow restricted settings`. Then switch the service on again.
@@ -171,8 +171,8 @@ Then Android asks to capture the screen. Choose **Entire screen** if it offers a
 
 ### 5. Place the button and go
 
-1. Place the floating button **at the top, above the goal banner**. It must not cover the goal banner, the stats or the buttons at the bottom, because the bot reads them.
-2. Open the game on one of these screens:
+1. Drag the floating button **all the way up to the top edge, a little right of the middle**. While you drag, the app shows a box there; it goes away once the button is inside. Keep the date, goal and energy at the top, the **Full Stats** button and everything from the stats down free, because the bot reads or taps them.
+2. In the game, set the graphics to `Standard`. Then open one of these screens:
 
    | Screen | What the bot does |
    |---|---|
@@ -181,7 +181,7 @@ Then Android asks to capture the screen. Choose **Entire screen** if it offers a
 
 3. Tap the floating button. You can walk away now. To stop, tap it again or press **Stop** on **Home**. In a queue, **Skip Run** on **Home** ends only the current run: its career stays in the game, and the next run plays it on.
 
-<img src="docs/assets/readme-floating-button.webp" alt="The career training menu with the floating UMA Auto+ button, circled in gold, at the top above the goal banner." width="270">
+<img src="docs/assets/readme-floating-button.webp" alt="A career screen. The floating button sits at the very top edge, a little right of the middle, marked Put it here. The date, goal and energy at the top and everything from the stats down are marked Keep free." width="270">
 
 > [!TIP]
 > Mute notifications while the bot plays, so nothing covers the top of the screen.
