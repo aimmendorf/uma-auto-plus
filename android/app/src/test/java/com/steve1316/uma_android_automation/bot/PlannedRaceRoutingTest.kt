@@ -203,6 +203,7 @@ class PlannedRaceRoutingTest {
         private val listTop: Int = 1027,
         private val firstRowY: Int = 1196,
         private val wrongRowTaps: Set<Int> = emptySet(),
+        private val failedFinds: Set<Int> = emptySet(),
     ) {
         private val shown get() = listTop..1543
         private val lastOffset = maxOf(firstRowY + 230 * (rows.size - 1) - 1424, 0)
@@ -210,6 +211,8 @@ class PlannedRaceRoutingTest {
         var swipes = 0
         var taps = mutableListOf<Double>()
         var proofReads = 0
+        var finds = 0
+        var pauses = 0
 
         fun rowY(i: Int): Int = firstRowY + 230 * i - offset
 
@@ -238,7 +241,14 @@ class PlannedRaceRoutingTest {
         }
 
         fun select(planned: String): String? =
-            Racing.selectPlannedRow(1623.0, findRow = { find(planned) }, scroll = ::scroll, tap = ::tap, readSelection = { readSelection(planned) })
+            Racing.selectPlannedRow(
+                1623.0,
+                findRow = { if (++finds in failedFinds) null else find(planned) },
+                pause = { pauses++ },
+                scroll = ::scroll,
+                tap = ::tap,
+                readSelection = { readSelection(planned) },
+            )
     }
 
     @Test
@@ -346,9 +356,41 @@ class PlannedRaceRoutingTest {
     @Test
     fun `a name that reads as the planned race on another row than the tapped one is no proof`() {
         val far = { Point(881.0, 1427.0 - 230.0) to "February Stakes" }
-        assertNull(Racing.selectPlannedRow(1623.0, { Point(881.0, 1427.0) }, { true }, {}, far))
+        assertNull(Racing.selectPlannedRow(1623.0, { Point(881.0, 1427.0) }, {}, { true }, {}, far))
         val same = { Point(881.0, 1424.0) to "February Stakes" }
-        assertEquals("February Stakes", Racing.selectPlannedRow(1623.0, { Point(881.0, 1427.0) }, { true }, {}, same))
+        assertEquals("February Stakes", Racing.selectPlannedRow(1623.0, { Point(881.0, 1427.0) }, {}, { true }, {}, same))
+    }
+
+    /** Hankyu Hai with its star at y 1396, as a swipe leaves a row that came into view from below; one swipe up pushes it out of the list. */
+    private fun afterScroll(vararg failedFinds: Int) = SelectableList(turn52, offset = 1196 + 230 * 5 - 1396, failedFinds = failedFinds.toSet())
+
+    @Test
+    fun `a failed read is repeated before any swipe`() {
+        for (failed in listOf(intArrayOf(1), intArrayOf(1, 2))) {
+            val list = afterScroll(*failed)
+            assertEquals("Hankyu Hai", list.select("Hankyu Hai"))
+            assertEquals(listOf(1396.0), list.taps)
+            assertEquals(0, list.swipes)
+            assertEquals(failed.size, list.pauses)
+        }
+    }
+
+    @Test
+    fun `a read that fails after the row was brought into view is repeated too`() {
+        val list = SelectableList(turn52, offset = 1196 + 230 * 5 - 1531, failedFinds = setOf(2))
+        assertEquals("Hankyu Hai", list.select("Hankyu Hai"))
+        assertEquals(listOf(1351.0), list.taps)
+        assertEquals(1, list.swipes)
+    }
+
+    @Test
+    fun `a row that never reads is given up after two repeats and the usual swipes`() {
+        val list = afterScroll(*(1..40).toList().toIntArray())
+        assertNull(list.select("Hankyu Hai"))
+        assertEquals(emptyList<Double>(), list.taps)
+        assertEquals(4, list.swipes)
+        assertEquals(2, list.pauses)
+        assertEquals(8, list.finds)
     }
 
     @Test
@@ -365,7 +407,8 @@ class PlannedRaceRoutingTest {
     fun `the proof reads bracket and name on one frame and is wired into the planned race selection`() {
         val search = racingSource().substringAfter("private fun processSmartRacing(").substringBefore("if (currentRaces.isEmpty()) {")
         assertTrue(search.contains("IconRaceListSelectionBracketBottomRight.findImageWithBitmap(game.imageUtils, frame, confidence = SELECTION_BRACKET_CONFIDENCE) ?: return null"))
-        assertTrue(search.contains("game.imageUtils.extractRaceName(selectedRow, frame)"))
+        assertTrue(search.contains("val selectedName = game.imageUtils.extractRaceName(selectedRow, frame)"))
+        assertTrue(search.contains("val tappedMatches = matchesOnLabelCourse(selectedName, lookup, tappedLookupTier, racesOnTurn())"))
         assertTrue(search.contains("if (tappedMatches.none { it.name == mandatoryExtraRaceData.name }) return null"))
         // The unselected corner that scores highest on the captures reads 0.82.
         assertTrue(Racing.SELECTION_BRACKET_CONFIDENCE in 0.85..0.95)

@@ -55,6 +55,7 @@ import com.steve1316.uma_android_automation.components.LabelThereAreNoRacesToCom
 import com.steve1316.uma_android_automation.types.Aptitude
 import com.steve1316.uma_android_automation.types.BoundingBox
 import com.steve1316.uma_android_automation.utils.SparkPixelSampler
+import com.steve1316.uma_android_automation.utils.editDistance
 import com.steve1316.uma_android_automation.utils.grandmastersViewResultsLocked
 import com.steve1316.uma_android_automation.types.DateYear
 import com.steve1316.uma_android_automation.types.GameDate
@@ -899,6 +900,8 @@ class Racing(private val game: Game, private val campaign: Campaign) {
     /** The complete race database loaded at initialization, by race name. */
     private val raceData: Map<String, RaceData> = raceCalendar.associateBy { it.name }
 
+    private fun racesOnTurn(): List<RaceData> = raceCalendar.filter { it.turnNumber == campaign.date.day }
+
     /** Every trainee's goal races by turn; the Grand Concert asset carries all of them, not only that scenario's. */
     private val goalFacts: GrandConcertFanFacts? by lazy { GrandConcertFanFacts.loadFromAssets(game.myContext) }
 
@@ -1591,6 +1594,10 @@ class Racing(private val game: Game, private val campaign: Campaign) {
         private const val PLANNED_ROW_TRIES = 2
         private const val PLANNED_ROW_MAX_SWIPES = 2
         private const val PLANNED_ROW_PROOF_READS = 4
+        private const val PLANNED_ROW_REREADS = 2
+
+        /** Letter errors at which a track or surface word of a race list label still counts as read; no two track names are closer than 3. */
+        private const val COURSE_WORD_MAX_ERRORS = 2
 
         internal fun forcesFanRace(hasFanRequirement: Boolean, deferred: Boolean): Boolean = hasFanRequirement && !deferred
 
@@ -2000,22 +2007,31 @@ class Racing(private val game: Game, private val campaign: Campaign) {
          *
          * @param raceButtonY Center of the Race button, which sits at a fixed distance below the list.
          * @param findRow The planned row's star anchor on a fresh frame, or null when its name is not readable there.
+         * @param pause Waits a moment before [findRow] is repeated.
          * @param scroll Swipes the list; false when that failed.
          * @param readSelection Star anchor and proof of the selected row on a fresh frame, or null when it does not read as the planned race.
          */
         internal inline fun <T : Any> selectPlannedRow(
             raceButtonY: Double,
             findRow: () -> Point?,
+            pause: () -> Unit,
             scroll: (down: Boolean) -> Boolean,
             tap: (Point) -> Unit,
             readSelection: () -> Pair<Point, T>?,
         ): T? {
+            var rereadsLeft = PLANNED_ROW_REREADS
             for (attempt in 1..PLANNED_ROW_TRIES) {
                 var row: Point? = null
                 var previousY: Double? = null
                 var unmovedSwipes = 0
                 for (swipes in 0..PLANNED_ROW_MAX_SWIPES) {
-                    val found = findRow()
+                    var found = findRow()
+                    // One failed read must not swipe a visible row out of the list.
+                    while (found == null && rereadsLeft > 0) {
+                        rereadsLeft--
+                        pause()
+                        found = findRow()
+                    }
                     val aboveButton = found?.let { raceButtonY - it.y }
                     val cutOffBelow = aboveButton != null && aboveButton < WHOLE_ROW_LOWEST_ABOVE_RACE_BUTTON
                     val cutOffAbove = aboveButton != null && aboveButton > WHOLE_ROW_HIGHEST_ABOVE_RACE_BUTTON
@@ -2239,6 +2255,50 @@ class Racing(private val game: Game, private val campaign: Campaign) {
                 val deleted = match.value.replace("O", "")
                 if (!FOUR_DIGIT_DISTANCE.matches(zeroed) && FOUR_DIGIT_DISTANCE.matches(deleted)) deleted else zeroed
             }
+
+        /**
+         * The races [label] may name as a planned race. A fuzzy match counts only on the track, at the distance and on the surface the label shows: a
+         * misread label can score another course or another track higher than the right race. The same course on the other surface is taken from
+         * [turnRaces]. A surface word that is neither clearly Turf nor clearly Dirt names nothing when the track runs both at that distance.
+         */
+        internal fun matchesOnLabelCourse(
+            label: String,
+            matches: List<RaceData>,
+            tier: LookupTier,
+            turnRaces: List<RaceData>,
+        ): List<RaceData> {
+            if (tier != LookupTier.FUZZY) return matches
+            val name = canonicalizeRaceLabelForLookup(label)
+            val distance = DISTANCE_METER_TOKEN.find(name) ?: return emptyList()
+            val track = name.trim().substringBefore(' ').lowercase()
+            val surface = closerSurface(name.substring(0, distance.range.first).trim().substringAfterLast(' '))
+
+            fun distanceOf(race: RaceData): String? = DISTANCE_METER_TOKEN.find(race.nameFormatted)?.value
+
+            fun trackOf(race: RaceData): String = race.nameFormatted.substringBefore(' ')
+            return matches
+                .filter { distanceOf(it) == distance.value && editDistance(track, trackOf(it).lowercase()) <= COURSE_WORD_MAX_ERRORS }
+                .flatMap { match ->
+                    if (match.trackSurface == surface) return@flatMap listOf(match)
+                    val otherSurface = turnRaces.filter { it.trackSurface != match.trackSurface && trackOf(it) == trackOf(match) && distanceOf(it) == distance.value }
+                    when {
+                        surface == null -> if (otherSurface.isEmpty()) listOf(match) else emptyList()
+                        otherSurface.distinctBy { it.nameFormatted }.size == 1 -> otherSurface
+                        else -> emptyList()
+                    }
+                }.distinct()
+        }
+
+        /** Turf or Dirt, whichever a misread [word] is closer to; null when it is as close to both or like neither. */
+        private fun closerSurface(word: String): TrackSurface? {
+            val turf = editDistance(word.lowercase(), "turf")
+            val dirt = editDistance(word.lowercase(), "dirt")
+            return when {
+                turf == dirt || minOf(turf, dirt) > COURSE_WORD_MAX_ERRORS -> null
+                turf < dirt -> TrackSurface.TURF
+                else -> TrackSurface.DIRT
+            }
+        }
 
         /** The venue rows (each a base race refiled under an alternate course's label and distance type) whose label is [lookupName]. */
         internal fun venueMatches(
@@ -2989,12 +3049,20 @@ class Racing(private val game: Game, private val campaign: Campaign) {
      * @param targetRaceName The race name to find.
      * @param logMatch If true, log when a match is found.
      * @param sourceBitmap The frame the locations were found on; a new capture per row when null.
+     * @param onLabelCourse Whether a fuzzy match must have the distance and surface the row's label shows.
      * @return The Point location if found, null otherwise.
      */
-    private fun findRaceLocationByName(predictionLocations: ArrayList<Point>, targetRaceName: String, logMatch: Boolean = false, sourceBitmap: Bitmap? = null): Point? {
+    private fun findRaceLocationByName(
+        predictionLocations: ArrayList<Point>,
+        targetRaceName: String,
+        logMatch: Boolean = false,
+        sourceBitmap: Bitmap? = null,
+        onLabelCourse: Boolean = false,
+    ): Point? {
         return predictionLocations.find { location ->
             val raceName = game.imageUtils.extractRaceName(location, sourceBitmap)
-            val raceDataList = lookupRaceInDatabase(campaign.date.day, raceName)
+            val lookup = lookupRaceInDatabase(campaign.date.day, raceName)
+            val raceDataList = if (onLabelCourse) matchesOnLabelCourse(raceName, lookup, lastLookupTier, racesOnTurn()) else lookup
             val match = raceDataList.any { it.name == targetRaceName }
             if (match && logMatch) {
                 MessageLog.i(TAG, "[RACE] ✓ Found target race at location (${location.x}, ${location.y}).")
@@ -5844,7 +5912,7 @@ class Racing(private val game: Game, private val campaign: Campaign) {
             fun findPlannedRow(): Point? {
                 val frame = game.imageUtils.getSourceBitmap()
                 val rows = findPredictionAnchors(includeSingles = true, sourceBitmap = frame, includeStarless = true)
-                return findRaceLocationByName(ArrayList(rows.map { it.location }), mandatoryExtraRaceData.name, sourceBitmap = frame)
+                return findRaceLocationByName(ArrayList(rows.map { it.location }), mandatoryExtraRaceData.name, sourceBitmap = frame, onLabelCourse = true)
             }
 
             /** The selected row's anchor and race, or null when no selected row is visible or it is not the planned race. */
@@ -5853,8 +5921,10 @@ class Racing(private val game: Game, private val campaign: Campaign) {
                 val frame = game.imageUtils.getSourceBitmap()
                 val bracket = IconRaceListSelectionBracketBottomRight.findImageWithBitmap(game.imageUtils, frame, confidence = SELECTION_BRACKET_CONFIDENCE) ?: return null
                 val selectedRow = selectedRowAnchor(bracket)
-                val tappedMatches = lookupRaceInDatabase(campaign.date.day, game.imageUtils.extractRaceName(selectedRow, frame))
+                val selectedName = game.imageUtils.extractRaceName(selectedRow, frame)
+                val lookup = lookupRaceInDatabase(campaign.date.day, selectedName)
                 val tappedLookupTier = lastLookupTier
+                val tappedMatches = matchesOnLabelCourse(selectedName, lookup, tappedLookupTier, racesOnTurn())
                 if (tappedMatches.none { it.name == mandatoryExtraRaceData.name }) return null
                 val observedFans =
                     if (tappedMatches.size > 1) {
@@ -5878,6 +5948,7 @@ class Racing(private val game: Game, private val campaign: Campaign) {
                         selectPlannedRow(
                             raceButtonY = buttonY,
                             findRow = { findPlannedRow() },
+                            pause = { game.wait(0.4) },
                             scroll = { down -> scrollRaceListAndRedetect(scrollDown = down, includeSingles = true, includeStarless = true) != null },
                             tap = { row -> game.tap(row.x, row.y, IconRaceListPredictionDoubleStar.template.path, ignoreWaiting = true) },
                             readSelection = { readPlannedSelection() },
@@ -5923,7 +5994,7 @@ class Racing(private val game: Game, private val campaign: Campaign) {
                 var currentPredictions = pagePredictions
 
                 // Find the mandatory extra race on screen.
-                val mandatoryExtraRaceLocation = findRaceLocationByName(currentPredictions, mandatoryExtraRaceData.name)
+                val mandatoryExtraRaceLocation = findRaceLocationByName(currentPredictions, mandatoryExtraRaceData.name, onLabelCourse = true)
 
                 if (mandatoryExtraRaceLocation != null) {
                     // If multiple fan variants exist in the database, scroll to try to find the higher-fan version.
@@ -5933,7 +6004,7 @@ class Racing(private val game: Game, private val campaign: Campaign) {
                         val newPredictions = scrollRaceListAndRedetect(scrollDown = true, includeSingles = true, includeStarless = true)
                         if (newPredictions != null) {
                             currentPredictions = newPredictions
-                            val higherFanLocation = findRaceLocationByName(currentPredictions, mandatoryExtraRaceData.name)
+                            val higherFanLocation = findRaceLocationByName(currentPredictions, mandatoryExtraRaceData.name, onLabelCourse = true)
 
                             if (higherFanLocation != null) {
                                 MessageLog.i(TAG, "[RACE] ✓ Found higher-fan variant after scrolling. Selecting it.")
