@@ -62,7 +62,7 @@ interface SaveCustomPresetModalProps {
     existingPresets: readonly CustomPreset[]
     initialTraineeName?: string
     onClose: () => void
-    onSaved: (preset: CustomPreset) => void
+    onSaved: (preset: CustomPreset, previousPreset: CustomPreset | null) => void
 }
 
 const SaveCustomPresetModal: React.FC<SaveCustomPresetModalProps> = ({ visible, existingPresets, initialTraineeName, onClose, onSaved }) => {
@@ -135,16 +135,17 @@ const SaveCustomPresetModal: React.FC<SaveCustomPresetModalProps> = ({ visible, 
     const commitSave = async (presetToSave: CustomPreset) => {
         setIsSaving(true)
         try {
-            const finalPreset: CustomPreset = matchingExisting
+            const previousPreset = matchingExisting
+            const finalPreset: CustomPreset = previousPreset
                 ? {
                       ...presetToSave,
-                      id: matchingExisting.id,
-                      createdAt: matchingExisting.createdAt,
+                      id: previousPreset.id,
+                      createdAt: previousPreset.createdAt,
                       updatedAt: new Date().toISOString(),
                   }
                 : presetToSave
             const saved = await customPresetsStore.save(finalPreset)
-            onSaved(saved)
+            onSaved(saved, previousPreset)
         } catch (err) {
             logErrorWithTimestamp("[SaveCustomPresetModal] Failed to save custom preset:", err)
             Alert.alert("Save Failed", err instanceof Error && err.message ? err.message : "Could not save custom preset.")
@@ -160,7 +161,11 @@ const SaveCustomPresetModal: React.FC<SaveCustomPresetModalProps> = ({ visible, 
             const targetChanged = matchingExisting.traineeName !== presetToSave.traineeName
             const oldTarget = matchingExisting.traineeName || "Any Trainee (Universal)"
             const newTarget = presetToSave.traineeName || "Any Trainee (Universal)"
-            const targetNote = targetChanged ? `\n\nTarget will change from ${oldTarget} to ${newTarget}. Linked Trainee Rotation slots will also update.` : ""
+            const targetNote = targetChanged
+                ? presetToSave.traineeName.trim() === ""
+                    ? `\n\nTarget will change from ${oldTarget} to ${newTarget}. Linked Trainee Rotation slots will keep their current In-Game Name.`
+                    : `\n\nTarget will change from ${oldTarget} to ${newTarget}. Linked Trainee Rotation slots will also update.`
+                : ""
             Alert.alert(
                 "Overwrite Existing Custom Preset?",
                 `A custom preset named "${matchingExisting.name}" for ${scenario} already exists. Overwriting replaces its saved settings while keeping its Trainee Rotation links and favorite status.${targetNote}`,

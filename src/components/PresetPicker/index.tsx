@@ -4,15 +4,18 @@ import { BadgeCheck, Download, FlaskConical, Plus, Search, Share2, Star, ThumbsU
 import { Text } from "../ui/text"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 import { BotStateContext } from "../../context/BotStateContext"
+import { useSettings } from "../../context/SettingsContext"
 import { useTheme } from "../../context/ThemeContext"
 import { useKeyboardHeight } from "../../hooks/useKeyboardHeight"
 import { avoidAdvisoryFor, characterPresets, trainerAdvisories } from "../../data/characterPresets"
 import { presetCharacter, presetOutfit, presetValidation } from "../../data/presetMeta"
 import {
     deriveInGameNameFromTrainee,
+    getAppliedCustomPresetId,
     MAX_IMPORT_FILE_BYTES,
     normalizePresetNameKey,
     parseAndValidateCustomPresetImport,
+    reapplyOverwrittenCustomPresetIfApplied,
     serializeCustomPresetBundleExport,
     serializeCustomPresetExport,
     summarizeCustomPreset,
@@ -22,8 +25,9 @@ import {
     type CustomPresetImportPlan,
 } from "../../lib/customPresets"
 import { customPresetsStore, useCustomPresets } from "../../lib/customPresetsStore"
+import { bumpSettingsRevision } from "../../lib/launchConfig"
 import { logErrorWithTimestamp } from "../../lib/logger"
-import { presetOutfitLabel, presetTraineeName, reconcileRotationEntriesForCustomPresets } from "../../lib/rotationSnapshots"
+import { presetOutfitLabel, presetTraineeName, reconcileRotationEntriesForCustomPresets, type RotationEntry } from "../../lib/rotationSnapshots"
 import { useFavoritePresets } from "../../lib/uiPrefs"
 import { pickCustomPresetJsonFile, promptCustomPresetExport } from "./customPresetFiles"
 import CustomPresetImportModal from "./CustomPresetImportModal"
@@ -83,6 +87,8 @@ interface PresetPickerProps {
     onApply: (presetName: string, scenario: string) => void
     /** Optional picker context; hides "Save Current" when picking for rotation slots. */
     mode?: "home" | "rotation"
+    /** Called when an overwrite replaces the custom preset currently applied on Home so the caller can re-apply and verify it. */
+    onAppliedPresetOverwritten?: (preset: CustomPreset, reconciledRotation?: RotationEntry[]) => Promise<void> | void
 }
 
 /** Resolves the advisory state for a (trainee, scenario) pair from trainerAdvisories. */
@@ -120,11 +126,12 @@ const scenarioShortLabel = (scenario: string): string => SCENARIOS.find((s) => s
  * Full-screen trainee/preset picker: searchable, grouped by Favorites, Custom Presets, and built-in
  * trainees, with scenario advisory chips, validation badges, Save Current, Import/Export, and Delete.
  */
-const PresetPicker: React.FC<PresetPickerProps> = ({ visible, onClose, onApply, mode = "home" }) => {
+const PresetPicker: React.FC<PresetPickerProps> = ({ visible, onClose, onApply, mode = "home", onAppliedPresetOverwritten }) => {
     const { colors } = useTheme()
     const insets = useSafeAreaInsets()
     const keyboardHeight = useKeyboardHeight()
     const bsc = useContext(BotStateContext)
+    const { flushAndVerifyLaunchConfig } = useSettings()
     const customPresets = useCustomPresets()
 
     const [query, setQuery] = useState("")
@@ -211,16 +218,45 @@ const PresetPicker: React.FC<PresetPickerProps> = ({ visible, onClose, onApply, 
         return result
     }, [builtInRows, customRows, favorites, query])
 
-    const reconcileLinkedRotation = () => {
+    const syncAfterCustomPresetMutation = async (overwrittenPresets: readonly CustomPreset[], previousPresets: readonly CustomPreset[]) => {
         const latestCustom = customPresetsStore.getSnapshot()
-        const currentRotation = bsc.settings.runQueue?.traineeRotation
-        if (!currentRotation || currentRotation.length === 0) return
-        const check = reconcileRotationEntriesForCustomPresets(currentRotation, latestCustom)
-        if (!check.changed) return
+        const currentSettings = bsc.settings
+        const currentRotation = currentSettings.runQueue?.traineeRotation
+        const rotationCheck =
+            currentRotation && currentRotation.length > 0
+                ? reconcileRotationEntriesForCustomPresets(currentRotation, latestCustom, previousPresets)
+                : { rotation: currentRotation ?? [], changed: false }
+
+        const appliedId = getAppliedCustomPresetId(currentSettings)
+        const appliedOverwritten = appliedId ? overwrittenPresets.find((p) => p.id === appliedId) ?? null : null
+
+        if (appliedOverwritten && onAppliedPresetOverwritten) {
+            await onAppliedPresetOverwritten(appliedOverwritten, rotationCheck.changed ? rotationCheck.rotation : undefined)
+            return
+        }
+
+        if (appliedOverwritten) {
+            const baseWithRotation = rotationCheck.changed
+                ? {
+                      ...currentSettings,
+                      runQueue: {
+                          ...currentSettings.runQueue,
+                          traineeRotation: rotationCheck.rotation,
+                      },
+                  }
+                : currentSettings
+            const { settings: reapplied } = reapplyOverwrittenCustomPresetIfApplied(baseWithRotation, [appliedOverwritten])
+            const bumped = bumpSettingsRevision(reapplied)
+            bsc.setSettings(bumped)
+            await flushAndVerifyLaunchConfig(bumped)
+            return
+        }
+
+        if (!rotationCheck.changed) return
         bsc.setSettings((prev) => {
             const prevRotation = prev.runQueue?.traineeRotation
             if (!prevRotation || prevRotation.length === 0) return prev
-            const reconciled = reconcileRotationEntriesForCustomPresets(prevRotation, latestCustom)
+            const reconciled = reconcileRotationEntriesForCustomPresets(prevRotation, latestCustom, previousPresets)
             if (!reconciled.changed) return prev
             return {
                 ...prev,
@@ -693,8 +729,8 @@ const PresetPicker: React.FC<PresetPickerProps> = ({ visible, onClose, onApply, 
                 existingPresets={customPresets}
                 initialTraineeName={currentAppliedTrainee}
                 onClose={() => setSaveModalOpen(false)}
-                onSaved={(saved) => {
-                    reconcileLinkedRotation()
+                onSaved={(saved, previousPreset) => {
+                    void syncAfterCustomPresetMutation(previousPreset ? [saved] : [], previousPreset ? [previousPreset] : [])
                     setSaveModalOpen(false)
                     setExpandedPreset(toCustomPresetKey(saved.id))
                     Alert.alert("Custom Preset Saved", `Saved "${saved.name}" (${saved.scenario}) under Custom presets.`)
@@ -708,8 +744,8 @@ const PresetPicker: React.FC<PresetPickerProps> = ({ visible, onClose, onApply, 
                     setImportPlan(null)
                     setImportFileName(undefined)
                 }}
-                onCommitted={() => {
-                    reconcileLinkedRotation()
+                onCommitted={(result, previousPresets) => {
+                    void syncAfterCustomPresetMutation(result.updatedPresets, previousPresets)
                     setImportPlan(null)
                     setImportFileName(undefined)
                 }}

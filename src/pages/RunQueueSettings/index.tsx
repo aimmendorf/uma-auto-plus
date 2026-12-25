@@ -296,6 +296,7 @@ const RunQueueSettings = () => {
                                                 const customId = parseCustomPresetId(entry.presetKey)
                                                 const resolvedCustom = customId ? customPresets.find((p) => p.id === customId) : undefined
                                                 const isOrphanedCustom = customPresetsHydrated && isCustom && !resolvedCustom
+                                                const isUniversalMissingName = customPresetsHydrated && isCustom && resolvedCustom !== undefined && resolvedCustom.traineeName.trim() === "" && entry.inGameName.trim() === ""
                                                 const advisoryTarget = entry.presetKey ? presetTraineeName(entry.presetKey, customPresetsHydrated ? customPresets : undefined) : ""
                                                 const avoid = advisoryTarget ? avoidAdvisoryFor(advisoryTarget, entry.scenario) : null
 
@@ -374,8 +375,28 @@ const RunQueueSettings = () => {
                                                     ) : null}
 
                                                     <Text style={styles.inputLabel}>In-Game Name</Text>
+                                                    {isUniversalMissingName && (
+                                                        <View
+                                                            style={{
+                                                                flexDirection: "row",
+                                                                alignItems: "flex-start",
+                                                                marginBottom: 8,
+                                                                paddingHorizontal: 10,
+                                                                paddingVertical: 8,
+                                                                backgroundColor: "rgba(234, 179, 8, 0.15)",
+                                                                borderLeftWidth: 3,
+                                                                borderLeftColor: "#eab308",
+                                                                borderRadius: 6,
+                                                            }}
+                                                        >
+                                                            <TriangleAlert size={16} color="#eab308" style={{ marginRight: 6, marginTop: 2 }} />
+                                                            <Text style={{ flex: 1, fontSize: 12, color: colors.foreground, lineHeight: 16 }}>
+                                                                This &quot;Any Trainee&quot; preset needs an In-Game Name for rotation slots before starting the queue.
+                                                            </Text>
+                                                        </View>
+                                                    )}
                                                     <TextInput
-                                                        style={styles.textInput}
+                                                        style={[styles.textInput, isUniversalMissingName ? { borderColor: "#eab308" } : null]}
                                                         value={entry.inGameName}
                                                         onChangeText={(text) => {
                                                             const isUniversalCustom = isCustom && resolvedCustom?.traineeName.trim() === ""

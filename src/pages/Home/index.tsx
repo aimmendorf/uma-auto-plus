@@ -28,9 +28,9 @@ import { useBugReport } from "../../hooks/useBugReport"
 import { avoidAdvisoryFor, characterPresets, trainerAdvisories } from "../../data/characterPresets"
 import { bumpSettingsRevision, createSingleFlight, isSameQueue, rowsFromSettingsObject } from "../../lib/launchConfig"
 import { presetCharacter } from "../../data/presetMeta"
-import { applyCustomPresetToSettings, isCustomPresetKey, parseCustomPresetId } from "../../lib/customPresets"
+import { applyCustomPresetToSettings, isCustomPresetKey, parseCustomPresetId, toCustomPresetKey, type CustomPreset } from "../../lib/customPresets"
 import { customPresetsStore, useCustomPresets, useCustomPresetsHydrated } from "../../lib/customPresetsStore"
-import { deriveInGameName, deriveExcludeOutfits, presetLine, presetSubtitle, presetTraineeName } from "../../lib/rotationSnapshots"
+import { deriveInGameName, deriveExcludeOutfits, presetLine, presetSubtitle, presetTraineeName, type RotationEntry } from "../../lib/rotationSnapshots"
 import { presetObjectiveOf } from "../../lib/adaptiveSkillPolicy"
 import { presetMoodFloorOf } from "../../lib/moodFloorPolicy"
 import { keepPersonalSettings } from "../../lib/personalSettings"
@@ -419,51 +419,58 @@ const Home = () => {
      * racing snapshot (written on every apply).
      */
     const appliedPreset: { key: string; name: string; scenario: string; isCustom: boolean; traineeName: string } | null = useMemo(() => {
-        if (selectedPreset) {
-            if (isCustomPresetKey(selectedPreset)) {
-                const customId = parseCustomPresetId(selectedPreset)
-                const live = customId && customPresetsHydrated ? customPresets.find((p) => p.id === customId) : undefined
-                if (live) {
-                    return { key: selectedPreset, name: live.name, scenario: bsc.settings.general.scenario || live.scenario, isCustom: true, traineeName: live.traineeName }
-                }
-            } else {
-                return { key: selectedPreset, name: selectedPreset, scenario: bsc.settings.general.scenario, isCustom: false, traineeName: selectedPreset }
-            }
-        }
+        let snapshot: Record<string, any> | null = null
         try {
             const rawSnapshot: unknown = bsc.settings.racing.appliedRacingSnapshot
-            const snapshot =
+            snapshot =
                 typeof rawSnapshot === "string"
                     ? rawSnapshot
                         ? JSON.parse(rawSnapshot)
                         : null
                     : rawSnapshot && typeof rawSnapshot === "object" && !Array.isArray(rawSnapshot)
-                      ? rawSnapshot
+                      ? (rawSnapshot as Record<string, any>)
                       : null
-            if (typeof snapshot?.presetName === "string" && snapshot.presetName) {
-                const snapshotKey = typeof snapshot.presetKey === "string" ? snapshot.presetKey : ""
-                const isCustom = snapshot.isCustom === true || isCustomPresetKey(snapshotKey)
-                if (isCustom) {
-                    const customId = parseCustomPresetId(snapshotKey)
-                    const live = customId && customPresetsHydrated ? customPresets.find((p) => p.id === customId) : undefined
-                    return {
-                        key: snapshotKey,
-                        name: live?.name ?? snapshot.presetName,
-                        scenario: typeof snapshot.scenario === "string" ? snapshot.scenario : (live?.scenario ?? ""),
-                        isCustom: true,
-                        traineeName: live?.traineeName ?? (typeof snapshot.traineeName === "string" ? snapshot.traineeName : ""),
-                    }
+        } catch {
+            snapshot = null
+        }
+
+        if (selectedPreset) {
+            if (isCustomPresetKey(selectedPreset)) {
+                const customId = parseCustomPresetId(selectedPreset)
+                const live = customId && customPresetsHydrated ? customPresets.find((p) => p.id === customId) : undefined
+                const snapshotMatches = snapshot && snapshot.presetKey === selectedPreset
+                const appliedTraineeName =
+                    snapshotMatches && typeof snapshot?.traineeName === "string"
+                        ? snapshot.traineeName
+                        : live?.traineeName ?? ""
+                if (live) {
+                    return { key: selectedPreset, name: live.name, scenario: bsc.settings.general.scenario || live.scenario, isCustom: true, traineeName: appliedTraineeName }
                 }
+            } else {
+                return { key: selectedPreset, name: selectedPreset, scenario: bsc.settings.general.scenario, isCustom: false, traineeName: selectedPreset }
+            }
+        }
+        if (typeof snapshot?.presetName === "string" && snapshot.presetName) {
+            const snapshotKey = typeof snapshot.presetKey === "string" ? snapshot.presetKey : ""
+            const isCustom = snapshot.isCustom === true || isCustomPresetKey(snapshotKey)
+            if (isCustom) {
+                const customId = parseCustomPresetId(snapshotKey)
+                const live = customId && customPresetsHydrated ? customPresets.find((p) => p.id === customId) : undefined
                 return {
-                    key: snapshot.presetName,
-                    name: snapshot.presetName,
-                    scenario: typeof snapshot.scenario === "string" ? snapshot.scenario : "",
-                    isCustom: false,
-                    traineeName: snapshot.presetName,
+                    key: snapshotKey,
+                    name: live?.name ?? snapshot.presetName,
+                    scenario: typeof snapshot.scenario === "string" ? snapshot.scenario : (live?.scenario ?? ""),
+                    isCustom: true,
+                    traineeName: typeof snapshot.traineeName === "string" ? snapshot.traineeName : (live?.traineeName ?? ""),
                 }
             }
-        } catch {
-            // A malformed snapshot only loses the restored card label; applying a preset rewrites it.
+            return {
+                key: snapshot.presetName,
+                name: snapshot.presetName,
+                scenario: typeof snapshot.scenario === "string" ? snapshot.scenario : "",
+                isCustom: false,
+                traineeName: snapshot.presetName,
+            }
         }
         return null
     }, [selectedPreset, customPresets, customPresetsHydrated, bsc.settings.racing.appliedRacingSnapshot, bsc.settings.general.scenario])
@@ -537,20 +544,35 @@ const Home = () => {
      * @param scenarioOverride Optional scenario chosen in the picker; sets general.scenario as
      * part of the same apply so a trainee-first pick lands atomically. Defaults to the current scenario.
      */
-    const handlePresetChange = async (presetName: string | undefined, scenarioOverride?: string) => {
+    const handlePresetChange = async (
+        presetName: string | undefined,
+        scenarioOverride?: string,
+        customOverride?: { preset: CustomPreset; reconciledRotation?: RotationEntry[] }
+    ) => {
         setSelectedPreset(presetName)
         if (!presetName) return
 
         if (isCustomPresetKey(presetName)) {
             const customId = parseCustomPresetId(presetName)
-            const custom = customId ? (customPresets.find((p) => p.id === customId) ?? (await customPresetsStore.getById(customId))) : null
+            const custom =
+                customOverride?.preset ??
+                (customId ? (customPresets.find((p) => p.id === customId) ?? (await customPresetsStore.getById(customId))) : null)
             if (!custom) {
                 setSelectedPreset(undefined)
                 showSnackbar("That custom preset could not be found. It may have been deleted.", "error")
                 return
             }
 
-            let merged = applyCustomPresetToSettings(latestSettingsRef.current, custom)
+            const baseSettings = customOverride?.reconciledRotation
+                ? {
+                      ...latestSettingsRef.current,
+                      runQueue: {
+                          ...latestSettingsRef.current.runQueue,
+                          traineeRotation: customOverride.reconciledRotation,
+                      },
+                  }
+                : latestSettingsRef.current
+            let merged = applyCustomPresetToSettings(baseSettings, custom)
             startGate.cancel()
             merged = bumpSettingsRevision(merged)
 
@@ -879,6 +901,9 @@ const Home = () => {
                 const detail = missing
                     .map((m) => {
                         const label = m.displayName ?? (isCustomPresetKey(m.presetKey) ? "Deleted custom preset" : m.presetKey)
+                        if (m.reason === "missing_trainee_name") {
+                            return `#${m.index + 1} ${label} (${m.scenario}) needs an In-Game Name`
+                        }
                         return `#${m.index + 1} ${label} (${m.scenario})`
                     })
                     .join(", ")
@@ -1211,7 +1236,7 @@ If your phone is not 1080 wide, switch its screen resolution to FHD+ if it offer
                                         {appliedPreset.isCustom
                                             ? appliedPreset.traineeName.trim() === ""
                                                 ? ["Any Trainee", "Universal", appliedPreset.scenario].filter(Boolean).join(" · ")
-                                                : [presetCharacter(appliedPreset.traineeName), presetSubtitle(appliedPreset.key || appliedPreset.traineeName, appliedPreset.scenario, customPresetsHydrated ? customPresets : undefined) || appliedPreset.scenario]
+                                                : [presetCharacter(appliedPreset.traineeName), presetSubtitle(appliedPreset.traineeName, appliedPreset.scenario) || appliedPreset.scenario]
                                                       .filter(Boolean)
                                                       .join(" · ")
                                             : presetSubtitle(appliedPreset.name, appliedPreset.scenario)}
@@ -1294,6 +1319,9 @@ If your phone is not 1080 wide, switch its screen resolution to FHD+ if it offer
                 onApply={async (presetName, scenario) => {
                     setPickerOpen(false)
                     await handlePresetChange(presetName, scenario)
+                }}
+                onAppliedPresetOverwritten={async (preset, reconciledRotation) => {
+                    await handlePresetChange(toCustomPresetKey(preset.id), preset.scenario, { preset, reconciledRotation })
                 }}
             />
 

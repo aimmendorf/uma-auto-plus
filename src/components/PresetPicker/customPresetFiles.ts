@@ -61,11 +61,13 @@ export async function pickCustomPresetJsonFile(): Promise<PickedPresetFile> {
     }
 }
 
-/** Writes an exported custom preset JSON string into app storage and returns its file:// URI. */
+/** Writes an exported custom preset JSON string into the app's documents folder and returns its file:// URI. */
 export async function writeCustomPresetExportFile(jsonContent: string, label: string): Promise<string> {
-    const dir = FileSystem.cacheDirectory ?? FileSystem.documentDirectory
+    // Save to Phone (StartModule.saveFileToPhone -> SaveToPhone.isAppFile) only permits files inside
+    // context.filesDir (FileSystem.documentDirectory); cacheDirectory is rejected on Android.
+    const dir = FileSystem.documentDirectory
     if (!dir) {
-        throw new Error("App storage directory is unavailable.")
+        throw new Error("App documents directory is unavailable.")
     }
     const timestamp = new Date().toISOString().replace(/[:.]/g, "-")
     const fileName = `UAA-custom-preset-${sanitizeFileSegment(label)}-${timestamp}.json`

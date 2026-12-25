@@ -4,7 +4,7 @@ import { AlertCircle, AlertTriangle, X } from "lucide-react-native"
 import { useSafeAreaInsets } from "react-native-safe-area-context"
 import { Text } from "../ui/text"
 import { useTheme } from "../../context/ThemeContext"
-import { deriveInGameNameFromTrainee, summarizeCustomPreset, type ConflictResolution, type CustomPresetImportPlan, type ImportResolution } from "../../lib/customPresets"
+import { deriveInGameNameFromTrainee, summarizeCustomPreset, type ConflictResolution, type CustomPreset, type CustomPresetImportPlan, type ImportResolution } from "../../lib/customPresets"
 import { customPresetsStore, type CommitImportResult } from "../../lib/customPresetsStore"
 import { logErrorWithTimestamp } from "../../lib/logger"
 
@@ -16,7 +16,7 @@ interface CustomPresetImportModalProps {
     plan: CustomPresetImportPlan | null
     fileName?: string
     onClose: () => void
-    onCommitted: (result: CommitImportResult) => void
+    onCommitted: (result: CommitImportResult, previousPresets: readonly CustomPreset[]) => void
 }
 
 const CustomPresetImportModal: React.FC<CustomPresetImportModalProps> = ({ plan, fileName, onClose, onCommitted }) => {
@@ -71,9 +71,10 @@ const CustomPresetImportModal: React.FC<CustomPresetImportModalProps> = ({ plan,
         if (!plan || !plan.ok || summary.activeWrites === 0 || isCommitting) return
         setIsCommitting(true)
         try {
+            const previousPresets = [...customPresetsStore.getSnapshot()]
             const result = await customPresetsStore.commitImportPlan(plan, resolutions)
             Alert.alert("Custom Presets Imported", `Imported ${result.added + result.updated} preset(s) (${result.added} added, ${result.updated} updated, ${result.skipped} skipped).`)
-            onCommitted(result)
+            onCommitted(result, previousPresets)
         } catch (err) {
             logErrorWithTimestamp("[CustomPresetImportModal] Import commit failed:", err)
             Alert.alert("Import Failed", err instanceof Error && err.message ? err.message : "Could not import custom presets.")
