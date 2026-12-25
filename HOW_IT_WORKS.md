@@ -244,7 +244,7 @@ Thread 8 (racing requirements) is **skipped during summer** since no races are a
 
 After stat updates, the bot performs several global checks that can stop or pause the campaign:
 
-1. **Pre-Finals Skill Shopping (turn 72):** If the `preFinals` skill plan is enabled, the bot opens the skill shop and purchases skills before entering the finale.
+1. **Pre-Finals Skill Shopping (turn 72):** If the `preFinals` skill plan is enabled, the bot opens the skill shop once and purchases skills before entering the finale. When turn 72 is a goal race, it does this on the first finale turn instead.
 2. **Adaptive skill triggers:** In Adaptive skill mode, a critical race one or two turns away, or an affordable planned skill, can open the skill screen before the threshold check (see section 14).
 3. **Skill Point Threshold:** If skill points reach the configured threshold, the bot either runs the `skillPointCheck` skill plan or stops entirely.
 4. **Stop Before Finals:** If `enableStopBeforeFinals` is on and the bot reaches turn 72, it stops so the user can take over for the finals.
@@ -591,7 +591,7 @@ Everything else, decision logic, training, racing, events, and finale handling, 
 - **Consecutive race warnings** are automatically confirmed.
 - If `trainWitDuringFinale` is enabled, the bot trains Wit instead of resting between finale races.
 - If `enableStopBeforeFinals` is enabled, the bot stops at turn 72 so the user can manually handle skill purchases or other preparations.
-- If the `preFinals` skill plan is enabled, the bot automatically purchases skills on turn 72 before entering the finale.
+- If the `preFinals` skill plan is enabled, the bot automatically purchases skills on turn 72 before entering the finale, or on the first finale turn when turn 72 is a goal race.
 
 Grandmasters has a different finale ([section 13](#13-scenario-grandmasters)). There, injury checks are skipped only on turn 78, and `trainWitDuringFinale` covers turns 73-77. Stop Before Finals and the `preFinals` skill plan still act on turn 72, with the SWBC, five training turns and the final race ahead.
 
