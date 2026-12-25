@@ -193,7 +193,7 @@ class PlannedRaceRoutingTest {
      * The race list at 1080x1920 with its selection, as measured on captures: the list shows y 1027 to 1543, the Race button's center is at 1623, a name line starts
      * 105 px above the star, the bracket's center is 60 px below it, and the first row starts out selected. A tap outside the list or on [deadTaps] selects nothing.
      */
-    private class SelectableList(
+    internal class SelectableList(
         private val rows: List<String>,
         private var offset: Int = 0,
         private val swipePx: Int = 180,
@@ -219,6 +219,14 @@ class PlannedRaceRoutingTest {
         fun find(name: String): Point? =
             rows.indices.firstOrNull { rows[it] == name && rowY(it) - 105 in shown && rowY(it) in shown }?.let { Point(881.0, rowY(it).toDouble()) }
 
+        /** Every row whose name and star are in the list, with its star anchor. */
+        fun view(): List<Pair<Point, String>> = rows.indices.filter { rowY(it) - 105 in shown && rowY(it) in shown }.map { Point(881.0, rowY(it).toDouble()) to rows[it] }
+
+        /** The selected row's bracket, or null when it is cut off. */
+        fun bracket(): Point? = Point(1021.0, rowY(selected) + 60.0).takeIf { it.y - 24 >= listTop && it.y + 24 <= 1543 }
+
+        fun selectedName(): String = rows[selected]
+
         fun scroll(down: Boolean): Boolean {
             swipes++
             if (swipes !in lostSwipes) offset = (offset + if (down) swipePx else -swipePx).coerceIn(0, lastOffset)
@@ -235,8 +243,8 @@ class PlannedRaceRoutingTest {
 
         fun readSelection(planned: String): Pair<Point, String>? {
             proofReads++
-            val bracket = Point(1021.0, rowY(selected) + 60.0)
-            if (proofReads in unreadableProofs || bracket.y - 24 < listTop || bracket.y + 24 > 1543) return null
+            val bracket = bracket()
+            if (proofReads in unreadableProofs || bracket == null) return null
             return if (rows[selected] == planned) Racing.selectedRowAnchor(bracket) to rows[selected] else null
         }
 

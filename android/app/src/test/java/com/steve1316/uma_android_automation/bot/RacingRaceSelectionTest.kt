@@ -1007,14 +1007,15 @@ class RacingRaceSelectionTest {
         assertFalse(block.contains("lastRaceGrade = mandatoryExtraRaceData.grade"), "must not blindly trust the planned race grade")
         assertTrue(block.contains("return selectedRow to resolveMandatoryTappedRace(campaign.date.day, tappedMatches, tappedLookupTier, observedFans)"))
         // Identity, grade, fans and the race line are stored only below the refusal of an unproven selection.
-        val refusal = block.indexOf("if (resolved == null) {")
+        val refusal = block.indexOf("if (resolved == null || isOtherRace) {")
         assertTrue(refusal in (selectStart + 1) until block.indexOf("lastRaceGrade = resolved.grade"))
         assertTrue(block.substring(refusal, block.indexOf("lastRaceGrade = resolved.grade")).contains("return false"))
         assertTrue(block.contains("lastRaceGrade = resolved.grade"))
         assertTrue(block.contains("lastRaceFans = resolved.fans"))
         assertTrue(block.contains("stagedExtraRaceEntry = resolved.enteredRace"))
-        assertTrue(block.contains("stageRaceLine(resolved.displayName, resolved.grade, resolved.fans, plainPlannedReason(campaign.date.day, game.scenario))"))
-        assertEquals(3, Regex("return selectMandatoryRace\\(").findAll(block).count(), "all 3 selection branches must route through selectMandatoryRace")
+        assertTrue(block.contains("stageRaceLine(mandatoryExtraRaceData.name, resolved.grade, resolved.fans, plainPlannedReason(campaign.date.day, game.scenario))"), "the line never names a race outside the plan")
+        assertEquals(2, Regex("return selectMandatoryRace\\(\\) == true").findAll(block).count(), "both equal-fans branches must route through selectMandatoryRace")
+        assertEquals(1, Regex("""\(selectMandatoryRace\(\) \?: if""").findAll(block).count(), "and so must the usual one")
         // Only selectMandatoryRace itself should contain bare `return true`.
         assertEquals(1, Regex("\\breturn true\\b").findAll(block).count())
     }
