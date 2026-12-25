@@ -776,7 +776,7 @@ describe("custom presets in trainee rotation", () => {
         expect(reconciled.rotation[0].excludeOutfits).toEqual(deriveExcludeOutfits("Gold Ship"))
     })
 
-    it("preserves a user-chosen same-character alt outfit during reconciliation", () => {
+    it("preserves a user-chosen same-character alt outfit during reconciliation when the preset target did not change", () => {
         const preset: CustomPreset = {
             ...customBaseOguri,
             id: "cp_3",
@@ -796,5 +796,138 @@ describe("custom presets in trainee rotation", () => {
         expect(reconciled.changed).toBe(false)
         expect(reconciled.rotation[0]).toBe(altSlot)
         expect(reconciled.rotation[0].inGameName).toBe("[Christmas] Oguri Cap")
+
+        // Passing previousPresets with the same traineeName also preserves the user-chosen alt outfit
+        const reconciledWithSamePrev = reconcileRotationEntriesForCustomPresets([altSlot], [preset], [preset])
+        expect(reconciledWithSamePrev.changed).toBe(false)
+        expect(reconciledWithSamePrev.rotation[0]).toBe(altSlot)
+    })
+
+    it("updates linked rotation slot outfit and excludes when a preset is overwritten between outfits of the same character", () => {
+        const prevPreset: CustomPreset = {
+            ...customBaseOguri,
+            id: "cp_kita",
+            name: "Kitasan CM",
+            traineeName: "Kitasan Black",
+            scenario: "Grandmasters",
+        }
+        const nextPreset: CustomPreset = {
+            ...prevPreset,
+            traineeName: "Kitasan Black (Crane's Ambition)",
+        }
+        const slot = {
+            inGameName: "Kitasan Black",
+            presetKey: "custom:cp_kita",
+            customPresetName: "Kitasan CM",
+            scenario: "Grandmasters",
+            excludeOutfits: deriveExcludeOutfits("Kitasan Black"),
+        }
+
+        const toOutfit = reconcileRotationEntriesForCustomPresets([slot], [nextPreset], [prevPreset])
+        expect(toOutfit.changed).toBe(true)
+        expect(toOutfit.rotation[0].inGameName).toBe("[Crane's Ambition] Kitasan Black")
+        expect(toOutfit.rotation[0].excludeOutfits).toEqual([])
+
+        // Reverse overwrite: outfit -> base restores bare name and sibling excludes
+        const backToBase = reconcileRotationEntriesForCustomPresets(toOutfit.rotation, [prevPreset], [nextPreset])
+        expect(backToBase.changed).toBe(true)
+        expect(backToBase.rotation[0].inGameName).toBe("Kitasan Black")
+        expect(backToBase.rotation[0].excludeOutfits).toEqual(deriveExcludeOutfits("Kitasan Black"))
+    })
+
+    it("handles overwrite transitions to and from Any Trainee cleanly for linked rotation slots", () => {
+        const universal: CustomPreset = {
+            ...customBaseOguri,
+            id: "cp_uni_switch",
+            name: "Flex GM",
+            traineeName: "",
+            scenario: "Grandmasters",
+        }
+        const specific: CustomPreset = {
+            ...universal,
+            traineeName: "Kitasan Black (Crane's Ambition)",
+        }
+
+        // Universal -> specific outfit updates even when slot previously had base Kitasan Black
+        const prevSlot = {
+            inGameName: "Kitasan Black",
+            presetKey: "custom:cp_uni_switch",
+            customPresetName: "Flex GM",
+            scenario: "Grandmasters",
+            excludeOutfits: deriveExcludeOutfits("Kitasan Black"),
+        }
+        const toSpecific = reconcileRotationEntriesForCustomPresets([prevSlot], [specific], [universal])
+        expect(toSpecific.changed).toBe(true)
+        expect(toSpecific.rotation[0].inGameName).toBe("[Crane's Ambition] Kitasan Black")
+        expect(toSpecific.rotation[0].excludeOutfits).toEqual([])
+
+        // Specific -> universal preserves the slot's existing inGameName so the rotation slot stays runnable
+        const toUniversal = reconcileRotationEntriesForCustomPresets(toSpecific.rotation, [universal], [specific])
+        expect(toUniversal.changed).toBe(false)
+        expect(toUniversal.rotation[0].inGameName).toBe("[Crane's Ambition] Kitasan Black")
+    })
+
+    it("rejects Any Trainee custom preset rotation slots that have no inGameName instead of stopping at Trainee Select", () => {
+        const base = makeRotationBase()
+        const universal: CustomPreset = {
+            ...customBaseOguri,
+            id: "cp_uni_blank",
+            name: "Universal GM",
+            traineeName: "",
+            scenario: "Grandmasters",
+        }
+        const blankSlot = {
+            inGameName: "   ",
+            presetKey: "custom:cp_uni_blank",
+            customPresetName: "Universal GM",
+            scenario: "Grandmasters",
+        }
+
+        const blankResult = buildRotationSnapshotRows(base, [blankSlot], [universal])
+        expect(blankResult.rows).toEqual([])
+        expect(blankResult.missing).toEqual([
+            {
+                index: 0,
+                presetKey: "custom:cp_uni_blank",
+                scenario: "Grandmasters",
+                reason: "missing_trainee_name",
+                displayName: "Universal GM",
+            },
+        ])
+
+        // Once the player fills an In-Game Name, snapshot generation succeeds
+        const namedResult = buildRotationSnapshotRows(base, [{ ...blankSlot, inGameName: "Oguri Cap" }], [universal])
+        expect(namedResult.missing).toEqual([])
+        expect(namedResult.rows.find((r) => r.category === "rot0_general" && r.key === "appliedPresetTrainee")?.value).toBe("Oguri Cap")
+    })
+
+    it("forces skillPointCheck plan enabled in rotation snapshots and preserves alarmClockPolicy", () => {
+        const base = makeRotationBase()
+        base.racing.alarmClockPolicy = "G1Only"
+        const legacyPreset: CustomPreset = {
+            ...customBaseOguri,
+            id: "cp_rot_guard",
+            name: "Legacy Guards",
+            traineeName: "Oguri Cap",
+            scenario: "Grandmasters",
+            overrides: {
+                racing: { alarmClockPolicy: "Always" as any },
+                skills: {
+                    plans: {
+                        skillPointCheck: { enabled: false, strategy: "optimize_skills", plan: "" },
+                    },
+                },
+            },
+        }
+        const { rows, missing } = buildRotationSnapshotRows(
+            base,
+            [{ inGameName: "Oguri Cap", presetKey: "custom:cp_rot_guard", scenario: "Grandmasters" }],
+            [legacyPreset]
+        )
+        expect(missing).toEqual([])
+        const alarmRow = rows.find((r) => r.category === "rot0_racing" && r.key === "alarmClockPolicy")
+        expect(alarmRow?.value).toBe("G1Only")
+        const plansRow = rows.find((r) => r.category === "rot0_skills" && r.key === "plans")
+        expect((plansRow?.value as any)?.skillPointCheck?.enabled).toBe(true)
     })
 })

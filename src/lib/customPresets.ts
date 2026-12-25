@@ -91,7 +91,6 @@ const VALID_PREFERRED_DISTANCES = new Set<string>(["Auto", "Default", "Sprint", 
 const VALID_RUNNING_STYLES = new Set<string>(["inherit", "no_preference", "front_runner", "pace_chaser", "late_surger", "end_closer"])
 const VALID_TRACK_DISTANCES = new Set<string>(["inherit", "no_preference", "sprint", "mile", "medium", "long"])
 const VALID_TRACK_SURFACES = new Set<string>(["no_preference", "turf", "dirt"])
-const VALID_ALARM_CLOCK_POLICIES = new Set<string>(["Never", "GoalRaces", "G1Only", "G1AndFinale", "Always"])
 const VALID_PREFERRED_TERRAINS = new Set<string>(["Any", "Turf", "Dirt"])
 const VALID_APTITUDES = new Set<string>(["S", "A", "B", "C", "D", "E", "F", "G"])
 const VALID_GRAND_CONCERT_QUICK_MODES = new Set<string>(["dont_use", "shorten_all", "scenario_only", "trainee_only"])
@@ -359,7 +358,6 @@ const ALLOWED_KEYS_BY_CATEGORY: Readonly<Record<CustomPresetCategory, ReadonlySe
         "daysToRunExtraRaces",
         "disableRaceRetries",
         "enableFreeRaceRetry",
-        "alarmClockPolicy",
         "enableCompleteCareerOnFailure",
         "enableForceRacing",
         "enableUserInGameRaceAgenda",
@@ -388,6 +386,82 @@ const ALLOWED_KEYS_BY_CATEGORY: Readonly<Record<CustomPresetCategory, ReadonlySe
 }
 
 const USER_GLOBAL_SKILL_KEYS = new Set<string>(["skillSpendMode", "accountTier", "careerEndBuyAnySkill", "enableSkillPointCheck", "skillPointCheck"])
+const USER_GLOBAL_RACING_KEYS = new Set<string>(["alarmClockPolicy"])
+const USER_GLOBAL_KEYS_BY_CATEGORY: Readonly<Record<string, ReadonlySet<string>>> = {
+    skills: USER_GLOBAL_SKILL_KEYS,
+    racing: USER_GLOBAL_RACING_KEYS,
+}
+
+/**
+ * Subset of `ALLOWED_KEYS_BY_CATEGORY` that built-in presets explicitly ship and reset on apply.
+ * Keys in `ALLOWED_KEYS_BY_CATEGORY` outside these sets (such as `grandConcertQuickMode`,
+ * `manualStatCap`, `enableDeckValidation`, `deckValidationMinAptitude`, `enableDeckConcentrationCheck`,
+ * `deckConcentrationCardFloor`, `enablePrioritizeNearMaxFriendship`, `enableTrainingLevelWeighting`,
+ * `ignoreLowEnergyRacingBlock`, `skipDoubleCircleUpgrades`, dating/recreation overrides, and extra
+ * Trackblazer item tuning) are left at the player's current value unless the custom preset explicitly
+ * sets them.
+ */
+const PRESET_RESET_KEYS_BY_CATEGORY: Readonly<Record<CustomPresetCategory, ReadonlySet<string>>> = {
+    general: new Set(["scenario", "enablePopupCheck"]),
+    training: new Set([
+        "trainingBlacklist",
+        "statPrioritization",
+        "maximumFailureChance",
+        "disableTrainingOnMaxedStat",
+        "focusOnSparkStatTarget",
+        "enableRainbowTrainingBonus",
+        "preferredDistanceOverride",
+        "mustRestBeforeSummer",
+        "enableRiskyTraining",
+        "riskyTrainingMinStatGain",
+        "riskyTrainingMaxFailureChance",
+        "trainWitDuringFinale",
+        "enablePrioritizeSkillHints",
+        "moodFloor",
+    ]),
+    trainingStatTarget: new Set(Object.keys(CUSTOM_PRESET_BASELINE.trainingStatTarget)),
+    racing: new Set([
+        "enableFarmingFans",
+        "ignoreConsecutiveRaceWarning",
+        "daysToRunExtraRaces",
+        "disableRaceRetries",
+        "enableFreeRaceRetry",
+        "enableCompleteCareerOnFailure",
+        "enableForceRacing",
+        "enableUserInGameRaceAgenda",
+        "limitRacesToInGameAgenda",
+        "skipSummerTrainingForAgenda",
+        "selectedUserAgenda",
+        "customAgendaTitle",
+        "enableRacingPlan",
+        "enableMandatoryRacingPlan",
+        "racingPlan",
+        "minFansThreshold",
+        "preferredTerrain",
+        "preferredGrades",
+        "preferredDistances",
+        "lookAheadDays",
+        "smartRacingCheckInterval",
+        "juniorYearRaceStrategy",
+        "originalRaceStrategy",
+        "minimumQualityThreshold",
+        "timeDecayFactor",
+        "improvementThreshold",
+    ]),
+    skills: new Set(["skillSpendObjective", "preferredRunningStyle", "preferredTrackDistance", "preferredTrackSurface", "plans"]),
+    trainingEvent: new Set(["enablePrioritizeEnergyOptions", "specialEventOverrides", "characterEventOverrides"]),
+    scenarioOverrides: new Set([
+        "trackblazerConsecutiveRacesLimit",
+        "trackblazerEnergyThreshold",
+        "trackblazerShopCheckGrades",
+        "trackblazerMinStatGainForCharm",
+        "trackblazerWhistleForcesTraining",
+        "trackblazerEnableIrregularTraining",
+        "trackblazerIrregularTrainingMinStatGain",
+        "trackblazerExcludedItems",
+        "trackblazerShopCheckFrequency",
+    ]),
+}
 
 const EVENT_OVERRIDE_MAP_KEYS = new Set<string>(["characterEventOverrides", "supportEventOverrides", "scenarioEventOverrides"])
 
@@ -457,6 +531,7 @@ export type ValidationCode =
     | "UNKNOWN_SKILL_PLAN_SLOT"
     | "INVALID_SKILL_PLAN_FORMAT"
     | "UNKNOWN_SKILL_ID"
+    | "SKILL_POINT_CHECK_PLAN_FORCED_ON"
     | "INVALID_EVENT_KEY_FORMAT"
     | "UNKNOWN_EVENT_ENTITY"
     | "UNKNOWN_EVENT_KEY"
@@ -781,7 +856,7 @@ export function sanitizeOverridesForExport(overrides: unknown): CustomPresetOver
             if (SECRET_KEY_PATTERN.test(key)) continue
             if (BUNDLED_KEY_SET.has(`${cat}.${key}`)) continue
             if (personalSet?.has(key)) continue
-            if (cat === "skills" && USER_GLOBAL_SKILL_KEYS.has(key)) continue
+            if (USER_GLOBAL_KEYS_BY_CATEGORY[cat]?.has(key)) continue
             if (runtimeSet?.has(key)) continue
             if (deprecatedSet?.has(key)) continue
             if (!allowedKeys.has(key)) continue
@@ -826,6 +901,9 @@ export function sanitizeOverridesForExport(overrides: unknown): CustomPresetOver
                         if (sv !== undefined && VALID_SKILL_PLAN_KEYS.has(sk) && !SECRET_KEY_PATTERN.test(sk)) {
                             cleanSlot[sk] = stripSecretsDeep(cloneJson(sv))
                         }
+                    }
+                    if (slot === "skillPointCheck" && cleanSlot.enabled === false) {
+                        cleanSlot.enabled = true
                     }
                     if (Object.keys(cleanSlot).length > 0) cleanPlans[slot] = cleanSlot
                 }
@@ -1098,7 +1176,7 @@ function validateSpecialEventOverrides(raw: unknown, path: string, errors: Valid
     return out
 }
 
-function validateSkillPlans(raw: unknown, path: string, catalog: ValidationCatalog, errors: ValidationIssue[]): Record<string, Record<string, unknown>> {
+function validateSkillPlans(raw: unknown, path: string, catalog: ValidationCatalog, errors: ValidationIssue[], warnings: ValidationIssue[]): Record<string, Record<string, unknown>> {
     const out: Record<string, Record<string, unknown>> = {}
     if (!isPlainObject(raw)) {
         errors.push({ severity: "error", code: "INVALID_FIELD_TYPE", path, message: `Expected an object at "${path}".` })
@@ -1139,6 +1217,16 @@ function validateSkillPlans(raw: unknown, path: string, catalog: ValidationCatal
             if (k === "enabled" || k === "enableBuyInheritedUniqueSkills" || k === "enableBuyNegativeSkills" || k === "buyReadyToEvolve") {
                 if (typeof v !== "boolean") {
                     errors.push({ severity: "error", code: "INVALID_FIELD_TYPE", path: fieldPath, message: `Expected a boolean at "${fieldPath}".` })
+                    continue
+                }
+                if (slot === "skillPointCheck" && k === "enabled" && v === false) {
+                    warnings.push({
+                        severity: "warning",
+                        code: "SKILL_POINT_CHECK_PLAN_FORCED_ON",
+                        path: fieldPath,
+                        message: `The skillPointCheck plan cannot be disabled in a custom preset because reaching the threshold with its plan off stops queued runs; it was enabled automatically.`,
+                    })
+                    sanitizedSlot[k] = true
                     continue
                 }
                 sanitizedSlot[k] = v
@@ -1617,12 +1705,13 @@ export function validateCustomPreset(input: unknown, options: ValidatePresetOpti
                         continue
                     }
 
-                    if (cat === "skills" && USER_GLOBAL_SKILL_KEYS.has(key)) {
+                    if (USER_GLOBAL_KEYS_BY_CATEGORY[cat]?.has(key)) {
+                        const settingLabel = cat === "racing" && key === "alarmClockPolicy" ? "Alarm Clock setting" : "global Skill Settings choice"
                         warnings.push({
                             severity: "warning",
                             code: "IGNORED_USER_GLOBAL_SETTING",
                             path: fieldPath,
-                            message: `User-global skill setting "${fieldPath}" was ignored (your global Skill Settings choice will be preserved).`,
+                            message: `Player-owned setting "${fieldPath}" was ignored (your own ${settingLabel} will be preserved).`,
                         })
                         continue
                     }
@@ -1845,18 +1934,7 @@ export function validateCustomPreset(input: unknown, options: ValidatePresetOpti
 
                     if (cat === "racing") {
                         if (!validateFieldTypeAgainstDefault(cat, key, val, fieldPath, errors)) continue
-                        if (key === "alarmClockPolicy") {
-                            if (!VALID_ALARM_CLOCK_POLICIES.has(val as string)) {
-                                errors.push({
-                                    severity: "error",
-                                    code: "INVALID_ENUM_VALUE",
-                                    path: fieldPath,
-                                    message: `Invalid alarmClockPolicy "${val}". Valid values: ${[...VALID_ALARM_CLOCK_POLICIES].join(", ")}.`,
-                                })
-                                continue
-                            }
-                            catOut[key] = val
-                        } else if (key === "preferredTerrain") {
+                        if (key === "preferredTerrain") {
                             if (!VALID_PREFERRED_TERRAINS.has(val as string)) {
                                 errors.push({
                                     severity: "error",
@@ -1877,7 +1955,7 @@ export function validateCustomPreset(input: unknown, options: ValidatePresetOpti
 
                     if (cat === "skills") {
                         if (key === "plans") {
-                            const validatedPlans = validateSkillPlans(val, fieldPath, catalog, errors)
+                            const validatedPlans = validateSkillPlans(val, fieldPath, catalog, errors, warnings)
                             if (Object.keys(validatedPlans).length > 0) {
                                 catOut[key] = validatedPlans
                             }
@@ -2703,7 +2781,7 @@ export function buildCustomPresetFromSettings(settings: Settings, options: Build
             if (SECRET_KEY_PATTERN.test(key)) continue
             if (BUNDLED_KEY_SET.has(`${category}.${key}`)) continue
             if (PERSONAL_KEY_SETS[category]?.has(key)) continue
-            if (category === "skills" && USER_GLOBAL_SKILL_KEYS.has(key)) continue
+            if (USER_GLOBAL_KEYS_BY_CATEGORY[category]?.has(key)) continue
             if (RUNTIME_KEYS_BY_CATEGORY[category]?.has(key)) continue
 
             // Optional support/scenario event overrides are excluded by default so personal deck picks don't leak into portable presets.
@@ -2805,27 +2883,34 @@ export function buildCustomPresetFromSettings(settings: Settings, options: Build
  * Deterministically applies a custom preset onto `base` Settings (used identically by Home apply
  * and Trainee Rotation snapshot generation).
  *
- * Resets the 7 preset-owned gameplay categories to a clean baseline before overlaying
- * `custom.overrides` so prior trainee builds can never leak through, while strictly preserving
- * `PERSONAL_SETTINGS`, user-global skill settings, `BUNDLED_DATA_KEYS`, `supportEventOverrides`,
- * `scenarioEventOverrides`, `debug`, `discord`, `runQueue`, `misc*`, and `settingsRevision`.
+ * Resets preset-owned gameplay fields (mirroring what built-in presets ship) to a clean baseline
+ * before overlaying `custom.overrides` so prior trainee builds never leak through, while leaving
+ * built-in-omitted player settings (such as `grandConcertQuickMode`, `manualStatCap`, deck
+ * validation, `skipDoubleCircleUpgrades`, `ignoreLowEnergyRacingBlock`, dating/recreation, and
+ * extra Trackblazer tuning) intact unless explicitly set in `custom.overrides`. Strictly preserves
+ * `PERSONAL_SETTINGS`, player-owned settings (`alarmClockPolicy`, user-global skill settings),
+ * `BUNDLED_DATA_KEYS`, `supportEventOverrides`, `scenarioEventOverrides`, `debug`, `discord`,
+ * `runQueue`, `misc*`, and `settingsRevision`.
  */
 export function applyCustomPresetToSettings(base: Settings, custom: CustomPreset, options: ApplyCustomPresetOptions = {}): Settings {
     const merged = cloneJson(base)
     const baseline = createCustomPresetBaseline()
     const sanitized = sanitizeOverridesForExport(custom.overrides)
 
-    // 1. Reset preset-owned fields to clean baseline
-    for (const key of ALLOWED_KEYS_BY_CATEGORY.general) {
+    // 1. Reset only the keys built-in presets own to a clean baseline; leave built-in-omitted
+    //    player settings (e.g. Quick Mode, manualStatCap, deck validation) untouched unless the
+    //    custom preset explicitly sets them.
+    for (const key of PRESET_RESET_KEYS_BY_CATEGORY.general) {
         ;(merged.general as Record<string, unknown>)[key] = cloneJson((baseline.general as Record<string, unknown>)[key])
     }
-    merged.training = cloneJson(baseline.training)
-    merged.trainingStatTarget = cloneJson(baseline.trainingStatTarget)
-    merged.racing = {
-        ...cloneJson(baseline.racing),
-        appliedRacingSnapshot: merged.racing.appliedRacingSnapshot,
+    for (const key of PRESET_RESET_KEYS_BY_CATEGORY.training) {
+        ;(merged.training as Record<string, unknown>)[key] = cloneJson((baseline.training as Record<string, unknown>)[key])
     }
-    for (const key of ALLOWED_KEYS_BY_CATEGORY.skills) {
+    merged.trainingStatTarget = cloneJson(baseline.trainingStatTarget)
+    for (const key of PRESET_RESET_KEYS_BY_CATEGORY.racing) {
+        ;(merged.racing as Record<string, unknown>)[key] = cloneJson((baseline.racing as Record<string, unknown>)[key])
+    }
+    for (const key of PRESET_RESET_KEYS_BY_CATEGORY.skills) {
         ;(merged.skills as Record<string, unknown>)[key] = cloneJson((baseline.skills as Record<string, unknown>)[key])
     }
     if (merged.skills.plans) {
@@ -2835,12 +2920,16 @@ export function applyCustomPresetToSettings(base: Settings, custom: CustomPreset
             }
         }
     }
-    merged.trainingEvent = {
-        ...cloneJson(baseline.trainingEvent),
-        supportEventOverrides: cloneJson(base.trainingEvent?.supportEventOverrides ?? {}),
-        scenarioEventOverrides: cloneJson(base.trainingEvent?.scenarioEventOverrides ?? {}),
+    for (const key of PRESET_RESET_KEYS_BY_CATEGORY.trainingEvent) {
+        ;(merged.trainingEvent as Record<string, unknown>)[key] = cloneJson((baseline.trainingEvent as Record<string, unknown>)[key])
     }
-    merged.scenarioOverrides = cloneJson(baseline.scenarioOverrides)
+    merged.trainingEvent.supportEventOverrides = cloneJson(base.trainingEvent?.supportEventOverrides ?? {})
+    merged.trainingEvent.scenarioEventOverrides = cloneJson(base.trainingEvent?.scenarioEventOverrides ?? {})
+    if (custom.scenario === "Trackblazer") {
+        for (const key of PRESET_RESET_KEYS_BY_CATEGORY.scenarioOverrides) {
+            ;(merged.scenarioOverrides as Record<string, unknown>)[key] = cloneJson((baseline.scenarioOverrides as Record<string, unknown>)[key])
+        }
+    }
 
     // 2. Overlay sanitized overrides
     if (sanitized.general) {
@@ -2899,14 +2988,22 @@ export function applyCustomPresetToSettings(base: Settings, custom: CustomPreset
         Object.assign(merged.scenarioOverrides, cloneJson(sanitized.scenarioOverrides))
     }
 
-    // 3. Restore personal, user-global skill, and bundled data settings from base
+    // 3. Restore personal, player-owned (alarm clock & user-global skill), and bundled data settings from base
     keepPersonalSettings(merged, base)
+    if (base.racing) {
+        merged.racing.alarmClockPolicy = base.racing.alarmClockPolicy
+    }
     if (base.skills) {
         merged.skills.skillPointCheck = base.skills.skillPointCheck
         merged.skills.enableSkillPointCheck = base.skills.enableSkillPointCheck
         merged.skills.skillSpendMode = base.skills.skillSpendMode
         merged.skills.accountTier = base.skills.accountTier
         merged.skills.careerEndBuyAnySkill = base.skills.careerEndBuyAnySkill
+    }
+    // Always keep the skillPointCheck plan enabled (matching SkillSettings): reaching the
+    // threshold with this plan disabled stops queued runs via BREAKPOINT_STOP.
+    if (merged.skills.plans?.skillPointCheck) {
+        merged.skills.plans.skillPointCheck.enabled = true
     }
     const withBundled = withBundledData(merged, base)
 
@@ -2940,12 +3037,55 @@ export function applyCustomPresetToSettings(base: Settings, custom: CustomPreset
         isCustom: true,
         traineeName: custom.traineeName,
         scenario: custom.scenario,
+        customPresetUpdatedAt: custom.updatedAt,
         enableRacingPlan: withBundled.racing.enableRacingPlan,
         enableMandatoryRacingPlan: withBundled.racing.enableMandatoryRacingPlan,
         plannedRaceCount,
     })
 
     return withBundled
+}
+
+/**
+ * Extracts the custom preset ID currently recorded in `settings.racing.appliedRacingSnapshot`,
+ * or `null` when a built-in preset or no preset is currently applied.
+ */
+export function getAppliedCustomPresetId(settings: Pick<Settings, "racing">): string | null {
+    try {
+        const rawSnapshot: unknown = settings.racing?.appliedRacingSnapshot
+        const snapshot =
+            typeof rawSnapshot === "string" && rawSnapshot
+                ? JSON.parse(rawSnapshot)
+                : rawSnapshot && typeof rawSnapshot === "object"
+                  ? rawSnapshot
+                  : null
+        const presetKey = typeof snapshot?.presetKey === "string" ? snapshot.presetKey : ""
+        if (snapshot?.isCustom === true || isCustomPresetKey(presetKey)) {
+            return parseCustomPresetId(presetKey)
+        }
+    } catch {
+        // Malformed snapshot means no reliable custom preset link.
+    }
+    return null
+}
+
+/**
+ * Re-applies an overwritten custom preset onto `settings` when that preset is the one currently
+ * applied on Home, so `appliedPresetTrainee`, `appliedPresetTraineeExcludes`, `appliedRacingSnapshot`,
+ * and gameplay overrides stay in sync with the Home card before Start runs.
+ */
+export function reapplyOverwrittenCustomPresetIfApplied(
+    settings: Settings,
+    overwrittenPresets: readonly CustomPreset[],
+): { settings: Settings; reappliedPreset: CustomPreset | null } {
+    const appliedId = getAppliedCustomPresetId(settings)
+    if (!appliedId) return { settings, reappliedPreset: null }
+    const updated = overwrittenPresets.find((p) => p.id === appliedId)
+    if (!updated) return { settings, reappliedPreset: null }
+    return {
+        settings: applyCustomPresetToSettings(settings, updated),
+        reappliedPreset: updated,
+    }
 }
 
 /**

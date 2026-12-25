@@ -19,6 +19,16 @@ package com.steve1316.uma_android_automation
  */
 internal object SingleRunTraineeGate {
     /**
+     * True only when BOTH the run queue and trainee rotation are enabled.
+     * Turning the run queue off leaves `runQueue.enableTraineeRotation` stored as true from
+     * earlier rotations; treating that leftover flag as active rotation would make an "Any
+     * Trainee" (blank `appliedPresetTrainee`) single run hunt the stale `queueState.currentTrainee`
+     * instead of accepting the trainee already selected in the game.
+     */
+    fun isRotationActive(runQueueEnabled: Boolean, traineeRotationEnabled: Boolean): Boolean =
+        runQueueEnabled && traineeRotationEnabled
+
+    /**
      * The trainee a launch must roster-verify before it may start a career, or "" when identity is
      * managed elsewhere (rotation targets `queueState.currentTrainee`) or nothing is being launched
      * (a finalize-to-home pass ends a career and selects no trainee).

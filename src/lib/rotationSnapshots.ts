@@ -134,13 +134,22 @@ export function patchRotationEntryForPreset(
 /**
  * Reconciles rotation entries that reference custom presets against the latest custom preset metadata.
  *
- * When a trainee-specific custom preset is overwritten to target a different base character (or a slot's
- * `inGameName` is blank), refreshes `inGameName` and `excludeOutfits` from the preset. Also keeps
- * `customPresetName` synchronized with `custom.name`. Preserves original entry references when unchanged.
+ * Refreshes `inGameName` and `excludeOutfits` from the preset whenever:
+ * - the slot's `inGameName` is blank,
+ * - the preset's target changed (including base-to-outfit or outfit-to-outfit changes when
+ *   `previousPresets` is supplied, or universal-to-trainee transitions), or
+ * - the slot targets a different base character than the trainee-specific preset.
+ *
+ * When a trainee-specific preset's target did NOT change, a user-chosen same-character alt outfit
+ * is preserved. When a preset transitions to universal (`traineeName === ""`), the slot's existing
+ * `inGameName` and `excludeOutfits` are preserved so an already-configured rotation slot stays
+ * runnable. Also keeps `customPresetName` synchronized with `custom.name` and preserves original
+ * entry references when unchanged.
  */
 export function reconcileRotationEntriesForCustomPresets(
     rotation: readonly RotationEntry[],
     customPresets: readonly CustomPresetRef[],
+    previousPresets?: readonly CustomPresetRef[],
 ): { rotation: RotationEntry[]; changed: boolean } {
     let changed = false
     const nextRotation = rotation.map((entry) => {
@@ -155,9 +164,14 @@ export function reconcileRotationEntriesForCustomPresets(
 
         const customTrainee = custom.traineeName.trim()
         if (customTrainee !== "") {
+            const prev = previousPresets?.find((p) => p.id === custom.id)
+            const derivedInGame = deriveInGameName(entry.presetKey, customPresets)
+            const prevDerivedInGame = prev !== undefined ? deriveInGameName(entry.presetKey, previousPresets) : undefined
+            const targetChanged = prev !== undefined && squashName(prevDerivedInGame ?? "") !== squashName(derivedInGame)
             const strippedInGame = entry.inGameName.trim().replace(/^\[[^\]]+\]\s*/, "")
-            if (!entry.inGameName.trim() || squashName(baseCharacter(strippedInGame)) !== squashName(baseCharacter(customTrainee))) {
-                const derivedInGame = deriveInGameName(entry.presetKey, customPresets)
+            const baseChanged = !entry.inGameName.trim() || squashName(baseCharacter(strippedInGame)) !== squashName(baseCharacter(customTrainee))
+
+            if (targetChanged || baseChanged) {
                 const derivedExcludes = deriveExcludeOutfits(entry.presetKey, customPresets)
                 if (nextInGameName !== derivedInGame) {
                     nextInGameName = derivedInGame
@@ -200,7 +214,7 @@ export interface MissingRotationPreset {
     index: number
     presetKey: string
     scenario: string
-    reason?: "deleted_custom_preset" | "scenario_mismatch"
+    reason?: "deleted_custom_preset" | "scenario_mismatch" | "missing_trainee_name"
     displayName?: string
 }
 
@@ -274,6 +288,16 @@ export function buildRotationSnapshotRows(base: Settings, rotation: RotationEntr
             }
 
             const effectiveEntry = reconcileRotationEntriesForCustomPresets([entry], customPresets).rotation[0]
+            if (!effectiveEntry.inGameName.trim()) {
+                missing.push({
+                    index: i,
+                    presetKey: entry.presetKey,
+                    scenario: entry.scenario,
+                    reason: "missing_trainee_name",
+                    displayName: custom.name,
+                })
+                return
+            }
             const merged = applyCustomPresetToSettings(base, custom, { rotationEntry: effectiveEntry })
             if (merged.misc) {
                 try {

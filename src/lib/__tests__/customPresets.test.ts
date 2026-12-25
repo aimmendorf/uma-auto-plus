@@ -10,12 +10,14 @@ import {
     CUSTOM_PRESET_SINGLE_KIND,
     deriveExcludeOutfitsFromTrainee,
     deriveInGameNameFromTrainee,
+    getAppliedCustomPresetId,
     MAX_BUNDLE_PRESETS,
     MAX_IMPORT_FILE_BYTES,
     MAX_PRESET_OVERRIDES_BYTES,
     MAX_TOTAL_CUSTOM_PRESETS,
     normalizePresetNameKey,
     parseAndValidateCustomPresetImport,
+    reapplyOverwrittenCustomPresetIfApplied,
     resolveImportCommitPlan,
     resolvePreset,
     sanitizeOverridesForExport,
@@ -1656,5 +1658,297 @@ describe("customPresets", () => {
         expect(store.isHydrated()).toBe(false)
         await store.hydrate()
         expect(store.isHydrated()).toBe(true)
+    })
+
+    it("never saves, imports, exports, or applies racing.alarmClockPolicy (player-owned Carat setting)", () => {
+        // 1. Import warns and strips alarmClockPolicy ("Always")
+        const importPlan = parseAndValidateCustomPresetImport(
+            JSON.stringify({
+                kind: CUSTOM_PRESET_SINGLE_KIND,
+                schemaVersion: 1,
+                preset: {
+                    name: "Clock Stripped",
+                    traineeName: "Oguri Cap",
+                    scenario: "Grandmasters",
+                    overrides: {
+                        racing: {
+                            alarmClockPolicy: "Always",
+                            enableFarmingFans: true,
+                        },
+                    },
+                },
+            }),
+            []
+        )
+        expect(importPlan.ok).toBe(true)
+        expect(importPlan.entries[0].errors).toEqual([])
+        expect(importPlan.entries[0].warnings.some((w) => w.code === "IGNORED_USER_GLOBAL_SETTING" && w.path === "overrides.racing.alarmClockPolicy")).toBe(true)
+        expect(importPlan.entries[0].sanitized!.overrides.racing?.alarmClockPolicy).toBeUndefined()
+        expect(importPlan.entries[0].sanitized!.overrides.racing?.enableFarmingFans).toBe(true)
+
+        // 2. Save current settings never captures alarmClockPolicy even when player has "Always"
+        const live = makeTestSettings()
+        live.general.scenario = "Grandmasters"
+        live.racing.alarmClockPolicy = "Always"
+        const built = buildCustomPresetFromSettings(live, {
+            name: "Player Clock Build",
+            traineeName: "Oguri Cap",
+            scenario: "Grandmasters",
+        })
+        expect(built.validation.ok).toBe(true)
+        expect(built.preset!.overrides.racing?.alarmClockPolicy).toBeUndefined()
+
+        // 3. Export sanitizer strips alarmClockPolicy from a legacy/raw preset object
+        const rawWithClock: CustomPreset = {
+            ...built.preset!,
+            overrides: {
+                ...built.preset!.overrides,
+                racing: {
+                    ...(built.preset!.overrides.racing ?? {}),
+                    alarmClockPolicy: "Always",
+                },
+            },
+        }
+        const exported = JSON.parse(serializeCustomPresetExport(rawWithClock))
+        expect(exported.preset.overrides.racing?.alarmClockPolicy).toBeUndefined()
+
+        // 4. Apply preserves the player's own alarmClockPolicy ("Never" and non-default "G1Only")
+        const baseNever = makeTestSettings()
+        baseNever.racing.alarmClockPolicy = "Never"
+        const appliedNever = applyCustomPresetToSettings(baseNever, rawWithClock)
+        expect(appliedNever.racing.alarmClockPolicy).toBe("Never")
+
+        const baseG1 = makeTestSettings()
+        baseG1.racing.alarmClockPolicy = "G1Only"
+        const appliedG1 = applyCustomPresetToSettings(baseG1, rawWithClock)
+        expect(appliedG1.racing.alarmClockPolicy).toBe("G1Only")
+    })
+
+    it("leaves built-in-omitted player settings untouched unless the custom preset explicitly sets them", () => {
+        const base = makeTestSettings()
+        // Built-in-omitted player settings customized by the player
+        base.scenarioOverrides.grandConcertQuickMode = "shorten_all"
+        base.scenarioOverrides.trackblazerConsecutiveRacesLimit = 4
+        base.scenarioOverrides.trackblazerLowMainStatGainItemFloor = 22
+        base.scenarioOverrides.trackblazerSkipEmpoweringMegaphoneBelowGain = 10
+        base.scenarioOverrides.trackblazerSkipMotivatingMegaphoneBelowGain = 12
+        base.scenarioOverrides.trackblazerSkipCoachingMegaphoneBelowGain = 14
+        base.scenarioOverrides.trackblazerPreferredDistances = ["Mile"]
+        base.scenarioOverrides.trackblazerPreferredSurfaces = ["Turf"]
+        base.training.manualStatCap = 1500
+        base.training.enableDeckValidation = false
+        base.training.deckValidationMinAptitude = "A"
+        base.training.enableDeckConcentrationCheck = true
+        base.training.deckConcentrationCardFloor = 3
+        base.training.enablePrioritizeNearMaxFriendship = false
+        base.training.enableTrainingLevelWeighting = false
+        base.racing.ignoreLowEnergyRacingBlock = false
+        base.skills.skipDoubleCircleUpgrades = true
+        base.general.enableDatingSchedule = true
+        base.general.datingSchedulePreset = "custom"
+        base.general.recreationTurns = [30, 40]
+        base.general.purePassionTurn = 35
+        base.general.recreationTotalOutings = 5
+        base.general.enableRecreationCatchUp = false
+        // Preset-owned settings from a previous trainee (must still reset)
+        base.training.statPrioritization = ["Guts", "Power", "Stamina", "Speed", "Wit"]
+        base.training.maximumFailureChance = 5
+        base.training.moodFloor = "Great"
+        base.racing.enableRacingPlan = true
+        base.skills.skillSpendObjective = "safe_completion"
+
+        const sparsePreset: CustomPreset = {
+            id: "cp_sparse_gm",
+            schemaVersion: 1,
+            name: "Sparse GM",
+            traineeName: "Oguri Cap",
+            scenario: "Grandmasters",
+            overrides: {
+                general: { scenario: "Grandmasters" },
+            },
+            createdAt: "2026-12-20T00:00:00.000Z",
+            updatedAt: "2026-12-20T00:00:00.000Z",
+        }
+
+        const appliedSparse = applyCustomPresetToSettings(base, sparsePreset)
+        // Player settings left alone when omitted
+        expect(appliedSparse.scenarioOverrides.grandConcertQuickMode).toBe("shorten_all")
+        expect(appliedSparse.scenarioOverrides.trackblazerConsecutiveRacesLimit).toBe(4)
+        expect(appliedSparse.scenarioOverrides.trackblazerLowMainStatGainItemFloor).toBe(22)
+        expect(appliedSparse.scenarioOverrides.trackblazerSkipEmpoweringMegaphoneBelowGain).toBe(10)
+        expect(appliedSparse.scenarioOverrides.trackblazerSkipMotivatingMegaphoneBelowGain).toBe(12)
+        expect(appliedSparse.scenarioOverrides.trackblazerSkipCoachingMegaphoneBelowGain).toBe(14)
+        expect(appliedSparse.scenarioOverrides.trackblazerPreferredDistances).toEqual(["Mile"])
+        expect(appliedSparse.scenarioOverrides.trackblazerPreferredSurfaces).toEqual(["Turf"])
+        expect(appliedSparse.training.manualStatCap).toBe(1500)
+        expect(appliedSparse.training.enableDeckValidation).toBe(false)
+        expect(appliedSparse.training.deckValidationMinAptitude).toBe("A")
+        expect(appliedSparse.training.enableDeckConcentrationCheck).toBe(true)
+        expect(appliedSparse.training.deckConcentrationCardFloor).toBe(3)
+        expect(appliedSparse.training.enablePrioritizeNearMaxFriendship).toBe(false)
+        expect(appliedSparse.training.enableTrainingLevelWeighting).toBe(false)
+        expect(appliedSparse.racing.ignoreLowEnergyRacingBlock).toBe(false)
+        expect(appliedSparse.skills.skipDoubleCircleUpgrades).toBe(true)
+        expect(appliedSparse.general.enableDatingSchedule).toBe(true)
+        expect(appliedSparse.general.datingSchedulePreset).toBe("custom")
+        expect(appliedSparse.general.recreationTurns).toEqual([30, 40])
+        expect(appliedSparse.general.purePassionTurn).toBe(35)
+        expect(appliedSparse.general.recreationTotalOutings).toBe(5)
+        expect(appliedSparse.general.enableRecreationCatchUp).toBe(false)
+        // Preset-owned settings still reset to baseline
+        expect(appliedSparse.training.statPrioritization).toEqual(["Wit", "Speed", "Power", "Stamina", "Guts"])
+        expect(appliedSparse.training.maximumFailureChance).toBe(20)
+        expect(appliedSparse.training.moodFloor).toBe("Good")
+        expect(appliedSparse.racing.enableRacingPlan).toBe(false)
+        expect(appliedSparse.skills.skillSpendObjective).toBe("rank")
+
+        // When explicitly set by the preset, those settings ARE applied
+        const explicitPreset: CustomPreset = {
+            ...sparsePreset,
+            id: "cp_explicit_gc",
+            scenario: "Grand Concert",
+            overrides: {
+                general: { scenario: "Grand Concert" },
+                training: { manualStatCap: 1600, enableDeckValidation: true },
+                skills: { skipDoubleCircleUpgrades: false },
+                scenarioOverrides: { grandConcertQuickMode: "trainee_only" },
+            },
+        }
+        const appliedExplicit = applyCustomPresetToSettings(base, explicitPreset)
+        expect(appliedExplicit.scenarioOverrides.grandConcertQuickMode).toBe("trainee_only")
+        expect(appliedExplicit.training.manualStatCap).toBe(1600)
+        expect(appliedExplicit.training.enableDeckValidation).toBe(true)
+        expect(appliedExplicit.skills.skipDoubleCircleUpgrades).toBe(false)
+        // Still leaves other omitted player settings untouched
+        expect(appliedExplicit.training.deckValidationMinAptitude).toBe("A")
+        expect(appliedExplicit.racing.ignoreLowEnergyRacingBlock).toBe(false)
+    })
+
+    it("warns and coerces skills.plans.skillPointCheck.enabled to true on import, export, and apply", () => {
+        // 1. Import warns and coerces false -> true instead of rejecting
+        const importPlan = parseAndValidateCustomPresetImport(
+            JSON.stringify({
+                kind: CUSTOM_PRESET_SINGLE_KIND,
+                schemaVersion: 1,
+                preset: {
+                    name: "Threshold Disabled Import",
+                    traineeName: "Oguri Cap",
+                    scenario: "Grandmasters",
+                    overrides: {
+                        skills: {
+                            plans: {
+                                skillPointCheck: {
+                                    enabled: false,
+                                    strategy: "optimize_skills",
+                                    plan: "",
+                                },
+                                preFinals: {
+                                    enabled: false,
+                                    strategy: "optimize_skills",
+                                    plan: "",
+                                },
+                            },
+                        },
+                    },
+                },
+            }),
+            []
+        )
+        expect(importPlan.ok).toBe(true)
+        expect(importPlan.entries[0].errors).toEqual([])
+        expect(importPlan.entries[0].warnings.some((w) => w.code === "SKILL_POINT_CHECK_PLAN_FORCED_ON" && w.path === "overrides.skills.plans.skillPointCheck.enabled")).toBe(true)
+        expect(importPlan.entries[0].sanitized!.overrides.skills!.plans!.skillPointCheck!.enabled).toBe(true)
+        // Other plans may still be disabled explicitly
+        expect(importPlan.entries[0].sanitized!.overrides.skills!.plans!.preFinals!.enabled).toBe(false)
+
+        // 2. Sanitizer and apply both coerce legacy/raw DB presets with enabled: false to true
+        const legacyRawPreset: CustomPreset = {
+            id: "cp_legacy_spc_off",
+            schemaVersion: 1,
+            name: "Legacy Disabled Threshold Plan",
+            traineeName: "Oguri Cap",
+            scenario: "Grandmasters",
+            overrides: {
+                skills: {
+                    plans: {
+                        skillPointCheck: {
+                            enabled: false,
+                            strategy: "optimize_skills",
+                            plan: "",
+                        },
+                    },
+                },
+            },
+            createdAt: "2026-12-20T00:00:00.000Z",
+            updatedAt: "2026-12-20T00:00:00.000Z",
+        }
+        const sanitized = sanitizeOverridesForExport(legacyRawPreset.overrides)
+        expect(sanitized.skills!.plans!.skillPointCheck!.enabled).toBe(true)
+
+        const base = makeTestSettings()
+        base.skills.enableSkillPointCheck = true
+        base.skills.plans.skillPointCheck.enabled = false
+        const applied = applyCustomPresetToSettings(base, legacyRawPreset)
+        expect(applied.skills.plans.skillPointCheck.enabled).toBe(true)
+    })
+
+    it("re-applies an overwritten custom preset when it is the one currently applied on Home", () => {
+        const original: CustomPreset = {
+            id: "cp_kita_home",
+            schemaVersion: 1,
+            name: "Kitasan CM23",
+            traineeName: "Kitasan Black",
+            scenario: "Grandmasters",
+            overrides: {
+                general: { scenario: "Grandmasters" },
+                training: { maximumFailureChance: 15 },
+            },
+            createdAt: "2026-12-20T00:00:00.000Z",
+            updatedAt: "2026-12-20T00:00:00.000Z",
+        }
+        const appliedInitial = applyCustomPresetToSettings(makeTestSettings(), original)
+        expect(getAppliedCustomPresetId(appliedInitial)).toBe("cp_kita_home")
+        expect(appliedInitial.general.appliedPresetTrainee).toBe("Kitasan Black")
+        expect(appliedInitial.general.appliedPresetTraineeExcludes).not.toBe("")
+
+        // Overwriting an UNRELATED preset leaves Home settings untouched
+        const unrelated: CustomPreset = {
+            ...original,
+            id: "cp_other",
+            name: "Other Preset",
+            traineeName: "Oguri Cap",
+        }
+        const untouched = reapplyOverwrittenCustomPresetIfApplied(appliedInitial, [unrelated])
+        expect(untouched.reappliedPreset).toBeNull()
+        expect(untouched.settings).toBe(appliedInitial)
+
+        // Overwriting the APPLIED preset from base Kitasan -> Crane's Ambition updates Start trainee, excludes, snapshot, and overrides
+        const overwritten: CustomPreset = {
+            ...original,
+            traineeName: "Kitasan Black (Crane's Ambition)",
+            overrides: {
+                general: { scenario: "Grandmasters" },
+                training: { maximumFailureChance: 10 },
+            },
+            updatedAt: "2026-12-21T00:00:00.000Z",
+        }
+        const synced = reapplyOverwrittenCustomPresetIfApplied(appliedInitial, [overwritten])
+        expect(synced.reappliedPreset?.id).toBe("cp_kita_home")
+        expect(synced.settings.general.appliedPresetTrainee).toBe("[Crane's Ambition] Kitasan Black")
+        expect(synced.settings.general.appliedPresetTraineeExcludes).toBe("")
+        expect(synced.settings.training.maximumFailureChance).toBe(10)
+        const snap = JSON.parse(synced.settings.racing.appliedRacingSnapshot)
+        expect(snap.traineeName).toBe("Kitasan Black (Crane's Ambition)")
+        expect(snap.customPresetUpdatedAt).toBe("2026-12-21T00:00:00.000Z")
+
+        // Overwriting the applied preset to "Any Trainee" clears appliedPresetTrainee and excludes
+        const overwrittenUniversal: CustomPreset = {
+            ...overwritten,
+            traineeName: "",
+            updatedAt: "2026-12-22T00:00:00.000Z",
+        }
+        const syncedUniversal = reapplyOverwrittenCustomPresetIfApplied(synced.settings, [overwrittenUniversal])
+        expect(syncedUniversal.settings.general.appliedPresetTrainee).toBe("")
+        expect(syncedUniversal.settings.general.appliedPresetTraineeExcludes).toBe("")
     })
 })

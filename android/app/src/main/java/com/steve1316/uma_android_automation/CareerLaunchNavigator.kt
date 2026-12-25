@@ -2557,9 +2557,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         // Explicit saved-support-formation contract for THIS launch. 0 = off (null, legacy); a
         // non-zero value is carried through even if out of range, so the deck screen fails closed on
         // it rather than silently clamping. Verification latches reset so a prior run cannot vouch.
-        val rotationLaunchActive =
-            SettingsHelper.getBooleanSetting("runQueue", "enableRunQueue", true) &&
-                SettingsHelper.getBooleanSetting("runQueue", "enableTraineeRotation", false)
+        val rotationLaunchActive = isRotationLaunchActive()
         requestedSupportDeckIndex =
             SupportDeckSelector.resolveRequestedIndex(
                 rotationActive = rotationLaunchActive,
@@ -2597,7 +2595,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         // applied preset here so every launch entry point verifies identity through one choke point;
         // rotation keeps ownership via queueState.currentTrainee, and a finalize-to-home pass starts
         // no career. Pure branch logic lives in SingleRunTraineeGate for JUnit coverage.
-        val rotationEnabled = SettingsHelper.getBooleanSetting("runQueue", "enableTraineeRotation", false)
+        val rotationEnabled = rotationLaunchActive
         singleRunTraineeTarget =
             SingleRunTraineeGate.resolveTarget(
                 finalizeToHome,
@@ -2638,7 +2636,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         borrowLaunchTraineeTarget =
             when {
                 singleRunTrainee.isNotBlank() -> singleRunTrainee
-                SettingsHelper.getBooleanSetting("runQueue", "enableTraineeRotation", false) ->
+                rotationLaunchActive ->
                     SettingsHelper.getStringSetting("queueState", "currentTrainee")
                 else -> SettingsHelper.getStringSetting("general", "appliedPresetTrainee")
             }
@@ -3368,7 +3366,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         // Also gated on NOT having passed Start Career yet: the roster only appears pre-deck, so once
         // the launch has advanced past Start Career this fragile header-OCR check is skipped entirely,
         // which is what stops the in-career "Umamusume Details" card from being misread as the roster.
-        if ((SettingsHelper.getBooleanSetting("runQueue", "enableTraineeRotation", false) || singleRunTraineeTarget.isNotBlank()) &&
+        if ((isRotationLaunchActive() || singleRunTraineeTarget.isNotBlank()) &&
             !careerLaunchInitiated &&
             isTraineeSelectScreen(bitmap)
         ) {
@@ -8892,7 +8890,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         // Seed the active-trainee exclusion exactly as navigate() does (rotation vs applied preset) so
         // the borrow rejects the trainee's own character the same way the launch does.
         borrowLaunchTraineeTarget =
-            if (SettingsHelper.getBooleanSetting("runQueue", "enableTraineeRotation", false)) {
+            if (isRotationLaunchActive()) {
                 SettingsHelper.getStringSetting("queueState", "currentTrainee")
             } else {
                 SettingsHelper.getStringSetting("general", "appliedPresetTrainee")
@@ -9487,12 +9485,15 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         // that stale target is exactly how a Rudolf single run nearly launched El Condor under his
         // settings (2026-07-09, twice - the rotation flag stays on when only the queue toggle is off).
         val singleRunMode = singleRunTraineeTarget.isNotBlank()
-        val target = if (singleRunMode) singleRunTraineeTarget else SettingsHelper.getStringSetting("queueState", "currentTrainee")
+        val target =
+            if (singleRunMode) singleRunTraineeTarget
+            else if (!isRotationLaunchActive()) ""
+            else SettingsHelper.getStringSetting("queueState", "currentTrainee")
         // Sibling outfits to skip: a bare base-name target ("El Condor Pasa") is outfit-insensitive and
         // would otherwise match an owned outfit's banner ("[Kukulkan Warrior] El Condor Pasa"). The
         // frontend supplies the names; empty for outfit-specific or pre-existing entries (old behavior).
         val excludeOutfits =
-            (if (singleRunMode) singleRunTraineeTargetExcludes else SettingsHelper.getStringSetting("queueState", "currentTraineeExcludes"))
+            (if (singleRunMode) singleRunTraineeTargetExcludes else if (!isRotationLaunchActive()) "" else SettingsHelper.getStringSetting("queueState", "currentTraineeExcludes"))
                 .split("\n").map { it.trim() }.filter { it.isNotEmpty() }
         if (target.isBlank()) {
             return TransitionResult.Failed(
@@ -10106,9 +10107,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
     }
 
     private fun activePreferredBorrowName(): String? {
-        val rotationActive =
-            SettingsHelper.getBooleanSetting("runQueue", "enableRunQueue", true) &&
-                SettingsHelper.getBooleanSetting("runQueue", "enableTraineeRotation", false)
+        val rotationActive = isRotationLaunchActive()
         return resolvePreferredBorrowName(
             rotationActive = rotationActive,
             rotationBorrowName = SettingsHelper.getStringSetting("general", "appliedRotationPreferredBorrowName"),
@@ -10917,7 +10916,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         // tagged blocked here too and never counts as the located card.
         borrowExcludedCharacters.clear()
         borrowLaunchTraineeTarget =
-            if (SettingsHelper.getBooleanSetting("runQueue", "enableTraineeRotation", false)) {
+            if (isRotationLaunchActive()) {
                 SettingsHelper.getStringSetting("queueState", "currentTrainee")
             } else {
                 SettingsHelper.getStringSetting("general", "appliedPresetTrainee")
@@ -11967,10 +11966,17 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         OutcomeCorpus.append(context, record, OutcomeCorpus.BUILD_AWARE_LAUNCH_GATE_PATH)
     }
 
+    /** True only when both the run queue and trainee rotation are enabled for this launch. */
+    private fun isRotationLaunchActive(): Boolean =
+        SingleRunTraineeGate.isRotationActive(
+            runQueueEnabled = SettingsHelper.getBooleanSetting("runQueue", "enableRunQueue", true),
+            traineeRotationEnabled = SettingsHelper.getBooleanSetting("runQueue", "enableTraineeRotation", false),
+        )
+
     /** The rotation switch this launch owes has not reached Trainee Select. Queue-managed launches only: a single run must not be failed by a stale pending flag an interrupted queue left behind. */
     private fun rotationSwitchOwed(): Boolean =
         singleRunTraineeTarget.isBlank() &&
-            SettingsHelper.getBooleanSetting("runQueue", "enableTraineeRotation", false) &&
+            isRotationLaunchActive() &&
             SettingsHelper.getStringSetting("queueState", "rotationSwitchPending") == "true"
 
     /** Presses the game's Back toward Trainee Select when this launch still owes its trainee pick. False when it owes none, may not, or Back is not found. */
