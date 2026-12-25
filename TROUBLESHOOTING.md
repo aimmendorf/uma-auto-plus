@@ -10,6 +10,8 @@ Most stops come down to one of the cases below.
 
 The bot supports screens **1080 pixels wide and at least 1920 tall**: 1080×1920 at 240 DPI, or a taller 1080-wide phone such as 1080×2316. Grand Concert works on these screens too, tested on one 1080×2316 phone. On any other width the bot warns that the screen is not supported. It reads those screens at 1080 wide and maps its taps back, and finished full careers on MuMu at 720×1280 and 1440×2560 at 240 DPI, but other phones are not tested, and Grand Concert still refuses to start on them. If your phone is not 1080 wide, switch its screen resolution to FHD+ (for example on Samsung: **Settings → Display → Screen resolution**), set your emulator to 1080×1920 (see the resolution steps in the [README](README.md#to-set-the-phones-resolution-to-1080p-faster-and-more-accurate)), or use the `Basic Template Matching Test` under **Settings → Go to Debug Settings → Debug Tests** to find a working custom scale.
 
+The advanced Veteran Roster Scan and Veteran Inspiration debug tests need exactly 1080×1920; taller screens do not work for them.
+
 On a phone, the floating button must not sit over the goal banner at the top of the career screen or over the stats and buttons at the bottom. At Start the bot checks the button's saved position and logs an `[OVERLAY]` line when it may cover them: drag the button to the top of the screen, above the goal banner.
 
 ### 2. The emulator killed the Accessibility service (MuMu)
