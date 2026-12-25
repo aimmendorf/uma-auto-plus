@@ -39,6 +39,8 @@ particular, these survive a preset switch:
   running style (for example a stat option instead of a hint for a skill that style cannot use).
   For those events the preset's pick replaces yours.
 - **Your skill-spend mode and account tier.** Global choices, never preset-owned.
+- **Disable Race Retries.** Whether retries may use Alarm Clocks and Carats is your choice. Presets still
+  turn on Allow Daily Free Race Retry and Complete Career on Failure.
 
 Everything else in a shipped category is replaced, not merged: if a preset ships a racing plan or a
 stat target, its value wins.

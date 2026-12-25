@@ -55,8 +55,8 @@ class QueueLedgerWiringTest {
         @Test
         fun `each queueHaltReason assignment records its ending right beside it`() {
             val sites = Regex("queueHaltReason = (?!null\\b)").findAll(session).map { it.range.first }.toList()
-            // Twenty-three: the original sixteen plus three duplicate-resolver pending-run halts, one career-to-misc finalize halt, one in-flight career error halt, one queue-state write failure halt, and one actionable recovery halt.
-            assertEquals(23, sites.size, "the halt sites")
+            // Twenty-four: the original sixteen plus three duplicate-resolver pending-run halts, one career-to-misc finalize halt, one in-flight career error halt, one queue-state write failure halt, one actionable recovery halt, and one stuck finalize of a credited last run on resume.
+            assertEquals(24, sites.size, "the halt sites")
             val ends =
                 sites.map { site ->
                     val block = session.substring(site, session.indexOf('\n', session.indexOf('\n', site) + 1))
@@ -86,6 +86,7 @@ class QueueLedgerWiringTest {
             val reasons =
                 setOf(
                     "ledger.reasonKey = navResult.reasonKey",
+                    "ledger.reasonKey = finalizeResult.reasonKey",
                     "ledger.reasonKey = launchStop.reasonKey",
                     "ledger.reasonKey = navError.reasonKey.ifEmpty { \"STUCK_ON_SCREEN\" }",
                     "ledger.reasonKey = \"STUCK_ON_SCREEN\"",

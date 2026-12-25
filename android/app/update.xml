@@ -1,13 +1,15 @@
 <AppUpdater>
   <update>
-    <latestVersion>1.10.3</latestVersion>
+    <latestVersion>1.10.4</latestVersion>
     <url>https://github.com/lhceist41/uma-auto-plus/releases/latest</url>
     <releaseNotes>
-v1.10.3 - Event popup hotfix
+v1.10.4 - Fewer interruptions
 
-- Fixed: the Agnes Tachyon event's "Research Gauge UP!" popup is closed with Next in Daily Races, Team Trials and the Daily Legend Race, so Daily Races no longer stop on it.
-- New: skill plans buy skills marked "Ready to evolve!" first, and a new setting can turn career-end evolution off.
-- New: presets for Daiichi Ruby and Symboli Kris S, 600 in all.
+- Changed: in new careers, a lost G1, G2 or G3 race that is not a career goal is retried once if the career has a retry to spare, with the free retry or an Alarm Clock you hold. Buying a clock for 10 Carats needs an Alarm Clock Carat Policy that covers the race (default: Never).
+- Changed: presets and trainee rotation now leave Disable Race Retries as you set it. Turn it on to keep your Alarm Clocks. If you had it on before this update, make sure it is still on.
+- Fixed: a repeating turn gets one Rest before the bot gives up (not on a race day), and gold skill prices include lower tiers you do not own (thanks to aimmendorf).
+
+UMA Auto+ is free. If you paid for it, you were scammed. Get it only from github.com/lhceist41/uma-auto-plus
 
     </releaseNotes>
   </update>

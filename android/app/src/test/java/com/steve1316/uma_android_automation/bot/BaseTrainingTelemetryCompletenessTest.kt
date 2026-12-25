@@ -589,12 +589,12 @@ class BaseTrainingTelemetryCompletenessTest {
 
             // 4. Verify Trackblazer only clears firstTrainingCheck after confirmed recovery, never before ButtonBack.
             val tbSrc = sourceFile("bot/campaigns/Trackblazer.kt").readText().replace("\r\n", "\n")
-            val recoveryBack1 = tbSrc.substringAfter("Still no suitable training found. Backing out for recovery.").substringBefore("val forcedStat =")
+            val recoveryBack1 = tbSrc.substringAfter("private fun recoverInsteadOfTraining(").substringBefore("override fun onScheduledRacePrepScreen()")
             assertFalse(
                 recoveryBack1.substringBefore("ButtonBack.click").contains("training.firstTrainingCheck = false"),
                 "Trackblazer must not clear firstTrainingCheck before ButtonBack and confirmed recovery",
             )
-            assertTrue(recoveryBack1.contains("if (ButtonBack.click(game.imageUtils))"))
+            assertTrue(recoveryBack1.contains("if (!ButtonBack.click(game.imageUtils)) return false"))
             assertTrue(tbSrc.contains("decisionTracer?.markTrainingAbortedForRetry(trainingSelected"))
         }
     }

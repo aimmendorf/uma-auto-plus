@@ -248,10 +248,10 @@ export const useSettingsManager = () => {
             const { settings: migratedSettings, anyMigrated } = applyMigrations(newSettings)
             newSettings = migratedSettings
 
-            // If any migration occurred, save the migrated settings back to the database.
+            // If any migration occurred, save the rows it changed. Never all of them: the app can be opened again during a rotation career, whose live rows are the trainee's.
             if (anyMigrated) {
                 try {
-                    const rows = convertSettingsToBatch(newSettings)
+                    const rows = changedSettingsRows(newSettings, persisted)
                     await databaseManager.saveSettingsBatch(rows)
                     rememberPersistedRows(persisted, rows)
                     logWithTimestamp("[SettingsManager] Saved migrated settings to database.")

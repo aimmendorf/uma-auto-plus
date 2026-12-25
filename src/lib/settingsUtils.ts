@@ -65,7 +65,8 @@ export const convertSettingsToBatch = (settings: Record<string, any>) => {
         // `queueState` is likewise Kotlin-owned live state (active/currentRun/phase/...) written raw by
         // StartModule mid-run; re-emitting a bootstrap-time snapshot of it here clobbered rotation
         // switches and resurrected dead queues whenever a background save fired during a run.
-        if (/^rot[0-9]/.test(category) || category === "queueState") return
+        // `own_*` rows are the player's values the bot put aside; only an edited import file could carry them here.
+        if (/^(rot[0-9]|own_)/.test(category) || category === "queueState") return
         Object.entries(categorySettings).forEach(([key, value]) => {
             batch.push({ category, key, value })
         })

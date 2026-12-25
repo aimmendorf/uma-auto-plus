@@ -88,6 +88,8 @@ class GameRestartTest {
         val leavesGame: Boolean = true,
         val keepsAnimating: Boolean = false,
         val front: String? = null,
+        /** The window in front per look after Home, then [front] for good. */
+        val firstFronts: List<String?> = emptyList(),
         val launchDispatches: List<Boolean> = listOf(true, true, true),
         val titleAfterLaunch: Int? = 1,
         val titleAfterPolls: Int = 1,
@@ -97,6 +99,7 @@ class GameRestartTest {
         var now = 0.0
         val steps = mutableListOf<String>()
         val killTimes = mutableListOf<Double>()
+        val sleeps = mutableListOf<Double>()
         var anrChecks = 0
             private set
         private var launches = 0
@@ -104,6 +107,8 @@ class GameRestartTest {
         private var titleFrom = -1
         private var polls = 0
         var captures = 0
+            private set
+        var looks = 0
             private set
 
         fun run(): FrozenGameRestart =
@@ -121,7 +126,7 @@ class GameRestartTest {
                     steps += "home"
                     homePressed
                 },
-                frontPackage = { front },
+                frontPackage = { looks++.let { if (it < firstFronts.size) firstFronts[it] else front } },
                 killGame = {
                     killTimes += now - homeAt
                     steps += "kill"
@@ -142,7 +147,10 @@ class GameRestartTest {
                     if (up) steps += "close-anr"
                     up
                 },
-                sleep = { now += it },
+                sleep = {
+                    sleeps += it
+                    now += it
+                },
             )
     }
 
@@ -166,10 +174,39 @@ class GameRestartTest {
         }
 
         @Test
-        fun `the game still in front closes nothing, whatever the pixels say`() {
+        fun `the game still in front closes nothing, whatever the pixels say, and the looks are bounded`() {
             val s = Script(front = Game.GAME_PACKAGE)
             assertEquals(FrozenGameRestart.SCREEN_UNCHANGED_AFTER_HOME, s.run())
             assertEquals(listOf("home"), s.steps)
+            assertEquals(1 + HOME_WINDOW_RECHECKS, s.looks)
+            assertEquals(GAME_HOME_SETTLE_SECONDS + HOME_WINDOW_RECHECKS * HOME_WINDOW_RECHECK_SECONDS, s.now, 1e-9)
+        }
+
+        @Test
+        fun `a hung game named twice after Home is closed once the launcher shows, with the kills as far apart as ever`() {
+            val s = Script(front = "com.android.launcher3", firstFronts = List(2) { Game.GAME_PACKAGE })
+            assertEquals(FrozenGameRestart.RESTARTED, s.run())
+            assertEquals(3, s.looks)
+            assertEquals(listOf("home") + List(6) { "kill" } + "launch-fresh", s.steps)
+            assertEquals(listOf(7.0, 17.0, 27.0, 37.0, 47.0, 57.0), s.killTimes)
+            assertEquals(GAME_LAUNCH_SECONDS_AFTER_HOME + 2 * HOME_WINDOW_RECHECK_SECONDS + GAME_TITLE_POLL_SECONDS, s.now, 1e-9)
+        }
+
+        @Test
+        fun `the launcher on the very last look still leaves every wait positive and the kills apart`() {
+            val s = Script(front = "com.android.launcher3", firstFronts = List(HOME_WINDOW_RECHECKS) { Game.GAME_PACKAGE })
+            assertEquals(FrozenGameRestart.RESTARTED, s.run())
+            assertEquals(List(5) { 10.0 }, s.killTimes.zipWithNext { a, b -> b - a })
+            assertEquals(GAME_KILL_SECONDS_AFTER_HOME.first() + HOME_WINDOW_RECHECKS * HOME_WINDOW_RECHECK_SECONDS, s.killTimes.first(), 1e-9)
+            assertTrue(s.sleeps.all { it > 0.0 }, "${s.sleeps}")
+        }
+
+        @Test
+        fun `after the game was named, an unreadable window proves nothing and the pixels are not asked`() {
+            val s = Script(front = null, firstFronts = listOf(Game.GAME_PACKAGE))
+            assertEquals(FrozenGameRestart.SCREEN_UNCHANGED_AFTER_HOME, s.run())
+            assertEquals(listOf("home"), s.steps)
+            assertEquals(1, s.captures)
         }
     }
 

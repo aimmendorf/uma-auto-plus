@@ -15,6 +15,49 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.File
 
+/** Runs the queue's real duplicate-credit check on a run that ended with Stop requested, so nothing is relaunched. */
+internal fun resolveCareerEndCreditOfStoppedRun(
+    resultCode: TaskResultCode = TaskResultCode.TASK_RESULT_COMPLETE,
+    seqBeforeRun: Long = 10L,
+    seqAfterRun: Long = 11L,
+    alreadyRecorded: Boolean = true,
+    priorCareerAlreadyCredited: Boolean = true,
+    reentersCreditedEnd: Boolean = false,
+): StartModule.Companion.DuplicateCareerEndResolution {
+    val unsafeClass = Class.forName("sun.misc.Unsafe")
+    val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+    val module = unsafeClass.getMethod("allocateInstance", Class::class.java).invoke(theUnsafe, StartModule::class.java)
+    val resolver = StartModule::class.java.declaredMethods.single { it.name == "resolveDuplicateCareerEndCredit" }.apply { isAccessible = true }
+    val prevSeq = StartModule.lastCareerEndSeq
+    val prevRecorded = StartModule.lastCareerEndAlreadyRecorded
+    try {
+        StartModule.lastCareerEndSeq = seqAfterRun
+        StartModule.lastCareerEndAlreadyRecorded = alreadyRecorded
+        val result = if (resultCode == TaskResultCode.TASK_RESULT_COMPLETE) TaskResult.Success(resultCode, "done") else TaskResult.Error(resultCode, "failed")
+        return resolver.invoke(
+            module,
+            2, // runIndex
+            seqBeforeRun,
+            result,
+            true, // initialCareerInFlight
+            priorCareerAlreadyCredited,
+            reentersCreditedEnd,
+            true, // stopRequested
+            false, // skipRequested
+            StartModule.Companion.RotationConfig(enabled = false, switchEvery = 1, inGameNames = emptyList()),
+            true, // reuseLastLaunchSetup
+            SessionLedger("session", startedAt = 0L, appVersion = "", pid = 1),
+            0,
+            0,
+            0,
+            null,
+        ) as StartModule.Companion.DuplicateCareerEndResolution
+    } finally {
+        StartModule.lastCareerEndSeq = prevSeq
+        StartModule.lastCareerEndAlreadyRecorded = prevRecorded
+    }
+}
+
 /**
  * End-to-end composition tests for the duplicate career-end credit window.
  *
@@ -1227,10 +1270,548 @@ class DuplicateCareerEndWindowTest {
             if (f.isFile) navSrc = f.readText().replace("\r\n", "\n")
             dir = dir?.parentFile
         }
-        val gcBlock = navSrc!!.substringAfter("grandConcertCareerCompleteScreenPresent(").substringBefore("if (ButtonCompleteCareer.check(")
-        val guardIdx = gcBlock.indexOf("if (!allowSharedRaceControls) return LaunchScreenState.CAREER_SUMMARY")
-        val activeIdx = gcBlock.indexOf("return LaunchScreenState.ACTIVE_TRAINING_MENU")
-        assertTrue(guardIdx in 0 until activeIdx, "isOnHomeScreen probe must return CAREER_SUMMARY on Grand Concert Complete Career")
+        val gcBlock = navSrc!!.substringAfter("private fun detectScreenState(").substringBefore("if (ButtonCompleteCareer.check(")
+        assertTrue(gcBlock.contains("detectGrandConcertCompleteCareerIfPresent"), "Grand Concert Complete Career must route through detectGrandConcertCompleteCareerIfPresent")
+
+        // Cold-start flag trace for a fresh non-resumed queue start when the Home probe did not confirm a career:
+        // StartModule passes careerInFlight=false -> Game.start() passes careerInFlight=false -> shouldAllowSharedRaceControls is false.
+        val runInFlight = StartModule.runEnteredWithCareerInFlight(false, runIndex = 1, startFromRun = 1, coldStartConfirmedCareer = false)
+        assertFalse(runInFlight)
+        val navInFlight =
+            com.steve1316.uma_android_automation.bot.Game.navigatorCareerInFlight(
+                careerInFlight = runInFlight,
+                careerLaunched = false,
+                onTrainingSelection = false,
+                observedInCareerScreen = false,
+            )
+        assertFalse(navInFlight)
+        val allowShared =
+            CareerLaunchNavigator.shouldAllowSharedRaceControls(
+                careerInFlight = navInFlight,
+                resumingInProgressCareer = false,
+                liveGameAttached = false,
+                careerResumed = false,
+                careerLaunchInitiated = false,
+                followsFinishedCareer = false,
+                newCareerLaunched = false,
+            )
+        assertFalse(allowShared, "cold-start without career evidence must keep shared Daily Race / Team Trials controls gated")
+        // Career-only anchors (ButtonRace, ButtonChangeRunningStyle) still hand off even when allowShared is false.
+        assertTrue(
+            CareerLaunchNavigator.isActiveCareerScreenControl(
+                allowSharedRaceControls = allowShared,
+                careerOnlyControl = { true },
+                sharedRaceControl = { false },
+            ),
+        )
+        assertFalse(
+            CareerLaunchNavigator.isActiveCareerScreenControl(
+                allowSharedRaceControls = allowShared,
+                careerOnlyControl = { false },
+                sharedRaceControl = { true },
+            ),
+        )
+
+        // Grand Concert Complete Career is career-only: Home probe returns CAREER_SUMMARY (never revoking credit),
+        // while a normal navigate() loop hands off to ACTIVE_TRAINING_MENU for the Lessons drain even when allowShared is false.
+        assertEquals(
+            CareerLaunchNavigator.LaunchScreenState.CAREER_SUMMARY,
+            CareerLaunchNavigator.grandConcertCompleteCareerState(
+                campaignWillDriveThisScreen = true,
+                isHomeProbe = true,
+                allowSharedRaceControls = allowShared,
+            ),
+        )
+        assertEquals(
+            CareerLaunchNavigator.LaunchScreenState.ACTIVE_TRAINING_MENU,
+            CareerLaunchNavigator.grandConcertCompleteCareerState(
+                campaignWillDriveThisScreen = true,
+                isHomeProbe = false,
+                allowSharedRaceControls = allowShared,
+            ),
+            "fresh cold-start navigate() on Grand Concert Complete Career must hand off to ACTIVE_TRAINING_MENU for the Lessons drain",
+        )
+        assertEquals(
+            CareerLaunchNavigator.LaunchScreenState.CAREER_SUMMARY,
+            CareerLaunchNavigator.grandConcertCompleteCareerState(
+                campaignWillDriveThisScreen = false,
+                isHomeProbe = false,
+                allowSharedRaceControls = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `Grand Concert Complete Career during cold-start refusal stays CAREER_SUMMARY without revoking credit while unfinished careers still refuse`() {
+        val prevRunning = com.steve1316.automation_library.utils.BotService.isRunning
+        val prevStop = StartModule.queueStopRequested
+        val prevVerdict = com.steve1316.uma_android_automation.bot.CareerFinalizeGate.verdict
+        try {
+            com.steve1316.automation_library.utils.BotService.isRunning = true
+            StartModule.queueStopRequested = false
+
+            val ctx = object : android.content.ContextWrapper(null) {}
+
+            // 1. Cold-start Home probe sets inHomeProbe=true and classifies Grand Concert Complete Career as CAREER_SUMMARY.
+            val navRefuse = CareerLaunchNavigator(ctx)
+            navRefuse.testScreenDetector = { _, _ ->
+                navRefuse.detectGrandConcertCompleteCareerIfPresent { true }
+                    ?: CareerLaunchNavigator.LaunchScreenState.UNKNOWN
+            }
+            assertFalse(navRefuse.isOnHomeScreen())
+            assertEquals(
+                CareerLaunchNavigator.LaunchScreenState.CAREER_SUMMARY,
+                navRefuse.lastHomeProbeState,
+                "isOnHomeScreen() must arm inHomeProbe so Grand Concert Complete Career reads as CAREER_SUMMARY",
+            )
+
+            // 2. Resumed PHASE_LAUNCHING navigate() with refuseUnfinishedCareerOnColdStart=true treats Grand Concert
+            // Complete Career as CAREER_SUMMARY (never ACTIVE_TRAINING_MENU / CAREER_NOT_FINISHED that revokes credit).
+            com.steve1316.uma_android_automation.bot.CareerFinalizeGate.arm(
+                com.steve1316.uma_android_automation.bot.FinalizeVerdict(
+                    careerToken = "test-gc-refuse",
+                    queueRun = 1,
+                    trainee = "Oguri Cap",
+                    scenario = "Grand Concert",
+                    objective = "rank",
+                    approved = false,
+                    verifiedRemainingSp = 300,
+                    sessionTimestampMs = System.currentTimeMillis(),
+                    reason = "UNSPENT_SKILL_POINTS: test guard",
+                    armedAtMs = System.currentTimeMillis(),
+                    dialogResolvableBelowSp = null,
+                ),
+            )
+            navRefuse.refuseUnfinishedCareerOnColdStart = true
+            val gcRefuseRes = navRefuse.navigate(reuseLastLaunchSetup = true)
+            assertEquals(
+                CareerLaunchNavigator.LaunchScreenState.CAREER_SUMMARY.name,
+                gcRefuseRes.lastDetectedState,
+                "cold-start refusal navigate() on Grand Concert Complete Career must classify as CAREER_SUMMARY (got ${gcRefuseRes.lastDetectedState}, reasonKey=${gcRefuseRes.reasonKey})",
+            )
+            assertFalse(
+                gcRefuseRes.reasonKey == "CAREER_NOT_FINISHED",
+                "Grand Concert Complete Career under refuseUnfinishedCareerOnColdStart must not return CAREER_NOT_FINISHED and revoke credit",
+            )
+
+            // 3. A genuinely unfinished career screen (ACTIVE_TRAINING_MENU) is still refused with CAREER_NOT_FINISHED.
+            val navUnfinished = CareerLaunchNavigator(ctx)
+            navUnfinished.refuseUnfinishedCareerOnColdStart = true
+            navUnfinished.testScreenDetector = { _, _ -> CareerLaunchNavigator.LaunchScreenState.ACTIVE_TRAINING_MENU }
+            val unfinishedRes = navUnfinished.navigate(reuseLastLaunchSetup = true)
+            assertFalse(unfinishedRes.success)
+            assertEquals("CAREER_NOT_FINISHED", unfinishedRes.reasonKey, "genuinely unfinished career must still refuse with CAREER_NOT_FINISHED")
+
+            // 4. Fresh cold start (refuseUnfinishedCareerOnColdStart=false) after isOnHomeScreen() still hands off
+            // Grand Concert Complete Career to ACTIVE_TRAINING_MENU for the Lessons drain even with allowSharedRaceControls=false.
+            com.steve1316.uma_android_automation.bot.CareerFinalizeGate.clear()
+            val navFresh = CareerLaunchNavigator(ctx)
+            var capturedAllowShared: Boolean? = null
+            navFresh.testScreenDetector = { _, allowShared ->
+                capturedAllowShared = allowShared
+                navFresh.detectGrandConcertCompleteCareerIfPresent { true }
+                    ?: CareerLaunchNavigator.LaunchScreenState.UNKNOWN
+            }
+            assertFalse(navFresh.isOnHomeScreen())
+            assertEquals(CareerLaunchNavigator.LaunchScreenState.CAREER_SUMMARY, navFresh.lastHomeProbeState)
+            val freshRes = navFresh.navigate(reuseLastLaunchSetup = true, coldStartOnHome = false, careerInFlight = false)
+            assertEquals(false, capturedAllowShared, "fresh cold start without career evidence keeps shared race controls disabled")
+            assertTrue(freshRes.success, "fresh cold start on Grand Concert Complete Career must hand off to ACTIVE_TRAINING_MENU")
+            assertEquals(CareerLaunchNavigator.LaunchScreenState.ACTIVE_TRAINING_MENU.name, freshRes.lastDetectedState)
+        } finally {
+            com.steve1316.automation_library.utils.BotService.isRunning = prevRunning
+            StartModule.queueStopRequested = prevStop
+            if (prevVerdict != null) {
+                com.steve1316.uma_android_automation.bot.CareerFinalizeGate.arm(prevVerdict)
+            } else {
+                com.steve1316.uma_android_automation.bot.CareerFinalizeGate.clear()
+            }
+        }
+    }
+
+    @Test
+    fun `cold-start refusal reads the finished career's own screens as previous until Home and still refuses an unfinished career`() {
+        val pill = com.steve1316.uma_android_automation.utils.PersistentSkipState.OFF
+        val prevRunning = com.steve1316.automation_library.utils.BotService.isRunning
+        val prevStop = StartModule.queueStopRequested
+        val ctx = object : android.content.ContextWrapper(null) {}
+
+        /** Shows [screens] one per look and stops after the last. Reads a Skip pill and a colour-only Start Career at each look and at the end. */
+        fun reads(refuse: Boolean, screens: List<CareerLaunchNavigator.LaunchScreenState>): List<Pair<CareerLaunchNavigator.LaunchScreenState?, Boolean>> {
+            StartModule.queueStopRequested = false
+            val nav = CareerLaunchNavigator(ctx)
+            nav.refuseUnfinishedCareerOnColdStart = refuse
+            val seen = mutableListOf<Pair<CareerLaunchNavigator.LaunchScreenState?, Boolean>>()
+            val look = { seen += nav.classifySkipPillOnScreen(pill) { false } to nav.detectPreRunConfirmationOnScreen({ false }, { true }) }
+            nav.testScreenDetector = { _, _ ->
+                look()
+                screens.getOrNull(seen.size - 1) ?: CareerLaunchNavigator.LaunchScreenState.UNKNOWN.also { StartModule.queueStopRequested = true }
+            }
+            nav.navigate(reuseLastLaunchSetup = true)
+            look()
+            return seen
+        }
+        try {
+            com.steve1316.automation_library.utils.BotService.isRunning = true
+            com.steve1316.uma_android_automation.bot.CareerFinalizeGate.clear()
+            val launchReads = CareerLaunchNavigator.LaunchScreenState.QUICK_MODE_PROMPT to true
+            val previousReads = CareerLaunchNavigator.LaunchScreenState.TAP_TO_CONTINUE to false
+            for (end in listOf(CareerLaunchNavigator.LaunchScreenState.CAREER_SUMMARY, CareerLaunchNavigator.LaunchScreenState.COMPLETE_CAREER_CONFIRMATION)) {
+                assertEquals(listOf(launchReads, previousReads), reads(refuse = true, screens = listOf(end)).take(2), "after $end")
+                val untilHome = reads(refuse = true, screens = listOf(end, CareerLaunchNavigator.LaunchScreenState.HOME_SCREEN))
+                assertEquals(listOf(launchReads, previousReads, launchReads), untilHome.take(3), "Home ends it, after $end")
+                assertEquals(listOf(launchReads, launchReads), reads(refuse = false, screens = listOf(end)).take(2), "no credited prior run, after $end")
+            }
+
+            assertEquals(launchReads, reads(refuse = true, screens = listOf(CareerLaunchNavigator.LaunchScreenState.POST_RUN_RESULTS)).last(), "a results Next proves no finished career")
+
+            // The whole pass: a Skip pill on the finished career's screens must not end it as unfinished.
+            StartModule.queueStopRequested = false
+            val finished = CareerLaunchNavigator(ctx)
+            finished.refuseUnfinishedCareerOnColdStart = true
+            var looks = 0
+            finished.testScreenDetector = { _, _ ->
+                looks++
+                when (looks) {
+                    1 -> CareerLaunchNavigator.LaunchScreenState.COMPLETE_CAREER_CONFIRMATION
+                    2 -> finished.classifySkipPillOnScreen(pill) { false }!!
+                    else -> CareerLaunchNavigator.LaunchScreenState.UNKNOWN.also { StartModule.queueStopRequested = true }
+                }
+            }
+            finished.testScreenHandler = { CareerLaunchNavigator.TransitionResult.Continue }
+            assertEquals(CareerLaunchNavigator.STOPPED_DURING_NAVIGATION, finished.navigate(reuseLastLaunchSetup = true).failureReason)
+
+            // The next navigation of the same navigator starts without the finished career's screens.
+            fun nextPill(screen: CareerLaunchNavigator.LaunchScreenState): CareerLaunchNavigator.LaunchScreenState? {
+                StartModule.queueStopRequested = false
+                val pills = mutableListOf<CareerLaunchNavigator.LaunchScreenState?>()
+                finished.testScreenDetector = { _, _ ->
+                    pills += finished.classifySkipPillOnScreen(pill) { false }
+                    if (pills.size > 1) StartModule.queueStopRequested = true
+                    screen
+                }
+                finished.navigate(reuseLastLaunchSetup = true)
+                return pills.first()
+            }
+            nextPill(CareerLaunchNavigator.LaunchScreenState.CAREER_SUMMARY)
+            assertEquals(CareerLaunchNavigator.LaunchScreenState.QUICK_MODE_PROMPT, nextPill(CareerLaunchNavigator.LaunchScreenState.UNKNOWN))
+
+            // An unfinished career is refused, also when its end screen was read before.
+            for (screens in listOf(
+                listOf(CareerLaunchNavigator.LaunchScreenState.ACTIVE_TRAINING_MENU),
+                listOf(CareerLaunchNavigator.LaunchScreenState.CAREER_SUMMARY, CareerLaunchNavigator.LaunchScreenState.ACTIVE_TRAINING_MENU),
+                listOf(CareerLaunchNavigator.LaunchScreenState.CAREER_SUMMARY, CareerLaunchNavigator.LaunchScreenState.CONTINUE_CAREER_DIALOG),
+            )) {
+                StartModule.queueStopRequested = false
+                val unfinished = CareerLaunchNavigator(ctx)
+                unfinished.refuseUnfinishedCareerOnColdStart = true
+                var look = 0
+                unfinished.testScreenDetector = { _, _ -> screens[minOf(look++, screens.lastIndex)] }
+                assertEquals("CAREER_NOT_FINISHED", unfinished.navigate(reuseLastLaunchSetup = true).reasonKey, "$screens")
+            }
+        } finally {
+            com.steve1316.automation_library.utils.BotService.isRunning = prevRunning
+            StartModule.queueStopRequested = prevStop
+        }
+    }
+
+    /** Runs [block] on an in-memory queue state with a running bot. */
+    private fun withQueueState(vararg rows: Pair<String, String>, block: (MutableMap<String, String>) -> Unit) {
+        val prevRunning = com.steve1316.automation_library.utils.BotService.isRunning
+        val prevStop = StartModule.queueStopRequested
+        try {
+            com.steve1316.automation_library.utils.BotService.isRunning = true
+            com.steve1316.uma_android_automation.bot.CareerFinalizeGate.clear()
+            StartModule.testQueueState = mutableMapOf(*rows)
+            block(StartModule.testQueueState!!)
+        } finally {
+            StartModule.testQueueState = null
+            com.steve1316.automation_library.utils.BotService.isRunning = prevRunning
+            StartModule.queueStopRequested = prevStop
+        }
+    }
+
+    @Test
+    fun `a finished career keeps its credit when the next attempt begins on its results screens`() {
+        val pill = com.steve1316.uma_android_automation.utils.PersistentSkipState.OFF
+        val ctx = object : android.content.ContextWrapper(null) {}
+        val summary = CareerLaunchNavigator.LaunchScreenState.CAREER_SUMMARY
+        val finish = CareerLaunchNavigator.LaunchScreenState.COMPLETE_CAREER_CONFIRMATION
+        val home = CareerLaunchNavigator.LaunchScreenState.HOME_SCREEN
+        val training = CareerLaunchNavigator.LaunchScreenState.ACTIVE_TRAINING_MENU
+        val prompt = CareerLaunchNavigator.LaunchScreenState.QUICK_MODE_PROMPT
+        val body = CareerLaunchNavigator.LaunchScreenState.TAP_TO_CONTINUE
+
+        /** Shows [screens] in turn (null = a Skip pill), then stops. Returns how the pills were read and how the pass ended: a refusal's key, STOPPED or LAUNCHED. */
+        fun pass(
+            screens: List<CareerLaunchNavigator.LaunchScreenState?>,
+            refuse: Boolean = false,
+            followsFinished: Boolean = false,
+        ): Pair<List<CareerLaunchNavigator.LaunchScreenState?>, String> {
+            StartModule.queueStopRequested = false
+            val nav = CareerLaunchNavigator(ctx)
+            nav.refuseUnfinishedCareerOnColdStart = refuse
+            nav.testScreenHandler = { state -> CareerLaunchNavigator.TransitionResult.Continue.takeIf { state != training } }
+            val pills = mutableListOf<CareerLaunchNavigator.LaunchScreenState?>()
+            var look = 0
+            nav.testScreenDetector = { _, _ ->
+                if (look < screens.size) {
+                    screens[look++] ?: nav.classifySkipPillOnScreen(pill) { false }!!.also { pills += it }
+                } else {
+                    StartModule.queueStopRequested = true
+                    CareerLaunchNavigator.LaunchScreenState.UNKNOWN
+                }
+            }
+            val result = nav.navigate(reuseLastLaunchSetup = true, previousCareerComplete = followsFinished)
+            val end =
+                when {
+                    result.careerLaunched -> "LAUNCHED"
+                    result.failureReason == CareerLaunchNavigator.STOPPED_DURING_NAVIGATION -> "STOPPED"
+                    else -> result.reasonKey
+                }
+            return pills to end
+        }
+
+        /** The resume's own probe: the state it reads from a Skip pill, and whether the queue halts on it. */
+        fun probeHalts(): Pair<CareerLaunchNavigator.LaunchScreenState, Boolean> {
+            val nav = CareerLaunchNavigator(ctx)
+            nav.restoreFinishedCareerEndSeen()
+            val state = nav.classifySkipPillOnScreen(pill) { false }!!
+            val halts =
+                StartModule.shouldHaltUnfinishedPriorCareerOnLaunchingResume(
+                    resumedFromLaunchingRun = 1,
+                    savedCareerEndKey = null,
+                    probeState = state,
+                    probeQuickModeDialog = false,
+                    lastCreditedRun = 1,
+                )
+            return state to halts
+        }
+
+        for (end in listOf(summary, finish)) {
+            // Stopped or killed between Finish and Home, then started again or retried.
+            for (followsFinished in listOf(true, false)) {
+                withQueueState("lastCreditedRun" to "1") {
+                    pass(listOf(end), refuse = !followsFinished, followsFinished = followsFinished)
+                    assertEquals(body to false, probeHalts(), "$end, followsFinished=$followsFinished")
+                    assertEquals(listOf(body, body) to "STOPPED", pass(listOf(null, null), refuse = true), "$end, followsFinished=$followsFinished")
+                    // A further attempt still knows it.
+                    assertEquals(listOf(body), pass(listOf(null), refuse = true).first)
+                    assertEquals("1", it["lastCreditedRun"])
+                    // Past Home the queue's next career launches, and the finished one keeps its credit.
+                    val launch = listOf(null, home, CareerLaunchNavigator.LaunchScreenState.PRE_RUN_CONFIRMATION, null, training)
+                    assertEquals(listOf(body, prompt) to "LAUNCHED", pass(launch, refuse = true), "$end, followsFinished=$followsFinished")
+                    assertEquals("1", it["lastCreditedRun"])
+                }
+            }
+            // An unfinished career is still refused.
+            withQueueState("lastCreditedRun" to "1") {
+                pass(listOf(end), followsFinished = true)
+                assertEquals("CAREER_NOT_FINISHED", pass(listOf(training), refuse = true).second)
+                assertEquals("CAREER_NOT_FINISHED", pass(listOf(null, training), refuse = true).second)
+            }
+        }
+
+        // Home ends it: the next pill belongs to a new career.
+        withQueueState("lastCreditedRun" to "1") {
+            pass(listOf(summary, home), followsFinished = true)
+            assertEquals(prompt to true, probeHalts())
+            assertEquals(listOf(prompt), pass(listOf(null), refuse = true).first)
+        }
+        withQueueState("lastCreditedRun" to "1") {
+            pass(listOf(summary), followsFinished = true)
+            assertEquals(listOf(body), pass(listOf(null, home), refuse = true).first)
+            assertEquals(prompt to true, probeHalts())
+        }
+
+        // A career the bot started, or a later credited run, has its own screens.
+        withQueueState("lastCreditedRun" to "1") {
+            pass(listOf(summary), followsFinished = true)
+            it["lastCreditedRun"] = ""
+            assertEquals(prompt, probeHalts().first)
+            it["lastCreditedRun"] = "2"
+            assertEquals(prompt, probeHalts().first)
+        }
+        withQueueState("lastCreditedRun" to "1") {
+            pass(listOf(summary), followsFinished = true)
+            StartModule.markPersistedCareerEndCredited(ctx, 1, null)
+            assertEquals(prompt, probeHalts().first, "the same run number credited again is another career")
+        }
+
+        // Nothing saved, no credited run, or a pass that proves no finished career: as before.
+        withQueueState("lastCreditedRun" to "1") {
+            assertEquals(prompt to true, probeHalts())
+            pass(listOf(summary))
+            assertEquals(prompt to true, probeHalts())
+            pass(listOf(CareerLaunchNavigator.LaunchScreenState.POST_RUN_RESULTS), refuse = true)
+            assertEquals(prompt to true, probeHalts())
+        }
+        withQueueState {
+            pass(listOf(summary), followsFinished = true)
+            assertEquals(prompt, probeHalts().first)
+        }
+
+        // Only a pass that refuses an unfinished career takes the saved screen as its own.
+        withQueueState("lastCreditedRun" to "1") {
+            pass(listOf(summary), followsFinished = true)
+            assertEquals(listOf(prompt), pass(listOf(null)).first)
+        }
+    }
+
+    @Test
+    fun `a new career's setup screen ends the finished career and a screen that only looks like one does not`() {
+        val ctx = object : android.content.ContextWrapper(null) {}
+        val summary = CareerLaunchNavigator.LaunchScreenState.CAREER_SUMMARY
+        val deck = CareerLaunchNavigator.LaunchScreenState.SUPPORT_DECK_SCREEN
+        val startCareer = CareerLaunchNavigator.LaunchScreenState.PRE_RUN_CONFIRMATION
+        val cinematic = CareerLaunchNavigator.LaunchScreenState.CINEMATIC_INTRO
+        val training = CareerLaunchNavigator.LaunchScreenState.ACTIVE_TRAINING_MENU
+        val prompt = CareerLaunchNavigator.LaunchScreenState.QUICK_MODE_PROMPT
+        val body = CareerLaunchNavigator.LaunchScreenState.TAP_TO_CONTINUE
+        val ended = listOf("lastCreditedRun" to "1", "finishedCareerEndRun" to "1").toTypedArray()
+
+        /** Shows [screens] in turn (null = an Off Skip pill), each handled without a tap, then stops. Returns the pill reads and the result. */
+        fun pass(
+            vararg screens: CareerLaunchNavigator.LaunchScreenState?,
+            followsFinished: Boolean = false,
+            onHandled: (CareerLaunchNavigator.LaunchScreenState) -> Unit = {},
+        ): Pair<List<CareerLaunchNavigator.LaunchScreenState?>, NavigationResult> {
+            StartModule.queueStopRequested = false
+            val nav = CareerLaunchNavigator(ctx)
+            nav.refuseUnfinishedCareerOnColdStart = !followsFinished
+            nav.testScreenHandler = { state ->
+                onHandled(state)
+                CareerLaunchNavigator.TransitionResult.Continue.takeIf { state != training }
+            }
+            val pills = mutableListOf<CareerLaunchNavigator.LaunchScreenState?>()
+            var look = 0
+            nav.testScreenDetector = { _, _ ->
+                if (look < screens.size) {
+                    screens[look++] ?: nav.classifySkipPillOnScreen(com.steve1316.uma_android_automation.utils.PersistentSkipState.OFF) { false }!!.also { pills += it }
+                } else {
+                    StartModule.queueStopRequested = true
+                    CareerLaunchNavigator.LaunchScreenState.UNKNOWN
+                }
+            }
+            return pills to nav.navigate(reuseLastLaunchSetup = true, previousCareerComplete = followsFinished)
+        }
+
+        fun assertLaunched(outcome: Pair<List<CareerLaunchNavigator.LaunchScreenState?>, NavigationResult>, order: String) {
+            assertEquals(listOf(prompt), outcome.first, order)
+            assertEquals(true to true, outcome.second.success to outcome.second.careerLaunched, "$order: ${outcome.second.reasonKey} ${outcome.second.failureReason}")
+        }
+
+        val setups = listOf(CareerLaunchNavigator.LaunchScreenState.SCENARIO_SELECT, CareerLaunchNavigator.LaunchScreenState.LEGACY_SELECT_SCREEN, deck, startCareer)
+        for (setup in setups) {
+            // The player went on past Home to the next career's setup, then pressed Start.
+            withQueueState(*ended) {
+                assertLaunched(pass(setup, startCareer, cinematic, null, training), "$setup")
+                assertEquals("", it["finishedCareerEndRun"], "$setup")
+                assertEquals("1", it["lastCreditedRun"], "$setup takes no credit back")
+            }
+            // Stopped or killed on it, or its launch retried: the saved mark is gone too.
+            withQueueState(*ended) {
+                pass(setup)
+                assertEquals("", it["finishedCareerEndRun"], "$setup")
+                assertLaunched(pass(startCareer, cinematic, null, training), "$setup, second attempt")
+            }
+        }
+        // The end screen seen by the same attempt, and by the pass that follows a finished run.
+        withQueueState("lastCreditedRun" to "1") {
+            assertLaunched(pass(summary, deck, startCareer, cinematic, null, training), "same attempt")
+            pass(summary, deck, followsFinished = true)
+            assertEquals("", it["finishedCareerEndRun"])
+        }
+        // Stopped after the bot's Start Career tap: the next attempt reads the new career's own prompt.
+        withQueueState(*ended) {
+            pass(startCareer, onHandled = { state -> if (state == startCareer) it["lastCreditedRun"] = "" })
+            assertEquals(listOf(prompt), pass(cinematic, null).first)
+        }
+        // A setup screen launches nothing by itself, so a career in the slot is still refused.
+        withQueueState(*ended) { assertEquals("CAREER_NOT_FINISHED", pass(deck, training).second.reasonKey) }
+
+        // Read from text, or also shown between results: the finished career's screens go on.
+        for (other in listOf(
+            CareerLaunchNavigator.LaunchScreenState.POST_RUN_RESULTS,
+            CareerLaunchNavigator.LaunchScreenState.TRAINEE_SELECT_SCREEN,
+            CareerLaunchNavigator.LaunchScreenState.TP_RESTORE_DIALOG,
+            CareerLaunchNavigator.LaunchScreenState.RECOVER_TP_QUANTITY,
+            CareerLaunchNavigator.LaunchScreenState.VETERAN_UMAMUSUME_MAX,
+        )) {
+            withQueueState(*ended) {
+                assertEquals(listOf(body), pass(other, null).first, "$other")
+                assertEquals("1", it["finishedCareerEndRun"], "$other")
+                assertEquals("CAREER_NOT_FINISHED", pass(other, training).second.reasonKey, "$other")
+            }
+        }
+        // A results banner in the colours of the Start Career tabs is no setup screen while the mark stands.
+        withQueueState(*ended) {
+            val nav = CareerLaunchNavigator(ctx)
+            nav.restoreFinishedCareerEndSeen()
+            assertFalse(nav.detectPreRunConfirmationOnScreen({ false }, { true }))
+            assertTrue(nav.detectPreRunConfirmationOnScreen({ true }, { false }))
+        }
+    }
+
+    @Test
+    fun `the resume probe asks for the finished career only after a credited run, and a new credit forgets it`() {
+        val start = startModuleSrc()
+        val restore = start.indexOf("if (priorLaunchingRunCredited) coldStartNavigator?.restoreFinishedCareerEndSeen()")
+        assertTrue(restore > 0)
+        assertTrue(restore < start.indexOf("coldStartNavigator.isOnHomeScreen()"), "before the probe reads the screen")
+        assertTrue(
+            start.contains(
+                "writeQueueStateValueInDb(db, LAST_CREDITED_RUN_SETTING, creditedRun.toString())\n" +
+                    "                        writeQueueStateValueInDb(db, FINISHED_CAREER_END_RUN_SETTING, \"\")",
+            ),
+        )
+    }
+
+    @Test
+    fun `resume after a credited run with unreadable fans does not credit the same career end to the next run`() {
+        fun key(fans: Int, creditedRun: Int?) =
+            CareerEndKey("Oguri Cap", "URA Finale", fans, atMs = 1_000L, credited = creditedRun != null, creditedRun = creditedRun)
+
+        fun reenters(
+            priorRun: Int? = 1,
+            lastCreditedRun: Int? = 1,
+            before: CareerEndKey? = null,
+            after: CareerEndKey? = null,
+            launched: Boolean = false,
+        ) = StartModule.reentersCreditedCareerEnd(priorRun, lastCreditedRun, before, after, launched)
+
+        // Run 1 wrote no key; the end screen is read again with and without readable fans.
+        assertTrue(reenters())
+        assertTrue(reenters(after = key(120_000, creditedRun = null)))
+        assertTrue(reenters(before = key(90_000, creditedRun = 0)), "an older career's key says nothing about run 1")
+        assertTrue(reenters(before = key(120_000, creditedRun = 1)), "run 1 has a key, but this time the fans did not read")
+
+        // A career this run launched, with the same trainee, is a new one; so is one whose launch cleared the credit.
+        assertFalse(reenters(after = key(80_000, creditedRun = null), launched = true))
+        for (evidence in listOf("none", "saved phase", "launch tap", "run flag")) {
+            // Without a credited run before it the phase counts as saved from the start, so no tap is needed to reach it.
+            val handoff =
+                StartModule.Companion.LaunchingPhaseCareerHandoff(launchingPriorRunCreditedNow = evidence != "saved phase", saveQueueState = { false }, onPersisted = {})
+            if (evidence == "launch tap") handoff.onNewCareerLaunched()
+            assertEquals(evidence == "saved phase", handoff.phaseCareerPersisted, evidence)
+            assertEquals(evidence == "launch tap", handoff.exportedLaunchTapAttempted, evidence)
+            assertEquals(evidence != "none", handoff.replacementCareerLaunched(lastRunCareerLaunched = evidence == "run flag"), "$evidence alone proves the launch")
+        }
+        assertFalse(reenters(lastCreditedRun = null))
+        assertFalse(reenters(lastCreditedRun = 2))
+        assertFalse(reenters(priorRun = null))
+        assertFalse(reenters(before = key(120_000, creditedRun = 1), after = key(80_000, creditedRun = null)), "two readable ends are compared by their keys")
+
+        // The resolver itself: a finished run with no matching key is a duplicate only on that evidence.
+        for (reentered in listOf(true, false)) {
+            val resolution = resolveCareerEndCreditOfStoppedRun(alreadyRecorded = false, priorCareerAlreadyCredited = false, reentersCreditedEnd = reentered)
+            assertEquals(reentered, resolution.duplicateDetected)
+            assertEquals(!reentered, resolution.result.code == TaskResultCode.TASK_RESULT_COMPLETE, "credited only when it is a new career")
+        }
+
+        val src = startModuleSrc()
+        assertEquals(3, src.split("reentersCreditedEnd = reentersCreditedEnd(),").size, "first attempt and retry")
+        assertTrue(src.contains("careerEndKeyBeforeRun = savedKey"))
     }
 
     @Test

@@ -189,57 +189,78 @@ class ResearchGaugeUpPopupFixtureTest {
         assertFalse(helper.contains("CoordinateTap"))
     }
 
-    @Test
-    fun `Daily Races meeting Research Gauge UP taps Next once and continues to completion instead of 5-UNKNOWN bailout`() {
+    private fun allocateDailyRaceTask(): DailyRaceTask {
         val unsafeClass = Class.forName("sun.misc.Unsafe")
         val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
         val task = unsafeClass.getMethod("allocateInstance", Class::class.java).invoke(theUnsafe, DailyRaceTask::class.java) as DailyRaceTask
         MiscTask::class.java.getDeclaredField("TAG").apply { isAccessible = true }.set(task, "[TEST]DailyRaceTask")
         MiscTask::class.java.getDeclaredField("lastKnownStateName").apply { isAccessible = true }.set(task, "")
         MiscTask::class.java.getDeclaredField("frames").apply { isAccessible = true }.set(task, FrozenFrameTracker())
+        return task
+    }
 
-        val trackProgress =
-            MiscTask::class.java.getDeclaredMethod("trackProgress", String::class.java, Boolean::class.javaPrimitiveType).apply {
-                isAccessible = true
-            }
+    @Test
+    fun `Daily Races process meeting Research Gauge UP taps Next once and continues to completion instead of 5-UNKNOWN bailout`() {
+        val task = allocateDailyRaceTask()
         val unknownsField = MiscTask::class.java.getDeclaredField("consecutiveUnknowns").apply { isAccessible = true }
+        DailyRaceTask::class.java.getDeclaredField("raceSequenceCommitted").apply { isAccessible = true }.setBoolean(task, true)
+        DailyRaceTask::class.java.getDeclaredField("resultsSeen").apply { isAccessible = true }.setBoolean(task, false)
 
-        // Simulate post-multi-race sequence: RACE_RESULTS -> Research Gauge UP! (UNKNOWN to base detector) -> DAILY_SALE_POPUP -> COMPLETE.
+        // Drive DailyRaceTask.processWith (the exact body of process()) through:
+        // RACE_RESULTS -> Research Gauge UP! (UNKNOWN while sharedHandlerAllowed is false) -> DAILY_SALE_POPUP -> COMPLETE.
+        var step = 0
         var popupVisible = true
         var nextTaps = 0
-        var completed = false
+        var result: TaskResult? = null
 
-        // 1. Race Results seen.
-        trackProgress.invoke(task, "RACE_RESULTS", false)
+        val seam =
+            object : DailyRaceTask.DailyRaceProcessSeam<String> {
+                override val allowFrozenRecovery: Boolean = false
 
-        // 2. Research Gauge UP! appears on the next frame; DailyRaceTask must dismiss it via the shared helper instead of accumulating 5 UNKNOWNs.
-        for (tick in 1..6) {
-            if (popupVisible) {
-                trackProgress.invoke(task, "UNKNOWN", true)
-                val dismissed =
-                    task.tryDismissUnknownResearchGaugeUpPopup {
-                        dismissResearchGaugeUpPopup(
-                            hasNext = { popupVisible },
-                            readTitle = { "Research Gauge UP!" },
-                            tapNext = {
-                                nextTaps++
-                                popupVisible = false
-                                true
-                            },
-                        )
+                override fun captureSourceFrame(): String = "frame-$step"
+
+                override fun detectScreenState(frame: String): DailyRaceTask.DailyRaceScreenState =
+                    when {
+                        step == 0 -> DailyRaceTask.DailyRaceScreenState.RACE_RESULTS
+                        popupVisible -> DailyRaceTask.DailyRaceScreenState.UNKNOWN
+                        step == 2 -> DailyRaceTask.DailyRaceScreenState.DAILY_SALE_POPUP
+                        else -> DailyRaceTask.DailyRaceScreenState.COMPLETE
                     }
-                if (dismissed) continue
-            } else {
-                trackProgress.invoke(task, "DAILY_SALE_POPUP", false)
-                trackProgress.invoke(task, "COMPLETE", false)
-                completed = true
-                break
+
+                override fun dismissResearchGaugeUpPopup(frame: String): Boolean =
+                    dismissResearchGaugeUpPopup(
+                        hasNext = { popupVisible },
+                        readTitle = { "Research Gauge UP!" },
+                        tapNext = {
+                            nextTaps++
+                            popupVisible = false
+                            true
+                        },
+                    )
+
+                override fun handleIncidentalPopups(): Boolean = false
+
+                override fun handleState(
+                    state: DailyRaceTask.DailyRaceScreenState,
+                    frame: String,
+                ): TaskResult? =
+                    if (state == DailyRaceTask.DailyRaceScreenState.COMPLETE) {
+                        TaskResult.Success(TaskResultCode.TASK_RESULT_COMPLETE, "done")
+                    } else {
+                        null
+                    }
+
+                override fun waitSeconds(seconds: Double) {}
             }
+
+        while (result == null && step < 12) {
+            result = task.processWith(seam)
+            step++
         }
 
-        assertEquals(1, nextTaps, "Daily Races must tap Next exactly once to dismiss Research Gauge UP!")
+        assertEquals(1, nextTaps, "DailyRaceTask.process must tap Next once on UNKNOWN Research Gauge UP!")
         assertEquals(0, unknownsField.getInt(task), "dismissing Research Gauge UP! must reset consecutiveUnknowns")
-        assertTrue(completed, "Daily Races must continue to completion instead of bailing out on 5 UNKNOWNs")
+        assertTrue(result is TaskResult.Success, "Daily Races must complete after dismissing Research Gauge UP! (got $result)")
 
         // Verify shared wiring in MiscTask (covers Daily Races, Team Trials, and Legend Race), DailyRaceTask, and DialogHandler reward closure.
         val misc = source("bot/misc/MiscTask.kt")
@@ -250,11 +271,151 @@ class ResearchGaugeUpPopupFixtureTest {
         )
         val daily = source("bot/misc/DailyRaceTask.kt")
         assertTrue(
-            daily.contains("tryDismissUnknownResearchGaugeUpPopup { dismissResearchGaugeUpPopup(game.imageUtils, sourceBitmap) }"),
-            "DailyRaceTask.process must invoke tryDismissUnknownResearchGaugeUpPopup on UNKNOWN screens",
+            daily.contains("override fun process(): TaskResult? = processWith(defaultProcessSeam())"),
+            "DailyRaceTask.process must delegate directly to processWith(defaultProcessSeam())",
+        )
+        assertTrue(
+            daily.contains("tryDismissUnknownResearchGaugeUpPopup { seam.dismissResearchGaugeUpPopup(sourceBitmap) }"),
+            "DailyRaceTask.processWith must invoke tryDismissUnknownResearchGaugeUpPopup on UNKNOWN screens",
         )
         val handler = source("bot/DialogHandler.kt")
         assertTrue(handler.contains("\"rewards_collected\""), "DialogHandler must close Rewards Collected dialogs with Close")
         assertTrue(handler.contains("\"all_rewards_earned\""), "DialogHandler must close ALL REWARDS EARNED! dialogs with Close")
+    }
+
+    @Test
+    fun `Daily Races stuck Research Gauge UP popup caps consecutive dismissals and bails out before the 300-iteration ceiling`() {
+        val task = allocateDailyRaceTask()
+        val iterationsField = MiscTask::class.java.getDeclaredField("iterationsCompleted").apply { isAccessible = true }
+        var nextTaps = 0
+        var result: TaskResult? = null
+
+        val stuckSeam =
+            object : DailyRaceTask.DailyRaceProcessSeam<String> {
+                override val allowFrozenRecovery: Boolean = false
+
+                override fun captureSourceFrame(): String = "stuck-popup"
+
+                override fun detectScreenState(frame: String): DailyRaceTask.DailyRaceScreenState =
+                    DailyRaceTask.DailyRaceScreenState.UNKNOWN
+
+                override fun dismissResearchGaugeUpPopup(frame: String): Boolean {
+                    nextTaps++
+                    return true
+                }
+
+                override fun handleIncidentalPopups(): Boolean = false
+
+                override fun handleState(
+                    state: DailyRaceTask.DailyRaceScreenState,
+                    frame: String,
+                ): TaskResult? = null
+
+                override fun waitSeconds(seconds: Double) {}
+            }
+
+        var guard = 0
+        while (result == null && guard < 350) {
+            result = task.processWith(stuckSeam)
+            guard++
+        }
+
+        val err = result as? TaskResult.Error
+        assertTrue(err != null, "stuck popup must stop with an error")
+        assertEquals(
+            TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION,
+            err!!.code,
+            "stuck popup must bail out on consecutive UNKNOWNs after the dismissal cap instead of hitting the 300-iteration timeout (got ${err.code}: ${err.message})",
+        )
+        assertEquals(DailyRaceTask.MAX_RESEARCH_GAUGE_DISMISSALS, nextTaps, "consecutive popup dismissals must stop at the cap")
+        assertTrue(
+            iterationsField.getInt(task) < 20,
+            "stuck popup must stop well before MAX_ITERATIONS_SAFETY=300 (ran ${iterationsField.getInt(task)} iterations)",
+        )
+    }
+
+    @Test
+    fun `Research Gauge UP cap covers handleIncidentalPopups and survives transient missed reads on UNKNOWN`() {
+        val iterationsField = MiscTask::class.java.getDeclaredField("iterationsCompleted").apply { isAccessible = true }
+
+        // 1. Stuck popup when sharedHandlerAllowed is true and handleIncidentalPopups runs real MiscTask popup logic:
+        // total Next taps must stop at MAX_RESEARCH_GAUGE_DISMISSALS (never 3 + 6 extra taps via handleIncidentalPopups).
+        val incidentalTask = allocateDailyRaceTask()
+        var incidentalTaps = 0
+        var incidentalResult: TaskResult? = null
+        val incidentalSeam =
+            object : DailyRaceTask.DailyRaceProcessSeam<String> {
+                override val allowFrozenRecovery: Boolean = false
+                override fun captureSourceFrame(): String = "stuck-popup"
+                override fun detectScreenState(frame: String): DailyRaceTask.DailyRaceScreenState = DailyRaceTask.DailyRaceScreenState.UNKNOWN
+                override fun dismissResearchGaugeUpPopup(frame: String): Boolean {
+                    incidentalTaps++
+                    return true
+                }
+                override fun handleIncidentalPopups(): Boolean =
+                    incidentalTask.handleIncidentalPopupsWith(
+                        dismissUmaOuting = { false },
+                        dismissResearchGauge = {
+                            incidentalTaps++
+                            true
+                        },
+                        waitAfterPopup = {},
+                        handleDialogs = { false },
+                    )
+                override fun handleState(state: DailyRaceTask.DailyRaceScreenState, frame: String): TaskResult? = null
+                override fun waitSeconds(seconds: Double) {}
+            }
+        var guard = 0
+        while (incidentalResult == null && guard < 350) {
+            incidentalResult = incidentalTask.processWith(incidentalSeam)
+            guard++
+        }
+        val incErr = incidentalResult as? TaskResult.Error
+        assertTrue(incErr != null && incErr.code == TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION, "must bail out on UNKNOWN safety rail (got $incidentalResult)")
+        assertEquals(
+            DailyRaceTask.MAX_RESEARCH_GAUGE_DISMISSALS,
+            incidentalTaps,
+            "handleIncidentalPopups must respect the Research Gauge dismissal cap (no extra Next taps after cap)",
+        )
+
+        // 2. Flickering popup on UNKNOWN (2 hits, 1 transient miss, repeating): a missed read must not reset the cap.
+        val flickerTask = allocateDailyRaceTask()
+        var flickerLook = 0
+        var flickerTaps = 0
+        var flickerResult: TaskResult? = null
+        val flickerSeam =
+            object : DailyRaceTask.DailyRaceProcessSeam<String> {
+                override val allowFrozenRecovery: Boolean = false
+                override fun captureSourceFrame(): String = "flicker-$flickerLook"
+                override fun detectScreenState(frame: String): DailyRaceTask.DailyRaceScreenState = DailyRaceTask.DailyRaceScreenState.UNKNOWN
+                override fun dismissResearchGaugeUpPopup(frame: String): Boolean {
+                    flickerLook++
+                    if (flickerLook % 3 == 0) return false
+                    flickerTaps++
+                    return true
+                }
+                override fun handleIncidentalPopups(): Boolean =
+                    flickerTask.handleIncidentalPopupsWith(
+                        dismissUmaOuting = { false },
+                        dismissResearchGauge = { false },
+                        waitAfterPopup = {},
+                        handleDialogs = { false },
+                    )
+                override fun handleState(state: DailyRaceTask.DailyRaceScreenState, frame: String): TaskResult? = null
+                override fun waitSeconds(seconds: Double) {}
+            }
+        guard = 0
+        while (flickerResult == null && guard < 350) {
+            flickerResult = flickerTask.processWith(flickerSeam)
+            guard++
+        }
+        val flkErr = flickerResult as? TaskResult.Error
+        assertTrue(flkErr != null && flkErr.code == TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION, "flickering stuck popup must bail out on UNKNOWN rail instead of 300-iteration timeout (got $flickerResult)")
+        assertEquals(
+            DailyRaceTask.MAX_RESEARCH_GAUGE_DISMISSALS,
+            flickerTaps,
+            "a transient missed read on UNKNOWN must not reset consecutiveResearchGaugeDismissals",
+        )
+        assertTrue(iterationsField.getInt(flickerTask) < 20, "flickering popup must stop well before 300 iterations (ran ${iterationsField.getInt(flickerTask)})")
     }
 }

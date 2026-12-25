@@ -228,7 +228,7 @@ class GrandConcertGoldReserveTest {
             alreadyHandledHighWater = handled,
             day = day,
             preFinalsPlanEnabled = true,
-            alreadyHandledPreFinals = false,
+            alreadyHandledPreFinals = true,
         )
 
     @Test

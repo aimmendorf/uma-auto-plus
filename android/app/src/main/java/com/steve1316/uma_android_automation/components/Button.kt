@@ -399,6 +399,11 @@ object ButtonTryAgain : ButtonInterface {
     override val template = Template("components/button/try_again", region = Region.bottomHalf)
 }
 
+/** The results screen's Try Again: lit after a loss, grey after a win ([checkDisabled]). */
+object ButtonTryAgainAlt : ButtonInterface {
+    override val template = Template("components/button/try_again_alt", region = Region.bottomHalf)
+}
+
 object ButtonViewResults : ButtonInterface {
     override val template = Template("components/button/view_results", region = Region.bottomHalf)
 }

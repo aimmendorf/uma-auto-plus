@@ -29,8 +29,10 @@ import com.steve1316.uma_android_automation.components.ButtonRaceManual
 import com.steve1316.uma_android_automation.components.ButtonRaces
 import com.steve1316.uma_android_automation.components.ButtonRacesGrandConcert
 import com.steve1316.uma_android_automation.components.ButtonSkip
+import com.steve1316.uma_android_automation.components.ButtonTryAgainAlt
 import com.steve1316.uma_android_automation.components.ButtonViewResults
 import com.steve1316.uma_android_automation.components.ComponentInterface
+import com.steve1316.uma_android_automation.components.DialogUtils
 import com.steve1316.uma_android_automation.components.IconRaceAgendaEmpty
 import com.steve1316.uma_android_automation.components.IconRaceDayRibbon
 import com.steve1316.uma_android_automation.components.IconRaceListFansIcon
@@ -53,6 +55,7 @@ import com.steve1316.uma_android_automation.components.LabelThereAreNoRacesToCom
 import com.steve1316.uma_android_automation.types.Aptitude
 import com.steve1316.uma_android_automation.types.BoundingBox
 import com.steve1316.uma_android_automation.utils.SparkPixelSampler
+import com.steve1316.uma_android_automation.utils.editDistance
 import com.steve1316.uma_android_automation.utils.grandmastersViewResultsLocked
 import com.steve1316.uma_android_automation.types.DateYear
 import com.steve1316.uma_android_automation.types.GameDate
@@ -213,7 +216,20 @@ class Racing(private val game: Game, private val campaign: Campaign) {
     val skipSummerTrainingForAgenda = SettingsHelper.getBooleanSetting("racing", "skipSummerTrainingForAgenda")
 
     /** The current number of retries available for the run. */
-    internal var raceRetries = 3
+    internal var raceRetries: Int
+        get() = retryBudget.left
+        set(value) {
+            retryBudget.left = value
+        }
+
+    internal val retryBudget =
+        CareerRetryBudget(
+            scenario = game.scenario,
+            trainee = ::currentRaceAttemptTraineeToken,
+            load = { runCatching { StartModule.queueStateValue(game.myContext, CAREER_RETRY_BUDGET_STATE_KEY) }.getOrNull() },
+            store = { runCatching { StartModule.setQueueStateValue(game.myContext, CAREER_RETRY_BUDGET_STATE_KEY, it) }.getOrDefault(false) },
+            maxAgeMs = ACTIVE_RACE_ATTEMPT_MAX_AGE_MS,
+        )
 
     /** Whether to check for the consecutive race warning. */
     internal var raceRepeatWarningCheck = false
@@ -295,8 +311,13 @@ class Racing(private val game: Game, private val campaign: Campaign) {
         var bRunningFinaleRace: Boolean = false,
         var bRetryingLostGoalRace: Boolean = false,
         var hasActiveRaceContext: Boolean = false,
+        var resultsRetry: ResultsRetry = ResultsRetry.NONE,
+        /** Whether an extra race is a career goal; null when unknown. Read it through [isGoalRace]. */
+        var extraRaceIsGoal: Boolean? = null,
         var pendingRaceLine: String? = null,
-    )
+    ) {
+        fun isGoalRace(): Boolean? = if (bRunningGoalRace || bRunningFinaleRace) true else extraRaceIsGoal
+    }
 
     internal val attemptState: RaceAttemptState = RaceAttemptState()
 
@@ -355,6 +376,28 @@ class Racing(private val game: Game, private val campaign: Campaign) {
         set(value) {
             attemptState.bRetryingLostGoalRace = value
         }
+
+    /**
+     * True while an open Try Again dialog is the one the bot opened from the results screen, not the game's own for a failed goal.
+     * The bot never presses for a goal race, so there a pressed stage is left over from an older record.
+     */
+    val openedTryAgainItself: Boolean get() = attemptState.resultsRetry == ResultsRetry.PRESSED && attemptState.isGoalRace() != true
+
+    /** Why this race may not use an ordinary retry, or null. Without an active race record its grade counts as unknown. */
+    internal fun ordinaryRetryRefusal(): String? =
+        ordinaryRetryRefusal(
+            goalRace = attemptState.isGoalRace(),
+            grade = activeRaceGradeForAlarmClock(attemptState),
+            retriesThisRace = retriesThisRace,
+            maxRetriesPerRace = maxRetriesPerRace,
+            budgetUnconfirmed = retryBudget.unconfirmed,
+            budgetKnown = retryBudget.known,
+            budgetLeft = raceRetries,
+            reserve = ordinaryRetryReserve(game.scenario),
+            alarmClockDeclined = bAlarmClockPolicySkippedThisRace,
+            disableRaceRetries = disableRaceRetries,
+            enableFreeRaceRetry = enableFreeRaceRetry,
+        )
 
     /** Tier of the LAST [lookupRaceInDatabase] call, reset at each lookup entry; read it immediately after a single lookup. */
     private var lastLookupTier: LookupTier = LookupTier.NONE
@@ -649,8 +692,10 @@ class Racing(private val game: Game, private val campaign: Campaign) {
         runningGoalRace: Boolean,
         finaleSeason: Boolean,
         grade: RaceGrade? = lastRaceGrade,
+        extraRaceIsGoal: Boolean? = null,
     ) {
         attemptState.hasActiveRaceContext = true
+        attemptState.extraRaceIsGoal = extraRaceIsGoal
         attemptState.bRunningGoalRace = runningGoalRace
         attemptState.bRunningFinaleRace = finaleSeason
         val record =
@@ -665,6 +710,8 @@ class Racing(private val game: Game, private val campaign: Campaign) {
                 raceGrade = grade,
                 atMs = System.currentTimeMillis(),
                 retryingLostGoalRace = bRetryingLostGoalRace,
+                resultsRetry = attemptState.resultsRetry,
+                extraRaceIsGoal = attemptState.extraRaceIsGoal,
             )
         runCatching { persistActiveRaceAttempt(game.myContext, record) }
     }
@@ -687,12 +734,61 @@ class Racing(private val game: Game, private val campaign: Campaign) {
                 raceGrade = lastRaceGrade ?: existing?.raceGrade,
                 atMs = nowMs,
                 retryingLostGoalRace = bRetryingLostGoalRace,
+                resultsRetry = attemptState.resultsRetry,
+                extraRaceIsGoal = attemptState.extraRaceIsGoal,
             )
         val persisted = runCatching { persistActiveRaceAttempt(game.myContext, record) }.getOrDefault(false)
         if (persisted) {
             attemptState.hasActiveRaceContext = true
         }
-        return persisted
+        return saveRetryProgress(ownRetry = openedTryAgainItself, raceSaved = persisted, saveBudget = retryBudget::save)
+    }
+
+    /** Takes up the career's retry budget when [Game.start] attaches: full for a career the bot launched, else the saved one after a check. */
+    internal fun attachCareerRetryBudget() {
+        if (game.careerLaunched) return retryBudget.start()
+        if (retryBudget.restore()) {
+            MessageLog.i(TAG, "[RACE] Found a saved retry count for this career. The next main screen checks it; until then only failed goal races are retried.")
+        } else {
+            MessageLog.i(TAG, "[RACE] No saved retry budget for this career. Only failed goal races are retried.")
+        }
+    }
+
+    /** Gives back the retry an ordinary race was counted for when the Alarm Clock purchase was declined, since nothing was spent. */
+    internal fun markAlarmClockDeclined() {
+        if (openedTryAgainItself && !bAlarmClockPolicySkippedThisRace && retriesThisRace > 0) raceRetries++
+        bAlarmClockPolicySkippedThisRace = true
+    }
+
+    /** Called on every race control: after a results-screen Try Again these prove that the race restarted. */
+    private fun noteRaceReplaying() {
+        if (!openedTryAgainItself) return
+        attemptState.resultsRetry = ResultsRetry.REPLAYING
+        // The race restarted although no dialog counted the retry.
+        if (retriesThisRace == 0) {
+            retriesThisRace = 1
+            raceRetries = (raceRetries - 1).coerceAtLeast(0)
+        }
+        persistActiveRaceAttemptProgress()
+    }
+
+    /** Presses the results screen's Try Again on the frame it was judged on. */
+    private fun openTryAgainFromResults(bitmap: Bitmap): Boolean {
+        MessageLog.i(TAG, "[RACE] Finished this $lastRaceGrade race below 1st. Pressing Try Again on the results screen.")
+        val opened =
+            pressResultsTryAgain(
+                setStage = { attemptState.resultsRetry = it },
+                saveProgress = { persistActiveRaceAttemptProgress() },
+                press = { ButtonTryAgainAlt.click(game.imageUtils, sourceBitmap = bitmap) },
+                waitForDialog = {
+                    (1..10).any {
+                        game.wait(0.5, skipWaitingForLoading = true)
+                        DialogUtils.getDialog(game.imageUtils) != null || !ButtonNext.check(game.imageUtils)
+                    }
+                },
+            )
+        if (!opened) MessageLog.w(TAG, "[RACE] Not retrying this race: Try Again did not open. Pressing Next.")
+        return opened
     }
 
     /** Applies a matching persisted race attempt on resume (covering both open Try Again and paddock resumes). */
@@ -804,12 +900,17 @@ class Racing(private val game: Game, private val campaign: Campaign) {
     /** The complete race database loaded at initialization, by race name. */
     private val raceData: Map<String, RaceData> = raceCalendar.associateBy { it.name }
 
+    private fun racesOnTurn(): List<RaceData> = raceCalendar.filter { it.turnNumber == campaign.date.day }
+
     /** Every trainee's goal races by turn; the Grand Concert asset carries all of them, not only that scenario's. */
     private val goalFacts: GrandConcertFanFacts? by lazy { GrandConcertFanFacts.loadFromAssets(game.myContext) }
 
     /** The trainee's goal race names for [turn], empty when the trainee or the turn has none. */
-    private fun goalRaceNamesForTurn(turn: Int): Set<String> {
-        val match = goalFacts?.match(campaign.trainee.name) as? GrandConcertFanFacts.Match.Matched ?: return emptySet()
+    private fun goalRaceNamesForTurn(turn: Int): Set<String> = knownGoalRaceNamesForTurn(turn).orEmpty()
+
+    /** Null when the trainee is not known, so that "no goal race" is never a guess. */
+    private fun knownGoalRaceNamesForTurn(turn: Int): Set<String>? {
+        val match = goalFacts?.match(campaign.trainee.name) as? GrandConcertFanFacts.Match.Matched ?: return null
         return goalRaceNames(match.facts.mandatoryGates, turn)
     }
 
@@ -1133,6 +1234,7 @@ class Racing(private val game: Game, private val campaign: Campaign) {
         }
 
         internal const val ACTIVE_RACE_ATTEMPT_STATE_KEY: String = "activeRaceAttempt"
+        internal const val CAREER_RETRY_BUDGET_STATE_KEY: String = "careerRetryBudget"
         internal const val ACTIVE_RACE_ATTEMPT_MAX_AGE_MS: Long = 24 * 60 * 60 * 1000L
 
         internal data class ActiveRaceAttemptRecord(
@@ -1146,6 +1248,8 @@ class Racing(private val game: Game, private val campaign: Campaign) {
             val raceGrade: RaceGrade?,
             val atMs: Long,
             val retryingLostGoalRace: Boolean = false,
+            val resultsRetry: ResultsRetry = ResultsRetry.NONE,
+            val extraRaceIsGoal: Boolean? = null,
         )
 
         @Volatile
@@ -1186,6 +1290,8 @@ class Racing(private val game: Game, private val campaign: Campaign) {
                 .put("raceGrade", record.raceGrade?.name ?: org.json.JSONObject.NULL)
                 .put("atMs", record.atMs)
                 .put("retryingLostGoalRace", record.retryingLostGoalRace)
+                .put("resultsRetry", record.resultsRetry.name)
+                .put("extraRaceIsGoal", record.extraRaceIsGoal ?: JSONObject.NULL)
                 .toString()
 
         internal fun parseActiveRaceAttemptRecord(raw: String?, nowMs: Long): ActiveRaceAttemptRecord? {
@@ -1215,6 +1321,8 @@ class Racing(private val game: Game, private val campaign: Campaign) {
                     raceGrade = raceGrade,
                     atMs = atMs,
                     retryingLostGoalRace = json.optBoolean("retryingLostGoalRace", false),
+                    resultsRetry = ResultsRetry.entries.firstOrNull { it.name == json.optString("resultsRetry", "") } ?: ResultsRetry.NONE,
+                    extraRaceIsGoal = json.opt("extraRaceIsGoal") as? Boolean,
                 )
             } catch (_: Exception) {
                 null
@@ -1261,6 +1369,8 @@ class Racing(private val game: Game, private val campaign: Campaign) {
                         raceGrade = disk.raceGrade ?: mem.raceGrade,
                         atMs = maxOf(mem.atMs, disk.atMs),
                         retryingLostGoalRace = mem.retryingLostGoalRace || disk.retryingLostGoalRace,
+                        resultsRetry = maxOf(mem.resultsRetry, disk.resultsRetry),
+                        extraRaceIsGoal = mem.extraRaceIsGoal ?: disk.extraRaceIsGoal,
                     )
             }
         }
@@ -1288,6 +1398,10 @@ class Racing(private val game: Game, private val campaign: Campaign) {
             StartModule.setQueueStateValue(context, ACTIVE_RACE_ATTEMPT_STATE_KEY, "")
         }
 
+        internal fun resetCareerRetryBudget(context: android.content.Context) {
+            StartModule.setQueueStateValue(context, CAREER_RETRY_BUDGET_STATE_KEY, "")
+        }
+
         internal fun restoreActiveRaceAttempt(
             context: android.content.Context,
             scenario: String,
@@ -1307,6 +1421,8 @@ class Racing(private val game: Game, private val campaign: Campaign) {
             state.bRunningGoalRace = state.bRunningGoalRace || record.runningGoalRace
             state.bRunningFinaleRace = state.bRunningFinaleRace || record.finaleSeason
             state.bRetryingLostGoalRace = state.bRetryingLostGoalRace || record.retryingLostGoalRace
+            state.resultsRetry = maxOf(state.resultsRetry, record.resultsRetry)
+            state.extraRaceIsGoal = state.extraRaceIsGoal ?: record.extraRaceIsGoal
             if (state.lastRaceGrade == null && record.raceGrade != null) {
                 state.lastRaceGrade = record.raceGrade
             }
@@ -1326,6 +1442,8 @@ class Racing(private val game: Game, private val campaign: Campaign) {
             state.bRunningGoalRace = false
             state.bRunningFinaleRace = false
             state.bRetryingLostGoalRace = false
+            state.resultsRetry = ResultsRetry.NONE
+            state.extraRaceIsGoal = null
             state.bAlarmClockPolicySkippedThisRace = false
             state.retriesThisRace = 0
         }
@@ -1357,6 +1475,8 @@ class Racing(private val game: Game, private val campaign: Campaign) {
             state.bRunningGoalRace = false
             state.bRunningFinaleRace = false
             state.bRetryingLostGoalRace = false
+            state.resultsRetry = ResultsRetry.NONE
+            state.extraRaceIsGoal = null
             state.pendingRaceLine = null
         }
 
@@ -1459,6 +1579,25 @@ class Racing(private val game: Game, private val campaign: Campaign) {
         /** Expected X of a row's fans icon (1080-wide); the same glyph on the goal banner and fans header must be ignored. */
         internal const val FANS_ICON_ROW_COLUMN_X = 457.0
         internal const val FANS_ICON_ROW_COLUMN_TOLERANCE = 25.0
+
+        /** Star anchors this far above the Race button's center belong to rows that are fully inside the list, name line and selection bracket included (1080-wide). */
+        internal const val WHOLE_ROW_HIGHEST_ABOVE_RACE_BUTTON = 491.0
+        internal const val WHOLE_ROW_LOWEST_ABOVE_RACE_BUTTON = 170.0
+
+        /** Center-to-center offset from a selected row's bottom right bracket back to its star anchor; the bracket pulses by about 4 px. */
+        internal const val SELECTION_BRACKET_TO_STAR_OFFSET_X = -140.0
+        internal const val SELECTION_BRACKET_TO_STAR_OFFSET_Y = -60.0
+
+        /** A real bracket scores 0.97 or more; the corner of an unselected row reaches 0.82 and the race header 0.81, both above the default threshold. */
+        internal const val SELECTION_BRACKET_CONFIDENCE = 0.9
+
+        private const val PLANNED_ROW_TRIES = 2
+        private const val PLANNED_ROW_MAX_SWIPES = 2
+        private const val PLANNED_ROW_PROOF_READS = 4
+        private const val PLANNED_ROW_REREADS = 2
+
+        /** Letter errors at which a track or surface word of a race list label still counts as read; no two track names are closer than 3. */
+        private const val COURSE_WORD_MAX_ERRORS = 2
 
         internal fun forcesFanRace(hasFanRequirement: Boolean, deferred: Boolean): Boolean = hasFanRequirement && !deferred
 
@@ -1832,6 +1971,105 @@ class Racing(private val game: Game, private val campaign: Campaign) {
         }
 
         /**
+         * Calls [onPage] with every page of the race list from [firstPage] down to the end of the list, a failed scroll (null) or [maxScrolls], and returns how many
+         * pages that were. [onPage] returns from the caller itself once it has picked a race. A swipe moves the list about 180 px and a row is 230 px tall, so the
+         * last of 12 rows (the fullest turns) takes up to 14 swipes.
+         */
+        internal inline fun <T : Any> pageThroughRaceList(
+            firstPage: T,
+            maxScrolls: Int = 16,
+            scrollDown: (attempt: Int) -> T?,
+            onPage: (page: T, scrollsDone: Int) -> Unit,
+        ): Int {
+            var page = firstPage
+            var pagesRead = 0
+            var unmovedSwipes = 0
+            for (scrollsDone in 0..maxScrolls) {
+                // One swipe can be lost while the accessibility service rebinds; two in a row that move nothing are the end of the list.
+                if (unmovedSwipes == 2) break
+                if (unmovedSwipes == 0) {
+                    pagesRead++
+                    onPage(page, scrollsDone)
+                }
+                if (scrollsDone == maxScrolls) break
+                val nextPage = scrollDown(scrollsDone + 1) ?: break
+                unmovedSwipes = if (nextPage == page) unmovedSwipes + 1 else 0
+                page = nextPage
+            }
+            return pagesRead
+        }
+
+        /** The star anchor of the row whose bottom right selection bracket is at [bracket]. */
+        internal fun selectedRowAnchor(bracket: Point): Point = Point(bracket.x + SELECTION_BRACKET_TO_STAR_OFFSET_X, bracket.y + SELECTION_BRACKET_TO_STAR_OFFSET_Y)
+
+        /**
+         * Taps the planned race's row only while it is fully inside the list, and returns the proof that this row ended up selected, or null after two tries.
+         *
+         * @param raceButtonY Center of the Race button, which sits at a fixed distance below the list.
+         * @param findRow The planned row's star anchor on a fresh frame, or null when its name is not readable there.
+         * @param pause Waits a moment before [findRow] is repeated.
+         * @param scroll Swipes the list; false when that failed.
+         * @param readSelection Star anchor and proof of the selected row on a fresh frame, or null when it does not read as the planned race.
+         */
+        internal inline fun <T : Any> selectPlannedRow(
+            raceButtonY: Double,
+            findRow: () -> Point?,
+            pause: () -> Unit,
+            scroll: (down: Boolean) -> Boolean,
+            tap: (Point) -> Unit,
+            readSelection: () -> Pair<Point, T>?,
+        ): T? {
+            var rereadsLeft = PLANNED_ROW_REREADS
+            for (attempt in 1..PLANNED_ROW_TRIES) {
+                var row: Point? = null
+                var previousY: Double? = null
+                var unmovedSwipes = 0
+                for (swipes in 0..PLANNED_ROW_MAX_SWIPES) {
+                    var found = findRow()
+                    // One failed read must not swipe a visible row out of the list.
+                    while (found == null && rereadsLeft > 0) {
+                        rereadsLeft--
+                        pause()
+                        found = findRow()
+                    }
+                    val aboveButton = found?.let { raceButtonY - it.y }
+                    val cutOffBelow = aboveButton != null && aboveButton < WHOLE_ROW_LOWEST_ABOVE_RACE_BUTTON
+                    val cutOffAbove = aboveButton != null && aboveButton > WHOLE_ROW_HIGHEST_ABOVE_RACE_BUTTON
+                    unmovedSwipes = if (found != null && previousY != null && abs(found.y - previousY) < 5) unmovedSwipes + 1 else 0
+                    // A taller screen's list may start higher up: a row that no swipe back up moves is its first one, and its star is below the name just read.
+                    val atListTop = cutOffAbove && unmovedSwipes == PLANNED_ROW_MAX_SWIPES
+                    if (found != null && !cutOffBelow && (!cutOffAbove || atListTop)) {
+                        row = found
+                        break
+                    }
+                    previousY = found?.y
+                    // The search came from above, so a row that no longer reads slid out at the top.
+                    if (swipes == PLANNED_ROW_MAX_SWIPES || !scroll(cutOffBelow)) break
+                }
+                if (row == null) continue
+                tap(row)
+                for (read in 1..PLANNED_ROW_PROOF_READS) {
+                    val (selectedRow, proof) = readSelection() ?: continue
+                    // Rows are 230 px apart.
+                    if (abs(selectedRow.y - row.y) < 80) return proof
+                }
+            }
+            return null
+        }
+
+        /** Whether the fans read on a row fit one of the races its label may name. Races with equal fans are the same to this check, read or not. */
+        internal fun fansNameARace(
+            matches: List<RaceData>,
+            observedFans: Int?,
+        ): Boolean = matches.distinctBy { it.fans }.size < 2 || matches.any { it.fans == observedFans }
+
+        /** The [rows] besides the one whose star anchor is [selected]; rows are 230 px apart. */
+        internal fun rowsBesides(
+            selected: Point?,
+            rows: List<Point>,
+        ): List<Point> = if (selected == null) rows else rows.filter { abs(it.y - selected.y) >= 80 }
+
+        /**
          * Two captured standard-racing pages are equal only when both carry at least one anchor and
          * their anchor positions and decoded row races match. Two anchorless pages (empty anchors on
          * both sides) are treated as distinct so scroll-back recovery never mistakes an empty-to-empty
@@ -2029,6 +2267,50 @@ class Racing(private val game: Game, private val campaign: Campaign) {
                 val deleted = match.value.replace("O", "")
                 if (!FOUR_DIGIT_DISTANCE.matches(zeroed) && FOUR_DIGIT_DISTANCE.matches(deleted)) deleted else zeroed
             }
+
+        /**
+         * The races [label] may name as a planned race. A fuzzy match counts only on the track, at the distance and on the surface the label shows: a
+         * misread label can score another course or another track higher than the right race. The same course on the other surface is taken from
+         * [turnRaces]. A surface word that is neither clearly Turf nor clearly Dirt names nothing when the track runs both at that distance.
+         */
+        internal fun matchesOnLabelCourse(
+            label: String,
+            matches: List<RaceData>,
+            tier: LookupTier,
+            turnRaces: List<RaceData>,
+        ): List<RaceData> {
+            if (tier != LookupTier.FUZZY) return matches
+            val name = canonicalizeRaceLabelForLookup(label)
+            val distance = DISTANCE_METER_TOKEN.find(name) ?: return emptyList()
+            val track = name.trim().substringBefore(' ').lowercase()
+            val surface = closerSurface(name.substring(0, distance.range.first).trim().substringAfterLast(' '))
+
+            fun distanceOf(race: RaceData): String? = DISTANCE_METER_TOKEN.find(race.nameFormatted)?.value
+
+            fun trackOf(race: RaceData): String = race.nameFormatted.substringBefore(' ')
+            return matches
+                .filter { distanceOf(it) == distance.value && editDistance(track, trackOf(it).lowercase()) <= COURSE_WORD_MAX_ERRORS }
+                .flatMap { match ->
+                    if (match.trackSurface == surface) return@flatMap listOf(match)
+                    val otherSurface = turnRaces.filter { it.trackSurface != match.trackSurface && trackOf(it) == trackOf(match) && distanceOf(it) == distance.value }
+                    when {
+                        surface == null -> if (otherSurface.isEmpty()) listOf(match) else emptyList()
+                        otherSurface.distinctBy { it.nameFormatted }.size == 1 -> otherSurface
+                        else -> emptyList()
+                    }
+                }.distinct()
+        }
+
+        /** Turf or Dirt, whichever a misread [word] is closer to; null when it is as close to both or like neither. */
+        private fun closerSurface(word: String): TrackSurface? {
+            val turf = editDistance(word.lowercase(), "turf")
+            val dirt = editDistance(word.lowercase(), "dirt")
+            return when {
+                turf == dirt || minOf(turf, dirt) > COURSE_WORD_MAX_ERRORS -> null
+                turf < dirt -> TrackSurface.TURF
+                else -> TrackSurface.DIRT
+            }
+        }
 
         /** The venue rows (each a base race refiled under an alternate course's label and distance type) whose label is [lookupName]. */
         internal fun venueMatches(
@@ -2342,13 +2624,6 @@ class Racing(private val game: Game, private val campaign: Campaign) {
 
         /** Finale losses stay out: the finale win count records them (quality FINALE_LOST). */
         internal fun declinedRetryFailsGoal(runningGoalRace: Boolean, finaleSeason: Boolean): Boolean = runningGoalRace && !finaleSeason
-    }
-
-    init {
-        if (game.scenario == "Trackblazer") {
-            // Total pool of retries for the entire run.
-            raceRetries = 5
-        }
     }
 
     // //////////////////////////////////////////////////////////////////////////////////////////////////
@@ -2785,12 +3060,21 @@ class Racing(private val game: Game, private val campaign: Campaign) {
      * @param predictionLocations List of double-prediction locations to search through.
      * @param targetRaceName The race name to find.
      * @param logMatch If true, log when a match is found.
+     * @param sourceBitmap The frame the locations were found on; a new capture per row when null.
+     * @param onLabelCourse Whether a fuzzy match must have the distance and surface the row's label shows.
      * @return The Point location if found, null otherwise.
      */
-    private fun findRaceLocationByName(predictionLocations: ArrayList<Point>, targetRaceName: String, logMatch: Boolean = false): Point? {
+    private fun findRaceLocationByName(
+        predictionLocations: ArrayList<Point>,
+        targetRaceName: String,
+        logMatch: Boolean = false,
+        sourceBitmap: Bitmap? = null,
+        onLabelCourse: Boolean = false,
+    ): Point? {
         return predictionLocations.find { location ->
-            val raceName = game.imageUtils.extractRaceName(location)
-            val raceDataList = lookupRaceInDatabase(campaign.date.day, raceName)
+            val raceName = game.imageUtils.extractRaceName(location, sourceBitmap)
+            val lookup = lookupRaceInDatabase(campaign.date.day, raceName)
+            val raceDataList = if (onLabelCourse) matchesOnLabelCourse(raceName, lookup, lastLookupTier, racesOnTurn()) else lookup
             val match = raceDataList.any { it.name == targetRaceName }
             if (match && logMatch) {
                 MessageLog.i(TAG, "[RACE] ✓ Found target race at location (${location.x}, ${location.y}).")
@@ -3538,6 +3822,7 @@ class Racing(private val game: Game, private val campaign: Campaign) {
 
         // Flag used to prevent us from attempting to select a running style after we've already successfully selected a running style once.
         var bDidSelectRaceStrategy = false
+        var lookedAtResults = false
         // Reset the shared per-race retry counter on fresh race entry; preserve it when resuming
         // an in-progress special race on the same Game so retry caps cannot be exceeded by +1.
         val preserveRetries = preserveRetriesOnNextStandaloneRun.also { preserveRetriesOnNextStandaloneRun = false }
@@ -3616,6 +3901,7 @@ class Racing(private val game: Game, private val campaign: Campaign) {
                 ButtonChangeRunningStyle.check(game.imageUtils, sourceBitmap = bitmap) ||
                     ButtonViewResults.check(game.imageUtils, sourceBitmap = bitmap) -> {
                     MessageLog.i(TAG, "[RACE] Detected ButtonChangeRunningStyle. Handling race prep screen...")
+                    noteRaceReplaying()
 
                     // Always handle race strategy at this screen in case it hasn't been handled yet.
                     // Latch the result so we don't continuously try to handle strategy.
@@ -3667,16 +3953,19 @@ class Racing(private val game: Game, private val campaign: Campaign) {
 
                 ButtonRace.click(game.imageUtils, sourceBitmap = bitmap) -> {
                     MessageLog.i(TAG, "[RACE] Dismissed the list of participants.")
+                    noteRaceReplaying()
                     stallTracker.onControlActivity(System.currentTimeMillis())
                 }
 
                 ButtonRaceExclamation.click(game.imageUtils, sourceBitmap = bitmap) -> {
                     MessageLog.i(TAG, "[RACE] Dismissed the list of participants.")
+                    noteRaceReplaying()
                     stallTracker.onControlActivity(System.currentTimeMillis())
                 }
 
                 ButtonSkip.click(game.imageUtils, sourceBitmap = bitmap) -> {
                     MessageLog.i(TAG, "[RACE] Clicked skip button.")
+                    noteRaceReplaying()
                     stallTracker.onSkipPressed(System.currentTimeMillis())
                 }
 
@@ -3690,6 +3979,24 @@ class Racing(private val game: Game, private val campaign: Campaign) {
                 }
 
                 ButtonNext.check(game.imageUtils, sourceBitmap = bitmap) -> {
+                    val pressedBefore = attemptState.resultsRetry != ResultsRetry.NONE
+                    val refusal = ordinaryRetryRefusal() ?: "Try Again was already pressed for this race".takeIf { pressedBefore }
+                    val tryAgainLit = ButtonTryAgainAlt.checkDisabled(game.imageUtils, sourceBitmap = bitmap) == false
+                    val wonRace = LabelFirstPlace.check(game.imageUtils, sourceBitmap = bitmap)
+                    when (resultsScreenStep(refusal, lookedAtResults, tryAgainLit, wonRace)) {
+                        ResultsScreenStep.LOOK_AGAIN -> {
+                            lookedAtResults = true
+                            game.wait(1.0, skipWaitingForLoading = true)
+                            continue
+                        }
+                        ResultsScreenStep.PRESS_TRY_AGAIN ->
+                            if (openTryAgainFromResults(bitmap)) {
+                                stallTracker.onControlActivity(System.currentTimeMillis())
+                                continue
+                            }
+                        ResultsScreenStep.LEAVE ->
+                            if (refusal != null && tryAgainLit && !wonRace) MessageLog.i(TAG, "[RACE] Not retrying this race: $refusal. Pressing Next.")
+                    }
                     MessageLog.i(TAG, "[RACE] Reached race results screen. Exiting race retry loop...")
                     runCatching { clearStallRestartBudgetAfterCompletedRace(game.myContext, currentQueueRun, game.scenario, currentTurnObserved) }
                     return true
@@ -4906,7 +5213,7 @@ class Racing(private val game: Game, private val campaign: Campaign) {
         game.waitForLoading()
 
         // Skip the race if possible, otherwise run it manually.
-        beginActiveRaceAttempt(runningGoalRace = false, finaleSeason = campaign.date.bIsFinaleSeason)
+        beginActiveRaceAttempt(runningGoalRace = false, finaleSeason = campaign.date.bIsFinaleSeason, extraRaceIsGoal = false)
         val raceCompleted = runRaceWithRetries()
         val resultsFinalized = if (raceCompleted) finalizeRaceResults(isExtra = true) else false
         val succeeded = raceCompleted && resultsFinalized
@@ -5351,6 +5658,7 @@ class Racing(private val game: Game, private val campaign: Campaign) {
         pendingRaceLine = null
         var scheduledEntry: EnteredRace? = null
         var scheduledRaceName: String? = null
+        var extraRaceIsGoal: Boolean? = false
 
         // If there is a scheduled race pending, proceed to run it immediately.
         if (!isScheduledRace) {
@@ -5478,10 +5786,12 @@ class Racing(private val game: Game, private val campaign: Campaign) {
 
             // Detect the scheduled race's grade on every scenario: the alarm-clock policies need it and Trackblazer times its shop checks off it.
             run {
+                var raceNames = emptyList<String>()
                 val predictionAnchors = findPredictionAnchors(includeSingles = true)
                 if (predictionAnchors.isNotEmpty()) {
                     val raceName = game.imageUtils.extractRaceName(predictionAnchors[0].location)
                     val raceDataList = lookupRaceInDatabase(campaign.date.day, raceName)
+                    raceNames = raceDataList.map { it.name }
                     scheduledEntry = enteredRaceFromLookup(EnteredRacePath.SCHEDULED, campaign.date.day, raceDataList)
                     scheduledRaceName = plainRaceNames(raceDataList)
                     if (raceDataList.isNotEmpty()) {
@@ -5492,6 +5802,8 @@ class Racing(private val game: Game, private val campaign: Campaign) {
                         MessageLog.i(TAG, "[RACE] Detected scheduled race grade: $lastRaceGrade.")
                     }
                 }
+                val exactTurn = exactObservedTurnForStallBudget(campaign.date.dayObserved, campaign.date.lastUpdateDayExact, campaign.date.day)
+                extraRaceIsGoal = scheduledRaceIsGoal(game.scenario, exactTurn?.let { knownGoalRaceNamesForTurn(it) }, raceNames)
             }
 
             // Let the campaign handle any necessary logic on the scheduled race's Race Prep screen (e.g. using race items).
@@ -5511,7 +5823,7 @@ class Racing(private val game: Game, private val campaign: Campaign) {
         game.wait(2.0)
 
         // Skip the race if possible, otherwise run it manually.
-        beginActiveRaceAttempt(runningGoalRace = false, finaleSeason = campaign.date.bIsFinaleSeason)
+        beginActiveRaceAttempt(runningGoalRace = false, finaleSeason = campaign.date.bIsFinaleSeason, extraRaceIsGoal = extraRaceIsGoal)
         val raceCompleted = runRaceWithRetries()
         val resultsFinalized = if (raceCompleted) finalizeRaceResults(isExtra = true) else false
         val succeeded = raceCompleted && resultsFinalized
@@ -5609,80 +5921,126 @@ class Racing(private val game: Game, private val campaign: Campaign) {
         if (mandatoryExtraRaceData != null) {
             MessageLog.v(TAG, "[RACE] Mandatory mode for extra races enabled. Looking for planned race \"${mandatoryExtraRaceData.name}\" on screen for turn ${campaign.date.day}.")
 
-            fun selectMandatoryRace(location: Point): Boolean {
-                val tappedRaceName = game.imageUtils.extractRaceName(location)
-                val tappedMatches = lookupRaceInDatabase(campaign.date.day, tappedRaceName)
+            // Set once the selected row's fans named the other race with the planned race's label; that row is then left out of the search.
+            var otherRaceSelected = false
+
+            fun findPlannedRow(): Point? {
+                val frame = game.imageUtils.getSourceBitmap()
+                val rows = findPredictionAnchors(includeSingles = true, sourceBitmap = frame, includeStarless = true).map { it.location }
+                val bracket =
+                    if (otherRaceSelected) IconRaceListSelectionBracketBottomRight.findImageWithBitmap(game.imageUtils, frame, confidence = SELECTION_BRACKET_CONFIDENCE) else null
+                return findRaceLocationByName(ArrayList(rowsBesides(bracket?.let { selectedRowAnchor(it) }, rows)), mandatoryExtraRaceData.name, sourceBitmap = frame, onLabelCourse = true)
+            }
+
+            /** The selected row's anchor and race, or null when no selected row is visible, its label is not the planned race's or its fans do not say which race it is. */
+            fun readPlannedSelection(): Pair<Point, MandatoryTappedRaceResolution>? {
+                game.wait(0.4)
+                val frame = game.imageUtils.getSourceBitmap()
+                val bracket = IconRaceListSelectionBracketBottomRight.findImageWithBitmap(game.imageUtils, frame, confidence = SELECTION_BRACKET_CONFIDENCE) ?: return null
+                val selectedRow = selectedRowAnchor(bracket)
+                val selectedName = game.imageUtils.extractRaceName(selectedRow, frame)
+                val lookup = lookupRaceInDatabase(campaign.date.day, selectedName)
                 val tappedLookupTier = lastLookupTier
-                game.tap(location.x, location.y, IconRaceListPredictionDoubleStar.template.path, ignoreWaiting = true)
+                val tappedMatches = matchesOnLabelCourse(selectedName, lookup, tappedLookupTier, racesOnTurn())
+                if (tappedMatches.none { it.name == mandatoryExtraRaceData.name }) return null
                 val observedFans =
                     if (tappedMatches.size > 1) {
-                        game.wait(0.5)
-                        val (bracket, freshBitmap) = IconRaceListSelectionBracketBottomRight.find(game.imageUtils)
-                        if (bracket != null) {
-                            game.imageUtils
-                                .determineExtraRaceFans(
-                                    bracket,
-                                    freshBitmap,
-                                    forceRacing = true,
-                                    turnFanValues = tappedMatches.mapTo(mutableSetOf()) { it.fans },
-                                ).fans
-                        } else {
-                            null
-                        }
+                        game.imageUtils
+                            .determineExtraRaceFans(
+                                bracket,
+                                frame,
+                                forceRacing = true,
+                                turnFanValues = tappedMatches.mapTo(mutableSetOf()) { it.fans },
+                            ).fans
                     } else {
                         null
                     }
-                val resolved = resolveMandatoryTappedRace(campaign.date.day, tappedMatches, tappedLookupTier, observedFans)
+                if (!fansNameARace(tappedMatches, observedFans)) return null
+                return selectedRow to resolveMandatoryTappedRace(campaign.date.day, tappedMatches, tappedLookupTier, observedFans)
+            }
+
+            /** True once the planned race is selected, false when it could not be confirmed, null when the row is the other race with its label (once, then false). */
+            fun selectMandatoryRace(): Boolean? {
+                val raceButtonY = ButtonRace.find(game.imageUtils).first?.y
+                val resolved =
+                    raceButtonY?.let { buttonY ->
+                        selectPlannedRow(
+                            raceButtonY = buttonY,
+                            findRow = { findPlannedRow() },
+                            pause = { game.wait(0.4) },
+                            scroll = { down -> scrollRaceListAndRedetect(scrollDown = down, includeSingles = true, includeStarless = true) != null },
+                            tap = { row -> game.tap(row.x, row.y, IconRaceListPredictionDoubleStar.template.path, ignoreWaiting = true) },
+                            readSelection = { readPlannedSelection() },
+                        )
+                    }
+                val isOtherRace = resolved != null && resolved.matches.none { it.name == mandatoryExtraRaceData.name }
+                if (isOtherRace && !otherRaceSelected) {
+                    otherRaceSelected = true
+                    MessageLog.i(TAG, "[RACE] By its fans the selected row is ${resolved?.displayName}, which shares its course with the planned \"${mandatoryExtraRaceData.name}\". Looking for the other row.")
+                    return null
+                }
+                if (resolved == null || isOtherRace) {
+                    MessageLog.w(TAG, "[RACE] Planned race \"${mandatoryExtraRaceData.name}\" is in the race list but could not be confirmed as the selected race. Continuing the turn without it.")
+                    return false
+                }
                 lastRaceGrade = resolved.grade
                 lastRaceFans = resolved.fans
                 stagedExtraRaceEntry = resolved.enteredRace
-                stageRaceLine(resolved.displayName, resolved.grade, resolved.fans, plainPlannedReason(campaign.date.day, game.scenario))
+                stageRaceLine(mandatoryExtraRaceData.name, resolved.grade, resolved.fans, plainPlannedReason(campaign.date.day, game.scenario))
                 return true
             }
 
-            // Check if there are multiple races with the same formatted name but different fan counts.
+            // Rows with the same label and the same fans cannot be told apart; different fans are checked on the selected row.
             val raceVariants = currentRaces.filter { it.nameFormatted == mandatoryExtraRaceData.nameFormatted }
-            val hasMultipleFanVariants = raceVariants.size > 1
-            if (hasMultipleFanVariants) {
-                MessageLog.i(TAG, "[RACE] Found ${raceVariants.size} variants with different fan counts.")
+            val hasEqualFanVariants = raceVariants.size > 1 && raceVariants.distinctBy { it.fans }.size == 1
+            if (hasEqualFanVariants) {
+                MessageLog.i(TAG, "[RACE] Found ${raceVariants.size} variants with the same course and fans.")
             }
 
-            // Search for the mandatory extra race with scroll retry logic.
-            // Some devices show fewer races due to shorter screen heights, so scroll down up to 2 times to check.
-            val maxScrollAttempts = 2
-            var currentPredictions = predictionPoints
+            fun scrollToNextPage(attempt: Int): ArrayList<Point>? {
+                MessageLog.i(TAG, "[RACE] Mandatory extra race \"${mandatoryExtraRaceData.name}\" not found on current screen. Scrolling down (attempt $attempt)...")
 
-            for (scrollAttempt in 0..maxScrollAttempts) {
+                val newPredictions = scrollRaceListAndRedetect(scrollDown = true, includeSingles = true, includeStarless = true)
+                if (newPredictions == null) {
+                    MessageLog.i(TAG, "[RACE] Stopping scroll attempts due to scroll failure.")
+                    return null
+                }
+
+                MessageLog.i(TAG, "[RACE] After scrolling, found ${newPredictions.size} race row(s).")
+                if (newPredictions.isEmpty()) {
+                    MessageLog.i(TAG, "[RACE] No race rows found after scrolling. Stopping scroll attempts.")
+                    return null
+                }
+                return newPredictions
+            }
+
+            // The list shows only two or three rows at a time, so the planned race can sit several pages down.
+            val pagesRead = pageThroughRaceList(predictionPoints, scrollDown = ::scrollToNextPage) { pagePredictions, scrollAttempt ->
+                var currentPredictions = pagePredictions
+
                 // Find the mandatory extra race on screen.
-                val mandatoryExtraRaceLocation = findRaceLocationByName(currentPredictions, mandatoryExtraRaceData.name)
+                val mandatoryExtraRaceLocation =
+                    if (otherRaceSelected) findPlannedRow() else findRaceLocationByName(currentPredictions, mandatoryExtraRaceData.name, onLabelCourse = true)
 
                 if (mandatoryExtraRaceLocation != null) {
-                    // If multiple fan variants exist in the database, scroll to try to find the higher-fan version.
-                    if (hasMultipleFanVariants && scrollAttempt == 0) {
-                        MessageLog.i(TAG, "[RACE] Found a match but database shows multiple fan variants. Scrolling to check for higher-fan version...")
+                    // If several rows look the same, scroll to try to find the lower one.
+                    if (hasEqualFanVariants && scrollAttempt == 0) {
+                        MessageLog.i(TAG, "[RACE] Found a match but several rows have its course and fans. Scrolling to check for a lower one...")
 
                         val newPredictions = scrollRaceListAndRedetect(scrollDown = true, includeSingles = true, includeStarless = true)
                         if (newPredictions != null) {
                             currentPredictions = newPredictions
-                            val higherFanLocation = findRaceLocationByName(currentPredictions, mandatoryExtraRaceData.name)
+                            val higherFanLocation = findRaceLocationByName(currentPredictions, mandatoryExtraRaceData.name, onLabelCourse = true)
 
                             if (higherFanLocation != null) {
-                                MessageLog.i(TAG, "[RACE] ✓ Found higher-fan variant after scrolling. Selecting it.")
-                                return selectMandatoryRace(higherFanLocation)
+                                MessageLog.i(TAG, "[RACE] ✓ Found a match after scrolling. Selecting it.")
+                                return selectMandatoryRace() == true
                             } else {
                                 // Not found after scroll, scroll back up and use the first found location.
-                                MessageLog.i(TAG, "[RACE] Higher-fan variant not found after scrolling. Scrolling back up...")
+                                MessageLog.i(TAG, "[RACE] No match after scrolling. Scrolling back up...")
                                 val restoredPredictions = scrollRaceListAndRedetect(scrollDown = false, includeSingles = true, includeStarless = true)
-                                if (restoredPredictions != null) {
-                                    currentPredictions = restoredPredictions
-                                    val relocatedLocation = findRaceLocationByName(currentPredictions, mandatoryExtraRaceData.name)
-                                    val finalLocation = relocatedLocation ?: mandatoryExtraRaceLocation
-                                    MessageLog.i(TAG, "[RACE] Mandatory extra race \"${mandatoryExtraRaceData.name}\" found. Selecting it.")
-                                    return selectMandatoryRace(finalLocation)
-                                } else {
-                                    MessageLog.i(TAG, "[RACE] Could not scroll back. Using first found position.")
-                                    return selectMandatoryRace(mandatoryExtraRaceLocation)
-                                }
+                                if (restoredPredictions == null) MessageLog.i(TAG, "[RACE] Could not scroll back.")
+                                return selectMandatoryRace() == true
                             }
                         }
                     }
@@ -5691,29 +6049,12 @@ class Racing(private val game: Game, private val campaign: Campaign) {
                         TAG,
                         "[RACE] Mandatory extra race \"${mandatoryExtraRaceData.name}\" found on screen with double predictions${if (scrollAttempt > 0) " after $scrollAttempt scroll(s)" else ""}. Selecting it immediately (skipping opportunity cost analysis).",
                     )
-                    return selectMandatoryRace(mandatoryExtraRaceLocation)
-                }
-
-                // If not found, and we have scrolls remaining, scroll down and re-detect.
-                if (scrollAttempt < maxScrollAttempts) {
-                    MessageLog.i(TAG, "[RACE] Mandatory extra race \"${mandatoryExtraRaceData.name}\" not found on current screen. Scrolling down (attempt ${scrollAttempt + 1}/$maxScrollAttempts)...")
-
-                    val newPredictions = scrollRaceListAndRedetect(scrollDown = true, includeSingles = true, includeStarless = true)
-                    if (newPredictions == null) {
-                        MessageLog.i(TAG, "[RACE] Stopping scroll attempts due to scroll failure.")
-                        break
-                    }
-
-                    currentPredictions = newPredictions
-                    MessageLog.i(TAG, "[RACE] After scrolling, found ${currentPredictions.size} double-star prediction locations.")
-                    if (currentPredictions.isEmpty()) {
-                        MessageLog.i(TAG, "[RACE] No double-star predictions found after scrolling. Stopping scroll attempts.")
-                        break
-                    }
+                    // Null: this row is the other race. The planned one is another row in view or further down.
+                    (selectMandatoryRace() ?: if (findPlannedRow() != null) selectMandatoryRace() else null)?.let { return it }
                 }
             }
 
-            MessageLog.v(TAG, "[RACE] Mandatory extra race \"${mandatoryExtraRaceData.name}\" not found on screen after $maxScrollAttempts scroll(s). Canceling racing process.")
+            MessageLog.w(TAG, "[RACE] Planned race \"${mandatoryExtraRaceData.name}\" was not found in the race list ($pagesRead page(s) read). Continuing the turn without it.")
             return false
         }
 

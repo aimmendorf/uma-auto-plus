@@ -131,7 +131,7 @@ class BotStopResumeRecordTest {
                 "android/app/src/main/java/com/steve1316/uma_android_automation/bot/Campaign.kt",
                 "android/app/src/main/java/com/steve1316/uma_android_automation/bot/DialogHandler.kt",
             ).sumOf { path -> Regex("queueStopReason =\\s*\"|queueStopReason = reason|queueStopReason =\\n").findAll(source(path)).count() }
-            assertEquals(10, sites, "navigation deadline, trainee mismatch, trainee outside the rotation, scenario mismatch, resumed career's scenario, unproven career, covered scenario header, empty career slot mid-run, data prompt, session error")
+            assertEquals(11, sites, "navigation deadline, trainee mismatch, trainee outside the rotation, scenario mismatch, resumed career's scenario, unproven career, covered scenario header, empty career slot mid-run, data prompt, session error, skill picks kept on the Learn screen")
             for (userStop in listOf("fun stop() {", "internal fun stopForLostCapture() {")) {
                 val at = startModule.indexOf(userStop)
                 assertTrue(at >= 0, userStop)
@@ -164,7 +164,9 @@ class BotStopResumeRecordTest {
             val set = startModule.indexOf("if (finishesLastCareer(i, totalRuns, effectiveResult.code)) lastCareerFinished = true")
             val effective = startModule.indexOf("val effectiveResult =")
             assertTrue(effective in 0 until set, "decided after the run's effective result")
-            assertEquals(1, Regex("lastCareerFinished = true").findAll(startModule).count(), "set nowhere else")
+            val onResume = startModule.indexOf("lastCareerFinished = true", startModule.indexOf("if (lastRunFinishedOnResume) {"))
+            assertTrue(onResume in 0 until startModule.indexOf("runDailyExtrasAfterCareer()", startModule.indexOf("if (lastRunFinishedOnResume) {")), "or for a last run finished on resume")
+            assertEquals(2, Regex("lastCareerFinished = true").findAll(startModule).count(), "set nowhere else")
             assertFalse(startModule.contains("completedRuns < totalRuns"), "no count-based proxy")
         }
     }

@@ -3,6 +3,7 @@ package com.steve1316.uma_android_automation.bot
 import com.steve1316.uma_android_automation.BetweenRunRecovery
 import com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState
 import com.steve1316.uma_android_automation.PostEvolutionCutInStep
+import com.steve1316.uma_android_automation.PostRunRedetects
 import com.steve1316.uma_android_automation.components.ButtonCancel
 import com.steve1316.uma_android_automation.components.ButtonConfirm
 import com.steve1316.uma_android_automation.components.DialogObjects
@@ -88,6 +89,12 @@ class SkillEvolutionTest {
         private val optionTapApplies: Boolean = true,
         private val dontEvolveTapApplies: Boolean = true,
         private val interruptBeforeConfirmOnCapture: Int? = null,
+        private var followUpPendingFrames: Int = 0,
+        private val followUpEvolves: Boolean = false,
+        private val followUpTapsNeeded: Int = 1,
+        private val throwAfterConfirm: Boolean = false,
+        private val confirmTapDispatched: Boolean = true,
+        private val onConfirmTap: (Boolean) -> Boolean = { it },
     ) : SkillEvolutionDevice {
         data class FakeBlock(
             val skillName: String,
@@ -113,6 +120,7 @@ class SkillEvolutionTest {
 
         override fun captureFrame(): SkillEvolutionFrame {
             captureCount++
+            check(!throwAfterConfirm || confirmTaps == 0) { "capture failed" }
             if (interruptBeforeConfirmOnCapture != null && captureCount >= interruptBeforeConfirmOnCapture) {
                 return SkillEvolutionFrame(
                     isSkillEvolutionDialog = false,
@@ -129,6 +137,17 @@ class SkillEvolutionTest {
                     if (hasFollowUpConfirm) followUpOpen = true
                 }
             }
+            if (!dialogOpen && followUpOpen && followUpPendingFrames > 0) {
+                followUpPendingFrames--
+                return SkillEvolutionFrame(
+                    isSkillEvolutionDialog = false,
+                    isFollowUpConfirmDialog = false,
+                    confirmEnabled = false,
+                    blocks = emptyList(),
+                    dontEvolveRows = emptyList(),
+                    isFollowUpPending = true,
+                )
+            }
             if (!dialogOpen) {
                 return SkillEvolutionFrame(
                     isSkillEvolutionDialog = false,
@@ -136,6 +155,7 @@ class SkillEvolutionTest {
                     confirmEnabled = false,
                     blocks = emptyList(),
                     dontEvolveRows = emptyList(),
+                    followUpEvolves = followUpOpen && followUpEvolves,
                 )
             }
             val visible = pages[currentPage]
@@ -181,6 +201,7 @@ class SkillEvolutionTest {
 
         override fun tapConfirm(): Boolean {
             confirmTaps++
+            if (!confirmTapDispatched) return onConfirmTap(false)
             if (allSelected()) {
                 if (confirmCloseDelayFrames > 0) {
                     // Add 1 so N captures see the dialog still open and capture N+1 sees it closed.
@@ -190,12 +211,12 @@ class SkillEvolutionTest {
                     if (hasFollowUpConfirm) followUpOpen = true
                 }
             }
-            return true
+            return onConfirmTap(true)
         }
 
         override fun tapFollowUpConfirm(): Boolean {
             followUpTaps++
-            followUpOpen = false
+            if (followUpTaps >= followUpTapsNeeded) followUpOpen = false
             return true
         }
 
@@ -1006,10 +1027,265 @@ class SkillEvolutionTest {
         assertTrue(handler.contains("CoordinateTap.tap(gestureUtils, x, y, label)"))
         assertTrue(handler.contains("SettingsHelper.getBooleanSetting(\"runQueue\", \"evolveSkillsOnCompletion\", true)"))
         assertTrue(handler.contains("LabelSkillDontEvolve.findAll(iu, sourceBitmap = bitmap)"))
-        assertTrue(handler.contains("SkillEvolutionRunner.resolve(device, evolveSkills = evolveSkills)"))
+        assertTrue(handler.contains("SkillEvolutionRunner.resolve(device, evolveSkills = evolveSkills, "))
         val cutInHandler = src.substringAfter("private fun handleSkillEvolutionCutIn()").substringBefore("private fun isTrainingSelection(")
         assertTrue(cutInHandler.contains("postEvolutionCutInStep(isSkillEvolutionCutIn(bitmap))"))
         assertTrue(cutInHandler.contains("CoordinateTap.tap("))
+    }
+
+    @Nested
+    @DisplayName("Follow-up dialog that commits the evolutions")
+    inner class FollowUpTests {
+        private fun oneSkill() = mutableListOf(mutableListOf(FakeSkillEvolutionDevice.FakeBlock("Frontier Spirit", optionY = 480.0, dontEvolveY = 620.0)))
+
+        private fun fixture(dir: String, name: String): FixturePng =
+            requireNotNull(javaClass.getResourceAsStream("/fixtures/$dir/$name.png")) { "missing fixture $dir/$name.png" }.use { FixturePng.read(it) }
+
+        private fun evolves(dir: String, name: String): Boolean {
+            val img = fixture(dir, name)
+            return skillEvolutionFollowUpEvolves(SparkPixelSampler { x, y -> img.getRGB(x, y) }, img.width, img.height, 160, 1555)
+        }
+
+        @Test
+        fun `a follow-up whose Confirm is not drawn yet is waited for and confirmed`() {
+            for (pendingFrames in listOf(1, 5)) {
+                val device = FakeSkillEvolutionDevice(oneSkill(), hasFollowUpConfirm = true, followUpPendingFrames = pendingFrames, followUpEvolves = true)
+                val logs = mutableListOf<String>()
+                assertEquals(SkillEvolutionOutcome.Confirmed, SkillEvolutionRunner.resolve(device) { logs += it })
+                assertEquals(1, device.followUpTaps, "pending frames: $pendingFrames")
+                assertTrue(logs.any { it.contains("confirmed follow-up dialog") })
+            }
+        }
+
+        @Test
+        fun `a follow-up that never draws its button hands back once, then ends with a clear reason`() {
+            val picks = SkillEvolutionPicks()
+            val failures =
+                List(2) {
+                    val device = FakeSkillEvolutionDevice(oneSkill(), hasFollowUpConfirm = true, followUpPendingFrames = Int.MAX_VALUE)
+                    val outcome = SkillEvolutionRunner.resolve(device) {}
+                    assertEquals(SkillEvolutionOutcome.FollowUpOpen, outcome)
+                    assertEquals(0, device.followUpTaps)
+                    assertTrue(device.captureCount in 20..30, "captures: ${device.captureCount}")
+                    picks.failureAfter(outcome)
+                }
+            assertEquals(listOf(null, SKILL_EVOLUTION_FOLLOW_UP_STUCK), failures)
+        }
+
+        @Test
+        fun `a follow-up ready only on the last looks is handed back, not failed`() {
+            // 19 looks after Confirm, then the final capture.
+            fun run(pending: Int, tapsNeeded: Int): Pair<SkillEvolutionOutcome, Int> {
+                val device = FakeSkillEvolutionDevice(oneSkill(), hasFollowUpConfirm = true, followUpPendingFrames = pending, followUpTapsNeeded = tapsNeeded)
+                return SkillEvolutionRunner.resolve(device) {} to device.followUpTaps
+            }
+            assertEquals(SkillEvolutionOutcome.Confirmed to 1, run(pending = 18, tapsNeeded = 1), "ready on look 19 and closed by the final capture")
+            assertEquals(SkillEvolutionOutcome.FollowUpOpen to 1, run(pending = 18, tapsNeeded = 2), "ready on look 19 and still closing on the final capture")
+            assertEquals(SkillEvolutionOutcome.FollowUpOpen to 0, run(pending = 19, tapsNeeded = 1), "ready on the final capture")
+        }
+
+        @Test
+        fun `with the setting off an evolving follow-up ready on the final capture is refused, not handed back`() {
+            val device = FakeSkillEvolutionDevice(oneSkill(), hasFollowUpConfirm = true, followUpPendingFrames = 19, followUpEvolves = true)
+            assertTrue(SkillEvolutionRunner.resolve(device, evolveSkills = false) {} is SkillEvolutionOutcome.Failed)
+            assertEquals(0, device.followUpTaps)
+        }
+
+        private fun refuses(picks: SkillEvolutionPicks, evolveSkills: Boolean = true) =
+            refusesSkillEvolutionConfirm(evolveSkills, picks.confirmed, evolves = { true }, confirmVisible = { true })
+
+        @Test
+        fun `a capture that throws after Confirm leaves the follow-up confirmable`() {
+            for (evolveSkills in listOf(true, false)) {
+                val picks = SkillEvolutionPicks()
+                val device = FakeSkillEvolutionDevice(oneSkill(), throwAfterConfirm = true, onConfirmTap = { picks.onConfirmTap(it, evolveSkills) })
+                assertTrue(runCatching { SkillEvolutionRunner.resolve(device, evolveSkills) {} }.isFailure)
+                assertEquals(1, device.confirmTaps)
+                assertEquals(!evolveSkills, refuses(picks, evolveSkills), "setting on: $evolveSkills")
+            }
+        }
+
+        @Test
+        fun `a Confirm tap that did not land does not count as confirmed picks`() {
+            val picks = SkillEvolutionPicks()
+            val refused = FakeSkillEvolutionDevice(oneSkill(), confirmTapDispatched = false, onConfirmTap = { picks.onConfirmTap(it, true) })
+            assertTrue(SkillEvolutionRunner.resolve(refused) {} is SkillEvolutionOutcome.Failed)
+            assertTrue(refuses(picks))
+
+            // Sent but lost: the main dialog is still up, so the navigator enters it again.
+            picks.onConfirmTap(tapped = true, evolveSkills = true)
+            picks.enterDialog()
+            assertTrue(refuses(picks))
+        }
+
+        @Test
+        fun `the runner clears earlier picks only when its own first look still shows the main dialog`() {
+            // Confirm landed, a capture threw, and the follow-up came up before the runner looked again.
+            val landed = SkillEvolutionPicks().apply { onConfirmTap(tapped = true, evolveSkills = true) }
+            val followUp = FakeSkillEvolutionDevice(oneSkill(), hasFollowUpConfirm = true, followUpEvolves = true)
+            followUp.dialogOpen = false
+            followUp.followUpOpen = true
+            assertEquals(SkillEvolutionOutcome.LeftDialog, SkillEvolutionRunner.resolve(followUp, onMainDialog = landed::enterDialog) {})
+            assertFalse(refuses(landed), "the follow-up belongs to the bot's own Confirm")
+
+            // The tap was lost: the main dialog is still there, and stopping before the next Confirm leaves nothing confirmed.
+            val lost = SkillEvolutionPicks().apply { onConfirmTap(tapped = true, evolveSkills = true) }
+            val stillMain = FakeSkillEvolutionDevice(oneSkill(), confirmTapDispatched = false)
+            assertTrue(SkillEvolutionRunner.resolve(stillMain, onMainDialog = lost::enterDialog) {} is SkillEvolutionOutcome.Failed)
+            assertTrue(refuses(lost))
+        }
+
+        @Test
+        fun `the runner's own Confirm tap outlives its look at the main dialog, a tap or first look that throws adds nothing`() {
+            fun run(picks: SkillEvolutionPicks, device: FakeSkillEvolutionDevice) = runCatching { SkillEvolutionRunner.resolve(device, onMainDialog = picks::enterDialog) {} }
+
+            val confirmed = SkillEvolutionPicks()
+            assertTrue(run(confirmed, FakeSkillEvolutionDevice(oneSkill(), onConfirmTap = { confirmed.onConfirmTap(it, true) })).isSuccess)
+            assertFalse(refuses(confirmed), "Confirm landed")
+
+            val landed = SkillEvolutionPicks()
+            assertTrue(run(landed, FakeSkillEvolutionDevice(oneSkill(), throwAfterConfirm = true, onConfirmTap = { landed.onConfirmTap(it, true) })).isFailure)
+            assertFalse(refuses(landed), "the capture after Confirm threw")
+
+            // An earlier Confirm: kept while nothing new is seen, dropped once the main dialog is seen again.
+            val unseen = SkillEvolutionPicks().apply { onConfirmTap(tapped = true, evolveSkills = true) }
+            assertTrue(run(unseen, FakeSkillEvolutionDevice(oneSkill(), throwAfterConfirm = true).apply { confirmTaps = 1 }).isFailure)
+            assertFalse(refuses(unseen), "the first look threw")
+            val seen = SkillEvolutionPicks().apply { onConfirmTap(tapped = true, evolveSkills = true) }
+            assertTrue(run(seen, FakeSkillEvolutionDevice(oneSkill(), onConfirmTap = { error("tap failed") })).isFailure)
+            assertTrue(refuses(seen), "the tap threw")
+        }
+
+        @Test
+        fun `leaving the dialog before Confirm does not count as confirmed picks`() {
+            val picks = SkillEvolutionPicks()
+            val device = FakeSkillEvolutionDevice(oneSkill(), onConfirmTap = { picks.onConfirmTap(it, true) }).apply { stopRequested = true }
+            val outcome = SkillEvolutionRunner.resolve(device) {}
+            assertEquals(SkillEvolutionOutcome.LeftDialog, outcome)
+            assertEquals(null, picks.failureAfter(outcome))
+            assertTrue(refuses(picks))
+        }
+
+        @Test
+        fun `a frame with the Confirmation title and no readable button is pending`() {
+            fun frame(hasDialog: Boolean = true, title: String? = "Confirmation", confirm: Boolean = false, ok: Boolean = false) =
+                skillEvolutionFollowUpFrame(hasDialog, title, confirm, okVisible = { ok }, evolves = { true })
+            assertTrue(frame().isFollowUpPending)
+            assertFalse(frame().isFollowUpConfirmDialog)
+            assertFalse(frame().followUpEvolves)
+            for (ready in listOf(frame(confirm = true), frame(ok = true), frame(title = null, confirm = true))) {
+                assertTrue(ready.isFollowUpConfirmDialog && ready.followUpEvolves && !ready.isFollowUpPending)
+            }
+            for (other in listOf(frame(hasDialog = false), frame(title = null), frame(title = "Connection Error", confirm = true))) {
+                assertFalse(other.isFollowUpPending || other.isFollowUpConfirmDialog)
+            }
+        }
+
+        @Test
+        fun `the generic handler refuses only a visible Confirm on a screen that evolves`() {
+            for (evolves in listOf(true, false)) {
+                for (confirm in listOf(true, false)) {
+                    assertEquals(evolves && confirm, refusesSkillEvolutionConfirm(true, false, { evolves }, { confirm }))
+                    assertFalse(refusesSkillEvolutionConfirm(true, true, { evolves }, { confirm }))
+                }
+            }
+        }
+
+        @Test
+        fun `a post-run screen gets three looks in a row until a reset`() {
+            val looks = PostRunRedetects()
+            assertEquals(listOf(true, true, true, false, false), List(5) { looks.tryAgain() })
+            looks.reset()
+            assertTrue(looks.tryAgain())
+            assertEquals(1, looks.used)
+        }
+
+        @Test
+        fun `with the setting off an evolving follow-up is never confirmed`() {
+            val evolving = FakeSkillEvolutionDevice(oneSkill(), hasFollowUpConfirm = true, followUpEvolves = true)
+            assertTrue(SkillEvolutionRunner.resolve(evolving, evolveSkills = false) {} is SkillEvolutionOutcome.Failed)
+            assertEquals(0, evolving.followUpTaps)
+
+            val plain = FakeSkillEvolutionDevice(oneSkill(), hasFollowUpConfirm = true, followUpEvolves = false)
+            assertEquals(SkillEvolutionOutcome.Confirmed, SkillEvolutionRunner.resolve(plain, evolveSkills = false) {})
+            assertEquals(1, plain.followUpTaps)
+        }
+
+        @Test
+        fun `the live follow-up reads as evolving and ordinary post-run screens do not`() {
+            assertTrue(evolves("postcareer", "skill_evolution_follow_up"))
+            val postCareer =
+                "career_rank rewards_support_cards event_points_rewards_summary quit_game_dialog " +
+                    "skill_evolution_cutin_sliding skill_evolution_cutin_second"
+            val sparks =
+                "sparks_screen confirmation_original confirm_reroll_dialog sparks_rerolled_result keep_confirmation_plain " +
+                    "keep_confirmation_medium3 umamusume_details rating_record spark_selection_intro"
+            val others = postCareer.split(" ").map { "postcareer" to it } + sparks.split(" ").map { "sparks" to it }
+            for ((dir, name) in others) assertFalse(evolves(dir, name), name)
+        }
+
+        @Test
+        fun `only the exact Confirmation title waits as a pending follow-up`() {
+            assertTrue(isSkillEvolutionFollowUpTitle("Confirmation"))
+            for (title in listOf(null, "", "Skill Evolution", "Connection Error", "Date Changed", "Purchase Carats", "Epithet")) assertFalse(isSkillEvolutionFollowUpTitle(title), "$title")
+        }
+
+        @Test
+        fun `the generic handler may confirm evolutions only with the setting on and picks the runner confirmed`() {
+            assertTrue(mayConfirmSkillEvolutionFollowUp(evolveSkills = true, picksConfirmed = true))
+            assertFalse(mayConfirmSkillEvolutionFollowUp(evolveSkills = false, picksConfirmed = true))
+            assertFalse(mayConfirmSkillEvolutionFollowUp(evolveSkills = true, picksConfirmed = false))
+            assertFalse(mayConfirmSkillEvolutionFollowUp(evolveSkills = false, picksConfirmed = false))
+        }
+
+        @Test
+        fun `the generic handler guards evolutions before its buttons and looks again before failing without one`() {
+            val path = "java/com/steve1316/uma_android_automation/CareerLaunchNavigator.kt"
+            val nav =
+                generateSequence(File(System.getProperty("user.dir") ?: ".").absoluteFile) { it.parentFile }
+                    .flatMap { dir -> sequenceOf("android/app/src/main", "app/src/main", "src/main").map { File(dir, "$it/$path") } }
+                    .first { it.isFile }
+                    .readText()
+                    .replace("\r\n", "\n")
+            val handler = nav.substringAfter("private fun handlePostRunResults()").substringBefore("private fun redetectPostRun(")
+            val guard =
+                handler.indexOf(
+                    "if (refusesSkillEvolutionConfirm(evolveSkills, skillEvolutionPicks.confirmed, " +
+                        "{ showsEvolutionsToConfirm(bitmap) }, { ButtonConfirm.check(iu, sourceBitmap = bitmap) })) {\n",
+                )
+            assertTrue(guard in 0 until handler.indexOf("ButtonNext.check(iu, sourceBitmap = bitmap) ->"))
+            val redetect = handler.indexOf("if (redetectPostRun(\"no button on the current screen\")) return TransitionResult.Continue")
+            assertTrue(redetect in 0 until handler.indexOf("could not click any advancement button"))
+            assertTrue(nav.contains("        if (!postRunRedetects.tryAgain()) return false\n"))
+            assertEquals(2, Regex("\n +postRunRedetects.reset\\(\\)\n").findAll(nav).count(), "a state change and a click")
+            assertEquals(1, nav.split("skillEvolutionPicks::enterDialog").size - 1)
+            assertFalse(nav.contains("skillEvolutionPicks.enterDialog()"), "only the runner's own look may clear the picks")
+            for (
+            call in listOf(
+                "        postRunRedetects = PostRunRedetects()\n        skillEvolutionPicks = SkillEvolutionPicks()\n",
+                "SkillEvolutionRunner.resolve(device, evolveSkills = evolveSkills, onMainDialog = skillEvolutionPicks::enterDialog) { MessageLog.i(TAG, it) }\n",
+                "override fun tapConfirm(): Boolean = skillEvolutionPicks.onConfirmTap(ButtonConfirm.click(iu), evolveSkills)\n",
+                "return skillEvolutionFollowUpFrame(hasDialog, title, confirmReady, { ButtonOk.check(iu, sourceBitmap = bitmap) }, { showsEvolutionsToConfirm(bitmap) })\n",
+                "val failure = skillEvolutionPicks.failureAfter(outcome) ?: return TransitionResult.Continue\n",
+                "if (currentState == LaunchScreenState.SKILL_EVOLUTION_DIALOG && skillEvolutionPicks.followUpLeftOpen) {\n",
+            )
+            ) {
+                assertEquals(2, nav.split(call).size, call)
+            }
+        }
+
+        @Test
+        fun `a detected dialog that closed into the cut-ins is looked at again and both cut-ins are tapped`() {
+            // 2026-12-21: detection read the closing follow-up, the handler already saw the first cut-in.
+            var cutInTaps = 0
+            for (name in listOf("skill_evolution_cutin_sliding", "skill_evolution_cutin_second", "career_rank")) {
+                val img = fixture("postcareer", name)
+                val cutIn = PostCareerScreenProbes.isSkillEvolutionCutIn(SparkPixelSampler { x, y -> img.getRGB(x, y) }, img.width, img.height)
+                val state = detectSkillEvolutionScreen(careerLaunchInitiated = false, isDialog = { false }, isCutIn = { cutIn })
+                if (state == LaunchScreenState.SKILL_EVOLUTION_CUT_IN && postEvolutionCutInStep(cutIn) == PostEvolutionCutInStep.TAP) cutInTaps++
+            }
+            assertEquals(2, cutInTaps)
+        }
     }
 
     @Nested

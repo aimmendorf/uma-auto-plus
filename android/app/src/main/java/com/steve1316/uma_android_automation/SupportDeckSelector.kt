@@ -31,6 +31,10 @@ internal object SupportDeckSelector {
      */
     const val MAX_STEPS = 12
 
+    /** More looks after an unreadable one ([readLookingAgain]). */
+    const val LOOK_AGAIN_MAX = 2
+    const val LOOK_AGAIN_SECONDS = 1.0
+
     /** Which deck-selector arrow to tap to move one step toward the requested deck. */
     enum class Direction { LEFT, RIGHT }
 
@@ -188,6 +192,25 @@ internal object SupportDeckSelector {
             current < requested -> Direction.RIGHT
             else -> Direction.LEFT
         }
+
+    /**
+     * One [read], then up to [LOOK_AGAIN_MAX] more while it comes back null (unreadable), [pause] before each. Any value ends
+     * it, a wrong one too, and a stop ends it without another look.
+     */
+    internal fun <T : Any> readLookingAgain(
+        pause: () -> Unit,
+        stopped: () -> Boolean,
+        read: () -> T?,
+    ): T? {
+        var value = read()
+        var looks = 0
+        while (value == null && looks < LOOK_AGAIN_MAX && !stopped()) {
+            looks++
+            pause()
+            value = read()
+        }
+        return value
+    }
 
     /**
      * Read the active deck, navigate toward [requested] with bounded arrow taps -- re-reading fresh

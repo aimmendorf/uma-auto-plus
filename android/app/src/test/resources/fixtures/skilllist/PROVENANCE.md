@@ -29,3 +29,10 @@ Grand Concert careers on two emulator instances, in device colours, cropped with
 
 No × row was on screen in these frames. Each crop holds one skill title and its tile only: no trainer name, rank, ID or
 friend code.
+
+## Learn screen button row
+
+`learn_buttons_nothing_selected.png` and `learn_buttons_one_selected.png` are the 1080x160 band at y 1540 of one
+career-end Learn list, before and after one skill was selected with its plus button. They are ground truth for
+`isSkillListSelectionEmpty`: the game darkens Confirm while nothing is selected and leaves Reset white. MuMu screencaps
+(1080x1920) from December 2026, device colours, pixels unchanged. The band shows the two buttons only.
