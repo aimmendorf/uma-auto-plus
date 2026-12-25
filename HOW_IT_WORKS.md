@@ -992,9 +992,7 @@ because the options change how much of the game the player sees. `QuickModePlann
 to an action and `handleQuickModePrompt` executes it: tap the configured row, verify the radio
 actually moved before confirming, then confirm. A setting the planner cannot honor hands off before
 the career starts, which costs nothing because no TP has been spent yet. The handler is implemented
-for Grand Concert like every other scenario, but it remains live-unproven there: every Grand Concert
-evidence career collected so far resumed an already-in-progress career rather than launching fresh
-through Start Career, so none of them exercised this prompt.
+for Grand Concert like every other scenario.
 
 **Decision engine.** `GrandConcertPolicy` scores an offer and picks what to buy. A song is valued on
 its immediate mastery bonus, its concert bonus multiplied by the turns that remain *after* the bonus
@@ -1602,14 +1600,6 @@ fallback (no recovery owned, none of the planned ones bought), which arms it in 
 objective. Outside these two cases, Manual careers and the `rank` and `sparks` objectives
 never arm it.
 
-Live status: the first armed profile (Grass Wonder (Saintly Jade Cleric) Unity Cup,
-`safe_completion`, Long) completed a supervised career with the gate evaluated at five spend
-sessions: `recoveryRuleActive=true` and `recoveryRequired=false` in every record, satisfied
-once by the session's own planned selection (Deep Breaths in the working set while the plan
-bought Cooldown) and otherwise by recoveries already owned from earlier planned purchases.
-The injection-purchase arm has not fired live -- no shipped profile genuinely lacks a planned
-or owned recovery -- so that arm's coverage remains the deterministic fixture suite.
-
 ### Evolved skills
 
 Some gold skills show a "Ready to evolve!" ribbon on the skill list once the trainee meets their
@@ -1633,7 +1623,12 @@ in Campaign: by the time the SPARKS screen appears the career task has already r
 spend half is the older feature: the opt-in `runQueue.enableSparkReroll` prices a 30 TP
 redraw with `SparkRerollPolicy` (verified band odds; a 2/3-star blue is never re-gambled) and
 completes the spend through the Confirm Reroll dialog, with the TP-restore ladder and the
-session cap shared with the career-start restore.
+session cap shared with the career-start restore. A Turf pink is never protected, because it helps
+no child, and the chooser does not count it as a matched pink (`isTurfAptitude`). Before paying, the
+bot reads the original set a second time; if that read does not reach the end, or differs in row
+count, kinds or stars, it keeps the original and spends nothing (`sparkReadsAgree`). The SPARKS list
+is read only on screens with a 16:9 or taller shape. Every capture is resized to 1080 wide first, so
+720x1280 and 1440x2560 count too. On a wider shape the rolled set is kept, with no reroll.
 
 Everything after the spend is the selection chooser. The game moves through four screens:
 the "Sparks Rerolled" result (the redrawn set + Next), a "Spark Selection" intro dialog, a
@@ -1745,10 +1740,13 @@ There are **three** live pill variants on that Confirmation dialog, not two. Bes
 career ends on carries a plain `Sparks` pill. It has its own state, `SPARKS_KEEP_CONFIRMATION`,
 because it names no side and none of the winner-header logic applies to it: confirming it is
 lossless (there is no second set), so it auto-confirms once a live transaction proves no 30 TP
-was committed and the dialog's own list has been read completely -- that read is the kept
-record, and it is cross-checked against the original read when one is complete. A plain pill
-after a confirmed spend, a side-named pill on a career that never spent, an unreadable dialog
-list, or a missing transaction all block instead. The first hardened build knew only the two
+was committed. When the dialog's list is read completely, that read is the kept record, and it
+is cross-checked against the original read when one is complete. When the list cannot be read to
+its end, but the original read was complete and no star mismatch came before, it is read once more: the
+bot then confirms, and records the original read, if neither partial read contradicts it and the second
+one got at least one readable row (`incompleteKeepDialogVerdict`). A plain pill after a confirmed spend,
+a `Rerolled Sparks` pill on a career that never spent, a dialog list that stays unreadable otherwise, or a
+missing transaction all block instead. The first hardened build knew only the two
 side names, classified this dialog as "not provably Original", and stopped a completed live
 career with a message claiming the header named the rerolled set; it said `Sparks`.
 
@@ -1782,20 +1780,6 @@ can never lose anything. On success the corpus gains the `rerolled` and `kept` s
 `type:"spark_choice"` record (career token, transaction id, both score breakdowns, chosen
 side, verified header, read completeness, spend facts); older sparks records keep their
 schema untouched.
-
-Live status: implemented against the capture set and fully replay-tested offline, with two
-supervised careers behind it. The first (2026-07-19) never reached the chooser -- the
-transaction had been destroyed by the launch-Home clear described above -- but proved the
-fail-safes. The second (2026-07-20), on the corrected lifecycle, proved the spend path end
-to end: the transaction survived the launch's Home pass, the original set was read
-completely, the EV gate priced and spent exactly 30 TP through the verified Confirm Reroll
-dialog, the rerolled set was read completely, and every dedicated state detected in order.
-It then exposed the chevron-tap defect at the pager (two aimed taps, zero page changes) and
-blocked exactly as designed: no Confirm, no Cancel, dialog preserved, records correct. That
-defect is what the swipe navigation above replaces. Still unproven live: the swipe's actual
-page change, winner scoring on live data, the verified-winner Confirm, the confirmation-pill
-check, the kept and choice records on a spend career, and the no-spend keep confirmation --
-all supervised territory for the next career.
 
 ## 16. The Start Persistence Barrier
 
