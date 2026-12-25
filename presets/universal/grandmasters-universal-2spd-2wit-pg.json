@@ -1,0 +1,228 @@
+{
+  "kind": "uma-auto-plus.custom-preset",
+  "schemaVersion": 1,
+  "exportedAt": "2026-12-22T00:00:00.000Z",
+  "preset": {
+    "id": "gm_universal_2spd_2wit_pg",
+    "schemaVersion": 1,
+    "name": "Grandmasters - Universal (2 Spd / 2 Wit / 1 Guts / P&G)",
+    "traineeName": "",
+    "scenario": "Grandmasters",
+    "notes": "Universal (Any Trainee) Grandmasters template calibrated from top 2 Speed (Kitasan/Maruzensky/Fukukitaru) + 2 Wit (Ramonu/Fine Motion) + Haru Urara Guts + Progenitors and Guides runs.",
+    "overrides": {
+      "general": {
+        "scenario": "Grandmasters",
+        "enablePopupCheck": false,
+        "enableDatingSchedule": false,
+        "datingSchedulePreset": "custom",
+        "recreationTurns": [],
+        "purePassionTurn": -1,
+        "recreationTotalOutings": 5,
+        "enableRecreationCatchUp": true
+      },
+      "training": {
+        "trainingBlacklist": [],
+        "statPrioritization": [
+          "Speed",
+          "Wit",
+          "Guts",
+          "Power",
+          "Stamina"
+        ],
+        "maximumFailureChance": 15,
+        "manualStatCap": 1500,
+        "disableTrainingOnMaxedStat": true,
+        "focusOnSparkStatTarget": [],
+        "enableRainbowTrainingBonus": true,
+        "enablePrioritizeNearMaxFriendship": true,
+        "preferredDistanceOverride": "Auto",
+        "mustRestBeforeSummer": true,
+        "enableRiskyTraining": true,
+        "riskyTrainingMinStatGain": 35,
+        "riskyTrainingMaxFailureChance": 22,
+        "trainWitDuringFinale": true,
+        "enablePrioritizeSkillHints": true,
+        "enableTrainingLevelWeighting": true,
+        "moodFloor": "Great"
+      },
+      "trainingStatTarget": {
+        "trainingSprintStatTarget_speedStatTarget": 1500,
+        "trainingSprintStatTarget_staminaStatTarget": 500,
+        "trainingSprintStatTarget_powerStatTarget": 1150,
+        "trainingSprintStatTarget_gutsStatTarget": 1050,
+        "trainingSprintStatTarget_witStatTarget": 1200,
+        "trainingMileStatTarget_speedStatTarget": 1500,
+        "trainingMileStatTarget_staminaStatTarget": 600,
+        "trainingMileStatTarget_powerStatTarget": 1150,
+        "trainingMileStatTarget_gutsStatTarget": 1050,
+        "trainingMileStatTarget_witStatTarget": 1200,
+        "trainingMediumStatTarget_speedStatTarget": 1500,
+        "trainingMediumStatTarget_staminaStatTarget": 750,
+        "trainingMediumStatTarget_powerStatTarget": 1150,
+        "trainingMediumStatTarget_gutsStatTarget": 1050,
+        "trainingMediumStatTarget_witStatTarget": 1200,
+        "trainingLongStatTarget_speedStatTarget": 1500,
+        "trainingLongStatTarget_staminaStatTarget": 1000,
+        "trainingLongStatTarget_powerStatTarget": 1050,
+        "trainingLongStatTarget_gutsStatTarget": 950,
+        "trainingLongStatTarget_witStatTarget": 1150
+      },
+      "racing": {
+        "enableFarmingFans": false,
+        "ignoreConsecutiveRaceWarning": false,
+        "ignoreLowEnergyRacingBlock": false,
+        "daysToRunExtraRaces": 5,
+        "enableFreeRaceRetry": true,
+        "enableCompleteCareerOnFailure": true,
+        "enableForceRacing": false,
+        "enableUserInGameRaceAgenda": false,
+        "limitRacesToInGameAgenda": false,
+        "skipSummerTrainingForAgenda": false,
+        "selectedUserAgenda": "Agenda 1",
+        "customAgendaTitle": "",
+        "enableRacingPlan": false,
+        "enableMandatoryRacingPlan": false,
+        "racingPlan": "",
+        "minFansThreshold": 0,
+        "preferredTerrain": "Any",
+        "preferredGrades": [
+          "G1",
+          "G2",
+          "G3"
+        ],
+        "preferredDistances": [
+          "Short",
+          "Mile",
+          "Medium",
+          "Long"
+        ],
+        "lookAheadDays": 10,
+        "smartRacingCheckInterval": 2,
+        "juniorYearRaceStrategy": "Default",
+        "originalRaceStrategy": "Default",
+        "minimumQualityThreshold": 50,
+        "timeDecayFactor": 0.7,
+        "improvementThreshold": 50
+      },
+      "skills": {
+        "skillSpendObjective": "rank",
+        "preferredRunningStyle": "inherit",
+        "preferredTrackDistance": "inherit",
+        "preferredTrackSurface": "no_preference",
+        "skipDoubleCircleUpgrades": true,
+        "plans": {
+          "skillPointCheck": {
+            "enabled": true,
+            "strategy": "optimize_skills",
+            "enableBuyInheritedUniqueSkills": false,
+            "enableBuyNegativeSkills": false,
+            "buyReadyToEvolve": true,
+            "plan": ""
+          },
+          "preFinals": {
+            "enabled": false,
+            "strategy": "default",
+            "enableBuyInheritedUniqueSkills": false,
+            "enableBuyNegativeSkills": false,
+            "buyReadyToEvolve": true,
+            "plan": ""
+          },
+          "careerComplete": {
+            "enabled": true,
+            "strategy": "optimize_skills",
+            "enableBuyInheritedUniqueSkills": true,
+            "enableBuyNegativeSkills": false,
+            "buyReadyToEvolve": true,
+            "plan": ""
+          }
+        }
+      },
+      "trainingEvent": {
+        "enablePrioritizeEnergyOptions": true,
+        "specialEventOverrides": {
+          "New Year's Resolutions": {
+            "selectedOption": "Option 2: Energy +20",
+            "requiresConfirmation": false
+          },
+          "New Year's Shrine Visit": {
+            "selectedOption": "Option 1: Energy +30",
+            "requiresConfirmation": false
+          },
+          "Victory!": {
+            "selectedOption": "Option 2: Energy -5/-20 and random stat gain",
+            "requiresConfirmation": false
+          },
+          "Solid Showing": {
+            "selectedOption": "Option 1: Energy -15 and random stat gain",
+            "requiresConfirmation": false
+          },
+          "Defeat": {
+            "selectedOption": "Option 1: Energy -25 and random stat gain",
+            "requiresConfirmation": false
+          },
+          "Get Well Soon!": {
+            "selectedOption": "Option 2: (Random) Mood -1 / Stat decrease / Get Practice Poor negative status",
+            "requiresConfirmation": false
+          },
+          "Don't Overdo It!": {
+            "selectedOption": "Option 1: Energy +10 / Mood -2 / Stat decrease / Get Practice Poor negative status",
+            "requiresConfirmation": false
+          },
+          "Extra Training": {
+            "selectedOption": "Option 2: Energy +5",
+            "requiresConfirmation": false
+          },
+          "Acupuncture (Just an Acupuncturist, No Worries! ☆)": {
+            "selectedOption": "Option 3: Energy recovery + Heal all negative status effects",
+            "requiresConfirmation": false
+          },
+          "Etsuko's Exhaustive Coverage": {
+            "selectedOption": "Option 2: Energy Down / Gain skill points",
+            "requiresConfirmation": false
+          },
+          "A Team at Last": {
+            "selectedOption": "Default",
+            "requiresConfirmation": false
+          }
+        },
+        "characterEventOverrides": {},
+        "supportEventOverrides": {
+          "Progenitors and Guides|Running with Mother Nature": 1,
+          "Progenitors and Guides|Mother Nature's Teachings": 1,
+          "Progenitors and Guides|A Goddess's Love, Vast as the Sea": 0,
+          "Progenitors and Guides|A Goddess's Love, Deep Yet Stern": 1,
+          "Progenitors and Guides|Watch Closely, Rookie": 1,
+          "Progenitors and Guides|Chin Up, Rookie": 1,
+          "Progenitors and Guides|The Two I Trust": 2,
+          "Progenitors and Guides|From Goddesses to Students": 1,
+          "Mejiro Ramonu|A Single Glance": 1,
+          "Mejiro Ramonu|To Best Serve": 0,
+          "Mejiro Ramonu|(❯)\nEyes of Tanzanite": 0,
+          "Kitasan Black|Ah, Friendship": 1,
+          "Kitasan Black|Ah, Home Sweet Home": 1,
+          "Kitasan Black|(❯❯)\nPaying It Forward": 0,
+          "Maruzensky|For an Adorable Younger Student": 1,
+          "Maruzensky|Drive Destination": 0,
+          "Matikanefukukitaru|(❯)\nMystery Fortune Ritual!": 0,
+          "Matikanefukukitaru|(❯❯)\nFortune Favors the Friends!": 0,
+          "Matikanefukukitaru|Maximum Spirituality": 0,
+          "Matikanefukukitaru|When Piety and Kindness Intersect": 1,
+          "Matikanefukukitaru|(❯❯)\nGuidance and Friends": 0,
+          "Fine Motion|Wonderful New Shoes": 0,
+          "Fine Motion|Reminiscent Clover": 0,
+          "Fine Motion|(❯)\nLovely Training Weather ♪": 2,
+          "Nakayama Festa|Sundown Showdown": 0,
+          "Nakayama Festa|Sundown Solo Supper": 0,
+          "Nakayama Festa|(❯)\nNight of Ill Portent": 0,
+          "Nakayama Festa|(❯❯)\nEat 'Em and Weep": 0,
+          "Haru Urara|Urara's ☆ Study Review": 0,
+          "Haru Urara|Urara's ☆ Long Shot Dash!": 1,
+          "Haru Urara|(❯❯)\nThe Theme's Decided!": 0
+        },
+        "scenarioEventOverrides": {}
+      }
+    },
+    "createdAt": "2026-12-22T00:00:00.000Z",
+    "updatedAt": "2026-12-22T00:00:00.000Z"
+  }
+}

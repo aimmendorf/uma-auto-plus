@@ -1,0 +1,240 @@
+{
+  "kind": "uma-auto-plus.custom-preset",
+  "schemaVersion": 1,
+  "exportedAt": "2026-12-22T00:00:00.000Z",
+  "preset": {
+    "id": "cm23_grass_wonder_dominator",
+    "schemaVersion": 1,
+    "name": "CM23 Pisces Cup - Grass Wonder Late Dominator",
+    "traineeName": "Grass Wonder",
+    "scenario": "Grandmasters",
+    "notes": "CM23 Pisces Cup (Nakayama Turf 2000m Medium, Right, Firm, Spring, Sunny) Late Surger hybrid Dominator preset for Grass Wonder in Grandmasters.",
+    "overrides": {
+      "general": {
+        "scenario": "Grandmasters",
+        "enablePopupCheck": false,
+        "enableDatingSchedule": false,
+        "datingSchedulePreset": "custom",
+        "recreationTurns": [],
+        "purePassionTurn": -1,
+        "recreationTotalOutings": 5,
+        "enableRecreationCatchUp": true
+      },
+      "training": {
+        "trainingBlacklist": [],
+        "statPrioritization": [
+          "Speed",
+          "Wit",
+          "Guts",
+          "Power",
+          "Stamina"
+        ],
+        "maximumFailureChance": 15,
+        "manualStatCap": 1500,
+        "disableTrainingOnMaxedStat": true,
+        "focusOnSparkStatTarget": [],
+        "enableRainbowTrainingBonus": true,
+        "enablePrioritizeNearMaxFriendship": true,
+        "preferredDistanceOverride": "Medium",
+        "mustRestBeforeSummer": true,
+        "enableRiskyTraining": true,
+        "riskyTrainingMinStatGain": 35,
+        "riskyTrainingMaxFailureChance": 22,
+        "trainWitDuringFinale": true,
+        "enablePrioritizeSkillHints": true,
+        "enableTrainingLevelWeighting": true,
+        "moodFloor": "Great"
+      },
+      "trainingStatTarget": {
+        "trainingSprintStatTarget_speedStatTarget": 1500,
+        "trainingSprintStatTarget_staminaStatTarget": 660,
+        "trainingSprintStatTarget_powerStatTarget": 1100,
+        "trainingSprintStatTarget_gutsStatTarget": 900,
+        "trainingSprintStatTarget_witStatTarget": 1100,
+        "trainingMileStatTarget_speedStatTarget": 1500,
+        "trainingMileStatTarget_staminaStatTarget": 660,
+        "trainingMileStatTarget_powerStatTarget": 1100,
+        "trainingMileStatTarget_gutsStatTarget": 900,
+        "trainingMileStatTarget_witStatTarget": 1100,
+        "trainingMediumStatTarget_speedStatTarget": 1500,
+        "trainingMediumStatTarget_staminaStatTarget": 660,
+        "trainingMediumStatTarget_powerStatTarget": 1100,
+        "trainingMediumStatTarget_gutsStatTarget": 900,
+        "trainingMediumStatTarget_witStatTarget": 1100,
+        "trainingLongStatTarget_speedStatTarget": 1500,
+        "trainingLongStatTarget_staminaStatTarget": 660,
+        "trainingLongStatTarget_powerStatTarget": 1100,
+        "trainingLongStatTarget_gutsStatTarget": 900,
+        "trainingLongStatTarget_witStatTarget": 1100
+      },
+      "racing": {
+        "enableFarmingFans": false,
+        "ignoreConsecutiveRaceWarning": false,
+        "ignoreLowEnergyRacingBlock": false,
+        "daysToRunExtraRaces": 5,
+        "enableFreeRaceRetry": true,
+        "enableCompleteCareerOnFailure": true,
+        "enableForceRacing": false,
+        "enableUserInGameRaceAgenda": false,
+        "limitRacesToInGameAgenda": false,
+        "skipSummerTrainingForAgenda": false,
+        "selectedUserAgenda": "Agenda 1",
+        "customAgendaTitle": "",
+        "enableRacingPlan": false,
+        "enableMandatoryRacingPlan": false,
+        "racingPlan": "",
+        "minFansThreshold": 0,
+        "preferredTerrain": "Turf",
+        "preferredGrades": [
+          "G1",
+          "G2",
+          "G3"
+        ],
+        "preferredDistances": [
+          "Medium"
+        ],
+        "lookAheadDays": 10,
+        "smartRacingCheckInterval": 2,
+        "juniorYearRaceStrategy": "Late",
+        "originalRaceStrategy": "Late",
+        "minimumQualityThreshold": 50,
+        "timeDecayFactor": 0.7,
+        "improvementThreshold": 50
+      },
+      "skills": {
+        "preferredRunningStyle": "late_surger",
+        "preferredTrackDistance": "medium",
+        "preferredTrackSurface": "turf",
+        "skipDoubleCircleUpgrades": true,
+        "plans": {
+          "skillPointCheck": {
+            "enabled": true,
+            "strategy": "default",
+            "enableBuyInheritedUniqueSkills": false,
+            "enableBuyNegativeSkills": false,
+            "plan": "201112,201102,201611,201661,202532,200332,201392,201382,201651,201591,200462,200362,200512,200612",
+            "buyReadyToEvolve": true
+          },
+          "preFinals": {
+            "enabled": false,
+            "strategy": "default",
+            "enableBuyInheritedUniqueSkills": false,
+            "enableBuyNegativeSkills": false,
+            "plan": "100271,100591,200601,201151,200602,200154,202551,200491,100061,100041,201152,202531,200331,210261,210281,202031,200511,200611,200461,200492,200012,200172,200152,200042,201542,200132,200212,201641,201392,201112,201382,201102,202532,202032,201591,201661,201651,201611,200462,200332,200512,200362,200612,201581,200352",
+            "buyReadyToEvolve": true
+          },
+          "careerComplete": {
+            "enabled": true,
+            "strategy": "optimize_skills",
+            "enableBuyInheritedUniqueSkills": false,
+            "enableBuyNegativeSkills": false,
+            "plan": "100271,100591,200601,201151,200602,200154,202551,200491,100061,100041,201152,202531,200331,210261,210281,202031,200511,200611,200461,200492,200012,200172,200152,200042,201542,200132,200212,201641,201392,201112,201382,201102,202532,202032,201591,201661,201651,201611,200462,200332,200512,200362,200612,201581,200352",
+            "buyReadyToEvolve": true
+          }
+        }
+      },
+      "trainingEvent": {
+        "enablePrioritizeEnergyOptions": true,
+        "specialEventOverrides": {
+          "New Year's Resolutions": {
+            "selectedOption": "Option 2: Energy +20",
+            "requiresConfirmation": false
+          },
+          "New Year's Shrine Visit": {
+            "selectedOption": "Option 1: Energy +30",
+            "requiresConfirmation": false
+          },
+          "Victory!": {
+            "selectedOption": "Option 2: Energy -5/-20 and random stat gain",
+            "requiresConfirmation": false
+          },
+          "Solid Showing": {
+            "selectedOption": "Option 1: Energy -15 and random stat gain",
+            "requiresConfirmation": false
+          },
+          "Defeat": {
+            "selectedOption": "Option 1: Energy -25 and random stat gain",
+            "requiresConfirmation": false
+          },
+          "Get Well Soon!": {
+            "selectedOption": "Option 2: (Random) Mood -1 / Stat decrease / Get Practice Poor negative status",
+            "requiresConfirmation": false
+          },
+          "Don't Overdo It!": {
+            "selectedOption": "Option 1: Energy +10 / Mood -2 / Stat decrease / Get Practice Poor negative status",
+            "requiresConfirmation": false
+          },
+          "Extra Training": {
+            "selectedOption": "Option 2: Energy +5",
+            "requiresConfirmation": false
+          },
+          "Acupuncture (Just an Acupuncturist, No Worries! ☆)": {
+            "selectedOption": "Option 3: Energy recovery + Heal all negative status effects",
+            "requiresConfirmation": false
+          },
+          "Etsuko's Exhaustive Coverage": {
+            "selectedOption": "Option 2: Energy Down / Gain skill points",
+            "requiresConfirmation": false
+          },
+          "A Team at Last": {
+            "selectedOption": "Default",
+            "requiresConfirmation": false
+          }
+        },
+        "characterEventOverrides": {
+          "Grass Wonder|A Warrior's Spirit": 1,
+          "Grass Wonder|Whimsical Encounter": 1,
+          "Grass Wonder|Everlasting Game": 0,
+          "Grass Wonder|Errands Have Perks": 1,
+          "Grass Wonder|Beauteaful": 0,
+          "Grass Wonder|Tracen Karuta Queen": 0,
+          "Grass Wonder|In Search of Refreshment": 1,
+          "Grass Wonder|Together for Tea": 1,
+          "Grass Wonder|Yamato Nadeshiko": 1,
+          "Grass Wonder|Childhoods Apart": 1,
+          "Grass Wonder|Nadeshiko Gal": 2,
+          "Grass Wonder|Childhood Dream": 0,
+          "Grass Wonder|Flower Vase": 1,
+          "Grass Wonder|At Summer Camp (Year 2)": 0,
+          "Grass Wonder|Dance Lesson": 0,
+          "Grass Wonder|Hidden Meaning": 1,
+          "Grass Wonder|Principles": 0,
+          "Grass Wonder|Hate to Lose": 0,
+          "Grass Wonder|Etsuko's Exhaustive Coverage (G1)": 1,
+          "Grass Wonder|Etsuko's Exhaustive Coverage (G2/G3)": 1,
+          "Grass Wonder|Etsuko's Exhaustive Coverage (Pre/OP)": 1,
+          "Grass Wonder|Failed training (Get Well Soon!)": 1,
+          "Grass Wonder|Failed training (Don't Overdo It!)": 0
+        },
+        "supportEventOverrides": {
+          "Progenitors and Guides|Running with Mother Nature": 1,
+          "Progenitors and Guides|Mother Nature's Teachings": 1,
+          "Progenitors and Guides|A Goddess's Love, Vast as the Sea": 0,
+          "Progenitors and Guides|A Goddess's Love, Deep Yet Stern": 1,
+          "Progenitors and Guides|Watch Closely, Rookie": 1,
+          "Progenitors and Guides|Chin Up, Rookie": 1,
+          "Progenitors and Guides|The Two I Trust": 2,
+          "Progenitors and Guides|From Goddesses to Students": 1,
+          "Mejiro Ramonu|A Single Glance": 1,
+          "Mejiro Ramonu|To Best Serve": 0,
+          "Mejiro Ramonu|(❯)\nEyes of Tanzanite": 0,
+          "Maruzensky|For an Adorable Younger Student": 1,
+          "Maruzensky|Drive Destination": 0,
+          "Haru Urara|Urara's ☆ Study Review": 0,
+          "Haru Urara|Urara's ☆ Long Shot Dash!": 1,
+          "Haru Urara|(❯❯)\nThe Theme's Decided!": 0,
+          "Kitasan Black|Ah, Friendship": 1,
+          "Kitasan Black|Ah, Home Sweet Home": 1,
+          "Kitasan Black|(❯❯)\nPaying It Forward": 0,
+          "Nakayama Festa|Sundown Showdown": 0,
+          "Nakayama Festa|Sundown Solo Supper": 0,
+          "Nakayama Festa|(❯)\nNight of Ill Portent": 0,
+          "Nakayama Festa|(❯❯)\nEat 'Em and Weep": 0
+        },
+        "scenarioEventOverrides": {}
+      }
+    },
+    "createdAt": "2026-12-22T00:00:00.000Z",
+    "updatedAt": "2026-12-22T00:00:00.000Z"
+  }
+}
