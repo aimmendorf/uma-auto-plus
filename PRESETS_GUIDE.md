@@ -25,7 +25,7 @@ card you want.
 A preset overwrites the settings it ships and leaves the rest of your configuration alone. In
 particular, these survive a preset switch:
 
-- **Debug Mode and your Discord bot token and user ID.** Presets never touch either.
+- **Debug Mode and your Discord bot token and user ID.** Presets never touch them.
 - **Your skill-spend timing.** The threshold and on/off switch in Skill Settings are yours, not the
   preset's.
 - **Your device and display settings, and your own stop points.** The Wait Delay and Dialog Wait

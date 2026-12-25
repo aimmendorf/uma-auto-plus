@@ -1626,8 +1626,9 @@ completes the spend through the Confirm Reroll dialog, with the TP-restore ladde
 session cap shared with the career-start restore. A Turf pink is never protected, because it helps
 no child, and the chooser does not count it as a matched pink (`isTurfAptitude`). Before paying, the
 bot reads the original set a second time; if that read does not reach the end, or differs in row
-count, kinds or stars, it keeps the original and spends nothing (`sparkReadsAgree`). The SPARKS list is read only on screens
-1080 wide and at least 1920 tall: on any other screen the rolled set is kept, with no reroll.
+count, kinds or stars, it keeps the original and spends nothing (`sparkReadsAgree`). The SPARKS list
+is read only on screens with a 16:9 or taller shape. Every capture is resized to 1080 wide first, so
+720x1280 and 1440x2560 count too. On a wider shape the rolled set is kept, with no reroll.
 
 Everything after the spend is the selection chooser. The game moves through four screens:
 the "Sparks Rerolled" result (the redrawn set + Next), a "Spark Selection" intro dialog, a
@@ -1741,11 +1742,11 @@ because it names no side and none of the winner-header logic applies to it: conf
 lossless (there is no second set), so it auto-confirms once a live transaction proves no 30 TP
 was committed. When the dialog's list is read completely, that read is the kept record, and it
 is cross-checked against the original read when one is complete. When the list cannot be read to
-its end, it is read once more: the bot still confirms, and records the original read, if the
-original read was complete, no star mismatch came before, neither partial read contradicts it and
-the second one got at least one row (`incompleteKeepDialogVerdict`). A plain pill after a confirmed
-spend, a side-named pill on a career that never spent, a dialog list that stays unreadable
-otherwise, or a missing transaction all block instead. The first hardened build knew only the two
+its end, but the original read was complete and no star mismatch came before, it is read once more: the
+bot then confirms, and records the original read, if neither partial read contradicts it and the second
+one got at least one readable row (`incompleteKeepDialogVerdict`). A plain pill after a confirmed spend,
+a `Rerolled Sparks` pill on a career that never spent, a dialog list that stays unreadable otherwise, or a
+missing transaction all block instead. The first hardened build knew only the two
 side names, classified this dialog as "not provably Original", and stopped a completed live
 career with a message claiming the header named the rerolled set; it said `Sparks`.
 

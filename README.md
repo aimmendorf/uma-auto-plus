@@ -29,8 +29,8 @@ Built on [steve1316's uma-android-automation](https://github.com/steve1316/uma-a
 | **Knows five scenarios** | URA Finale, Unity Cup, Trackblazer, Grand Concert and Grandmasters |
 | **Brings the builds** | 600 presets: 120 trainee cards, each with a build for every scenario |
 | **Runs a queue** | 2 to 20 careers in a row, with one trainee or several in turn |
-| **Keeps going overnight** | Gets past the daily reset, lost connections and a frozen game |
-| **Does your dailies** | Optional: Daily Races, Team Trials, Missions and Presents, the Club item request, Daily Sales |
+| **Keeps going overnight** | Gets past the daily reset and lost connections, and restarts a frozen game (up to Android 13) |
+| **Does your dailies** | Optional, after the last career: Missions and Presents, the Club item request, Daily Sales |
 | **Shows its progress** | Optional: a live dashboard in your PC's browser |
 
 <p align="center">
@@ -64,18 +64,18 @@ It is free, with no ads, no account and no paid version.
 
 | Problem | What the bot does |
 |---|---|
-| The game freezes in a career | Restarts the game |
+| The game freezes in a career | Restarts it. On Android 14 or newer it can only bring the game back to the front; if it stays frozen, the queue stops and asks you to close and reopen it |
 | The connection drops in a career | Retries for up to 20 minutes |
 | The connection drops between careers | Retries for up to about 9 minutes |
 | The daily reset, notices or a loading screen | Gets past them in most cases and goes on |
-| A session error with no career in progress | Goes back in through the title screen |
+| A session error with no career in progress | Goes back in through the title screen, once per launch. A second session error stops the queue |
 | A session error during a career | Stops the queue |
 | A screen that sells Carats | Stops the queue and does not touch it |
-| A run ends with an error | Plays it once more (at most twice per Start). If its career is then still unfinished, the queue stops and keeps it |
-| A run is stuck | Gives up after the time limit you set |
+| A run ends with an error | Plays that run once more, at most two such repeats per Start. If its career is still unfinished after that, the queue stops and keeps it |
+| A run is stuck | Gives up after the time limit you set (3 hours by default) |
 | The emulator switches off the Accessibility service | Switches it back on, if you gave it [the permission](#4-allow-what-android-asks) |
 
-After an interruption, **Start** goes on with the queue for 24 hours, as long as your settings and the number of runs are the same. [Troubleshooting](TROUBLESHOOTING.md) explains each case.
+After an interruption, **Start** goes on with the queue if the last run began less than 24 hours ago and your settings and the number of runs are the same. [Troubleshooting](TROUBLESHOOTING.md) explains each case.
 
 </details>
 
@@ -107,7 +107,7 @@ Tested versions: MuMu Player 12.0 (6.5.6.0) with Android 12, and BlueStacks 5 Pi
 2. **No such setting?** Force it with the [resolution steps](#to-set-the-phones-resolution-to-1080p-faster-and-more-accurate).
 3. **Restart UMA Auto+** if the floating button was showing while you changed the resolution.
 
-Without the change, the app warns you and still tries. Full careers finished on MuMu at 720x1280 and 1440x2560 (240 DPI). Other phones are not tested, and Grand Concert does not start. The `Basic Template Matching Test` under `Settings` > `Go to Debug Settings` > `Debug Tests` can find a custom scale that works.
+Without the change, the app warns you and still tries. Full careers finished on MuMu at 720x1280 and 1440x2560 (240 DPI). Other phones are not tested, and Grand Concert does not start. The option `Start Basic Template Matching Test` under `Settings` > `Go to Debug Settings` > `Debug Tests` can find a custom scale that works. Open the training menu of a career before you start it.
 
 </details>
 
@@ -123,7 +123,7 @@ Download the file for your device from the [latest release](https://github.com/l
 | Windows emulators with an x86 image, such as MuMu and BlueStacks | `x86_64` |
 | Older 32-bit devices | `armeabi-v7a` |
 
-Not sure? Try `arm64-v8a` first. The wrong file fails to install and does no harm.
+Not sure? On a phone, try `arm64-v8a` first. If Android refuses it, take `armeabi-v7a`. On MuMu take `x86_64`: the phone file can install there too, but it runs slower.
 
 > [!IMPORTANT]
 > Download only from this repository's releases. Before you install, compare the file's SHA-256 with the one GitHub shows next to it.
@@ -132,7 +132,7 @@ Later versions [install from inside the app](TROUBLESHOOTING.md#updating-from-in
 
 ### 2. Pick a trainee
 
-On **Home**, pick a trainee preset. It sets the scenario and the build. You can also choose a scenario and set up training, racing and skills yourself.
+On **Home**, tap **Select Trainee Preset...**, pick a trainee you own in the game, then tap **Apply** on the scenario you want. The preset sets the scenario and the build. You can also choose a scenario and set up training, racing and skills yourself.
 
 <img src="docs/assets/readme-preset-picker.webp" alt="The Select Trainee list in UMA Auto+, with a label for each of the five scenarios beside every trainee." width="450">
 
@@ -176,10 +176,10 @@ Then Android asks to capture the screen. Choose **Entire screen** if it offers a
 
    | Screen | What the bot does |
    |---|---|
-   | **The game's Home screen** | Starts a career itself: trainee, deck, borrowed card, Start Career (needs Run Queue, which is on by default) |
+   | **The game's Home screen** | Starts a career itself: trainee, parents (the game's Auto-Select), deck, borrowed card, Start Career (needs **Reuse Last Launch Setup**, which is on by default) |
    | **The training menu of a career** (Rest, Training, Skills, Races) | Plays on from there |
 
-3. Tap the floating button. You can walk away now.
+3. Tap the floating button. You can walk away now. To stop, tap it again or press **Stop** on **Home**. In a queue, **Skip Run** on **Home** ends only the current run: its career stays in the game, and the next run plays it on.
 
 <img src="docs/assets/readme-floating-button.webp" alt="The career training menu with the floating UMA Auto+ button, circled in gold, at the top above the goal banner." width="270">
 
@@ -194,11 +194,11 @@ UMA Auto+ is a personal fork. All original credit goes to [steve1316](https://gi
 
 | | From steve1316 | Added by UMA Auto+ |
 |---|---|---|
-| **Playing a career** | Screen and text reading, the scoring of training, races and events, and the framework for URA Finale, Unity Cup and Trackblazer | Skill buying by value, race prediction reading, Unity Cup opponent choice, Trackblazer tuning, its own Grand Concert, Grandmasters |
+| **Playing a career** | Screen and text reading, the scoring of training, races and events, and the framework for URA Finale, Unity Cup and Trackblazer | A skill plan that finds the best set for your points, single-star race predictions, finer Unity Cup opponent scoring, Trackblazer tuning, its own Grand Concert and its own Grandmasters |
 | **Around a career** | Support-card dating schedule | Run queue, trainee rotation, overnight recovery, safer career launches, spark reroll |
 | **The app** | The app itself, its Settings screens, training profiles, Racing Plan, Stop at Date | 600 presets with a picker, career results history |
 
-steve1316's app keeps growing. It now plays Grand Concert (as Grand Live), chains careers, clears dailies and has its own race solver. UMA Auto+ takes over selected changes by hand, so it does not have everything. For the newest upstream features, use the [upstream app](https://github.com/steve1316/uma-android-automation). This fork started from version 5.4.8.
+steve1316's app keeps growing. It now plays Grand Concert (as Grand Live) and Grandmasters, chains careers, clears dailies and has its own race solver. UMA Auto+ takes over selected changes by hand, so it does not have everything. For the newest upstream features, use the [upstream app](https://github.com/steve1316/uma-android-automation). This fork started from version 5.4.8.
 
 If UMA Auto+ saves you time, a star on GitHub helps other players find it.
 
