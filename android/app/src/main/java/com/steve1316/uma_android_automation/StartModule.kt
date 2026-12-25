@@ -241,6 +241,10 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
         @Volatile
         internal var lastCareerEndSparks: CareerEndSparks? = null
 
+        /** Also latches unreadable Details cards across navigator instances for the same career. */
+        @Volatile
+        internal var lastCareerEndActualScore: CareerEndActualScore? = null
+
         /** Bumped after every career-end stash, so a run can tell its own stash from one a previous run left. */
         @Volatile
         var lastCareerEndSeq: Long = 0L
@@ -3670,6 +3674,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
         val priorCareerComplete = true
         val navResult = navigateWithDeadline(slotReuse, previousCareerComplete = priorCareerComplete, careerInFlight = true)
         dupSparksOwnerRun?.let { owner -> attachCareerEndSparks(ledger, owner, seqAfterInitialDuplicate) }
+        dupSparksOwnerRun?.let { owner -> attachCareerEndActualScore(ledger, owner, seqAfterInitialDuplicate) }
         if (isOverlayStop(BotService.isRunning, queueStopReason, lastRunPostedException)) {
             queueStopRequested = true
         }
@@ -3834,6 +3839,18 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
         QueueLedger.refreshOpenSession(context, ledger.sessionId, ledger.openJson())
     }
 
+    private fun attachCareerEndActualScore(ledger: SessionLedger, run: Int, runCareerEndSeq: Long?) {
+        val actual = actualScoreForRun(runCareerEndSeq, lastCareerEndActualScore) ?: return
+        runCatching {
+            val record = ledger.recordCareerEndActualScore(run, actual) ?: return
+            StatusBoard.runUpdated(record)
+            QueueLedger.refreshOpenSession(context, ledger.sessionId, ledger.openJson())
+        }.onFailure {
+            if (it is InterruptedException) throw it
+            MessageLog.w(TAG, "[CAREER_ACTUAL] Could not update run $run: $it")
+        }
+    }
+
     /** Records that the session is alive every [QueueLedger.HEARTBEAT_MS], so a later death is dated. */
     private fun startLedgerHeartbeat(sessionId: String): Thread =
         Thread {
@@ -3963,6 +3980,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                 MessageLog.w(TAG, "[START] A bot session is already active; ignoring the duplicate start event.")
                 return
             }
+            lastCareerEndActualScore = null
             DeadSessionNotice.cancel(context)
             // Acquire a PARTIAL_WAKE_LOCK for the entire bot session so Android's OomAdjuster
             // doesn't mark the process as 'empty' and SIGKILL it under memory pressure (TRIM_EMPTY).
@@ -5106,6 +5124,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                         val finishedCareer = completedCareerForScenario(effectiveResult.code, runScenario)
                         val finalizeResult = navigateWithDeadline(reuseLastLaunchSetup, finalizeToHome = true, previousCareerComplete = finishedCareer)
                         attachCareerEndSparks(ledger, i, runCareerEndSeq)
+                        attachCareerEndActualScore(ledger, i, runCareerEndSeq)
                         if (finalFinalizeReachedHome(finalizeResult.success, finalizeResult.lastDetectedState)) {
                             MessageLog.i(TAG, "[QUEUE] Career-end flow finished; the game is parked on the home screen.")
                             checkpointFinalRunAtHome(
@@ -5198,6 +5217,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                                 MessageLog.i(TAG, "[QUEUE] Stop after this career: run $i finished. Finishing its career-end flow, then pausing the queue.")
                                 val navResult = navigateWithDeadline(reuseLastLaunchSetup, finalizeToHome = true, previousCareerComplete = careerFinished)
                                 attachCareerEndSparks(ledger, i, runCareerEndSeq)
+                                attachCareerEndActualScore(ledger, i, runCareerEndSeq)
                                 if (!finalFinalizeReachedHome(navResult.success, navResult.lastDetectedState)) {
                                     logNavigationFailure(navResult)
                                     // The career-end steps did not finish: the between-run navigation
@@ -5230,6 +5250,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                             MessageLog.i(TAG, "[QUEUE] Run $i finished a career before misc run ${i + 1}. Finishing its career-end flow to the home screen...")
                             val navResult = navigateWithDeadline(reuseLastLaunchSetup, finalizeToHome = true, previousCareerComplete = careerFinished)
                             attachCareerEndSparks(ledger, i, runCareerEndSeq)
+                            attachCareerEndActualScore(ledger, i, runCareerEndSeq)
                             if (finalFinalizeReachedHome(navResult.success, navResult.lastDetectedState)) {
                                 careerFinished = false
                                 careerInSlot = false
@@ -5312,6 +5333,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                                 // not be claimed as a finished career; the next run carries on appropriately.
                                 val navResult = navigateWithDeadline(nextReuse, previousCareerComplete = careerFinished, careerInFlight = careerInSlot)
                                 attachCareerEndSparks(ledger, i, runCareerEndSeq)
+                                attachCareerEndActualScore(ledger, i, runCareerEndSeq)
                                 if (navResult.careerResumed) previousRunLeftCareer = true
                                 nextRunCareerLaunched = navResult.success && navResult.careerLaunched
                                 if (nextRunCareerLaunched || coldStartFailureLaunchedNewCareer(navResult)) clearPriorCareerInFlightState(context)
