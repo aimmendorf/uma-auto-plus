@@ -2003,6 +2003,36 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                 null
             }
 
+        /**
+         * Puts the player's own value of every row a slot is about to replace aside as `own_{category}`. The app loads that value instead of
+         * the trainee's (loadAllSettings) and drops it once it saves the setting again (saveSettingsBatch). A row that is already aside stays:
+         * the live one holds another trainee's value by then.
+         */
+        internal const val KEEP_OWN_SETTINGS_SQL =
+            "INSERT OR IGNORE INTO settings (category, key, value) " +
+                "SELECT 'own_' || l.category, l.key, l.value FROM settings s " +
+                "JOIN settings l ON l.category = substr(s.category, ?) AND l.key = s.key WHERE s.category GLOB ? AND l.category != 'debug'"
+
+        internal const val RESTORE_OWN_SETTINGS_SQL =
+            "INSERT OR REPLACE INTO settings (category, key, value) SELECT substr(category, 5), key, value FROM settings WHERE category GLOB 'own_*'"
+
+        /** Puts the player's own settings back for a session without a rotation: the overlay's play button starts one without saving the app's settings. */
+        private fun restoreOwnSettings(context: Context) {
+            try {
+                val db = SettingsDatabase.get(context)
+                db.beginTransaction()
+                try {
+                    db.execSQL(RESTORE_OWN_SETTINGS_SQL)
+                    db.execSQL("DELETE FROM settings WHERE category GLOB 'own_*'")
+                    db.setTransactionSuccessful()
+                } finally {
+                    db.endTransaction()
+                }
+            } catch (e: Exception) {
+                MessageLog.e(TAG, "[ROTATION] Could not put the player's own settings back: ${e.message}")
+            }
+        }
+
         fun applyRotationSnapshot(context: Context, index: Int): Boolean {
             return try {
                 val dbFile = File(context.filesDir, "SQLite/settings.db")
@@ -2051,6 +2081,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     }
                     db.beginTransaction()
                     try {
+                        db.execSQL(KEEP_OWN_SETTINGS_SQL, arrayOf<Any>(prefix.length + 1, "$prefix*"))
                         for ((category, key, value) in rows) {
                             // Device-level categories and live rotation-override mirrors must never
                             // ride a per-trainee snapshot: stale debug rows reverted Debug Mode, and
@@ -3637,6 +3668,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
 
     private fun readLaunchSnapshot(): Map<String, String> {
         launchSnapshotReadStarted = true
+        if (!SettingsHelper.getBooleanSetting("runQueue", "enableRunQueue", true) || !loadRotationConfig().enabled) restoreOwnSettings(context)
         val rows = mutableMapOf<String, String>()
         SettingsDatabase.get(context).let { db ->
             // The same rows the app's Start check reads back and hashes (loadSettingsRowsSnapshot), so
