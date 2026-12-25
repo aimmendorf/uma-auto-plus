@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/uma-auto-plus-readme-header.webp" alt="UMA Auto+: Grandmasters, out now. Dark letters on turf green." width="880">
+</p>
+
 # UMA Auto+: a training bot for Umamusume: Pretty Derby
 
 [![Latest release](https://img.shields.io/github/v/release/lhceist41/uma-auto-plus?label=latest%20release&color=blue)](https://github.com/lhceist41/uma-auto-plus/releases/latest)
@@ -5,132 +9,200 @@
 [![Discord](https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/JNhCDs4MSF)
 
 <p align="center">
-  <img src="docs/assets/uma-auto-plus-readme-loop.gif" alt="One Unity Cup career played by the bot, sped up: the turn counter and stats climb from the first turn to the career end, followed by screens from URA Finale, Unity Cup, Trackblazer, and Grand Concert." width="800">
+  <img src="docs/assets/uma-auto-plus-readme-loop.gif" alt="One Grandmasters career played by the bot, sped up: the turn counter and stats climb from the first turn to the career end, followed by one screen from each scenario: URA Finale, Unity Cup, Trackblazer, Grand Concert and Grandmasters." width="880">
 </p>
 
-A free, open-source hands-off training bot for Umamusume: Pretty Derby on Android and MuMu. Pick a trainee, press Start and walk away: it plays whole careers for you in all five scenarios, now including Grandmasters, and starts the next one by itself. Built on [steve1316/uma-android-automation](https://github.com/steve1316/uma-android-automation).
+A free, open-source hands-off training bot for Umamusume: Pretty Derby on Android and MuMu. Pick a trainee, press Start and walk away. It plays whole careers in all five scenarios and starts the next one by itself.
 
-Website: https://lhceist41.github.io/uma-auto-plus/
+**[Download](https://github.com/lhceist41/uma-auto-plus/releases/latest)** · **[Set it up](#instructions)** · **[Fix a problem](TROUBLESHOOTING.md)** · **[Ask on Discord](https://discord.gg/JNhCDs4MSF)** · **[Website](https://lhceist41.github.io/uma-auto-plus/)**
 
-Questions, help and career results: join the [UMA Auto+ Discord](https://discord.gg/JNhCDs4MSF).
+Built on [steve1316's uma-android-automation](https://github.com/steve1316/uma-android-automation), which provides the core engine ([credits](#credits)).
+
+> [!WARNING]
+> Using a bot can lead to item removal or account suspension under the game's terms of use. You use UMA Auto+ at your own risk ([disclaimer](#disclaimer)).
+
+## What it does
+
+| It ... | In detail |
+|---|---|
+| **Plays the whole career** | Training, events, races and skills, from the first turn to the result screen |
+| **Knows five scenarios** | URA Finale, Unity Cup, Trackblazer, Grand Concert and Grandmasters |
+| **Brings the builds** | 600 presets: 120 trainee cards, each with a build for every scenario |
+| **Runs a queue** | 2 to 20 careers in a row, with one trainee or several in turn |
+| **Keeps going overnight** | Gets past the daily reset, lost connections and a frozen game |
+| **Does your dailies** | Optional: Daily Races, Team Trials, Missions and Presents, the Club item request, Daily Sales |
+| **Shows its progress** | Optional: a live dashboard in your PC's browser |
+
+<p align="center">
+  <img src="docs/assets/readme-grandmasters-career.webp" alt="Three screens from one Grandmasters career played by the bot: the training menu with Wisdom Ready, the Insight Tree, and 1st place in the Grandmasters race." width="830">
+</p>
+
+It is free, with no ads, no account and no paid version.
+
+### What it spends
+
+| | By default |
+|---|---|
+| **TP** | Every career costs TP. When TP runs out, the queue stops before the next career |
+| **Carats** | None. Restoring TP (items first, Carats last) and buying Alarm Clocks are off until you turn them on |
+| **Alarm Clocks you hold** | Used to retry lost races. [You can turn this off](#what-the-bot-changes-on-your-account) |
+
+### How it decides
+
+| Choice | What the bot weighs |
+|---|---|
+| **Training** | Stat gains toward your build's targets, failure risk, rainbows, support bonds |
+| **Rest or mood** | Current energy and mood |
+| **Races** | Grade, fans, surface, distance and the game's own race prediction |
+| **Skills** | What each skill is worth for its points |
+| **Events** | The rewards of every option |
+
+[How It Works](HOW_IT_WORKS.md) has the details.
+
+<details>
+<summary><b>What happens when something goes wrong at night?</b></summary>
+
+| Problem | What the bot does |
+|---|---|
+| The game freezes in a career | Restarts the game |
+| The connection drops in a career | Retries for up to 20 minutes |
+| The connection drops between careers | Retries for up to about 9 minutes |
+| The daily reset, notices or a loading screen | Gets past them in most cases and goes on |
+| A session error with no career in progress | Goes back in through the title screen |
+| A session error during a career | Stops the queue |
+| A screen that sells Carats | Stops the queue and does not touch it |
+| A run ends with an error | Plays it once more (at most twice per Start). If its career is then still unfinished, the queue stops and keeps it |
+| A run is stuck | Gives up after the time limit you set |
+| The emulator switches off the Accessibility service | Switches it back on, if you gave it [the permission](#4-allow-what-android-asks) |
+
+After an interruption, **Start** goes on with the queue for 24 hours, as long as your settings and the number of runs are the same. [Troubleshooting](TROUBLESHOOTING.md) explains each case.
+
+</details>
+
+## Requirements
+
+| You need | Details |
+|---|---|
+| **Android** | 7.0 or newer, on a phone or in an emulator |
+| **Screen** | 1080 pixels wide and at least 1920 tall, for all five scenarios (URA Finale, Unity Cup, Trackblazer, Grand Concert, Grandmasters). Taller screens are tested on one 1080x2316 phone |
+| **Game graphics** | `Standard`, not `Basic` |
+| **Emulator** (on a PC) | MuMu Player 12 or BlueStacks 5, both x86_64 |
+
+<details>
+<summary><b>Emulator settings</b></summary>
+
+- Portrait mode, always forced on
+- 1080 x 1920 (width x height) at 240 DPI
+- 4 CPU cores and 4 GB of memory
+- BlueStacks only: update to the latest version, or the game can crash. Under `Settings` > `Phone`, pick a modern high-end phone such as the Samsung Galaxy S22
+
+Tested versions: MuMu Player 12.0 (6.5.6.0) with Android 12, and BlueStacks 5 Pie 64-bit. Other BlueStacks versions should work.
+
+</details>
+
+<details>
+<summary><b>My screen is not 1080 pixels wide</b></summary>
+
+1. **Phone:** switch the resolution to FHD+. On Samsung this is under `Settings` > `Display` > `Screen resolution`.
+2. **No such setting?** Force it with the [resolution steps](#to-set-the-phones-resolution-to-1080p-faster-and-more-accurate).
+3. **Restart UMA Auto+** if the floating button was showing while you changed the resolution.
+
+Without the change, the app warns you and still tries. Full careers finished on MuMu at 720x1280 and 1440x2560 (240 DPI). Other phones are not tested, and Grand Concert does not start. The `Basic Template Matching Test` under `Settings` > `Go to Debug Settings` > `Debug Tests` can find a custom scale that works.
+
+</details>
+
+## Instructions
+
+### 1. Install the app
+
+Download the file for your device from the [latest release](https://github.com/lhceist41/uma-auto-plus/releases/latest) and open it.
+
+| Your device | File |
+|---|---|
+| Most phones, ARM emulators | `arm64-v8a` |
+| Windows emulators with an x86 image, such as MuMu and BlueStacks | `x86_64` |
+| Older 32-bit devices | `armeabi-v7a` |
+
+Not sure? Try `arm64-v8a` first. The wrong file fails to install and does no harm.
+
+> [!IMPORTANT]
+> Download only from this repository's releases. Before you install, compare the file's SHA-256 with the one GitHub shows next to it.
+
+Later versions [install from inside the app](TROUBLESHOOTING.md#updating-from-inside-the-app).
+
+### 2. Pick a trainee
+
+On **Home**, pick a trainee preset. It sets the scenario and the build. You can also choose a scenario and set up training, racing and skills yourself.
+
+<img src="docs/assets/readme-preset-picker.webp" alt="The Select Trainee list in UMA Auto+, with a label for each of the five scenarios beside every trainee." width="450">
+
+Then check the settings shown on Home.
+
+### 3. Press Start
+
+The button shows how many careers it plays in a row: **Start Queue (5 runs)** by default, 3 in this picture. You change the number in **Run Queue Settings**.
+
+<img src="docs/assets/readme-app-home.webp" alt="The top of the UMA Auto+ Home page: the green Start Queue button and the chosen trainee preset." width="540">
+
+The app can ask up to three things first:
+
+| Message | What to do |
+|---|---|
+| **Poor trainee/scenario fit** | Shows only for a known bad match. Pick another preset, or tap **Start anyway** |
+| **Before you start** | Lists what could end a long queue early, such as **Restore TP with Items** being off. Read it, then tap **Start anyway** |
+| **Start normal automation?** | Tap **Start normal automation** |
+
+### 4. Allow what Android asks
+
+The first time, the app needs three permissions. After each one, go back to **Home** and press **Start** again.
+
+| Permission | How |
+|---|---|
+| **Accessibility** (the bot's taps and swipes) | Tap **Go to Settings**, then **Open Settings**, and switch UMA Auto+ on |
+| **Overlay** (the floating button) | Allow it for UMA Auto+ |
+| **Battery** (keeps the app running) | Let UMA Auto+ skip battery optimization |
+
+Then Android asks to capture the screen. Choose **Entire screen** if it offers a choice.
+
+> [!NOTE]
+> **Android 13 or newer says "Restricted setting"?** Open `Settings`, `Apps`, `UMA Auto+`, tap the three dots at the top right and choose `Allow restricted settings`. Then switch the service on again.
+
+**On an emulator, do one more thing before a long queue.** Emulators, MuMu above all, can switch off the Accessibility service in the middle of a run, and the queue then stops. [One command](TROUBLESHOOTING.md#2-the-emulator-killed-the-accessibility-service-mumu) lets the bot switch it back on. You need it only once.
+
+### 5. Place the button and go
+
+1. Place the floating button **at the top, above the goal banner**. It must not cover the goal banner, the stats or the buttons at the bottom, because the bot reads them.
+2. Open the game on one of these screens:
+
+   | Screen | What the bot does |
+   |---|---|
+   | **The game's Home screen** | Starts a career itself: trainee, deck, borrowed card, Start Career (needs Run Queue, which is on by default) |
+   | **The training menu of a career** (Rest, Training, Skills, Races) | Plays on from there |
+
+3. Tap the floating button. You can walk away now.
+
+<img src="docs/assets/readme-floating-button.webp" alt="The career training menu with the floating UMA Auto+ button, circled in gold, at the top above the goal banner." width="270">
+
+> [!TIP]
+> Mute notifications while the bot plays, so nothing covers the top of the screen.
+
+**It stops, hangs or cannot find your trainee?** See [Troubleshooting](TROUBLESHOOTING.md).
+
+## Credits
+
+UMA Auto+ is a personal fork. All original credit goes to [steve1316](https://github.com/steve1316) and the contributors of [uma-android-automation](https://github.com/steve1316/uma-android-automation). Without their engine, nothing here would exist.
+
+| | From steve1316 | Added by UMA Auto+ |
+|---|---|---|
+| **Playing a career** | Screen and text reading, the scoring of training, races and events, and the framework for URA Finale, Unity Cup and Trackblazer | Skill buying by value, race prediction reading, Unity Cup opponent choice, Trackblazer tuning, its own Grand Concert, Grandmasters |
+| **Around a career** | Support-card dating schedule | Run queue, trainee rotation, overnight recovery, safer career launches, spark reroll |
+| **The app** | The app itself, its Settings screens, training profiles, Racing Plan, Stop at Date | 600 presets with a picker, career results history |
+
+steve1316's app keeps growing. It now plays Grand Concert (as Grand Live), chains careers, clears dailies and has its own race solver. UMA Auto+ takes over selected changes by hand, so it does not have everything. For the newest upstream features, use the [upstream app](https://github.com/steve1316/uma-android-automation). This fork started from version 5.4.8.
 
 If UMA Auto+ saves you time, a star on GitHub helps other players find it.
 
-- Plays every turn for you in all five scenarios: URA Finale, Unity Cup, Trackblazer, Grand Concert and Grandmasters. Training, events, races and skills, from the first turn to the result screen.
-- Grandmasters support, new in 1.10, plays from the first turn to the final race, with Wisdom absorbs, the Growth Race, WBC and SWBC.
-- Decides every turn instead of following a script: for training it weighs stat gains toward the build's targets, failure risk, rainbows and support bonds, and it rests or recovers mood when energy or mood call for it; for races the grade, fans, surface, distance and the trainee's race prediction; for skills their value for the points; for events every option's rewards. The decision engine is steve1316's, with UMA Auto+'s own skill plan, race prediction reading and scenario play on top.
-- Starts the next career itself (trainee, deck, borrowed card), queues 2 to 20 careers and can rotate trainees between runs.
-- 600 built-in presets: every trainee card has a build for each scenario, and applying one sets its scenario too.
-- Keeps going overnight: restarts a wedged game and rides out the daily reset and lost connections.
-- Does your dailies too if you want them: Daily Races, Team Trials, Missions and Presents, the Club item request and the Daily Sales.
-- Optional live dashboard to watch the queue from your PC's browser.
-- Free: no ads, no account, no paid version, open source under the GPL v3. No Carats are spent by default. TP restore (Carats last) and buying Alarm Clocks stay off until you turn them on.
-
-**Get started:** download the [latest release](https://github.com/lhceist41/uma-auto-plus/releases/latest), then follow the [setup steps](#instructions). Use at your own risk: read the [disclaimer](#disclaimer).
-
-> [!IMPORTANT]
-> **This is a personal fork.** All original credit goes to **steve1316** and the contributors of the upstream project. The core bot engine -- the screen reading, the training/racing/event logic, and the app itself -- is their work. This fork adds features and decision logic on top of it. If you are looking for the original project, please visit the [upstream repository](https://github.com/steve1316/uma-android-automation).
-
-## What UMA Auto+ adds
-
-- **Run queues.** Queue 2 to 20 careers. The bot walks back through the post-career menus and launches the next run itself. Between runs it can restore TP from Toughness 30, then Star Fruit, then Carats if you allow them, and it gives you a Skip Run button and a Stop after this career button. It stops with a clear message instead of looping when it meets a screen it cannot handle.
-- **Trainee rotation.** Queue several trainees and the bot cycles through them, each run under her own preset, paging the Scenario Select carousel to that trainee's scenario between runs. Off by default.
-- **Built-in presets.** 600 presets: 120 trainee cards, each with a build for all five career scenarios. A searchable picker shows per-scenario fit advice, a Validated or Research badge, and starred favorites. Applying a preset sets its scenario with it.
-- **Overnight resilience.** During a career the bot restarts the game if it wedges, rides out the daily reset, and rides out a lost connection for up to 20 minutes, retrying with growing pauses, before giving up. Between queued runs it closes the game's notices, date-change and Follow Trainer dialogs, waits out the game's loading screen, and retries a lost connection too, though for less time (at most about 9 minutes) because launching the next career has a 10-minute limit. When no career is in progress (you pressed Start with the game on its home screen, or the previous career has finished), it also gets past a session error there by tapping Title Screen and then the title screen, and reopens the game once if it cannot recognise the screen; with a career in progress it stops the queue on a session error instead. It stops the queue on a Carat purchase screen rather than touch it. It also offers to resume an interrupted queue when you press Start in UMA Auto+ within 24 hours (with the same run count), re-entering the career that was in progress, plays a run that ended with an error once more before moving on, gives up on a stuck run after a time limit you set, and repairs its own Accessibility service when an emulator such as MuMu silently kills it mid-run. While it runs, the bot keeps the device screen on, so the screen timeout no longer stops it; pressing the power button or locking the device still does.
-- **Safer career launches.** Start waits until your selected preset is confirmed saved before it launches, so the trainee shown on Home is the trainee that runs. The bot also warns at career start when a trainee's aptitudes or race predictions make a run unlikely to finish, and asks for confirmation before starting a known scenario mismatch. For the borrowed friend slot, steve1316's Career Setup also borrows from a favourites list and skips cards the game tags as Duplicate; UMA Auto+'s Smart Borrow additionally refuses a card of the trainee you are about to run, which the game marks with a red "! Trainee" badge instead of Duplicate and refuses at Start Career, and checks the formation before it presses Start Career.
-- **Career-end spark reroll** (optional, 30 TP). Redraws a weak spark set and keeps the better of the two.
-- **Career results history.** Each finished career records how it ended, the settings it ran under, an estimated overall rank, and the sparks it produced, so preset tuning can be measured across many runs.
-- **Decision changes**, built on steve1316's scoring: a value-scored knapsack for skill buying, a choice of when mid-career skill buying happens (including an opt-in adaptive mode), single-star race prediction reading, Unity Cup opponent scoring that also counts single circles, and Trackblazer item and race tuning.
-- **Grand Concert, our own way.** UMA Auto+ plays Grand Concert with its own implementation, lesson shop and all five concerts included, and ships a Grand Concert preset for every trainee. steve1316's app supports the scenario too, as Grand Live.
-- **Grandmasters support.** Plays Grandmasters (Legacies Immortal) from the first turn to the final race, with fragment reading, Wisdom absorb, special races (Growth Race, WBC, SWBC), and a Grandmasters preset for every trainee.
-
-For the version-by-version list, see the [CHANGELOG](CHANGELOG.md). For how any of it works internally, see [HOW_IT_WORKS.md](HOW_IT_WORKS.md).
-
-### What is steve1316's
-
-The core engine, without which none of the above exists, is steve1316's, built on his [`android-cv-automation-library`](https://github.com/steve1316/android-cv-automation-library):
-
-- The `Game`/`Campaign` orchestration and the URA Finale, Unity Cup and Trackblazer scenario framework.
-- The screen-recognition system and its full image library.
-- The text reading (Google ML Kit and Tesseract) and the optional YOLOv8 stat-gain detector.
-- The base training, racing and training-event scoring logic.
-- The training-event recognizer that matches on-screen event names against the game database.
-- The app itself, its architecture and the whole Settings UI, including the settings search, named training profiles, the Racing Plan and Stop at Date.
-- The support-card dating schedule and the game-data scraper, ported from upstream.
-
-steve1316's project keeps growing: it now plays Grand Concert (as Grand Live), sets up and chains careers by itself, clears the dailies, plans races with its Smart Race Solver and updates itself from inside the app. UMA Auto+ ports selected upstream changes by hand after review, so not every upstream feature is here. If you want the newest upstream features, use the [upstream app](https://github.com/steve1316/uma-android-automation). This fork extends that engine's decisions and wraps it in a hands-off distribution; it does not replace it.
-
-| | |
-|---|---|
-| **Original repo** | [steve1316/uma-android-automation](https://github.com/steve1316/uma-android-automation) |
-| **Original author** | [steve1316](https://github.com/steve1316) |
-| **Fork base version** | v5.4.8 |
-
-# Disclaimer
-
-This project is purely for educational purposes to learn about Android automation and computer vision - basically a fun way to practice coding skills. Any usage is at your own risk. No one will be responsible for anything that happens to you or your own account except for yourself. Using third-party tools with the game can lead to item removal or account suspension under its terms of use.
-
-# Requirements
-
-- An Android device or emulator running Android 7.0 or newer.
-- A supported screen: **1080 pixels wide and at least 1920 tall**, such as 1080x1920 or a 1080x2316 phone. All five scenarios (URA Finale, Unity Cup, Trackblazer, Grand Concert, Grandmasters) target these screens; taller screens have been tested on a 1080x2316 phone only. On any other width the Home page and the log warn that the screen is not supported. The bot reads those screens at 1080 wide and maps its taps back, and finished full careers on MuMu at 720x1280 and 1440x2560 at 240 DPI, but other phones are not tested, and Grand Concert still refuses to start on them. If your phone is not 1080 wide, switch its screen resolution to FHD+, for example on Samsung under `Settings` > `Display` > `Screen resolution`, or force the display down with the [resolution steps](#to-set-the-phones-resolution-to-1080p-faster-and-more-accurate) below. The `Basic Template Matching Test` under `Settings` > `Go to Debug Settings` > `Debug Tests` can find a working custom scale.
-- On a phone, keep the floating button off the goal banner at the top of the career screen and off the stats and buttons at the bottom. At Start, the bot logs a warning when the button's saved position may cover them.
-- Tested emulators are Bluestacks 5 (Pie 64-bit, other versions should work) and MuMu Player 12.0 (6.5.6.0) running an Android 12 guest, both on **x86_64**. Set either up as follows:
-    - Portrait mode forced on always.
-    - 4 CPU cores, 4 GB memory, 1080 x 1920 (width x height), 240 DPI.
-    - Bluestacks only: update to the latest version to avoid Uma Musume crashing, and set the predefined profile under `Settings` > `Phone` to a modern high-end phone such as the Samsung Galaxy S22.
-
-  The advanced Veteran Roster Scan and Veteran Inspiration debug tests need the resolution set exactly to 1080x1920; taller screens do not work for them.
-
-> [!IMPORTANT]
-> The in-game graphics need to be set to `Standard` instead of `Basic`.
-
-> [!WARNING]
-> If you change the display resolution while the overlay button is still active, you will need to restart the app for the change to take effect.
-
-# Instructions
-
-1. Download the `.apk` for your device's CPU from the [latest release](https://github.com/lhceist41/uma-auto-plus/releases/latest) and install it. Each release ships three builds: `arm64-v8a` for most phones and ARM emulators, `armeabi-v7a` for older 32-bit devices, and `x86_64` for the Windows emulators that run an x86 image. If you are not sure, try `arm64-v8a` first; installing the wrong one fails harmlessly. Later releases can be installed from inside the app (see [Updating from inside the app](TROUBLESHOOTING.md#updating-from-inside-the-app)). Download only from this repository's GitHub Releases. Compare the APK's SHA-256 with the value GitHub shows next to the file on the release page before you install.
-2. Open the app and set up a run: pick a trainee preset from the Home page (this also sets her scenario), or choose a scenario yourself and configure training, racing and skill settings by hand.
-3. Review your loaded settings on the Home page.
-4. Tap `Start`. The run queue is on by default with 5 careers, so the button reads `Start Queue (5 runs)`. Each career costs TP; change the queue under Run Queue Settings. Up to three dialogs can come first:
-   - **"Poor trainee/scenario fit"** appears only for a pairing known to be a bad match. Tap `Start anyway` if you want it regardless.
-   - **"Before you start"** lists things that could cut a long run short or hide how it ended, such as `Restore TP with Items` being off, which it is by default. Read it, then tap `Start anyway`.
-   - **"Start normal automation?"** asks you to confirm. Tap `Start normal automation`.
-
-   The first time, you are also asked to enable the `Accessibility` service, grant `Overlay` permission and let the app skip battery optimization. Start does not continue until all three are allowed, so after each one return to the Home page and tap `Start` again. In the Accessibility dialog, `Go to Settings` opens the app's Debug Settings page; tap `Open Settings` there to reach Android's settings.
-
-> [!NOTE]
-> On Android 13 and newer, enabling the service can be blocked with "Restricted setting". Open `Settings`, `Apps`, `UMA Auto+`, tap the three dots at the top right, choose `Allow restricted settings`, then enable the service again.
-
-> [!TIP]
-> **Emulator users, especially MuMu: grant this permission once** so the bot can recover when the emulator silently kills the Accessibility service mid-run. Without it, unattended runs stop the first time that happens:
-> ```
-> adb shell pm grant com.lhceist41.uma_auto_plus android.permission.WRITE_SECURE_SETTINGS
-> ```
-> Run it from a PC with `adb`, or on-device with aShell You and Shizuku (the same tools as the resolution steps below). On MuMu, if `adb` is not recognized, use MuMu's own copy in front of the command, for example `"C:\Program Files\Netease\MuMuPlayerGlobal-12.0\shell\adb.exe" -s 127.0.0.1:16384 shell pm grant ...` (the folder name can differ by MuMu version; the port is in MuMu's settings).
-
-5. Tapping `Start` then asks for screen-capture access (select `Entire screen` if prompted). A floating overlay button appears that you can drag around the screen.
-6. Drag the button to the top right corner, above the goal banner, so it does not cover important UI.
-
-> [!CAUTION]
-> Placing the overlay button over important UI elements will interfere with the bot's ability to read the screen.
-
-7. Put the game where you want the bot to pick up:
-    - **On the game's Home screen**, with the run queue enabled (the default), the bot launches the career itself: trainee, deck, borrowed card and Start Career.
-    - **On the main training menu** of a career already in progress (where Rest, Train, Buy Skills and Races are visible), the bot plays from there and never touches a setup screen.
-
-> <img width="270" height="585" alt="Umamusume career main training screen showing the trainee, turn counter, energy bar, stats, and the Rest, Train, Buy Skills, and Races buttons, with the floating UMA Auto+ overlay button placed in the top-right corner" src="https://github.com/user-attachments/assets/05239856-878e-4e49-a325-db60013d7c75" />
-
-8. Tap the overlay button to start automation.
-
-> [!TIP]
-> Use minimal or deactivated notifications so nothing covers the top of the screen while the bot reads it.
-
-> [!TIP]
-> Hitting stops, stuck screens, or "trainee not found"? See **[TROUBLESHOOTING.md](TROUBLESHOOTING.md)**.
-
-# Before your first overnight queue
+## Before your first overnight queue
 
 A single supervised career needs little setup. An unattended run queue is a bigger commitment, so check these first:
 
@@ -143,13 +215,13 @@ A single supervised career needs little setup. An unattended run queue is a bigg
 
 Start now checks several of these (Restore TP with Items, Reuse Last Launch Setup, the accessibility repair permission, notifications, and Discord alerts) before a run queue and warns if something looks likely to end a long run early. The warning never blocks you: you can choose to start anyway.
 
-# Presets
+## Presets
 
 A preset is a complete configuration for one trainee in one scenario: stat priorities and targets, racing preferences, skill plans, training-event picks, and the tuning that scenario needs. Tap the trainee card on the Home page to open the picker, expand a trainee, and apply the scenario card you want.
 
 Applying a preset replaces the settings it ships and leaves the rest of your configuration alone, including your device timing, OCR, display and stop-point settings. [PRESETS_GUIDE.md](PRESETS_GUIDE.md) covers what a preset changes, how to read the picker's badges and advisories, and what to check when a run does not go the way you expected. Building or editing one is a separate job: see [docs/PRESET_AUTHORING.md](docs/PRESET_AUTHORING.md).
 
-# What the bot changes on your account
+## What the bot changes on your account
 
 - **Does it change my support deck?** It can, when it launches a career for you and **Auto-Fill Support Deck** is enabled (it is, by default). The bot presses the game's own Auto-Fill button, and the game rebuilds the deck with its own logic, which may **replace cards you placed yourself**, not just fill empty slots. On a queue this happens for every run. Turn Auto-Fill Support Deck off under Run Queue Settings to keep your hand-built deck exactly as you left it.
 - **Can I set everything up myself?** Yes. Build your deck, pick your parents, start the career, then press Start in UMA Auto+ and tap the overlay button once you are on the training screen. The bot plays from there and never sees a setup screen.
@@ -157,21 +229,21 @@ Applying a preset replaces the settings it ships and leaves the rest of your con
 - **Does it use my Alarm Clocks?** Yes, by default. If a career goal race fails, the bot retries it while the career has retries left. In careers it starts or joins before the debut, it also retries each lost G1, G2 or G3 race that is not a goal once, but keeps the career's last retry (the last two in Trackblazer) for goals and the finale. A retry uses the daily free retry or an Alarm Clock you hold. When you have neither, the bot buys a clock for 10 Carats only if Alarm Clock Carat Policy in Racing Settings covers that race (default: Never). To keep your clocks, turn on Disable Race Retries there. If you turn it on during a career, held clocks are safe from the next career on.
 - **Is there a racing plan?** Yes: the Racing Plan from an earlier version of the upstream project (upstream has since moved to its Smart Race Solver, which this fork does not include), plus the smart-racing scheduler that fills fan gaps as the career runs. Most presets rely on that scheduler. Some ship a hand-built race schedule instead, for trainees whose viable race pool is too thin for dynamic scheduling: dirt specialists, near-empty Junior years, and hard fan checkpoints.
 
-# Optional features
+## Optional features
 
 These are off unless you turn them on:
 
 - **Career-end spark reroll.** Spends 30 TP once to redraw a weak spark set, then reads both sets on the game's selection screen and keeps the better one. Anything it cannot verify stops safely for you to finish by hand. It spends TP, so supervise it the first few times.
 - **TP restore between runs.** When the game asks to restore TP mid-queue, restore from Toughness 30, then Star Fruit, then Carats, instead of ending the queue. Carats can be turned off in the Run Queue settings.
 - **Event Boost.** Ticks "Event Boost (TP Usage x2)" before each career. Only worth it while a TP event is live.
-- **Trainee rotation** in the run queue, described above.
+- **Trainee rotation** in the run queue. Queue several trainees and the bot plays them in turn, each with its own preset.
 - **Build-Aware Launch (advanced).** Verifies the live borrow list, deck and launch screen against what it intended to run before it spends TP, and refuses to start rather than guess. There is no fallback: if it cannot confirm the state, no career starts. It can pair with an optional [Windows companion](tools/host-companion/README.md) that adds one bounded list swipe as a last-resort recovery step and can never select a card or start a career.
 - **Support-card dating schedule.** With a Group support card in the deck, takes recreation outings on the turns that advance the card's outing chain.
 - **Remote Log Viewer** with a dashboard, for watching your queue and the bot's log from a browser on your PC over ADB (`adb forward`; see [Watch your queue from your PC](#watch-your-queue-from-your-pc)), **screen recording** for capturing a problem, and the **YOLOv8 stat-gain detector** for reading training gains with an on-device vision model instead of template matching.
 
 **Record Decision Data** is on by default: the bot keeps a small per-turn record of its decisions so a career can be reviewed later. It is stored on your device only, nothing is uploaded, and it is independent of Debug Mode. Turn it off to minimize storage use.
 
-# FAQ
+## FAQ
 
 - **Is there a bot for Umamusume?**
   Yes. UMA Auto+ is a free, open-source Android training bot for Umamusume: Pretty Derby. It plays full careers on its own (training, races, events, skill buying, and post-career screens) and can queue consecutive careers back to back.
@@ -192,7 +264,7 @@ These are off unless you turn them on:
 - **Can I get banned?**
   Using third-party automation tools is against the game's terms of use and can lead to item removal or account suspension. Use it at your own risk; there are no safety guarantees, and you are responsible for your own account.
 
-# Documentation
+## Documentation
 
 | Document | What it covers |
 |---|---|
@@ -202,9 +274,9 @@ These are off unless you turn them on:
 | [CHANGELOG.md](CHANGELOG.md) | Version-by-version changes |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | What belongs in the repository, and the publication rules |
 
-# Device setup extras
+## Device setup extras
 
-## To set the phone's resolution to 1080p (faster and more accurate)
+### To set the phone's resolution to 1080p (faster and more accurate)
 
 > [!NOTE]
 > This only works when downscaling. If your device's official resolution is lower than 1080p it will most likely not work.
@@ -232,7 +304,7 @@ Alternatively, do the same from a computer:
 > [!TIP]
 > Use 1.0 scaling and an 80% confidence threshold for best results in 1080p natively.
 
-## Watch your queue from your PC
+### Watch your queue from your PC
 
 The Remote Log Viewer includes a dashboard: the run the queue is on, what the bot is doing, the career's date, stats, energy and mood, each run's result, and how the session ended. It is off by default and only shows what the bot is doing; its one control is **Stop after this career**, described below. It can be opened only on the device itself or from a computer connected to it over ADB, and only while Start is on.
 
@@ -247,7 +319,7 @@ The Remote Log Viewer includes a dashboard: the run the queue is on, what the bo
 
 **Stop after this career.** While a queue is playing a career and another run is still to come, both the dashboard and Home show a **Stop after this career** button. Confirm it and the bot finishes the career it is playing, including its end steps, then pauses the queue; press **Start** within 24 hours (with Run Queue on and the same number of runs) to continue with the next run. **Cancel stop** withdraws the request before that career ends. It is not offered between runs, in a single run or on the last run. A plain **Stop** in the middle of a career also keeps your place: **Start** within 24 hours finishes that career and continues the queue, and **Discard** on Home starts over.
 
-## To view logs in real time
+### To view logs in real time
 
 To report a bug, tap **Share bug report** under the log on Home: it packs your newest logs into one file for the share sheet, or **Save bug report to phone** keeps it in a folder you pick (see [TROUBLESHOOTING.md](TROUBLESHOOTING.md)). The bot also writes a log file per career, which you can pull from a PC. To watch live instead:
 
@@ -259,7 +331,7 @@ To report a bug, tap **Share bug report** under the log on Home: it packs your n
 3. Select your device in Logcat's device dropdown.
 4. Filter with `package:com.lhceist41.uma_auto_plus [UAA]`, or just `[UAA]`.
 
-# For developers
+## For developers
 
 This project is a React Native frontend configured via Expo over a Kotlin and OpenCV backend.
 
@@ -273,7 +345,7 @@ This project is a React Native frontend configured via Expo over a Kotlin and Op
 > [!NOTE]
 > Do not run the React Native shell app directly from Android Studio. Always rely on the Expo Metro bundler for correct bridging.
 
-# Technologies Used
+## Technologies Used
 
 1. [eng.traineddata from tessdata](https://github.com/tesseract-ocr/tessdata)
 2. [MediaProjection - Used to obtain full screenshots](https://developer.android.com/reference/android/media/projection/MediaProjection)
@@ -289,6 +361,10 @@ This project is a React Native frontend configured via Expo over a Kotlin and Op
 12. [ONNX Runtime - Lightweight engine for executing the YOLOv8 model](https://onnxruntime.ai/)
 13. The dashboard's fonts, bundled with their licences under the SIL Open Font License 1.1: [Barlow Condensed](https://github.com/jpt/barlow), [Plus Jakarta Sans](https://github.com/tokotype/PlusJakartaSans) and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono)
 
-# License
+## Disclaimer
+
+This project is purely for educational purposes to learn about Android automation and computer vision - basically a fun way to practice coding skills. Any usage is at your own risk. No one will be responsible for anything that happens to you or your own account except for yourself. Using third-party tools with the game can lead to item removal or account suspension under its terms of use.
+
+## License
 
 Licensed under the GNU General Public License v3.0. See [LICENSE](LICENSE).
