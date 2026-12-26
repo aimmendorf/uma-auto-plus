@@ -21,6 +21,33 @@ import java.io.File
 @DisplayName("Single-run trainee identity gate")
 class SingleRunTraineeGateTest {
     @Nested
+    @DisplayName("isRotationActive (queue-off Any Trainee single-run guard)")
+    inner class IsRotationActive {
+        @Test
+        fun `rotation is active only when both enableRunQueue and enableTraineeRotation are on`() {
+            assertTrue(SingleRunTraineeGate.isRotationActive(runQueueEnabled = true, traineeRotationEnabled = true))
+            assertFalse(SingleRunTraineeGate.isRotationActive(runQueueEnabled = false, traineeRotationEnabled = true))
+            assertFalse(SingleRunTraineeGate.isRotationActive(runQueueEnabled = true, traineeRotationEnabled = false))
+            assertFalse(SingleRunTraineeGate.isRotationActive(runQueueEnabled = false, traineeRotationEnabled = false))
+        }
+
+        @Test
+        fun `with queue off and leftover rotation flag, a blank Any Trainee preset arms no target`() {
+            val rotationActive = SingleRunTraineeGate.isRotationActive(runQueueEnabled = false, traineeRotationEnabled = true)
+            assertFalse(rotationActive)
+            assertEquals(
+                "",
+                SingleRunTraineeGate.resolveTarget(
+                    finalizeToHome = false,
+                    passedTarget = "",
+                    rotationEnabled = rotationActive,
+                    appliedPresetTrainee = "",
+                ),
+            )
+        }
+    }
+
+    @Nested
     @DisplayName("resolveTarget")
     inner class ResolveTarget {
         @Test
@@ -235,6 +262,20 @@ class SingleRunTraineeGateTest {
                 nav.contains("else SettingsHelper.getStringSetting(\"queueState\", \"currentTrainee\")"),
                 "the non-single-run branch reads the rotation-managed currentTrainee",
             )
+        }
+
+        @Test
+        fun `rotation gates check both enableRunQueue and enableTraineeRotation via isRotationLaunchActive`() {
+            assertTrue(nav.contains("private fun isRotationLaunchActive(): Boolean ="), "helper delegates to SingleRunTraineeGate.isRotationActive")
+            assertTrue(nav.contains("SingleRunTraineeGate.isRotationActive("), "helper uses the pure gate predicate")
+            assertTrue(nav.contains("val rotationLaunchActive = isRotationLaunchActive()"), "navigate() derives rotation activity from both flags")
+            assertTrue(nav.contains("if ((isRotationLaunchActive() || singleRunTraineeTarget.isNotBlank()) &&"), "Trainee Select detector requires active rotation when single-run target is blank")
+            assertTrue(nav.contains("else if (!isRotationLaunchActive()) \"\""), "Trainee Select handler refuses stale queueState.currentTrainee when queue is off")
+            val owed = nav.indexOf("private fun rotationSwitchOwed(): Boolean =")
+            assertTrue(owed >= 0)
+            val owedEnd = nav.indexOf("\n\n", owed)
+            val owedBody = nav.substring(owed, owedEnd)
+            assertTrue(owedBody.contains("isRotationLaunchActive()"), "rotationSwitchOwed() does not fire when queue is off")
         }
 
         @Test

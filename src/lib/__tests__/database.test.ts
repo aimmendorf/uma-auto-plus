@@ -22,7 +22,7 @@ type Store = Record<string, Row[]>
  * UNIQUE. One instance per test, shared by every call, like the app's single connection.
  */
 function createFakeSettingsDb() {
-    let committed: Store = { profiles: [], settings: [], races: [], race_venues: [], skills: [] }
+    let committed: Store = { profiles: [], settings: [], races: [], race_venues: [], skills: [], custom_presets: [] }
     let nextProfileId = 1
     let rowCount = 0
     let failOnRowAt: number | null = null
@@ -58,6 +58,10 @@ function createFakeSettingsDb() {
         }
         if (/^DELETE FROM profiles WHERE id = \?$/i.test(s)) {
             store.profiles = store.profiles.filter((r) => r.id !== args[0])
+            return 0
+        }
+        if (/^DELETE FROM custom_presets WHERE id = \?$/i.test(s)) {
+            store.custom_presets = store.custom_presets.filter((r) => r.id !== args[0])
             return 0
         }
         if (/^DELETE FROM settings WHERE category = \? AND key = \?$/i.test(s)) {
@@ -101,6 +105,47 @@ function createFakeSettingsDb() {
             store[t].push({ key: args[0], args })
             return 0
         }
+        if (/^INSERT INTO custom_presets /i.test(s)) {
+            const [id, schema_version, name, name_key, trainee_name, scenario, notes, overrides, created_at, updated_at] = args as [
+                string,
+                number,
+                string,
+                string,
+                string,
+                string,
+                string,
+                string,
+                string,
+                string,
+            ]
+            if (store.custom_presets.some((r) => r.id === id)) {
+                throw new Error("UNIQUE constraint failed: custom_presets.id (code 1555 SQLITE_CONSTRAINT_PRIMARYKEY)")
+            }
+            if (store.custom_presets.some((r) => r.name_key === name_key && r.scenario === scenario)) {
+                throw new Error("UNIQUE constraint failed: custom_presets.name_key, custom_presets.scenario (code 2067 SQLITE_CONSTRAINT_UNIQUE)")
+            }
+            store.custom_presets.push({ id, schema_version, name, name_key, trainee_name, scenario, notes, overrides, created_at, updated_at })
+            return 0
+        }
+        if (/^UPDATE custom_presets SET schema_version = \?, name = \?, name_key = \?, trainee_name = \?, scenario = \?, notes = \?, overrides = \?, updated_at = \? WHERE id = \?$/i.test(s)) {
+            const [schema_version, name, name_key, trainee_name, scenario, notes, overrides, updated_at, id] = args as [
+                number,
+                string,
+                string,
+                string,
+                string,
+                string,
+                string,
+                string,
+                string,
+            ]
+            if (store.custom_presets.some((r) => r.name_key === name_key && r.scenario === scenario && r.id !== id)) {
+                throw new Error("UNIQUE constraint failed: custom_presets.name_key, custom_presets.scenario (code 2067 SQLITE_CONSTRAINT_UNIQUE)")
+            }
+            const row = store.custom_presets.find((r) => r.id === id)
+            if (row) Object.assign(row, { schema_version, name, name_key, trainee_name, scenario, notes, overrides, updated_at })
+            return 0
+        }
         throw new Error(`fake: unsupported write ${s}`)
     }
 
@@ -129,6 +174,19 @@ function createFakeSettingsDb() {
             checkArgs(sql, params)
             const s = sql.replace(/\s+/g, " ").trim()
             if (/^SELECT \* FROM profiles WHERE id = \?$/i.test(s)) return committed.profiles.filter((r) => r.id === params[0]) as T[]
+            if (/^SELECT \* FROM custom_presets ORDER BY name_key ASC, scenario ASC$/i.test(s)) {
+                return [...committed.custom_presets].sort((a, b) => {
+                    if (a.name_key !== b.name_key) return a.name_key < b.name_key ? -1 : 1
+                    if (a.scenario !== b.scenario) return a.scenario < b.scenario ? -1 : 1
+                    return 0
+                }) as T[]
+            }
+            if (/^SELECT \* FROM custom_presets WHERE id = \?$/i.test(s)) {
+                return committed.custom_presets.filter((r) => r.id === params[0]) as T[]
+            }
+            if (/^SELECT id FROM custom_presets WHERE id = \?$/i.test(s)) {
+                return committed.custom_presets.filter((r) => r.id === params[0]).map((r) => ({ id: r.id })) as T[]
+            }
             if (/^SELECT \* FROM settings WHERE category = \? AND key = \?$/i.test(s)) {
                 return committed.settings.filter((r) => r.category === params[0] && r.key === params[1]) as T[]
             }
@@ -136,6 +194,11 @@ function createFakeSettingsDb() {
                 return committed.settings
                     .filter((r) => !/^rot[0-9]/.test(r.category) && r.category !== "queueState")
                     .sort((a, b) => a.category.localeCompare(b.category) || a.key.localeCompare(b.key)) as T[]
+            }
+            if (/^SELECT category, key, value FROM settings WHERE category NOT GLOB 'rot\[0-9\]\*' AND category != 'queueState'$/i.test(s)) {
+                return committed.settings
+                    .filter((r) => !/^rot[0-9]/.test(r.category) && r.category !== "queueState")
+                    .map(({ category, key, value }) => ({ category, key, value })) as T[]
             }
             if (/^PRAGMA table_info/i.test(s)) return [] as T[]
             throw new Error(`fake: unsupported query ${s}`)
@@ -563,5 +626,146 @@ describe("DatabaseManager string-only settings deserialization", () => {
         expect(await dm.getCurrentProfileName()).toBe("Main")
         await dm.setCurrentProfileName(null)
         expect(await dm.getCurrentProfileName()).toBeNull()
+    })
+})
+
+describe("DatabaseManager custom_presets", () => {
+    const rowA = {
+        id: "cp_a",
+        schema_version: 1,
+        name: "Bravo Build",
+        name_key: "bravo build",
+        trainee_name: "Oguri Cap",
+        scenario: "Grandmasters",
+        notes: "note A",
+        overrides: JSON.stringify({ training: { maximumFailureChance: 15 } }),
+        created_at: "2026-12-01T00:00:00.000Z",
+        updated_at: "2026-12-01T00:00:00.000Z",
+    }
+    const rowB = {
+        id: "cp_b",
+        schema_version: 1,
+        name: "Alpha Build",
+        name_key: "alpha build",
+        trainee_name: "Agnes Tachyon",
+        scenario: "Trackblazer",
+        notes: "",
+        overrides: JSON.stringify({ training: { maximumFailureChance: 20 } }),
+        created_at: "2026-12-02T00:00:00.000Z",
+        updated_at: "2026-12-02T00:00:00.000Z",
+    }
+
+    it("creates the custom_presets table and indexes during initialize using single-statement exec calls", async () => {
+        const fake = createFakeSettingsDb()
+        mockCurrentDb = fake.db
+        const dm = new DatabaseManager()
+        await dm.initialize()
+
+        const statements = fake.calls.filter((c) => c.method === "exec").flatMap((c) => c.payload as string[])
+        expect(statements.some((s) => /CREATE TABLE IF NOT EXISTS custom_presets/i.test(s))).toBe(true)
+        expect(statements.some((s) => /CREATE INDEX IF NOT EXISTS idx_custom_presets_scenario/i.test(s))).toBe(true)
+        expect(statements.some((s) => /CREATE INDEX IF NOT EXISTS idx_custom_presets_name_key/i.test(s))).toBe(true)
+        for (const statement of statements) expect(statement.trim().replace(/;\s*$/, "")).not.toContain(";")
+        expect(statements.some((s) => /journal_mode/i.test(s))).toBe(false)
+        mockCurrentDb = null
+    })
+
+    it("supports save, ordered getAll, getById, update preserving created_at, and delete", async () => {
+        const fake = createFakeSettingsDb()
+        const dm = managerWith(fake)
+
+        await dm.saveCustomPreset(rowA)
+        await dm.saveCustomPreset(rowB)
+
+        const all = await dm.getAllCustomPresets()
+        expect(all.map((r) => r.id)).toEqual(["cp_b", "cp_a"])
+
+        const fetched = await dm.getCustomPresetById("cp_a")
+        expect(fetched?.name).toBe("Bravo Build")
+        expect(await dm.getCustomPresetById("cp_missing")).toBeNull()
+
+        await dm.saveCustomPreset({
+            ...rowA,
+            overrides: JSON.stringify({ training: { maximumFailureChance: 25 } }),
+            created_at: "2099-01-01T00:00:00.000Z",
+            updated_at: "2026-12-10T00:00:00.000Z",
+        })
+        const updated = await dm.getCustomPresetById("cp_a")
+        expect(updated?.created_at).toBe("2026-12-01T00:00:00.000Z")
+        expect(updated?.updated_at).toBe("2026-12-10T00:00:00.000Z")
+        expect(JSON.parse(updated!.overrides)).toEqual({ training: { maximumFailureChance: 25 } })
+
+        await dm.deleteCustomPreset("cp_b")
+        expect((await dm.getAllCustomPresets()).map((r) => r.id)).toEqual(["cp_a"])
+    })
+
+    it("enforces UNIQUE(name_key, scenario) without corrupting existing rows", async () => {
+        const fake = createFakeSettingsDb()
+        const dm = managerWith(fake)
+        await dm.saveCustomPreset(rowA)
+
+        await expect(
+            dm.saveCustomPreset({
+                ...rowA,
+                id: "cp_dup",
+                name: "BRAVO BUILD",
+            })
+        ).rejects.toThrow(/UNIQUE constraint/)
+
+        expect(fake.getCommitted("custom_presets")).toHaveLength(1)
+        expect(fake.getCommitted("custom_presets")[0].id).toBe("cp_a")
+    })
+
+    it("commits batch updates and inserts in one native transaction and rolls back on failure", async () => {
+        const fake = createFakeSettingsDb()
+        const dm = managerWith(fake)
+        await dm.saveCustomPreset(rowA)
+
+        fake.setFailOnRowAt(1)
+        await expect(
+            dm.commitCustomPresetBatch({
+                toUpdate: [{ ...rowA, notes: "updated", updated_at: "2026-12-12T00:00:00.000Z" }],
+                toInsert: [rowB],
+            })
+        ).rejects.toThrow("simulated insert failure")
+        expect(fake.getCommitted("custom_presets")).toHaveLength(1)
+        expect(fake.getCommitted("custom_presets")[0].notes).toBe("note A")
+
+        fake.setFailOnRowAt(null)
+        await dm.commitCustomPresetBatch({
+            toUpdate: [{ ...rowA, notes: "updated", updated_at: "2026-12-12T00:00:00.000Z" }],
+            toInsert: [rowB],
+        })
+        expect(fake.transactions()).toHaveLength(2)
+        expect(fake.getCommitted("custom_presets")).toHaveLength(2)
+        expect(fake.getCommitted("custom_presets").find((r) => r.id === "cp_a")?.notes).toBe("updated")
+    })
+
+    it("rejects batch update when a target row no longer exists and inserts zero rows", async () => {
+        const fake = createFakeSettingsDb()
+        const dm = managerWith(fake)
+        const missingRow = { ...rowA, id: "cp_missing", name: "Missing Build", name_key: "missing build" }
+
+        await expect(
+            dm.commitCustomPresetBatch({
+                toUpdate: [missingRow],
+                toInsert: [rowB],
+            })
+        ).rejects.toThrow(/no longer exists/)
+
+        expect(fake.getCommitted("custom_presets")).toHaveLength(0)
+    })
+
+    it("keeps custom_presets isolated from loadAllSettings and loadSettingsRowsSnapshot", async () => {
+        const fake = createFakeSettingsDb()
+        const dm = managerWith(fake)
+        await dm.saveCustomPreset(rowA)
+        await dm.saveSettingsBatch([{ category: "general", key: "scenario", value: "Grandmasters" }])
+
+        const loaded = await dm.loadAllSettings()
+        expect((loaded as Record<string, unknown>).custom_presets).toBeUndefined()
+        const snapshot = await dm.loadSettingsRowsSnapshot()
+        expect(Object.keys(snapshot)).toEqual(["general.scenario"])
+        expect((snapshot as Record<string, unknown>).custom_presets).toBeUndefined()
     })
 })

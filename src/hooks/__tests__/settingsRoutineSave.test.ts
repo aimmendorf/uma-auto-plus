@@ -5,6 +5,7 @@ import { defaultSettings } from "../../context/BotStateContext"
 import { characterPresets } from "../../data/characterPresets"
 import { DatabaseManager } from "../../lib/database"
 import { buildRotationSnapshotRows, RotationEntry } from "../../lib/rotationSnapshots"
+import type { CustomPreset } from "../../lib/customPresets"
 import type { SqlValue, TransactionStep } from "../../lib/settingsDb"
 import { identityFromRows, launchConfigIdentity, verifyLaunchConfigPersisted } from "../../lib/launchConfig"
 import { applyMigrations, changedSettingsRows, convertSettingsToBatch, deepMerge, rememberPersistedRows, withBundledData } from "../../lib/settingsUtils"
@@ -36,7 +37,7 @@ function callback(name: string, bindings: Record<string, unknown>) {
 type Row = { category: string; key: string; value: unknown }
 
 /** The settings manager's real callbacks over an in-memory settings table that the bot can also write. */
-function app(database?: DatabaseManager) {
+function app(database?: DatabaseManager, customPresets: readonly CustomPreset[] = []) {
     const rows: Record<string, string> = {}
     const writes: Row[][] = []
     const base = deepMerge(JSON.parse(JSON.stringify(defaultSettings)), { general: { scenario: "URA Finale" }, training: { maximumFailureChance: 20 } } as any)
@@ -81,6 +82,7 @@ function app(database?: DatabaseManager) {
         persistedRef: { current: {} },
         autoSaveTimerRef: { current: null },
         databaseManager,
+        customPresetsStore: { getAll: async () => [...customPresets] },
         defaultSettings,
         deepMerge,
         applyMigrations,
@@ -526,5 +528,60 @@ describe("a trainee rotation leaves the player their own settings", () => {
                 .filter((id) => !known.has(id))
         )
         expect([...new Set(brought)]).toEqual([])
+    })
+
+    it("refuses an out-of-date custom preset rotation slot at Start and leaves no partial rot* rows in SQLite", async () => {
+        const stalePreset: CustomPreset = {
+            id: "cp_stale",
+            schemaVersion: 1,
+            name: "Tachyon Ace",
+            traineeName: "Agnes Tachyon",
+            scenario: "Grandmasters",
+            overrides: {},
+            createdAt: "2026-12-01T00:00:00.000Z",
+            updatedAt: "2026-12-01T00:00:00.000Z",
+        }
+        const { DatabaseSync } = (process as any).getBuiltinModule("node:sqlite")
+        const file = new DatabaseSync(":memory:")
+        file.exec(
+            "CREATE TABLE settings (id INTEGER PRIMARY KEY AUTOINCREMENT, category TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP, UNIQUE(category, key))"
+        )
+        const database = new DatabaseManager()
+        ;(database as any).db = {
+            run: async (sql: string, args: SqlValue[] = []) => file.prepare(sql).run(...args),
+            query: async (sql: string, args: SqlValue[] = []) => file.prepare(sql).all(...args),
+            transaction: async (steps: TransactionStep[]) => {
+                file.exec("BEGIN")
+                try {
+                    steps.forEach((step) => step.rows.forEach((row) => file.prepare(step.sql).run(...row)))
+                    file.exec("COMMIT")
+                } catch (error) {
+                    file.exec("ROLLBACK")
+                    throw error
+                }
+            },
+        }
+        const a = app(database, [stalePreset])
+        await a.load()
+        a.bsc.settings.runQueue.enableRunQueue = true
+        a.bsc.settings.runQueue.enableTraineeRotation = true
+        a.bsc.settings.runQueue.traineeRotation = [
+            slot("Mejiro Dober", "URA Finale"),
+            { inGameName: "Oguri Cap", presetKey: "custom:cp_stale", customPresetName: "Old Oguri Ace", scenario: "Grandmasters" },
+        ]
+        expect((await a.start()).ok).toBe(true)
+
+        const missing = await a.prepareRotation()
+        expect(missing).toEqual([
+            {
+                index: 1,
+                presetKey: "custom:cp_stale",
+                scenario: "Grandmasters",
+                reason: "trainee_mismatch",
+                displayName: "Tachyon Ace",
+            },
+        ])
+        const rotRows = file.prepare("SELECT category, key FROM settings WHERE category GLOB 'rot[0-9]*'").all()
+        expect(rotRows).toEqual([])
     })
 })

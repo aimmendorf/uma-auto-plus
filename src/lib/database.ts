@@ -104,6 +104,29 @@ export interface DatabaseProfile {
     updated_at: string
 }
 
+export interface DatabaseCustomPreset {
+    /** Stable immutable custom preset identifier (`cp_...`). */
+    id: string
+    /** Schema version for forward migrations (currently 1). */
+    schema_version: number
+    /** Display name shown to the player. */
+    name: string
+    /** Normalized uniqueness key (`name.trim().replace(/\s+/g, " ").toLowerCase()`). */
+    name_key: string
+    /** Canonical in-game trainee identity. */
+    trainee_name: string
+    /** Canonical career scenario key. */
+    scenario: string
+    /** Optional short build note (`""` when absent). */
+    notes: string
+    /** Serialized JSON string of `CustomPresetOverrides`. */
+    overrides: string
+    /** ISO-8601 UTC creation timestamp. */
+    created_at: string
+    /** ISO-8601 UTC last-updated timestamp. */
+    updated_at: string
+}
+
 /** Rows the queue put aside before it wrote a rotation trainee's preset over them: the player's own values. */
 const OWN_SETTINGS_PREFIX = "own_"
 
@@ -126,6 +149,7 @@ export class DatabaseManager {
     private TABLE_RACE_VENUES = "race_venues"
     private TABLE_SKILLS = "skills"
     private TABLE_PROFILES = "profiles"
+    private TABLE_CUSTOM_PRESETS = "custom_presets"
 
     private db: SettingsDb | null = null
     private isInitializing = false
@@ -320,6 +344,25 @@ export class DatabaseManager {
             // Migrate existing profiles from old to new schema.
             await this.migrateProfilesSchema()
 
+            // Create custom_presets table.
+            logWithTimestamp("Creating custom_presets table...")
+            await this.db.exec([
+                `CREATE TABLE IF NOT EXISTS ${this.TABLE_CUSTOM_PRESETS} (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    schema_version INTEGER NOT NULL DEFAULT 1,
+                    name TEXT NOT NULL,
+                    name_key TEXT NOT NULL,
+                    trainee_name TEXT NOT NULL,
+                    scenario TEXT NOT NULL,
+                    notes TEXT NOT NULL DEFAULT '',
+                    overrides TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE(name_key, scenario)
+                )`,
+            ])
+            logWithTimestamp("Custom presets table created successfully.")
+
             // Create indexes for faster queries.
             logWithTimestamp("Creating indexes...")
             await this.db.exec([
@@ -329,6 +372,8 @@ export class DatabaseManager {
                 `CREATE INDEX IF NOT EXISTS idx_race_venues_name_formatted ON ${this.TABLE_RACE_VENUES}(nameFormatted)`,
                 `CREATE INDEX IF NOT EXISTS idx_skills_name_en ON ${this.TABLE_SKILLS}(name_en)`,
                 `CREATE INDEX IF NOT EXISTS idx_profiles_name ON ${this.TABLE_PROFILES}(name)`,
+                `CREATE INDEX IF NOT EXISTS idx_custom_presets_scenario ON ${this.TABLE_CUSTOM_PRESETS}(scenario)`,
+                `CREATE INDEX IF NOT EXISTS idx_custom_presets_name_key ON ${this.TABLE_CUSTOM_PRESETS}(name_key)`,
             ])
             logWithTimestamp("Indexes created successfully.")
 
@@ -1128,6 +1173,188 @@ export class DatabaseManager {
             await this.db!.run(`DELETE FROM ${this.TABLE_SETTINGS} WHERE category GLOB 'rot[0-9]*'`)
         } catch (error) {
             logErrorWithTimestamp("[DB] Failed to clear rotation snapshots:", error)
+            throw error
+        }
+    }
+
+    // ============================================================================
+    // Custom Presets Methods
+    // ============================================================================
+
+    /**
+     * Load all stored custom presets ordered deterministically by normalized name and scenario.
+     */
+    async getAllCustomPresets(): Promise<DatabaseCustomPreset[]> {
+        const endTiming = startTiming("database_get_all_custom_presets", "database")
+        this.ensureInitialized()
+
+        try {
+            const results = await this.db!.query<DatabaseCustomPreset>(
+                `SELECT * FROM ${this.TABLE_CUSTOM_PRESETS} ORDER BY name_key ASC, scenario ASC`
+            )
+            endTiming({ status: "success", totalCustomPresets: results.length })
+            return results
+        } catch (error) {
+            logErrorWithTimestamp("[DB] Failed to load custom presets:", error)
+            endTiming({ status: "error", error: error instanceof Error ? error.message : String(error) })
+            throw error
+        }
+    }
+
+    /**
+     * Load a single custom preset row by its immutable ID.
+     */
+    async getCustomPresetById(id: string): Promise<DatabaseCustomPreset | null> {
+        const endTiming = startTiming("database_get_custom_preset_by_id", "database")
+        this.ensureInitialized()
+
+        try {
+            const result = (await this.db!.query<DatabaseCustomPreset>(`SELECT * FROM ${this.TABLE_CUSTOM_PRESETS} WHERE id = ?`, [id]))[0] ?? null
+            endTiming({ status: "success", found: !!result })
+            return result
+        } catch (error) {
+            logErrorWithTimestamp(`[DB] Failed to load custom preset ${id}:`, error)
+            endTiming({ status: "error", error: error instanceof Error ? error.message : String(error) })
+            throw error
+        }
+    }
+
+    /**
+     * Insert or update a single custom preset inside the serialized write queue.
+     * Uses explicit UPDATE when `row.id` already exists (preserving `created_at`) and explicit
+     * INSERT otherwise so `UNIQUE(name_key, scenario)` collisions fail closed instead of silently
+     * replacing another row.
+     */
+    async saveCustomPreset(row: DatabaseCustomPreset): Promise<void> {
+        const endTiming = startTiming("database_save_custom_preset", "database")
+        this.ensureInitialized()
+
+        try {
+            await this.executeWithQueue(async () => {
+                const existing = (await this.db!.query<DatabaseCustomPreset>(`SELECT id FROM ${this.TABLE_CUSTOM_PRESETS} WHERE id = ?`, [row.id]))[0] ?? null
+                if (existing) {
+                    await this.db!.run(
+                        `UPDATE ${this.TABLE_CUSTOM_PRESETS}
+                         SET schema_version = ?, name = ?, name_key = ?, trainee_name = ?, scenario = ?, notes = ?, overrides = ?, updated_at = ?
+                         WHERE id = ?`,
+                        [row.schema_version, row.name, row.name_key, row.trainee_name, row.scenario, row.notes, row.overrides, row.updated_at, row.id]
+                    )
+                } else {
+                    await this.db!.run(
+                        `INSERT INTO ${this.TABLE_CUSTOM_PRESETS} (id, schema_version, name, name_key, trainee_name, scenario, notes, overrides, created_at, updated_at)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                        [
+                            row.id,
+                            row.schema_version,
+                            row.name,
+                            row.name_key,
+                            row.trainee_name,
+                            row.scenario,
+                            row.notes,
+                            row.overrides,
+                            row.created_at,
+                            row.updated_at,
+                        ]
+                    )
+                }
+            })
+            endTiming({ status: "success", id: row.id })
+        } catch (error) {
+            logErrorWithTimestamp(`[DB] Failed to save custom preset "${row.name}" (${row.id}):`, error)
+            endTiming({ status: "error", id: row.id, error: error instanceof Error ? error.message : String(error) })
+            throw error
+        }
+    }
+
+    /**
+     * Atomically commit a batch of custom preset updates and inserts in ONE native transaction.
+     * Any failure rolls back the entire batch, leaving prior rows untouched.
+     */
+    async commitCustomPresetBatch(batch: { toInsert: DatabaseCustomPreset[]; toUpdate: DatabaseCustomPreset[] }): Promise<void> {
+        const endTiming = startTiming("database_commit_custom_preset_batch", "database")
+        this.ensureInitialized()
+
+        if (batch.toInsert.length === 0 && batch.toUpdate.length === 0) {
+            endTiming({ status: "skipped" })
+            return
+        }
+
+        try {
+            await this.executeWithQueue(async () => {
+                for (const row of batch.toUpdate) {
+                    const existing = await this.db!.query<{ id: string }>(`SELECT id FROM ${this.TABLE_CUSTOM_PRESETS} WHERE id = ?`, [row.id])
+                    if (existing.length === 0) {
+                        throw new Error(`Cannot update custom preset "${row.name}" (${row.id}): row no longer exists.`)
+                    }
+                }
+
+                const steps: { sql: string; rows: (string | number | boolean | null)[][] }[] = []
+
+                if (batch.toUpdate.length > 0) {
+                    steps.push({
+                        sql: `UPDATE ${this.TABLE_CUSTOM_PRESETS}
+                              SET schema_version = ?, name = ?, name_key = ?, trainee_name = ?, scenario = ?, notes = ?, overrides = ?, updated_at = ?
+                              WHERE id = ?`,
+                        rows: batch.toUpdate.map((row) => [
+                            row.schema_version,
+                            row.name,
+                            row.name_key,
+                            row.trainee_name,
+                            row.scenario,
+                            row.notes,
+                            row.overrides,
+                            row.updated_at,
+                            row.id,
+                        ]),
+                    })
+                }
+
+                if (batch.toInsert.length > 0) {
+                    steps.push({
+                        sql: `INSERT INTO ${this.TABLE_CUSTOM_PRESETS} (id, schema_version, name, name_key, trainee_name, scenario, notes, overrides, created_at, updated_at)
+                              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                        rows: batch.toInsert.map((row) => [
+                            row.id,
+                            row.schema_version,
+                            row.name,
+                            row.name_key,
+                            row.trainee_name,
+                            row.scenario,
+                            row.notes,
+                            row.overrides,
+                            row.created_at,
+                            row.updated_at,
+                        ]),
+                    })
+                }
+
+                await this.db!.transaction(steps)
+                logWithTimestamp(`[DB] Committed custom preset batch: ${batch.toInsert.length} inserted, ${batch.toUpdate.length} updated.`)
+            })
+            endTiming({ status: "success", inserted: batch.toInsert.length, updated: batch.toUpdate.length })
+        } catch (error) {
+            logErrorWithTimestamp(`[DB] Failed to commit custom preset batch:`, error)
+            endTiming({ status: "error", error: error instanceof Error ? error.message : String(error) })
+            throw error
+        }
+    }
+
+    /**
+     * Delete a custom preset by ID inside the serialized write queue.
+     */
+    async deleteCustomPreset(id: string): Promise<void> {
+        const endTiming = startTiming("database_delete_custom_preset", "database")
+        this.ensureInitialized()
+
+        try {
+            await this.executeWithQueue(async () => {
+                await this.db!.run(`DELETE FROM ${this.TABLE_CUSTOM_PRESETS} WHERE id = ?`, [id])
+            })
+            logWithTimestamp(`[DB] Deleted custom preset ${id}.`)
+            endTiming({ status: "success", id })
+        } catch (error) {
+            logErrorWithTimestamp(`[DB] Failed to delete custom preset ${id}:`, error)
+            endTiming({ status: "error", id, error: error instanceof Error ? error.message : String(error) })
             throw error
         }
     }

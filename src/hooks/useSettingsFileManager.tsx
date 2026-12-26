@@ -8,7 +8,7 @@ import { useSettings } from "../context/SettingsContext"
 import { BotStateContext, defaultSettings, Settings } from "../context/BotStateContext"
 import { logErrorWithTimestamp } from "../lib/logger"
 import { formatChange } from "../lib/settingsUtils"
-import { compareImportedSettings, prepareSettingsForImport } from "../lib/settingsImport"
+import { compareImportedSettings, CUSTOM_PRESET_IMPORT_MISROUTE_MESSAGE, isCustomPresetMisrouteError, prepareSettingsForImport } from "../lib/settingsImport"
 import { EXPORT_FAILED_MESSAGE, SAVE_FAILED_MESSAGE, saveToPhone } from "../lib/saveToPhone"
 
 /**
@@ -77,7 +77,11 @@ export const useSettingsFileManager = () => {
             })
         } catch (error) {
             logErrorWithTimestamp("Error comparing settings:", error)
-            Alert.alert("Could Not Read File", "Could not read that file. Make sure it is a UMA Auto+ settings export.")
+            if (isCustomPresetMisrouteError(error)) {
+                Alert.alert("Wrong Import Screen", CUSTOM_PRESET_IMPORT_MISROUTE_MESSAGE)
+            } else {
+                Alert.alert("Could Not Read File", "Could not read that file. Make sure it is a UMA Auto+ settings export.")
+            }
         }
     }
 

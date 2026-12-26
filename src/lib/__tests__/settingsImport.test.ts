@@ -1,4 +1,4 @@
-import { compareImportedSettings, performSettingsImport, prepareSettingsForImport, SettingsImportDeps, ImportedProfile } from "../settingsImport"
+import { compareImportedSettings, CUSTOM_PRESET_IMPORT_MISROUTE_MESSAGE, performSettingsImport, prepareSettingsForImport, SettingsImportDeps, ImportedProfile } from "../settingsImport"
 import type { Settings } from "../../context/BotStateContext"
 
 const SETTINGS = { general: { scenario: "URA Finale" } } as unknown as Settings
@@ -326,5 +326,22 @@ describe("prepareSettingsForImport and compareImportedSettings", () => {
             "Kitasan Black|Paying It Forward": 0,
             "toString|Prototype Key": 1,
         })
+    })
+
+    it("rejects custom-preset single, bundle, and bare exports in prepareSettingsForImport", () => {
+        const defaults = makeDefaults()
+        expect(() =>
+            prepareSettingsForImport({ kind: "uma-auto-plus.custom-preset", schemaVersion: 1, preset: {} }, defaults, defaults)
+        ).toThrow(CUSTOM_PRESET_IMPORT_MISROUTE_MESSAGE)
+        expect(() =>
+            prepareSettingsForImport({ kind: "uma-auto-plus.custom-preset-bundle", schemaVersion: 1, presets: [] }, defaults, defaults)
+        ).toThrow(CUSTOM_PRESET_IMPORT_MISROUTE_MESSAGE)
+        expect(() =>
+            prepareSettingsForImport(
+                { schemaVersion: 1, name: "Bare Ace", traineeName: "", scenario: "Grandmasters", overrides: {} },
+                defaults,
+                defaults
+            )
+        ).toThrow(CUSTOM_PRESET_IMPORT_MISROUTE_MESSAGE)
     })
 })

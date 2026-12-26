@@ -288,6 +288,7 @@ function rotationManager(h: ReturnType<typeof harness>, afterClear = () => {}, a
     const prepare = callback("src/hooks/useSettingsManager.tsx", "prepareTraineeRotation", {
         settingsRef: { get current() { return h.bsc.settings } },
         databaseManager: { clearRotationSnapshots: clear, saveSettingsBatch: write },
+        customPresetsStore: { getAll: async () => [] },
         buildRotationSnapshotRows,
         logWithTimestamp: jest.fn(), logErrorWithTimestamp: jest.fn(),
     })

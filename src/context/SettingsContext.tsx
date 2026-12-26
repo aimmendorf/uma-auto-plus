@@ -1,6 +1,7 @@
 import React, { createContext, useContext, ReactNode } from "react"
 import { useSettingsManager } from "../hooks/useSettingsManager"
 import { LaunchBarrierResult } from "../lib/launchConfig"
+import { BuildRotationResult } from "../lib/rotationSnapshots"
 import { ImportSettingsResult } from "../lib/settingsImport"
 
 /**
@@ -33,7 +34,7 @@ interface SettingsContextType {
      * Returns the entries whose preset could not be resolved (config errors to surface), an
      * empty array when there is nothing to do, or null if persistence failed or the launch was cancelled.
      */
-    prepareTraineeRotation: (mayPrepare: () => boolean) => Promise<{ index: number; presetKey: string; scenario: string }[] | null>
+    prepareTraineeRotation: (mayPrepare: () => boolean) => Promise<BuildRotationResult["missing"] | null>
     /** Whether a save operation is currently in progress. */
     isSaving: boolean
 }
