@@ -156,6 +156,40 @@ class VeteranRosterReader(
             ""
         }
 
+    /**
+     * Reads the Details header rating pill on the already-captured frame. Keeps the narrow
+     * primary Tesseract pass first for PL-R1 parity; when that fails (e.g. a 5-digit SS/UG/UF/UE
+     * rating touching the pill edge), falls back on the wider pill crop `(105, 388, 220, 56)` via
+     * ML Kit RGB and then `tesseract_digits` using strict [parseRating].
+     */
+    private fun readDetailRatingWithFallback(bitmap: Bitmap, primaryRaw: String): Pair<String, Int?> {
+        parseRating(primaryRaw)?.let { return primaryRaw to it }
+        val mlkitRaw =
+            try {
+                iu.performOCROnRegion(
+                    bitmap,
+                    105,
+                    388,
+                    220,
+                    56,
+                    useThreshold = false,
+                    useGrayscale = false,
+                    scale = 2.0,
+                    ocrEngine = "mlkit",
+                    debugName = "roster_rating_mlkit",
+                ).replace("\r", "").trim()
+            } catch (e: InterruptedException) {
+                throw e
+            } catch (_: Exception) {
+                ""
+            }
+        parseRating(mlkitRaw)?.let { return mlkitRaw to it }
+        val digitsRaw = ocr(bitmap, 105, 388, 220, 56, "rating_digits", digitsOnly = true)
+        parseRating(digitsRaw)?.let { return digitsRaw to it }
+        val combined = listOf(primaryRaw, mlkitRaw, digitsRaw).filter { it.isNotEmpty() }.joinToString("|")
+        return combined to null
+    }
+
     /** One stat number resolved from up to two independent geometries, plus the evidence for it. */
     private data class StatValueRead(val value: Int?, val evidence: String?, val resolvedBy: String)
 
@@ -310,8 +344,8 @@ class VeteranRosterReader(
         val nameOutfitRaw = ocr(bitmap, DETAIL_NAME_OUTFIT_X, DETAIL_NAME_OUTFIT_Y, DETAIL_NAME_OUTFIT_W, DETAIL_NAME_OUTFIT_H, "name_outfit")
         val identity = resolveNameOutfit(nameOutfitRaw, catalog)
         val rankRead = classifyRankMedalDetailed(sampler)
-        val ratingRaw = ocr(bitmap, DETAIL_RATING_X, DETAIL_RATING_Y, DETAIL_RATING_W, DETAIL_RATING_H, "rating")
-        val rating = parseRating(ratingRaw)
+        val primaryRatingRaw = ocr(bitmap, DETAIL_RATING_X, DETAIL_RATING_Y, DETAIL_RATING_W, DETAIL_RATING_H, "rating")
+        val (ratingRaw, rating) = readDetailRatingWithFallback(bitmap, primaryRatingRaw)
         val rankResolution = resolveVeteranRank(rankRead.tier, rankRead.family, rating)
         val rank = rankResolution.rank
 
@@ -400,10 +434,20 @@ class VeteranRosterReader(
         )
     }
 
+    /** The terminal outcome must not keep a plausible header over a second, ambiguous numeric read.
+     * Keep this policy out of roster selection. No navigation and no second frame. */
+    internal fun readFinishedObservation(bitmap: Bitmap, includeCareerInfo: Boolean): RosterEntryObservation {
+        val header = readDetailObservation(bitmap, includeCareerInfo = false)
+        if (!includeCareerInfo) return header
+        var disputed = false
+        val info = readCareerInfo(bitmap, header.rating, verbose = false) { disputed = true }
+        return if (disputed) header.copy(careerInfo = info, rating = null, rank = null) else header.copy(careerInfo = info)
+    }
+
     /** The Career Info key/value block. Only meaningful once that tab is open and scrolled into
      * view; every field whose label/shape does not match stays null rather than trusting whatever
      * text sits at that position on a different tab. */
-    private fun readCareerInfo(bitmap: Bitmap, headerRating: Int?, verbose: Boolean): RosterCareerInfoObservation {
+    private fun readCareerInfo(bitmap: Bitmap, headerRating: Int?, verbose: Boolean, disputed: () -> Unit = {}): RosterCareerInfoObservation {
         val recordRaw = ocr(bitmap, CAREER_RECORD_X, CAREER_RECORD_Y, CAREER_RECORD_W, CAREER_RECORD_H, "career_record")
         val record = parseCareerRecord(recordRaw)
         val fansRaw = ocr(bitmap, CAREER_FANS_X, CAREER_FANS_Y, CAREER_FANS_W, CAREER_FANS_H, "career_fans")
@@ -412,6 +456,7 @@ class VeteranRosterReader(
         val scenario = parseCareerScenario(scenarioRaw)
         val careerRatingRaw = ocr(bitmap, CAREER_RATING_X, CAREER_RATING_Y, CAREER_RATING_W, CAREER_RATING_H, "career_rating")
         val careerRating = parseCareerRatingValue(careerRatingRaw)
+        if (careerRating == null && careerRatingRaw.any(Char::isDigit)) disputed()
         val dateRaw = ocr(bitmap, CAREER_DATE_ACQUIRED_X, CAREER_DATE_ACQUIRED_Y, CAREER_DATE_ACQUIRED_W, CAREER_DATE_ACQUIRED_H, "career_date")
         val date = parseDateAcquired(dateRaw)
 

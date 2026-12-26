@@ -47,6 +47,8 @@ import com.steve1316.uma_android_automation.bot.FinalizeVerdict
 import com.steve1316.uma_android_automation.bot.Game
 import com.steve1316.uma_android_automation.bot.LaunchDeckObservation
 import com.steve1316.uma_android_automation.bot.LaunchTransactionGate
+import com.steve1316.uma_android_automation.bot.RosterEntryDiagnostics
+import com.steve1316.uma_android_automation.bot.RosterEntryObservation
 import com.steve1316.uma_android_automation.bot.launchBorrowFromTap
 import com.steve1316.uma_android_automation.bot.launchDeckLogLine
 import com.steve1316.uma_android_automation.bot.GrandConcertScenario
@@ -116,6 +118,7 @@ import com.steve1316.uma_android_automation.utils.PostCareerScreenProbes
 import com.steve1316.uma_android_automation.utils.TitleScreenProbe
 import com.steve1316.uma_android_automation.utils.TraineeInDeckProbe
 import com.steve1316.uma_android_automation.utils.TrainingSelectionProbe
+import com.steve1316.uma_android_automation.utils.VeteranIdentityCatalog
 import com.steve1316.uma_android_automation.utils.ProgressEvent
 import com.steve1316.uma_android_automation.utils.ProgressTracker
 import com.steve1316.uma_android_automation.utils.QuickModeGeometry
@@ -184,12 +187,126 @@ import com.steve1316.uma_android_automation.utils.sparkPagerActiveDotIndex
 import com.steve1316.uma_android_automation.utils.sparkPagerStructurePresent
 import com.steve1316.uma_android_automation.utils.sparkRerolledStructurePresent
 import com.steve1316.uma_android_automation.utils.sparkWindowShowsListEnd
+import com.steve1316.uma_android_automation.utils.DETAIL_TITLE_H
+import com.steve1316.uma_android_automation.utils.DETAIL_TITLE_W
+import com.steve1316.uma_android_automation.utils.DETAIL_TITLE_X
+import com.steve1316.uma_android_automation.utils.DETAIL_TITLE_Y
 import com.steve1316.uma_android_automation.utils.swipeCanonical
+import com.steve1316.uma_scoring.scoreToRankLabel
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+/**
+ * Visual medal classification stops at S+ (17,499); higher observed scores map deterministically
+ * via [scoreToRankLabel] only when the rating is within 5 digits (`<= 99,999`), no calibrated
+ * lower medal (A/A+/S/S+) or lower-tier medal colour family (`A`/`S`) was matched, and the medal
+ * resolution stayed unresolved or provisional (e.g., cyan SS/SS+ -> family D, pink/magenta UG ->
+ * provisional B/E, UF/UE -> F/E/B/D/null).
+ */
+private const val VISUAL_RANK_UPPER_BOUND = 17_499
+private const val MAX_ACTUAL_SCORE = 99_999
+private const val VISUAL_FAMILY_UNRESOLVED = "visual_family_unresolved"
+private val CALIBRATED_LOWER_RANK_FAMILIES = setOf("A", "S")
+
+internal data class OcrRegionPx(val x: Int, val y: Int, val w: Int, val h: Int)
+
+internal fun scaleDetailsTitleBand(width: Int, height: Int): OcrRegionPx =
+    OcrRegionPx(
+        x = DETAIL_TITLE_X * width / 1080,
+        y = DETAIL_TITLE_Y * height / 1920,
+        w = DETAIL_TITLE_W * width / 1080,
+        h = DETAIL_TITLE_H * height / 1920,
+    )
+
+internal fun isUmamusumeDetailsTitle(
+    readFast: () -> String,
+    readThresholdGrayscaleBand: () -> String,
+    readMlKitBand: () -> String,
+): Boolean {
+    fun matches(read: () -> String): Boolean =
+        try {
+            read().uppercase().contains("DETAIL")
+        } catch (e: InterruptedException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+    return matches(readFast) || matches(readThresholdGrayscaleBand) || matches(readMlKitBand)
+}
+
+internal fun careerActualLogLine(actual: CareerEndActualScore, diagnostics: RosterEntryDiagnostics? = null): String {
+    val base = "[CAREER_ACTUAL] seq=${actual.seq} actualScore=${actual.actualScore} actualRank=${actual.actualRank}"
+    if (actual.actualScore != null && actual.actualRank != null) return base
+    val rawRating =
+        diagnostics?.rawRatingOcr
+            ?.replace(Regex("""\s+"""), " ")
+            ?.trim()
+            ?.take(40)
+            ?.let { "\"$it\"" }
+            ?: "null"
+    return "$base rawRatingOcr=$rawRating visualRank=${diagnostics?.visualRank} rankFamily=${diagnostics?.rankFamily} rankRejectReason=${diagnostics?.rankRejectReason}"
+}
+
+/** Null means no attempt. An attempted read, even a failed one, consumes this career's one Details observation. */
+internal fun capturePostCareerActualScore(
+    followsFinishedCareer: Boolean,
+    seq: Long,
+    previous: CareerEndActualScore?,
+    isDetails: () -> Boolean,
+    readHeader: () -> RosterEntryObservation,
+): CareerEndActualScore? {
+    if (!followsFinishedCareer || seq <= 0 || previous?.seq == seq || !isDetails()) return null
+    val header = runCatching(readHeader).getOrElse {
+        if (it is InterruptedException) throw it
+        null
+    }
+    val rating = header?.rating
+    if (rating == null || rating !in 1..MAX_ACTUAL_SCORE) {
+        return CareerEndActualScore(seq, null, null)
+    }
+    val diagnostics = header.diagnostics
+    val rejectReason = diagnostics?.rankRejectReason
+    val visualRank = diagnostics?.visualRank
+    val rankFamily = diagnostics?.rankFamily?.trim()?.uppercase(Locale.US)
+    val resolvedRank =
+        when {
+            rating > VISUAL_RANK_UPPER_BOUND &&
+                header.rank.isNullOrBlank() &&
+                visualRank.isNullOrBlank() &&
+                rankFamily !in CALIBRATED_LOWER_RANK_FAMILIES &&
+                (rejectReason == null || rejectReason == VISUAL_FAMILY_UNRESOLVED) ->
+                scoreToRankLabel(rating)
+            rating <= VISUAL_RANK_UPPER_BOUND &&
+                !header.rank.isNullOrBlank() &&
+                rejectReason == null ->
+                header.rank
+            else -> null
+        }
+    if (resolvedRank.isNullOrBlank()) {
+        return CareerEndActualScore(seq, null, null)
+    }
+    return CareerEndActualScore(seq, rating, resolvedRank)
+}
+
+internal fun careerActualJson(
+    actual: CareerEndActualScore,
+    ts: Long,
+    launchTransactionId: String?,
+    trainee: String?,
+    scenario: String?,
+): JSONObject =
+    JSONObject()
+        .put("type", "career_actual")
+        .put("ts", ts)
+        .put("seq", actual.seq)
+        .put("launchTransactionId", launchTransactionId ?: JSONObject.NULL)
+        .put("trainee", trainee ?: JSONObject.NULL)
+        .put("scenario", scenario ?: JSONObject.NULL)
+        .put("actualScore", actual.actualScore ?: JSONObject.NULL)
+        .put("actualRank", actual.actualRank ?: JSONObject.NULL)
 
 /**
  * The five stat-type counts from their "xN" badge reads, or null when no box read a digit: an absent badge reads empty
@@ -7139,8 +7256,9 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         )
 
     private fun isUmamusumeDetailsScreen(bitmap: Bitmap): Boolean {
-        val title =
-            try {
+        val band = scaleDetailsTitleBand(bitmap.width, bitmap.height)
+        return isUmamusumeDetailsTitle(
+            readFast = {
                 iu.performOCROnRegion(
                     bitmap,
                     (bitmap.width * detailsTitleRegion[0]).toInt(),
@@ -7152,12 +7270,33 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                     scale = 2.0,
                     debugName = "nav_postrun_details_title",
                 )
-            } catch (e: InterruptedException) {
-                throw e
-            } catch (_: Exception) {
-                ""
-            }
-        return title.uppercase().contains("DETAIL")
+            },
+            readThresholdGrayscaleBand = {
+                iu.performOCROnRegion(
+                    bitmap,
+                    band.x,
+                    band.y,
+                    band.w,
+                    band.h,
+                    useThreshold = true,
+                    useGrayscale = true,
+                    debugName = "nav_postrun_details_title_band_thresh",
+                )
+            },
+            readMlKitBand = {
+                iu.performOCROnRegion(
+                    bitmap,
+                    band.x,
+                    band.y,
+                    band.w,
+                    band.h,
+                    useThreshold = false,
+                    useGrayscale = false,
+                    ocrEngine = "mlkit",
+                    debugName = "nav_postrun_details_title_band_mlkit",
+                )
+            },
+        )
     }
 
     /**
@@ -7637,6 +7776,35 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             )
         }
 
+        // A normal Close can match this card too. Share its title check with the wide-Close fallback.
+        val detailsCard by lazy(LazyThreadSafetyMode.NONE) {
+            runCatching { isUmamusumeDetailsScreen(bitmap) }.getOrElse {
+                if (it is InterruptedException) throw it
+                false
+            }
+        }
+        var observedDiagnostics: RosterEntryDiagnostics? = null
+        capturePostCareerActualScore(
+            followsFinishedCareer, StartModule.lastCareerEndSeq, StartModule.lastCareerEndActualScore, { detailsCard },
+        ) {
+            VeteranRosterReader(iu, VeteranIdentityCatalog.loadFromAssets(context))
+                .readFinishedObservation(bitmap, includeCareerInfo = false)
+                .also { observedDiagnostics = it.diagnostics }
+        }?.let { actual ->
+            StartModule.lastCareerEndActualScore = actual
+            MessageLog.i(TAG, careerActualLogLine(actual, observedDiagnostics))
+            runCatching {
+                val row = careerActualJson(
+                    actual, System.currentTimeMillis(), LaunchTransactionGate.active?.id,
+                    StartModule.lastCareerEndTrainee, StartModule.lastCareerEndScenario,
+                )
+                OutcomeCorpus.append(context, row)
+            }.onFailure {
+                if (it is InterruptedException) throw it
+                MessageLog.w(TAG, "[CAREER_ACTUAL] Could not append observation: $it")
+            }
+        }
+
         var clickedButton = ""
         val clicked =
             when {
@@ -7686,7 +7854,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             // Close template first (it sometimes matches), else tap the card's fixed bottom-center
             // Close position. Without this the queue dies one screen short of the next launch
             // (observed 2026-07-08 on a Palmer -> next-run hand-off).
-            if (isUmamusumeDetailsScreen(bitmap)) {
+            if (detailsCard) {
                 lastPostRunLabel = "details_card"
                 if (!ButtonCloseWide.click(iu, sourceBitmap = bitmap, expectedGeneration = captureGen)) {
                     CoordinateTap.tapIfForegroundUnchanged(
