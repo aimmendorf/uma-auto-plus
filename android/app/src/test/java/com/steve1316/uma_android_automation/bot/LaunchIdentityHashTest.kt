@@ -1,13 +1,16 @@
 package com.steve1316.uma_android_automation.bot
 
+import com.steve1316.uma_android_automation.StartModule
 import org.json.JSONObject
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertAll
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.function.Executable
 import java.io.File
 
 /**
@@ -207,6 +210,44 @@ class LaunchIdentityHashTest {
             assertTrue(
                 applySnapshotFn.contains("if (category == \"debug\" || \"\$category.\$key\" in ROTATION_LIVE_MIRROR_KEYS) continue"),
                 "applyRotationSnapshot must skip ROTATION_LIVE_MIRROR_KEYS so stale snapshots never overwrite live edits",
+            )
+        }
+
+        @Test
+        fun `a race retry or Alarm Clock choice changed during a rotation queue survives the slot copy and is not drift`() {
+            var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
+            var startSrc: String? = null
+            repeat(8) {
+                val f = File(dir, "android/app/src/main/java/com/steve1316/uma_android_automation/StartModule.kt")
+                if (f.isFile) startSrc = f.readText().replace("\r\n", "\n")
+                dir = dir?.parentFile
+            }
+            val copyLoop = requireNotNull(startSrc).substringAfter("fun applyRotationSnapshot(").substringBefore("db.setTransactionSuccessful()")
+            assertTrue(
+                copyLoop.contains("if (category == \"debug\" || \"\$category.\$key\" in ROTATION_LIVE_MIRROR_KEYS) continue\n"),
+                "the copy below stands in for applyRotationSnapshot only while it skips the same rows",
+            )
+
+            assertAll(
+                listOf(
+                    Triple("disableRaceRetries", "false", "true"),
+                    Triple("disableRaceRetries", "true", "false"),
+                    Triple("alarmClockPolicy", "Always", "Never"),
+                    Triple("alarmClockPolicy", "Never", "G1Only"),
+                ).flatMap { (choice, atStart, changedTo) ->
+                    val slot =
+                        listOf(
+                            Triple("racing", choice, atStart),
+                            Triple("racing", "enableRacingPlan", "true"),
+                        )
+                    val live = mapOf("racing.$choice" to changedTo, "racing.enableRacingPlan" to "true")
+                    val beforeSwitch = live + ("racing.enableRacingPlan" to "false")
+                    val copied = slot.map { "${it.first}.${it.second}" to it.third }.filterNot { (key, _) -> key in StartModule.ROTATION_LIVE_MIRROR_KEYS }
+                    listOf(
+                        Executable { assertEquals(emptyList<String>(), StartModule.rotationSlotDrift(slot, live), "$choice $atStart to $changedTo is the player's choice, not drift") },
+                        Executable { assertEquals(live, beforeSwitch + copied, "$choice $atStart to $changedTo must hold while the rest of the slot is applied") },
+                    )
+                },
             )
         }
 

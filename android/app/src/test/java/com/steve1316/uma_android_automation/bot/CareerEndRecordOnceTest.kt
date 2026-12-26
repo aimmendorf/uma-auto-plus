@@ -1,5 +1,6 @@
 package com.steve1316.uma_android_automation.bot
 
+import com.steve1316.uma_android_automation.resolveCareerEndCreditOfStoppedRun
 import com.steve1316.uma_android_automation.types.Trainee
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -317,6 +318,7 @@ class CareerEndRecordOnceTest {
                     clearHelper.contains("CAREER_PROGRESS_SETTING") &&
                     clearHelper.contains("Racing.resetStallRestartBudget(context)") &&
                     clearHelper.contains("Racing.resetActiveRaceAttempt(context)") &&
+                    clearHelper.contains("Racing.resetCareerRetryBudget(context)") &&
                     clearHelper.contains("Grandmasters.clearPendingSpecialRace(context)"),
                 "clearPriorCareerInFlightState must clear every persisted per-career row",
             )
@@ -324,7 +326,8 @@ class CareerEndRecordOnceTest {
             assertTrue(
                 duplicateReturnBlock.contains("CAREER_PROGRESS_SETTING") &&
                     duplicateReturnBlock.contains("Racing.resetStallRestartBudget(game.myContext)") &&
-                    duplicateReturnBlock.contains("Racing.resetActiveRaceAttempt(game.myContext)"),
+                    duplicateReturnBlock.contains("Racing.resetActiveRaceAttempt(game.myContext)") &&
+                    duplicateReturnBlock.contains("Racing.resetCareerRetryBudget(game.myContext)"),
                 "duplicate career-end return must still clear per-career progress, stall budget, and active race attempt",
             )
 
@@ -366,11 +369,17 @@ class CareerEndRecordOnceTest {
                 "a newly launched career that retried mid-run must not collide with run 1's cleared careerEndKey",
             )
             assertTrue(startSrc.contains("careerEndKeyAlreadyCredited(savedCareerEndKey, i, resumedQueue)"))
-            assertTrue(
-                startSrc.contains(
-                    "isDuplicateCareerEndCredit(initialResult.code, careerEndSeqBeforeRun, lastCareerEndSeq, lastCareerEndAlreadyRecorded, priorCareerAlreadyCredited)",
-                ),
-            )
+            // Each of the five inputs reaches the queue's check: with any one of them off, the run keeps its own result.
+            assertTrue(resolveCareerEndCreditOfStoppedRun().duplicateDetected)
+            val notDuplicate =
+                mapOf(
+                    "result" to resolveCareerEndCreditOfStoppedRun(resultCode = TaskResultCode.TASK_RESULT_UNHANDLED_EXCEPTION),
+                    "end before the run" to resolveCareerEndCreditOfStoppedRun(seqBeforeRun = 11L),
+                    "end after the run" to resolveCareerEndCreditOfStoppedRun(seqAfterRun = 10L),
+                    "recorded" to resolveCareerEndCreditOfStoppedRun(alreadyRecorded = false),
+                    "credited" to resolveCareerEndCreditOfStoppedRun(priorCareerAlreadyCredited = false),
+                )
+            for ((input, resolution) in notDuplicate) assertFalse(resolution.duplicateDetected, input)
             val loopSrc = startSrc.substringAfter("for (i in startFromRun..totalRuns) {").substringBefore("ledger.completedRuns = completedRuns")
             val dupIdx = loopSrc.indexOf("val dupResolution =")
             val retryIdx = loopSrc.indexOf("decideRunRetry(")

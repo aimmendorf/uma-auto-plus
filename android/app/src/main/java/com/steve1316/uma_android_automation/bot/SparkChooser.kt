@@ -736,7 +736,26 @@ fun keepDialogVerdict(
             "the keep dialog lists ${dialog.size} row(s) but the complete SPARKS screen read had ${original.size}; not confirming",
         )
     }
-    for (i in original.indices) {
+    keepRowContradiction(original, dialog, resolveName)?.let { return it }
+    val starMismatches = original.indices.filter { original[it].stars != dialog[it].stars }
+    if (starMismatches.isEmpty()) return SparkKeepVerdict.Confirm
+    if (retriesUsed < maxRetries) return SparkKeepVerdict.Retry
+    val allAmbiguous = starMismatches.all { (evidence?.getOrNull(it)?.ambiguousSlots ?: 0) > 0 }
+    if (allAmbiguous) return SparkKeepVerdict.ConfirmCorroborative(starMismatches.map { it + 1 })
+    val i = starMismatches.first { (evidence?.getOrNull(it)?.ambiguousSlots ?: 0) == 0 }
+    return SparkKeepVerdict.Block(
+        "keep-dialog row ${i + 1} (${dialog[i].kind.wire}/${dialog[i].stars}*) contradicts the original set read on the SPARKS screen " +
+            "(${original[i].kind.wire}/${original[i].stars}*) with unambiguous star evidence on every retry; not confirming",
+    )
+}
+
+/** The first of [dialog]'s rows, counted from the top of the list, whose kind or name differs from [original]'s. */
+private fun keepRowContradiction(
+    original: List<SparkRowFact>,
+    dialog: List<SparkRowFact>,
+    resolveName: (String, SparkRowKind) -> String?,
+): SparkKeepVerdict.Block? {
+    for (i in dialog.indices) {
         if (original[i].kind != dialog[i].kind) {
             return SparkKeepVerdict.Block(
                 "keep-dialog row ${i + 1} (${dialog[i].kind.wire}) contradicts the original set read on the SPARKS screen " +
@@ -750,16 +769,39 @@ fun keepDialogVerdict(
             )
         }
     }
-    val starMismatches = original.indices.filter { original[it].stars != dialog[it].stars }
-    if (starMismatches.isEmpty()) return SparkKeepVerdict.Confirm
-    if (retriesUsed < maxRetries) return SparkKeepVerdict.Retry
-    val allAmbiguous = starMismatches.all { (evidence?.getOrNull(it)?.ambiguousSlots ?: 0) > 0 }
-    if (allAmbiguous) return SparkKeepVerdict.ConfirmCorroborative(starMismatches.map { it + 1 })
-    val i = starMismatches.first { (evidence?.getOrNull(it)?.ambiguousSlots ?: 0) == 0 }
-    return SparkKeepVerdict.Block(
-        "keep-dialog row ${i + 1} (${dialog[i].kind.wire}/${dialog[i].stars}*) contradicts the original set read on the SPARKS screen " +
-            "(${original[i].kind.wire}/${original[i].stars}*) with unambiguous star evidence on every retry; not confirming",
-    )
+    return null
+}
+
+/**
+ * For a keep dialog whose list was not read to its end. [reads] are the incomplete reads so far, each from the top of the list. The first one is
+ * read once more; after the second, [SparkKeepVerdict.Confirm] means the complete SPARKS read stands as the record: without a reroll there is no
+ * other set. Neither read may contradict it, and the last one must have read something. After a star mismatch ([starRetries]) nothing is confirmed
+ * from a partial read, which could leave out the row that disagreed.
+ */
+fun incompleteKeepDialogVerdict(
+    original: SparkSetReading?,
+    reads: List<SparkSetReading>,
+    starRetries: Int,
+    resolveName: (String, SparkRowKind) -> String? = { _, _ -> null },
+): SparkKeepVerdict {
+    val last = reads.last()
+    val incomplete =
+        SparkKeepVerdict.Block(
+            "the keep dialog's set could not be read completely (${last.termination.name}, ${last.rows.size} rows); " +
+                "not confirming a set that cannot be recorded",
+        )
+    if (original == null || !original.complete || starRetries > 0) return incomplete
+    if (reads.size < 2) return SparkKeepVerdict.Retry
+    if (last.rows.all { it.unreadable }) return incomplete
+    for (read in reads) {
+        if (read.rows.size > original.rows.size) {
+            return SparkKeepVerdict.Block(
+                "the keep dialog lists at least ${read.rows.size} row(s) but the complete SPARKS screen read had ${original.rows.size}; not confirming",
+            )
+        }
+        keepRowContradiction(original.rows, read.rows, resolveName)?.let { return it }
+    }
+    return SparkKeepVerdict.Confirm
 }
 
 private fun sameCatalogName(a: SparkRowFact, b: SparkRowFact, resolveName: (String, SparkRowKind) -> String?): Boolean {

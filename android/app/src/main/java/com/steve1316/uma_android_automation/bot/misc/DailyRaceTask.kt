@@ -232,6 +232,9 @@ class DailyRaceTask(game: Game) : MiscTask(game) {
          */
         const val RESULTS_WAIT_FRAMES = 4
 
+        /** Maximum consecutive Research Gauge UP! dismissals on UNKNOWN before falling through to stuck handling. */
+        const val MAX_RESEARCH_GAUGE_DISMISSALS = 3
+
         /**
          * Whether the shared dialog handler may look at a frame outside this task's own dialogs. Race Results animates in after the
          * commit, and the shared handler reads its title as Race Details and taps Close before this task sees the results.
@@ -301,25 +304,76 @@ class DailyRaceTask(game: Game) : MiscTask(game) {
     private val sessionOver: Boolean
         get() = raceSequenceCommitted || finishReason != null
 
+    internal interface DailyRaceProcessSeam<F> {
+        val allowFrozenRecovery: Boolean
+            get() = true
+
+        fun captureSourceFrame(): F
+
+        fun detectScreenState(frame: F): DailyRaceScreenState
+
+        fun dismissResearchGaugeUpPopup(frame: F): Boolean
+
+        fun handleIncidentalPopups(): Boolean
+
+        fun handleState(state: DailyRaceScreenState, frame: F): TaskResult?
+
+        fun waitSeconds(seconds: Double)
+    }
+
+    private fun defaultProcessSeam(): DailyRaceProcessSeam<Bitmap> =
+        object : DailyRaceProcessSeam<Bitmap> {
+            override fun captureSourceFrame(): Bitmap = captureSourceBitmap()
+
+            override fun detectScreenState(frame: Bitmap): DailyRaceScreenState = this@DailyRaceTask.detectScreenState(frame)
+
+            override fun dismissResearchGaugeUpPopup(frame: Bitmap): Boolean = dismissResearchGaugeUpPopup(game.imageUtils, frame)
+
+            override fun handleIncidentalPopups(): Boolean = this@DailyRaceTask.handleIncidentalPopups()
+
+            override fun handleState(state: DailyRaceScreenState, frame: Bitmap): TaskResult? = handleDetectedState(state, frame)
+
+            override fun waitSeconds(seconds: Double) {
+                game.wait(seconds)
+            }
+        }
+
+    /** Consecutive UNKNOWN frames dismissed as Research Gauge UP!; capped so a stuck popup falls through to stuck handling. */
+    private var consecutiveResearchGaugeDismissals: Int = 0
+
+    override fun allowIncidentalResearchGaugeDismissal(): Boolean =
+        consecutiveResearchGaugeDismissals < MAX_RESEARCH_GAUGE_DISMISSALS
+
+    override fun onIncidentalResearchGaugeDismissed() {
+        consecutiveResearchGaugeDismissals += 1
+    }
+
     internal fun tryDismissUnknownResearchGaugeUpPopup(dismiss: () -> Boolean): Boolean {
+        if (consecutiveResearchGaugeDismissals >= MAX_RESEARCH_GAUGE_DISMISSALS) return false
         if (!dismiss()) return false
+        consecutiveResearchGaugeDismissals += 1
         consecutiveUnknowns = 0
         return true
     }
 
-    override fun process(): TaskResult? {
-        checkSafetyRails()?.let { return it }
+    override fun process(): TaskResult? = processWith(defaultProcessSeam())
 
-        val sourceBitmap = captureSourceBitmap()
-        val currentState = detectScreenState(sourceBitmap)
+    internal fun <F> processWith(seam: DailyRaceProcessSeam<F>): TaskResult? {
+        checkSafetyRails(allowFrozenRecovery = seam.allowFrozenRecovery)?.let { return it }
+
+        val sourceBitmap = seam.captureSourceFrame()
+        val currentState = seam.detectScreenState(sourceBitmap)
         trackProgress(currentState.name, currentState == DailyRaceScreenState.UNKNOWN)
+        if (currentState != DailyRaceScreenState.UNKNOWN) {
+            consecutiveResearchGaugeDismissals = 0
+        }
 
         MessageLog.v(TAG, "[STATE] iter=$iterationsCompleted state=$currentState committed=$raceSequenceCommitted")
 
         if (currentState == DailyRaceScreenState.UNKNOWN &&
-            tryDismissUnknownResearchGaugeUpPopup { dismissResearchGaugeUpPopup(game.imageUtils, sourceBitmap) }
+            tryDismissUnknownResearchGaugeUpPopup { seam.dismissResearchGaugeUpPopup(sourceBitmap) }
         ) {
-            game.wait(1.5)
+            seam.waitSeconds(1.5)
             return null
         }
 
@@ -334,10 +388,14 @@ class DailyRaceTask(game: Game) : MiscTask(game) {
             if (raceSequenceCommitted && !resultsSeen && ++framesAwaitingResults == RESULTS_WAIT_FRAMES + 1) {
                 MessageLog.w(TAG, "[DAILY_RACES] No Race Results recognised in $RESULTS_WAIT_FRAMES frames after the commit; the shared dialog handler may look now.")
             }
-            if (sharedHandlerAllowed(raceSequenceCommitted, resultsSeen, framesAwaitingResults) && handleIncidentalPopups()) return null
+            if (sharedHandlerAllowed(raceSequenceCommitted, resultsSeen, framesAwaitingResults) && seam.handleIncidentalPopups()) return null
         }
 
-        return when (currentState) {
+        return seam.handleState(currentState, sourceBitmap)
+    }
+
+    private fun handleDetectedState(currentState: DailyRaceScreenState, sourceBitmap: Bitmap): TaskResult? =
+        when (currentState) {
             DailyRaceScreenState.HOME_SCREEN -> {
                 tapRaceTab()
                 null
@@ -422,7 +480,6 @@ class DailyRaceTask(game: Game) : MiscTask(game) {
                 null
             }
         }
-    }
 
     /** Dialogs first: each overlays a screen whose own header stays visible beneath it. */
     private fun detectScreenState(sourceBitmap: Bitmap): DailyRaceScreenState {
@@ -815,6 +872,7 @@ class DailyRaceTask(game: Game) : MiscTask(game) {
                     }
                     seam.waitSeconds(3.0)
                 } else {
+                    recordNoTapWait()
                     MessageLog.w(TAG, "[WARN] handleMultiRacePopup:: Multi-Race confirm tap did not dispatch; waiting before retry.")
                     seam.waitSeconds(1.5)
                 }

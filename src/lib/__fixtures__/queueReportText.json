@@ -2960,6 +2960,29 @@
                 "reason": "The queue stopped during run 1 of 3: the bot could not save its queue state to storage, so it stopped before starting the next run.",
                 "nextAction": "Check free storage on the device and restart the app, then press Start in UMA Auto+ within 24 hours, with Run Queue on and the same number of runs, to continue the queue."
             }
+        },
+        {
+            "name": "stopped by the bot: skill picks kept on the career-end Learn screen",
+            "report": {
+                "kind": "STOPPED_BY_BOT",
+                "queueEnabled": true,
+                "totalRuns": 3,
+                "completedRuns": 1,
+                "runReached": 2,
+                "resumable": true,
+                "reasonKey": "CAREER_END_PICKS_KEPT",
+                "runs": [
+                    {
+                        "run": 2,
+                        "resultCode": "TASK_RESULT_MANUALLY_STOPPED"
+                    }
+                ]
+            },
+            "text": {
+                "title": "Queue paused",
+                "reason": "The bot stopped the queue with 1 of 3 runs done: skills picked in an earlier attempt may still be selected on the career-end Learn screen, and they were never confirmed. The picks and the career are kept.",
+                "nextAction": "On the Learn screen in the game, press Confirm to buy the picks or Reset to drop them, and go back to the career's result screen, then press Start in UMA Auto+ within 24 hours, with Run Queue on and the same number of runs, to continue the queue."
+            }
         }
     ]
 }

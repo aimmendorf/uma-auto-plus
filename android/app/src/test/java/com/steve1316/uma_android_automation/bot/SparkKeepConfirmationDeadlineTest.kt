@@ -77,6 +77,19 @@ class SparkKeepConfirmationDeadlineTest {
         assertTrue(ocr <= keep, "a single OCR read cannot outlast the whole handler it runs inside")
     }
 
+    @Test
+    fun `a repeated scan gets only the time that is left before the keep deadline`() {
+        assertTrue(keepInner().contains("budgetMs = keepDialogScanBudgetMs(System.currentTimeMillis() - startMs)"), "the keep dialog's scan runs on the time left")
+        assertTrue(nav.contains("(SPARK_KEEP_CONFIRM_DEADLINE_MS - SPARK_KEEP_SCAN_TAIL_MS - elapsedMs).coerceIn(0L, SPARK_SCAN_BUDGET_MS)"))
+        val keep = constantMs(nav, "SPARK_KEEP_CONFIRM_DEADLINE_MS")
+        val tail = constantMs(nav, "SPARK_KEEP_SCAN_TAIL_MS")
+        val scan = constantMs(nav, "SPARK_SCAN_BUDGET_MS")
+        val scrolls = Regex("SPARK_SCAN_MAX_SCROLLS = (\\d+)").find(nav)!!.groupValues[1].toInt()
+        // Live: one more swipe with its re-read 5 s, each swipe back to the top 2 s (one more than the scrolls), about 3 s to look and confirm.
+        assertTrue(tail >= 5_000L + (scrolls + 1) * 2_000L + 3_000L, "tail $tail")
+        assertTrue(scan + tail < keep, "the first scan keeps its full budget and still ends in time")
+    }
+
     private fun constantMs(source: String, name: String): Long {
         val match = Regex("$name\\s*(?::\\s*\\w+)?\\s*=\\s*([0-9_]+)L").find(source) ?: error("constant $name not found")
         return match.groupValues[1].replace("_", "").toLong()

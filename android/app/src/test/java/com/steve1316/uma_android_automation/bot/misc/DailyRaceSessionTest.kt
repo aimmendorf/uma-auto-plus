@@ -107,11 +107,11 @@ class DailyRaceSessionTest {
     @Test
     fun `only frames outside the task's own dialogs wait, only after the commit, and no new Race tap exists`() {
         val task = repoFile("android/app/src/main/java/com/steve1316/uma_android_automation/bot/misc/DailyRaceTask.kt").readText().replace("\r\n", "\n")
-        val process = task.substring(task.indexOf("override fun process()"), task.indexOf("return when (currentState)"))
+        val process = task.substring(task.indexOf("internal fun <F> processWith("), task.indexOf("return seam.handleState("))
         assertTrue(process.contains("if (!ownDialog) {"))
         assertTrue(process.contains("if (raceSequenceCommitted && !resultsSeen && ++framesAwaitingResults =="))
-        assertTrue(process.contains("if (sharedHandlerAllowed(raceSequenceCommitted, resultsSeen, framesAwaitingResults) && handleIncidentalPopups()) return null"))
-        assertEquals(1, Regex("handleIncidentalPopups\\(\\)").findAll(task).count())
+        assertTrue(process.contains("if (sharedHandlerAllowed(raceSequenceCommitted, resultsSeen, framesAwaitingResults) && seam.handleIncidentalPopups()) return null"))
+        assertEquals(1, Regex("this@DailyRaceTask\\.handleIncidentalPopups\\(\\)").findAll(task).count())
         assertEquals(1, Regex("raceSequenceCommitted = true").findAll(task).count(), "one commit, at the popup's Race! tap")
         assertEquals(1, Regex("\"multi_race_popup_race_confirm\"").findAll(task).count())
     }
@@ -147,8 +147,8 @@ class DailyRaceSessionTest {
         val track = misc.substring(misc.indexOf("protected fun trackProgress("))
         assertTrue(track.indexOf("consecutiveUnknowns += 1") in 0 until track.indexOf("consecutiveUnknowns = 0"))
         val task = repoFile("android/app/src/main/java/com/steve1316/uma_android_automation/bot/misc/DailyRaceTask.kt").readText().replace("\r\n", "\n")
-        val process = task.substring(task.indexOf("override fun process()"), task.indexOf("return when (currentState)"))
-        val rails = process.indexOf("checkSafetyRails()?.let { return it }")
+        val process = task.substring(task.indexOf("internal fun <F> processWith("), task.indexOf("return seam.handleState("))
+        val rails = process.indexOf("checkSafetyRails(allowFrozenRecovery = seam.allowFrozenRecovery)?.let { return it }")
         val tracked = process.indexOf("trackProgress(currentState.name, currentState == DailyRaceScreenState.UNKNOWN)")
         val counted = process.indexOf("++framesAwaitingResults")
         val gated = process.indexOf("sharedHandlerAllowed(raceSequenceCommitted, resultsSeen, framesAwaitingResults)")
@@ -652,6 +652,113 @@ class DailyRaceSessionTest {
                 { com.steve1316.uma_android_automation.utils.OwnInputProbeResult.ARRIVED },
                 reopensUsed = 0,
             ),
+        )
+    }
+
+    @Test
+    fun `refused TAP_RACE dispatches on Daily Races Multi-Race and Team Trials Items Selected record no tap for frozen-game detection`() {
+        val unsafeClass = Class.forName("sun.misc.Unsafe")
+        val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+        val allocate = unsafeClass.getMethod("allocateInstance", Class::class.java)
+
+        fun <T : MiscTask> allocateMisc(clazz: Class<T>): T {
+            @Suppress("UNCHECKED_CAST")
+            val task = allocate.invoke(theUnsafe, clazz) as T
+            MiscTask::class.java.getDeclaredField("TAG").apply { isAccessible = true }.set(task, "[TEST]")
+            MiscTask::class.java.getDeclaredField("lastKnownStateName").apply { isAccessible = true }.set(task, "")
+            MiscTask::class.java.getDeclaredField("frames").apply { isAccessible = true }.set(task, com.steve1316.uma_android_automation.bot.FrozenFrameTracker())
+            return task
+        }
+
+        val trackProgress =
+            MiscTask::class.java.getDeclaredMethod("trackProgress", String::class.java, Boolean::class.javaPrimitiveType).apply {
+                isAccessible = true
+            }
+
+        fun trackerOf(task: MiscTask): com.steve1316.uma_android_automation.bot.FrozenFrameTracker =
+            MiscTask::class.java.getDeclaredField("frames").apply { isAccessible = true }.get(task) as com.steve1316.uma_android_automation.bot.FrozenFrameTracker
+
+        val prevGrid = IntArray(com.steve1316.uma_android_automation.bot.HOME_GRID_W * com.steve1316.uma_android_automation.bot.HOME_GRID_H) { 40 }
+        val staticPopupGrid = IntArray(com.steve1316.uma_android_automation.bot.HOME_GRID_W * com.steve1316.uma_android_automation.bot.HOME_GRID_H) { 140 }
+
+        // 1. DailyRaceTask: TAP_RACE chosen, but dispatchMultiRaceConfirm returns false (CoordinateTap refused).
+        val drTask = allocateMisc(DailyRaceTask::class.java)
+        DailyRaceTask::class.java.getDeclaredField("ticketsHeld").apply { isAccessible = true }.set(drTask, 3)
+        DailyRaceTask::class.java.getDeclaredField("multiRaceVerified").apply { isAccessible = true }.setBoolean(drTask, true)
+        val drRefusedSeam =
+            object : DailyRaceTask.DailyRaceCommitSeam<String> {
+                override fun captureFreshFrame(): String = "popup"
+
+                override fun hasRunnerSelectionHeader(frame: String): Boolean = false
+
+                override fun hasDialogBanner(frame: String): Boolean = false
+
+                override fun clickRunnerConfirm(frame: String): Boolean = false
+
+                override fun clickBack(): Boolean = false
+
+                override fun goHome() {}
+
+                override fun readStackedDialogTitle(frame: String): String? = null
+
+                override fun readBannerTexts(frame: String): List<String> = listOf("Multi-Race")
+
+                override fun hasMultiRaceLabel(frame: String): Boolean = true
+
+                override fun handleStackedDialogs(): Boolean = false
+
+                override fun clickPopupCancel(): Boolean = false
+
+                override fun dispatchMultiRaceConfirm(frame: String): Boolean = false
+
+                override fun waitSeconds(seconds: Double) {}
+            }
+        val drFrames = trackerOf(drTask)
+        var t = 1_000L
+        drFrames.record(prevGrid, drTask.recordActedForCapture(), t)
+        trackProgress.invoke(drTask, "RACE_DETAILS", false)
+        repeat(17) {
+            t += 3_000L
+            drFrames.record(staticPopupGrid, drTask.recordActedForCapture(), t)
+            trackProgress.invoke(drTask, "MULTI_RACE_POPUP", false)
+            drTask.handleMultiRacePopupWith(drRefusedSeam)
+        }
+        t += 3_000L
+        drFrames.record(staticPopupGrid, drTask.recordActedForCapture(), t)
+        org.junit.jupiter.api.Assertions.assertFalse(
+            drFrames.frozen(t),
+            "refused DailyRace Multi-Race TAP_RACE dispatches must not credit taps for frozen-game detection",
+        )
+
+        // 2. TeamTrialsTask: TAP_RACE chosen, but tapRace returns false (CoordinateTap refused).
+        val ttTask = allocateMisc(TeamTrialsTask::class.java)
+        val ttRefusedDevice =
+            object : TeamTrialsTask.TeamTrialsItemsDevice {
+                override fun captureFreshFrame(): Any = "items-selected"
+
+                override fun readTopDialogTitle(frame: Any?): String? = "Items Selected"
+
+                override fun tapRace(frame: Any?): Boolean = false
+
+                override fun handleOtherDialog(): Boolean = false
+
+                override fun waitSeconds(seconds: Double) {}
+            }
+        val ttFrames = trackerOf(ttTask)
+        t = 1_000L
+        ttFrames.record(prevGrid, ttTask.recordActedForCapture(), t)
+        trackProgress.invoke(ttTask, "TEAM_PREVIEW", false)
+        repeat(17) {
+            t += 3_000L
+            ttFrames.record(staticPopupGrid, ttTask.recordActedForCapture(), t)
+            trackProgress.invoke(ttTask, "ITEMS_SELECTED_POPUP", false)
+            ttTask.handleItemsSelected(ttRefusedDevice)
+        }
+        t += 3_000L
+        ttFrames.record(staticPopupGrid, ttTask.recordActedForCapture(), t)
+        org.junit.jupiter.api.Assertions.assertFalse(
+            ttFrames.frozen(t),
+            "refused TeamTrials Items Selected TAP_RACE dispatches must not credit taps for frozen-game detection",
         )
     }
 }

@@ -1654,6 +1654,7 @@ class Game(
             // Capture the launch-critical config identity (the React Start barrier verified this settingsRevision) so mid-career drift is visible.
             val runConfig = RunConfigSnapshot.armFromSettings(System.currentTimeMillis())
             MessageLog.i(TAG, "[CONFIG_DRIFT] [KOTLIN] loaded_run_config ${RunConfigSnapshot.describe(runConfig)}")
+            (task as? Campaign)?.attachCareerRetryBudget()
             if (!careerLaunched) {
                 (task as? Campaign)?.restoreActiveRaceAttemptForResumedCareer()
             }

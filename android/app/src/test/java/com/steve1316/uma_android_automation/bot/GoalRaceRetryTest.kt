@@ -90,7 +90,7 @@ class GoalRaceRetryTest {
         fun `the dialog path passes the lost goal race and stops after a declined purchase`() {
             val campaign = source("$botDir/Campaign.kt")
             val tryAgain = body(campaign, "private fun handleTryAgainDialog(", "open fun onAfterTurnStartUpdates()")
-            assertTrue(tryAgain.contains("val lostGoalRace = racing.bRunningGoalRace\n        if (shouldRetryRace(dialog, args, lostGoalRace)) {"))
+            assertTrue(tryAgain.contains("val lostGoalRace = runningGoalRace\n        if (shouldRetryRace(dialog, args, lostGoalRace)) {"))
             val retry = body(campaign, "open fun shouldRetryRace(dialog: DialogInterface, args: Map<String, Any>, lostGoalRace: Boolean): Boolean {", "private fun handleConsecutiveRaceWarning(")
             val skipped = retry.indexOf("if (racing.bAlarmClockPolicySkippedThisRace) return false")
             val allowed = retry.indexOf("if (Racing.retryAllowed(lostGoalRace, racing.retriesThisRace, racing.raceRetries, racing.maxRetriesPerRace)) {")
@@ -101,15 +101,15 @@ class GoalRaceRetryTest {
     }
 
     @Nested
-    @DisplayName("won races and passed goals are never retried")
+    @DisplayName("won races are never retried")
     inner class NoOtherRetries {
         @Test
-        fun `the results-screen retry taps are gone, so nothing retries a won race or a passed goal`() {
-            // A Trackblazer career tapped retry after G1 wins, then declined its own confirmation: the tap had already counted the retry.
+        fun `the results-screen press does not count the retry, the dialog does`() {
+            // A press that counted made the bot decline its own confirmation at the cap of 1.
             val racing = source("$botDir/Racing.kt")
-            val loop = body(racing, "fun runRaceWithRetries(): Boolean {", "private fun tapRaceDayButton(")
-            assertFalse(loop.contains("TryAgain"), "no retry tap in the race loop")
-            assertFalse(racing.contains("Retrying for the win"), "no retry of a goal met below 1st")
+            val press = body(racing, "private fun openTryAgainFromResults(", "data class")
+            assertFalse(press.contains("retriesThisRace"), "the press leaves the per-race count alone")
+            assertFalse(press.contains("raceRetries"), "the press leaves the career budget alone")
             assertTrue(racing.contains("    internal val maxRetriesPerRace = 1\n"), "every race other than a lost goal keeps one retry")
         }
 

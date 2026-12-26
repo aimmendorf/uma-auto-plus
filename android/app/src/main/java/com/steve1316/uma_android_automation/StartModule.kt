@@ -619,6 +619,32 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
         const val PHASE_LAUNCHING = "launching"
         internal const val LAST_CREDITED_RUN_SETTING = "lastCreditedRun"
 
+        /** The queueState row set while the career-end Learn screen may hold picks the bot selected but did not see bought; a stopped or killed run leaves them there. */
+        private const val SKILL_PICKS_PENDING_SETTING = "careerEndSkillPicksPending"
+
+        internal fun setSkillPicksPending(context: Context, pending: Boolean) {
+            setQueueStateValue(context, SKILL_PICKS_PENDING_SETTING, if (pending) "1" else "")
+        }
+
+        internal fun skillPicksPending(context: Context): Boolean = queueStateValue(context, SKILL_PICKS_PENDING_SETTING) == "1"
+
+        /** The queueState row naming the credited run whose end screens a navigation has seen and not yet left for Home. */
+        private const val FINISHED_CAREER_END_RUN_SETTING = "finishedCareerEndRun"
+
+        internal fun saveFinishedCareerEndSeen(context: Context, seen: Boolean) {
+            setQueueStateValue(context, FINISHED_CAREER_END_RUN_SETTING, if (seen) queueStateValue(context, LAST_CREDITED_RUN_SETTING).orEmpty() else "")
+        }
+
+        /** False once the bot starts a new career, which clears the credited run. */
+        internal fun finishedCareerEndSeen(context: Context): Boolean {
+            val creditedRun = queueStateValue(context, LAST_CREDITED_RUN_SETTING)?.toIntOrNull() ?: return false
+            return queueStateValue(context, FINISHED_CAREER_END_RUN_SETTING)?.toIntOrNull() == creditedRun
+        }
+
+        /** Test hook: stands in for the queueState table in [setQueueStateValue] and [queueStateValue]. */
+        @Volatile
+        internal var testQueueState: MutableMap<String, String>? = null
+
         /**
          * Load the persisted queue state, if any, and return it only if it represents a
          * genuinely resumable session (active, recent, with sensible run numbers). Returns
@@ -863,6 +889,33 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             val prior = savedCompletedRuns?.coerceIn(0, ceiling) ?: ceiling
             return ResumePlan(if (phase == PHASE_CAREER) currentRun else currentRun + 1, prior)
         }
+
+        /**
+         * True when the saved last run was already credited, so only its way back to Home is missing (the app died after Finish):
+         * Start finishes that career instead of playing the run again. A queue-off session plays run 1 of 1, so only in a queue of
+         * one can the credit be such a session's ([creditedBySingleRun]) instead of this queue's. The summary and the skill screen
+         * stay with the campaign, which may still have points to spend.
+         * [probeState] reads the screen, so it is asked only when everything else holds.
+         */
+        internal inline fun resumesFinishedLastRun(
+            reEntersCareer: Boolean,
+            startFromRun: Int,
+            totalRuns: Int,
+            lastCreditedRun: Int?,
+            creditedBySingleRun: Boolean,
+            isMiscMode: Boolean,
+            probeState: () -> CareerLaunchNavigator.LaunchScreenState?,
+        ): Boolean =
+            reEntersCareer &&
+                !isMiscMode &&
+                startFromRun == totalRuns &&
+                lastCreditedRun == totalRuns &&
+                !(creditedBySingleRun && totalRuns == 1) &&
+                probeState() !in setOf(CareerLaunchNavigator.LaunchScreenState.CAREER_SUMMARY, CareerLaunchNavigator.LaunchScreenState.CAREER_END_SKILL_SCREEN)
+
+        /** True when the newest session report is a queue-off run's. An unreadable or missing report does not say so. */
+        internal fun lastSessionWasSingleRun(lastReport: String?): Boolean =
+            lastReport?.let { runCatching { JSONObject(it).getBoolean("queueEnabled") }.getOrNull() } == false
 
         /**
          * Why Start may not resume [saved] in a queue of [totalRuns] runs whose queue identity is [identity], or null when it
@@ -1360,6 +1413,22 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                 alreadyRecorded
 
         /**
+         * True when a run resumed after credited [priorRun] finished a career it did not launch: a launch clears
+         * [lastCreditedRun], so this is the counted career again. Two keyed ends are told apart by their keys instead.
+         */
+        internal fun reentersCreditedCareerEnd(
+            priorRun: Int?,
+            lastCreditedRun: Int?,
+            keyBeforeRun: CareerEndKey?,
+            keyAfterRun: CareerEndKey?,
+            replacementCareerLaunched: Boolean,
+        ): Boolean =
+            !replacementCareerLaunched &&
+                priorRun != null &&
+                lastCreditedRun == priorRun &&
+                (keyBeforeRun?.takeIf { it.credited && it.creditedRun == priorRun } == null || keyAfterRun == null)
+
+        /**
          * When a user Stop or Skip arrives in the duplicate career-end window before a replacement
          * career starts, replace the duplicate COMPLETE result so neither [resultForStoppedRun] nor
          * [recordRun] double-credits the prior career or attaches its stash to the stopped/skipped
@@ -1567,13 +1636,17 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                             writeQueueStateValueInDb(db, CAREER_END_KEY_SETTING, careerEndKeyValue(updated))
                         }
                         writeQueueStateValueInDb(db, LAST_CREDITED_RUN_SETTING, creditedRun.toString())
+                        writeQueueStateValueInDb(db, FINISHED_CAREER_END_RUN_SETTING, "")
                     }
                 },
                 writeLastCreditedFallback = {
                     executeMarkCareerEndCreditFallback(
                         expectedKey = expectedKey,
                         creditedRun = creditedRun,
-                        writeLastCredited = { setQueueStateValue(context, LAST_CREDITED_RUN_SETTING, creditedRun.toString()) },
+                        writeLastCredited = {
+                            saveFinishedCareerEndSeen(context, false)
+                            setQueueStateValue(context, LAST_CREDITED_RUN_SETTING, creditedRun.toString())
+                        },
                         readSavedKey = { parseCareerEndKey(queueStateValue(context, CAREER_END_KEY_SETTING)) },
                         writeCreditedKey = { updated -> setQueueStateValue(context, CAREER_END_KEY_SETTING, careerEndKeyValue(updated)) },
                     )
@@ -1597,7 +1670,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
 
         /**
          * Clears all persisted per-career in-flight state (career-end dedup key, finale progress
-         * snapshot, stall-restart budget, active race attempt, Grandmasters special-race marker,
+         * snapshot, stall-restart budget, active race attempt, race retry budget, Grandmasters special-race marker,
          * and any stale launch-deck record from an earlier unfinished career) as soon as a newly
          * launched career replaces the slot, even if navigation later fails or is stopped before
          * the run attaches.
@@ -1607,6 +1680,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
             runCatching { setQueueStateValue(context, CAREER_PROGRESS_SETTING, "") }
             runCatching { Racing.resetStallRestartBudget(context) }
             runCatching { Racing.resetActiveRaceAttempt(context) }
+            runCatching { Racing.resetCareerRetryBudget(context) }
             runCatching { Grandmasters.clearPendingSpecialRace(context) }
             runCatching { GrandConcert.clearPersistedLessonVisitState(context) }
             runCatching { clearStalePersistedLaunchDeck(context) }
@@ -1929,6 +2003,20 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                 null
             }
 
+        /**
+         * Puts the player's own value of every row a slot is about to replace aside as `own_{category}`. The app loads that value instead of
+         * the trainee's (loadAllSettings) and drops it once it saves the setting again (saveSettingsBatch). A row that is already aside stays:
+         * the live one holds another trainee's value by then.
+         */
+        internal const val KEEP_OWN_SETTINGS_SQL =
+            "INSERT OR IGNORE INTO settings (category, key, value) " +
+                "SELECT 'own_' || l.category, l.key, l.value FROM settings s " +
+                "JOIN settings l ON l.category = substr(s.category, ?) AND l.key = s.key WHERE s.category GLOB ? AND l.category != 'debug'"
+
+        /** The same for one row, by category and key. */
+        internal const val KEEP_OWN_ROW_SQL =
+            "INSERT OR IGNORE INTO settings (category, key, value) SELECT 'own_' || category, key, value FROM settings WHERE category = ? AND key = ?"
+
         fun applyRotationSnapshot(context: Context, index: Int): Boolean {
             return try {
                 val dbFile = File(context.filesDir, "SQLite/settings.db")
@@ -1977,6 +2065,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     }
                     db.beginTransaction()
                     try {
+                        db.execSQL(KEEP_OWN_SETTINGS_SQL, arrayOf<Any>(prefix.length + 1, "$prefix*"))
                         for ((category, key, value) in rows) {
                             // Device-level categories and live rotation-override mirrors must never
                             // ride a per-trainee snapshot: stale debug rows reverted Debug Mode, and
@@ -2005,12 +2094,15 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
          * Live mirrors written directly from `runQueue.traineeRotation` JSON by [applyRotationForRun]
          * and [resyncRotationOntoCareer]. Excluded from snapshot drift and snapshot apply so an
          * overlay start after editing a slot's deck or borrow never reverts run 1 to a stale
-         * `rot{i}_general` row.
+         * `rot{i}_general` row. The race retry and Alarm Clock choices are no mirrors: they are the
+         * player's own, so a change made while the queue runs must win over the slot built at Start.
          */
         internal val ROTATION_LIVE_MIRROR_KEYS =
             setOf(
                 "general.appliedRotationSupportDeckIndex",
                 "general.appliedRotationPreferredBorrowName",
+                "racing.disableRaceRetries",
+                "racing.alarmClockPolicy",
             )
 
         /** `category.key` of every snapshot row whose live value differs or is missing. `debug` and live rotation mirrors never ride a snapshot. */
@@ -2114,14 +2206,17 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                 val dbFile = File(context.filesDir, "SQLite/settings.db")
                 if (!dbFile.exists()) return
                 val db = SettingsDatabase.get(context)
-                db.execSQL(
-                    "INSERT OR REPLACE INTO settings (category, key, value) VALUES (?, ?, ?)",
-                    arrayOf("general", "appliedPresetTrainee", inGameName),
-                )
-                db.execSQL(
-                    "INSERT OR REPLACE INTO settings (category, key, value) VALUES (?, ?, ?)",
-                    arrayOf("general", "appliedPresetTraineeExcludes", excludes.joinToString("\n")),
-                )
+                db.beginTransaction()
+                try {
+                    for ((key, value) in listOf("appliedPresetTrainee" to inGameName, "appliedPresetTraineeExcludes" to excludes.joinToString("\n"))) {
+                        // The player may have picked another preset on Home since the slot was applied.
+                        db.execSQL(KEEP_OWN_ROW_SQL, arrayOf("general", key))
+                        db.execSQL("INSERT OR REPLACE INTO settings (category, key, value) VALUES (?, ?, ?)", arrayOf("general", key, value))
+                    }
+                    db.setTransactionSuccessful()
+                } finally {
+                    db.endTransaction()
+                }
             } catch (e: Exception) {
                 Log.w(TAG, "[ROTATION] Failed to record applied-preset trainee: ${e.message}")
             }
@@ -2173,6 +2268,10 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
          * frontend or exported profiles.
          */
         fun setQueueStateValue(context: Context, key: String, value: String): Boolean {
+            testQueueState?.let {
+                it[key] = value
+                return true
+            }
             return try {
                 val dbFile = File(context.filesDir, "SQLite/settings.db")
                 if (!dbFile.exists()) return false
@@ -2189,6 +2288,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
 
         /** Reads the row [setQueueStateValue] writes straight from the table; null when it is absent or unreadable. */
         fun queueStateValue(context: Context, key: String): String? {
+            testQueueState?.let { return it[key] }
             try {
                 val dbFile = File(context.filesDir, "SQLite/settings.db")
                 if (!dbFile.exists()) return null
@@ -3585,6 +3685,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
         initialResult: TaskResult,
         initialCareerInFlight: Boolean,
         priorCareerAlreadyCredited: Boolean,
+        reentersCreditedEnd: Boolean,
         stopRequested: Boolean,
         skipRequested: Boolean,
         rotation: RotationConfig,
@@ -3595,7 +3696,14 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
         rotationResyncPrevIndexBeforeRun: Int,
         onReplacementCareerLaunched: (() -> Unit)? = null,
     ): DuplicateCareerEndResolution {
-        if (!isDuplicateCareerEndCredit(initialResult.code, careerEndSeqBeforeRun, lastCareerEndSeq, lastCareerEndAlreadyRecorded, priorCareerAlreadyCredited)) {
+        if (!isDuplicateCareerEndCredit(
+                initialResult.code,
+                careerEndSeqBeforeRun,
+                lastCareerEndSeq,
+                alreadyRecorded = lastCareerEndAlreadyRecorded || reentersCreditedEnd,
+                priorCareerAlreadyCredited = priorCareerAlreadyCredited || reentersCreditedEnd,
+            )
+        ) {
             return DuplicateCareerEndResolution(initialResult, careerEndSeqBeforeRun, initialCareerInFlight)
         }
         SparkRerollGate.invalidate("duplicate career-end screen on run $runIndex")
@@ -4234,6 +4342,8 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                 var coldStartConfirmedCareer = false
                 var coldStartProbeState: CareerLaunchNavigator.LaunchScreenState? = null
                 var coldStartProbeQuickModeDialog = false
+                // True once the cold start took a credited last run's career to Home: no run is left to play.
+                var lastRunFinishedOnResume = false
 
                 fun haltSkipping(run: Int, snapshotMissing: Boolean) {
                     if (snapshotMissing) {
@@ -4334,7 +4444,49 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     // the expensive part, and navigate() resets all session-scoped flags itself.
                     val coldStartNavigator = if (isMiscMode) null else CareerLaunchNavigator(context)
                     try {
-                        if (!coldStartLaunchingCareerNotFinished && coldStartNavigator != null && coldStartNavigator.isOnHomeScreen()) {
+                        if (priorLaunchingRunCredited) coldStartNavigator?.restoreFinishedCareerEndSeen()
+                        var lastRunSettled = false
+                        val lastRunCredited =
+                            coldStartNavigator != null &&
+                                resumesFinishedLastRun(
+                                    reEntersCareer = resumeReEntersCareer,
+                                    startFromRun = startFromRun,
+                                    totalRuns = totalRuns,
+                                    lastCreditedRun = queueStateValue(context, LAST_CREDITED_RUN_SETTING)?.toIntOrNull(),
+                                    creditedBySingleRun = lastSessionWasSingleRun(QueueLedger.lastReport(context)),
+                                    isMiscMode = isMiscMode,
+                                ) {
+                                    coldStartNavigator.isOnHomeScreen()
+                                    coldStartNavigator.lastHomeProbeState
+                                }
+                        if (lastRunCredited) {
+                            MessageLog.i(TAG, "[RESUME] Run $startFromRun of $totalRuns was already finished. Taking its career to the home screen instead of playing it again...")
+                            sendQueueProgressEvent(startFromRun, totalRuns, "navigating")
+                            val finalizeResult = navigateWithDeadline(coldStartReuse, coldStartNavigator, finalizeToHome = true, previousCareerComplete = lastRunCredited)
+                            if (finalFinalizeReachedHome(finalizeResult.success, finalizeResult.lastDetectedState)) {
+                                lastRunSettled = true
+                                lastRunFinishedOnResume = true
+                            } else if (finalizeResult.reasonKey == "CAREER_NOT_FINISHED") {
+                                // Nothing was tapped, and navigate() starts clean on every call: the launch below re-enters the career.
+                                MessageLog.w(TAG, "[RESUME] The career of run $startFromRun is still open in the game. Going back into it.")
+                            } else {
+                                logNavigationFailure(finalizeResult)
+                                lastRunSettled = true
+                                if (finalizeResult.lastDetectedState != "STOPPED") {
+                                    queueHaltReason = "career-end navigation failed after run $totalRuns: ${finalizeResult.failureReason}"
+                                    ledger.haltEnd = SessionEnd.NAVIGATION_FAILED_BETWEEN_RUNS
+                                    ledger.reasonKey = finalizeResult.reasonKey
+                                    ledger.reasonScreen = reportableNavigationScreen(finalizeResult.lastDetectedState)
+                                    queueHaltResultCode = TaskResultCode.TASK_RESULT_QUEUE_NAVIGATION_FAILED.name
+                                    queueHaltRun = totalRuns
+                                    queueHaltCareerInFlight = navigationLeftCareer(careerExpected = true, finalizeResult)
+                                }
+                                queueStopRequested = true
+                            }
+                        }
+                        if (lastRunSettled) {
+                            // Finished, stopped or halted: there is nothing to launch.
+                        } else if (!coldStartLaunchingCareerNotFinished && coldStartNavigator != null && coldStartNavigator.isOnHomeScreen()) {
                             if (priorLaunchingRunCredited && coldStartNavigator.isHomeCareerInProgress()) {
                                 coldStartLaunchingCareerNotFinished = true
                             } else {
@@ -4411,6 +4563,19 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                 var previousRunLeftCareer = false
                 var runRetriesLeft = RUN_RETRY_BUDGET
                 for (i in startFromRun..totalRuns) {
+                    // Before the stop check, which would save this run as still to be played.
+                    if (lastRunFinishedOnResume) {
+                        MessageLog.i(TAG, "[RESUME] Run $i is finished; the game is parked on the home screen.")
+                        completedRuns++
+                        lastCareerFinished = true
+                        checkpointFinalRunAtHome(
+                            shouldClearQueueState = true,
+                            clearQueueState = { clearQueueState(context) },
+                            refreshOpenSessionToLaunching = { refreshOpenLedger(ledger, completedRuns, StartModule.PHASE_LAUNCHING) },
+                        )
+                        runDailyExtrasAfterCareer()
+                        break
+                    }
                     // Check stop flag before starting each run.
                     if (queueStopRequested || !BotService.isRunning) {
                         val loopScenario = SettingsHelper.getStringSetting("general", "scenario")
@@ -4443,6 +4608,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     // run's credit and halt CAREER_NOT_FINISHED before run i touches the career.
                     val launchingPriorRun = if (i == startFromRun) resumedFromLaunchingRun else null
                     var launchingPriorRunCreditedNow = false
+                    var careerEndKeyBeforeRun: CareerEndKey? = null
                     if (enableRunQueue && launchingPriorRun != null) {
                         val savedKey = parseCareerEndKey(queueStateValue(context, CAREER_END_KEY_SETTING))
                         val savedLastCredited = queueStateValue(context, LAST_CREDITED_RUN_SETTING)?.toIntOrNull()
@@ -4465,6 +4631,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                             haltCareerNotFinished(launchingPriorRun)
                             break
                         }
+                        careerEndKeyBeforeRun = savedKey
                     }
 
                     // Reset per-run skip and accessibility halt flags for this run.
@@ -4544,6 +4711,15 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                                 QueueLedger.refreshOpenSession(context, ledger.sessionId, ledger.openJson())
                             },
                         )
+
+                    fun reentersCreditedEnd(): Boolean =
+                        reentersCreditedCareerEnd(
+                            priorRun = launchingPriorRun?.takeIf { launchingPriorRunCreditedNow },
+                            lastCreditedRun = queueStateValue(context, LAST_CREDITED_RUN_SETTING)?.toIntOrNull(),
+                            keyBeforeRun = careerEndKeyBeforeRun,
+                            keyAfterRun = lastCareerEndKey,
+                            replacementCareerLaunched = launchPhaseHandoff.replacementCareerLaunched(lastRunCareerLaunched),
+                        )
                     val persistPhaseCareerOnLaunch: (() -> Unit)? =
                         if (launchingPriorRunCreditedNow) {
                             { launchPhaseHandoff.onNewCareerLaunched() }
@@ -4581,6 +4757,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                                 initialResult = result,
                                 initialCareerInFlight = runCareerInFlight,
                                 priorCareerAlreadyCredited = priorCareerAlreadyCredited,
+                                reentersCreditedEnd = reentersCreditedEnd(),
                                 stopRequested = queueStopRequested,
                                 skipRequested = queueSkipRequested,
                                 rotation = rotation,
@@ -4658,6 +4835,7 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                                     initialResult = result,
                                     initialCareerInFlight = runCareerInFlight,
                                     priorCareerAlreadyCredited = priorCreditedAfterRetry,
+                                    reentersCreditedEnd = reentersCreditedEnd(),
                                     stopRequested = queueStopRequested,
                                     skipRequested = queueSkipRequested,
                                     rotation = rotation,
@@ -5104,6 +5282,8 @@ class StartModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
                     } else if (postCareerAction == PostCareerAction.FINALIZE_TO_HOME) {
                         MessageLog.i(TAG, "[QUEUE] Career complete. Finishing the career-end flow through to the home screen...")
                         val finishedCareer = completedCareerForScenario(effectiveResult.code, runScenario)
+                        // Without the credit a kill before Home would play this run again.
+                        if (finishedCareer && !creditMarkedOnDisk) markPersistedCareerEndCredited(context, i, currentRunCareerEndKey)
                         val finalizeResult = navigateWithDeadline(reuseLastLaunchSetup, finalizeToHome = true, previousCareerComplete = finishedCareer)
                         attachCareerEndSparks(ledger, i, runCareerEndSeq)
                         if (finalFinalizeReachedHome(finalizeResult.success, finalizeResult.lastDetectedState)) {

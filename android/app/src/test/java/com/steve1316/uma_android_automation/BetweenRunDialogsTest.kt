@@ -703,9 +703,9 @@ class BetweenRunDialogsTest {
             // and pass the live dialog-banner check (never a hardcoded false) into isUsableHomeScreen.
             val detectHomeGuard =
                 detect
-                    .substringAfter("ButtonCareerHome.check(iu, sourceBitmap = bitmap) &&")
-                    .substringBefore("return LaunchScreenState.HOME_SCREEN")
-            assertTrue(detectHomeGuard.contains("isUsableHomeScreen("))
+                    .substringAfter("if (ButtonCareerHome.check(iu, sourceBitmap = bitmap))")
+                    .substringBefore("?.let { return it }")
+            assertTrue(detectHomeGuard.contains("classifyHomeCandidateScreen("))
             assertTrue(
                 detectHomeGuard.contains("dialogBannerUp = hasDialogBannerForHomeGuard(bitmap)"),
                 "detectScreenState ButtonCareerHome must pass live hasDialogBannerForHomeGuard(bitmap) as dialogBannerUp",
@@ -726,7 +726,7 @@ class BetweenRunDialogsTest {
             )
             val homeHandler = body(navigator, "private fun handleHomeScreen(")
             val clickIdx = homeHandler.indexOf("ButtonCareerHome.click(")
-            val guardIdx = homeHandler.indexOf("isUsableHomeScreen(")
+            val guardIdx = homeHandler.indexOf("evaluateHomeScreenOverlayOrLoading(")
             assertTrue(
                 guardIdx in 0 until clickIdx,
                 "handleHomeScreen must re-check overlay/title guards before clicking CAREER",
@@ -744,6 +744,242 @@ class BetweenRunDialogsTest {
                 handleHomeGuard.contains("umaOutingBannerShown = LabelUmaOutingBanner.check(iu, sourceBitmap = bitmap)"),
                 "handleHomeScreen must pass live LabelUmaOutingBanner check",
             )
+        }
+
+        @Test
+        fun `loading screen during Home detection or lookup is never accepted as usable Home and waits instead of halting`() {
+            // 1. Live Now Loading frame captured after tapping Home tab from an event page matches LabelNowLoading in bottomHalf.
+            val loadingImg =
+                requireNotNull(javaClass.getResourceAsStream("/fixtures/titlescreen/queue_start_now_loading_bottom.png")) {
+                    "missing fixture titlescreen/queue_start_now_loading_bottom.png"
+                }.use { FixturePng.read(it) }
+            assertEquals(1080, loadingImg.width)
+            assertEquals(960, loadingImg.height)
+            val nowLoadingTmpl =
+                repoFile("android/app/src/main/assets/images/components/label/now_loading.png").inputStream().use {
+                    FixturePng.read(it)
+                }
+            fun toGray(img: FixturePng): DoubleArray =
+                DoubleArray(img.width * img.height) { idx ->
+                    val argb = img.getRGB(idx % img.width, idx / img.width)
+                    0.114 * ((argb shr 16) and 0xFF) + 0.587 * ((argb shr 8) and 0xFF) + 0.299 * (argb and 0xFF)
+                }
+            val lg = toGray(loadingImg)
+            val tg = toGray(nowLoadingTmpl)
+            val tMean = tg.average()
+            val tc = DoubleArray(tg.size) { tg[it] - tMean }
+            val tNorm = kotlin.math.sqrt(tc.sumOf { it * it })
+            val n = tg.size.toDouble()
+            // Measure template match around the bottom-right Now Loading label (x=620..680, y=850..900).
+            var best = -1.0
+            for (oy in 850..900) {
+                for (ox in 620..680) {
+                    var sum = 0.0
+                    var sq = 0.0
+                    var cross = 0.0
+                    for (ty in 0 until nowLoadingTmpl.height) {
+                        val row = (oy + ty) * loadingImg.width + ox
+                        val trow = ty * nowLoadingTmpl.width
+                        for (tx in 0 until nowLoadingTmpl.width) {
+                            val p = lg[row + tx]
+                            sum += p
+                            sq += p * p
+                            cross += p * tc[trow + tx]
+                        }
+                    }
+                    val variance = sq - sum * sum / n
+                    if (variance > 1e-9) {
+                        val score = cross / (kotlin.math.sqrt(variance) * tNorm)
+                        if (score > best) best = score
+                    }
+                }
+            }
+            assertTrue(best >= 0.90, "LabelNowLoading must match queue_start_now_loading_bottom.png (got $best)")
+
+            // 2. isUsableHomeScreen must reject any frame where a loading screen is showing.
+            assertFalse(
+                CareerLaunchNavigator.isUsableHomeScreen(
+                    careerButtonMatched = true,
+                    dialogBannerUp = false,
+                    titleScreenShown = false,
+                    umaOutingBannerShown = false,
+                    loadingScreenShown = true,
+                ),
+                "a Now Loading / Connecting screen must not classify as usable HOME_SCREEN",
+            )
+
+            // 3. Behavioural check on CareerLaunchNavigator.evaluateHomeScreenOverlayOrLoading:
+            // loading waits and returns Continue (never reaching CAREER detectors); overlays return Continue without
+            // the loading wait; clean Home returns null to proceed to CAREER detectors.
+            val nav = CareerLaunchNavigator(object : android.content.ContextWrapper(null) {})
+            var loadingWaits = 0
+            assertEquals(
+                CareerLaunchNavigator.TransitionResult.Continue,
+                nav.evaluateHomeScreenOverlayOrLoading(
+                    dialogBannerUp = false,
+                    titleScreenShown = false,
+                    umaOutingBannerShown = false,
+                    loading = true,
+                    onWaitLoading = { loadingWaits++ },
+                ),
+            )
+            assertEquals(1, loadingWaits, "loading frame in handleHomeScreen must wait before retrying")
+            assertEquals(
+                CareerLaunchNavigator.TransitionResult.Continue,
+                nav.evaluateHomeScreenOverlayOrLoading(
+                    dialogBannerUp = true,
+                    titleScreenShown = false,
+                    umaOutingBannerShown = false,
+                    loading = false,
+                    onWaitLoading = { loadingWaits++ },
+                ),
+            )
+            assertEquals(1, loadingWaits, "non-loading overlay must return Continue without the loading wait")
+            assertNull(
+                nav.evaluateHomeScreenOverlayOrLoading(
+                    dialogBannerUp = false,
+                    titleScreenShown = false,
+                    umaOutingBannerShown = false,
+                    loading = false,
+                    onWaitLoading = { loadingWaits++ },
+                ),
+            )
+
+            // 4. Production wiring: both Home detections in detectScreenState and the fresh-frame guard in handleHomeScreen
+            // reject loading frames and return Continue instead of running CAREER detectors and halting.
+            val detectHomeGuard =
+                detect
+                    .substringAfter("if (ButtonCareerHome.check(iu, sourceBitmap = bitmap))")
+                    .substringBefore("?.let { return it }")
+            assertTrue(
+                detectHomeGuard.contains("loadingScreenShown = gameLoading(bitmap)"),
+                "detectScreenState ButtonCareerHome must pass gameLoading(bitmap) to classifyHomeCandidateScreen",
+            )
+            assertTrue(
+                detect.contains(
+                    "ButtonMenuBarHomeSelected.check(iu, sourceBitmap = bitmap) &&\n" +
+                        "            !hasDialogBannerForHomeGuard(bitmap) &&\n" +
+                        "            !isTitleScreen(bitmap) &&\n" +
+                        "            !gameLoading(bitmap)",
+                ),
+                "detectScreenState ButtonMenuBarHomeSelected must reject frames where gameLoading(bitmap) is true",
+            )
+            val homeHandler = body(navigator, "private fun handleHomeScreen(")
+            val guardIdx = homeHandler.indexOf("evaluateHomeScreenOverlayOrLoading(")
+            val clickIdx = homeHandler.indexOf("ButtonCareerHome.click(")
+            val handleHomeGuard = homeHandler.substring(guardIdx, clickIdx)
+            assertTrue(
+                handleHomeGuard.contains("loading = loading"),
+                "handleHomeScreen must pass live loading state to evaluateHomeScreenOverlayOrLoading before trying CAREER detectors",
+            )
+            assertTrue(
+                homeHandler.substring(0, guardIdx).contains("val loading = gameLoading(bitmap)"),
+                "handleHomeScreen must evaluate gameLoading(bitmap) before evaluateHomeScreenOverlayOrLoading",
+            )
+        }
+
+        @Test
+        fun `loading frame rejected as Home returns GAME_LOADING immediately instead of falling through to POST_RUN_RESULTS`() {
+            // Simulate detectScreenState order: Home candidate runs first; if it returns null, a visible Next/Close
+            // under the loading overlay would classify as POST_RUN_RESULTS before reaching the fallback loading check.
+            fun classifyWithUnderlyingNext(
+                dialogBannerUp: Boolean,
+                titleScreenShown: Boolean,
+                umaOutingBannerShown: Boolean,
+                loadingScreenShown: Boolean,
+                underlyingNextVisible: Boolean,
+            ): CareerLaunchNavigator.LaunchScreenState {
+                CareerLaunchNavigator.classifyHomeCandidateScreen(
+                    careerButtonMatched = true,
+                    dialogBannerUp = dialogBannerUp,
+                    titleScreenShown = titleScreenShown,
+                    umaOutingBannerShown = umaOutingBannerShown,
+                    loadingScreenShown = loadingScreenShown,
+                )?.let { return it }
+                if (dialogBannerUp) return CareerLaunchNavigator.LaunchScreenState.DIALOG_HANDLED
+                if (titleScreenShown) return CareerLaunchNavigator.LaunchScreenState.TITLE_SCREEN
+                if (umaOutingBannerShown) return CareerLaunchNavigator.LaunchScreenState.UMA_OUTING_POPUP
+                if (underlyingNextVisible) return CareerLaunchNavigator.LaunchScreenState.POST_RUN_RESULTS
+                if (loadingScreenShown) return CareerLaunchNavigator.LaunchScreenState.GAME_LOADING
+                return CareerLaunchNavigator.LaunchScreenState.UNKNOWN
+            }
+
+            // 1. Loading over Home with no dialog/title/outing must return GAME_LOADING, never POST_RUN_RESULTS.
+            assertEquals(
+                CareerLaunchNavigator.LaunchScreenState.GAME_LOADING,
+                classifyWithUnderlyingNext(
+                    dialogBannerUp = false,
+                    titleScreenShown = false,
+                    umaOutingBannerShown = false,
+                    loadingScreenShown = true,
+                    underlyingNextVisible = true,
+                ),
+                "a loading frame rejected as Home must return GAME_LOADING immediately instead of falling through to POST_RUN_RESULTS",
+            )
+
+            // 2. A dialog banner (e.g. Connection Error) over Connecting/Home still falls through to dialog handling.
+            assertEquals(
+                CareerLaunchNavigator.LaunchScreenState.DIALOG_HANDLED,
+                classifyWithUnderlyingNext(
+                    dialogBannerUp = true,
+                    titleScreenShown = false,
+                    umaOutingBannerShown = false,
+                    loadingScreenShown = true,
+                    underlyingNextVisible = true,
+                ),
+                "dialog banners over Home + loading must still fall through to dialog handling",
+            )
+
+            // 3. Title screen and Uma Outing still fall through to their dedicated handlers.
+            assertEquals(
+                CareerLaunchNavigator.LaunchScreenState.TITLE_SCREEN,
+                classifyWithUnderlyingNext(
+                    dialogBannerUp = false,
+                    titleScreenShown = true,
+                    umaOutingBannerShown = false,
+                    loadingScreenShown = true,
+                    underlyingNextVisible = true,
+                ),
+            )
+            assertEquals(
+                CareerLaunchNavigator.LaunchScreenState.UMA_OUTING_POPUP,
+                classifyWithUnderlyingNext(
+                    dialogBannerUp = false,
+                    titleScreenShown = false,
+                    umaOutingBannerShown = true,
+                    loadingScreenShown = true,
+                    underlyingNextVisible = true,
+                ),
+            )
+
+            // 4. Clean Home still returns HOME_SCREEN.
+            assertEquals(
+                CareerLaunchNavigator.LaunchScreenState.HOME_SCREEN,
+                classifyWithUnderlyingNext(
+                    dialogBannerUp = false,
+                    titleScreenShown = false,
+                    umaOutingBannerShown = false,
+                    loadingScreenShown = false,
+                    underlyingNextVisible = true,
+                ),
+            )
+
+            // 5. handlePostRunResults waits instead of tapping or failing when a loading overlay appears without a dialog banner.
+            assertTrue(
+                CareerLaunchNavigator.shouldWaitLoadingInPostRunResults(dialogBannerUp = false, loadingScreenShown = true),
+                "handlePostRunResults must wait on a dialog-free loading frame",
+            )
+            assertFalse(
+                CareerLaunchNavigator.shouldWaitLoadingInPostRunResults(dialogBannerUp = true, loadingScreenShown = true),
+                "handlePostRunResults must not skip dialog handling when a dialog banner is visible",
+            )
+            assertFalse(
+                CareerLaunchNavigator.shouldWaitLoadingInPostRunResults(dialogBannerUp = false, loadingScreenShown = false),
+            )
+            val postRunHandler = body(navigator, "private fun handlePostRunResults(")
+            val loadingGuardIdx = postRunHandler.indexOf("shouldWaitLoadingInPostRunResults(")
+            val firstClickIdx = postRunHandler.indexOf("ButtonNext.click(")
+            assertTrue(loadingGuardIdx in 0 until firstClickIdx, "handlePostRunResults must guard loading frames before clicking advancement buttons")
         }
 
         @Test
@@ -883,16 +1119,59 @@ class BetweenRunDialogsTest {
 
         @Test
         fun `a loading frame that still shows a Skip pill is loading, never tap-to-continue, and a pill alone is unchanged`() {
-            val pill = detect.indexOf("if (skipState.pillVisible) {")
-            val pillBlock = detect.substring(pill, detect.indexOf("return LaunchScreenState.TAP_TO_CONTINUE", pill))
-            val loading = pillBlock.indexOf("if (gameLoading(bitmap)) return LaunchScreenState.GAME_LOADING")
-            assertTrue(loading >= 0, "the pill block checks the loading label")
-            assertTrue(loading < pillBlock.indexOf("isLaunchQuickModePrompt("), "before the Quick Mode prompt")
-            assertEquals(1, Regex("return LaunchScreenState\\.GAME_LOADING").findAll(pillBlock).count())
-            // A pill without the label still reaches the tap-to-continue return, with nothing else in between.
-            assertTrue(pillBlock.contains("MessageLog.i(TAG, \"[NAV] Skip pill -> TAP_TO_CONTINUE, not the launch Quick Mode screen: \$reason.\")"))
-            assertEquals(2, Regex("gameLoading\\(bitmap\\)").findAll(detect).count(), "the pill block and the unknown-frame fallback, nowhere else")
-            assertTrue(detect.indexOf("isTrainingSelection(bitmap)") < pill, "the Training selection screen is still recognised first")
+            // Behavioural check through CareerLaunchNavigator.classifySkipPillOnScreen:
+            val ctx = object : android.content.ContextWrapper(null) {}
+            val navFresh = CareerLaunchNavigator(ctx)
+            assertNull(
+                navFresh.classifySkipPillOnScreen(com.steve1316.uma_android_automation.utils.PersistentSkipState.NOT_VISIBLE) {
+                    error("loading must not be probed when no skip pill is visible")
+                },
+                "no skip pill must return null without probing loading",
+            )
+            assertEquals(
+                CareerLaunchNavigator.LaunchScreenState.GAME_LOADING,
+                navFresh.classifySkipPillOnScreen(com.steve1316.uma_android_automation.utils.PersistentSkipState.OFF) { true },
+                "skip pill with loading label must classify as GAME_LOADING",
+            )
+            assertEquals(
+                CareerLaunchNavigator.LaunchScreenState.QUICK_MODE_PROMPT,
+                navFresh.classifySkipPillOnScreen(com.steve1316.uma_android_automation.utils.PersistentSkipState.OFF) { false },
+                "fresh launch skip pill without loading must remain QUICK_MODE_PROMPT",
+            )
+            // During a resume or before Home after a finished career, a non-loading pill is TAP_TO_CONTINUE,
+            // while loading still wins as GAME_LOADING.
+            val prevRunning = com.steve1316.automation_library.utils.BotService.isRunning
+            val prevStop = StartModule.queueStopRequested
+            try {
+                com.steve1316.automation_library.utils.BotService.isRunning = true
+                StartModule.queueStopRequested = false
+                val navPostCareer = CareerLaunchNavigator(ctx)
+                var pillStep = 0
+                var pillNoLoad: CareerLaunchNavigator.LaunchScreenState? = null
+                var pillLoad: CareerLaunchNavigator.LaunchScreenState? = null
+                navPostCareer.testScreenDetector = { _, _ ->
+                    pillStep++
+                    if (pillStep == 1) {
+                        pillLoad = navPostCareer.classifySkipPillOnScreen(com.steve1316.uma_android_automation.utils.PersistentSkipState.OFF) { true }
+                        pillNoLoad = navPostCareer.classifySkipPillOnScreen(com.steve1316.uma_android_automation.utils.PersistentSkipState.OFF) { false }
+                        StartModule.queueStopRequested = true
+                    }
+                    CareerLaunchNavigator.LaunchScreenState.UNKNOWN
+                }
+                navPostCareer.navigate(reuseLastLaunchSetup = true, previousCareerComplete = true, finalizeToHome = true)
+                assertEquals(CareerLaunchNavigator.LaunchScreenState.GAME_LOADING, pillLoad)
+                assertEquals(CareerLaunchNavigator.LaunchScreenState.TAP_TO_CONTINUE, pillNoLoad)
+            } finally {
+                com.steve1316.automation_library.utils.BotService.isRunning = prevRunning
+                StartModule.queueStopRequested = prevStop
+            }
+
+            // Call-site ordering in detectScreenState: Training selection precedes the pill check,
+            // and gameLoading(bitmap) stays confined to the 4 intended sites.
+            val pillCall = detect.indexOf("classifySkipPillOnScreen(skipState) { gameLoading(bitmap) }?.let { return it }")
+            assertTrue(pillCall >= 0, "detectScreenState must classify skip pill through classifySkipPillOnScreen")
+            assertEquals(4, Regex("gameLoading\\(bitmap\\)").findAll(detect).count(), "the pill block, the two Home checks, and the unknown-frame fallback, nowhere else")
+            assertTrue(detect.indexOf("isTrainingSelection(bitmap)") < pillCall, "the Training selection screen is still recognised first")
         }
 
         @Test

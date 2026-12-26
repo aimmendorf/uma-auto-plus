@@ -6,14 +6,17 @@ import com.steve1316.automation_library.utils.BotService
 import com.steve1316.automation_library.utils.MessageLog
 import com.steve1316.uma_android_automation.MainActivity
 import com.steve1316.uma_android_automation.StartModule
+import com.steve1316.uma_android_automation.bot.BuyTapLook
+import com.steve1316.uma_android_automation.bot.BuyTapResult
 import com.steve1316.uma_android_automation.bot.Campaign
 import com.steve1316.uma_android_automation.bot.DialogHandlerResult
 import com.steve1316.uma_android_automation.bot.Game
 import com.steve1316.uma_android_automation.bot.OwnUiForeground
+import com.steve1316.uma_android_automation.bot.nextTierAlsoCharged
 import com.steve1316.uma_android_automation.bot.parseSkillListPointsText
 import com.steve1316.uma_android_automation.bot.sanitizeOcrExcerpt
 import com.steve1316.uma_android_automation.bot.skillNameAliasesFor
-import com.steve1316.uma_android_automation.bot.verifiedBalanceAfterBuyTap
+import com.steve1316.uma_android_automation.bot.tapUntilBought
 import com.steve1316.uma_android_automation.components.*
 import com.steve1316.uma_android_automation.types.BoundingBox
 import com.steve1316.uma_android_automation.types.RunningStyle
@@ -27,7 +30,11 @@ import com.steve1316.uma_android_automation.utils.MAX_PROCESS_TIME_DEFAULT_MS
 import com.steve1316.uma_android_automation.utils.ScanTermination
 import com.steve1316.uma_android_automation.utils.ScrollList
 import com.steve1316.uma_android_automation.utils.ScrollListEntry
+import com.steve1316.uma_android_automation.utils.SparkPixelSampler
+import com.steve1316.uma_android_automation.utils.blue
 import com.steve1316.uma_android_automation.utils.detailsCellText
+import com.steve1316.uma_android_automation.utils.green
+import com.steve1316.uma_android_automation.utils.red
 import com.steve1316.uma_android_automation.utils.swipeCanonical
 import org.opencv.core.Point
 import java.util.concurrent.CountDownLatch
@@ -867,6 +874,31 @@ internal fun skillUpTapTargetOrSkip(name: String, bandMatches: List<Point>, comp
     return nearest
 }
 
+/** Wait before each look at the Skill List after a Skill Up tap. */
+private const val BUY_TAP_LOOK_DELAY_S = 0.5
+
+/** One skill a verified buy paid for, and the Skill Points it took. */
+data class SkillCharge(val entry: SkillListEntry, val points: Int)
+
+/** The card around a row's (+), for a (+) centre in the same coordinates. */
+private fun skillRowBox(skillUp: Point): BoundingBox =
+    BoundingBox(
+        x = (skillUp.x - (CanonicalScreen.width * 0.86)).toInt(),
+        y = (skillUp.y - (CanonicalScreen.height * 0.0583)).toInt(),
+        w = (CanonicalScreen.width * 0.91).toInt(),
+        h = (CanonicalScreen.height * 0.12).toInt(),
+    )
+
+/**
+ * True when a row read again still offers the planned tier. The price tells the tiers apart (6 or more points between neighbours; a computed
+ * price may be off by one) and the name tells the rows apart. A glyph can go unread, but one above the planned tier always refuses.
+ */
+internal fun rowOffersPlannedTier(planned: String, plannedPrice: Int, readTitle: String, readSkill: String?, readPrice: Int): Boolean {
+    if (readSkill == null || skillFamily(readSkill) != skillFamily(planned)) return false
+    if (kotlin.math.abs(readPrice - plannedPrice) > 1) return false
+    return TIER_GLYPHS.none { readTitle.endsWith(it) } || skillTier(readTitle) <= skillTier(planned)
+}
+
 /**
  * Handles all interactions with the skill list screen and manages the [Trainee]'s skill data.
  *
@@ -1201,36 +1233,158 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
     internal var lastConfirmCommittedOnServer: Boolean = false
         private set
 
+    /** True when the most recent [confirmAndExit] positively proved nothing is selected on the Skill List. */
+    internal var lastConfirmEmptySelection: Boolean = false
+        private set
+
+    internal interface ConfirmAndExitSeam {
+        fun foregroundGeneration(): Long
+
+        fun ownUiInFront(): Boolean
+
+        fun clickConfirm(): Boolean
+
+        fun waitAfterConfirm()
+
+        fun handleDialogStep(): DialogHandlerResult
+
+        fun isDialogVisible(): Boolean
+
+        fun clickBack(): Boolean
+
+        fun waitAfterBack()
+
+        fun waitSettle()
+
+        fun isStillOnSkillListOrDialog(): Boolean
+
+        fun isCleanSkillListWithoutDialog(): Boolean
+
+        /** True only when the screen itself shows that no skill is selected. */
+        fun isNothingSelected(): Boolean = false
+
+        fun isStopped(): Boolean
+
+        fun onConfirmFailed(maxAttempts: Int)
+    }
+
+    internal var testConfirmSeam: ConfirmAndExitSeam? = null
+    internal var testCancelAndExit: (() -> Boolean)? = null
+
     fun confirmAndExit(): Boolean {
+        return confirmAndExitWith(testConfirmSeam ?: defaultConfirmSeam())
+    }
+
+    /** The proof [confirmAndExit] needs before a Reset: three looks in a row show no pick. Waits out a screen that is still fading in. */
+    internal fun provesNothingSelected(): Boolean {
+        val seam = testConfirmSeam ?: defaultConfirmSeam()
+        var emptyLooks = 0
+        repeat(6) {
+            if (seam.isStopped()) return false
+            emptyLooks = if (seam.isNothingSelected()) emptyLooks + 1 else 0
+            if (emptyLooks == 3) return true
+            seam.waitSettle()
+        }
+        return false
+    }
+
+    private fun defaultConfirmSeam(): ConfirmAndExitSeam =
+        object : ConfirmAndExitSeam {
+            override fun foregroundGeneration(): Long = OwnUiForeground.generation()
+
+            override fun ownUiInFront(): Boolean = OwnUiForeground.resumed
+
+            override fun clickConfirm(): Boolean = ButtonConfirm.clickIfNotStopped(game.imageUtils, isStopped = ::isGestureAborted)
+
+            override fun waitAfterConfirm() = game.wait(game.dialogWaitDelay, skipWaitingForLoading = true)
+
+            override fun handleDialogStep(): DialogHandlerResult = campaign.handleDialogs()
+
+            override fun isDialogVisible(): Boolean = DialogUtils.check(game.imageUtils)
+
+            override fun clickBack(): Boolean = ButtonBack.clickIfNotStopped(game.imageUtils, isStopped = ::isGestureAborted)
+
+            override fun waitAfterBack() = game.wait(1.0, skipWaitingForLoading = true)
+
+            override fun waitSettle() = game.wait(0.5, skipWaitingForLoading = true)
+
+            override fun isStillOnSkillListOrDialog(): Boolean {
+                val b = game.imageUtils.getSourceBitmap()
+                return isSkillListScreenVisible(b) || DialogUtils.check(game.imageUtils, sourceBitmap = b)
+            }
+
+            override fun isCleanSkillListWithoutDialog(): Boolean {
+                if (OwnUiForeground.resumed) return false
+                val b = game.imageUtils.getSourceBitmap()
+                return !DialogUtils.check(game.imageUtils, sourceBitmap = b) && isSkillListScreenVisible(b)
+            }
+
+            override fun isNothingSelected(): Boolean {
+                val b = game.imageUtils.getSourceBitmap()
+                val confirm = ButtonConfirm.findImageWithBitmap(game.imageUtils, sourceBitmap = b) ?: return false
+                val reset = ButtonReset.findImageWithBitmap(game.imageUtils, sourceBitmap = b) ?: return false
+                return isSkillListSelectionEmpty({ x, y -> b.getPixel(x, y) }, b.width, b.height, confirm.x.toInt(), confirm.y.toInt(), reset.x.toInt(), reset.y.toInt())
+            }
+
+            override fun isStopped(): Boolean = isGestureAborted()
+
+            override fun onConfirmFailed(maxAttempts: Int) {
+                game.imageUtils.saveBitmap(filename = "confirm_and_exit_stuck", fullRes = true)
+                MessageLog.e(TAG, "[ERROR] confirmAndExit:: Failed to commit and exit the skill list screen after $maxAttempts attempts. Purchases may be uncommitted.")
+            }
+        }
+
+    internal fun confirmAndExitWith(seam: ConfirmAndExitSeam): Boolean {
         lastConfirmCommittedOnServer = false
+        lastConfirmEmptySelection = false
         val maxAttempts = 3
+        var sawUnhandledOrVisibleDialog = false
         val committed =
             confirmAndExitSkillList(
                 maxAttempts = maxAttempts,
-                clickConfirm = { ButtonConfirm.click(game.imageUtils) },
-                waitAfterConfirm = { game.wait(game.dialogWaitDelay, skipWaitingForLoading = true) },
+                clickConfirm = {
+                    val genBefore = seam.foregroundGeneration()
+                    seam.clickConfirm() && !seam.ownUiInFront() && seam.foregroundGeneration() == genBefore
+                },
+                waitAfterConfirm = { seam.waitAfterConfirm() },
                 drainDialogs = {
+                    sawUnhandledOrVisibleDialog = false
                     val names = mutableListOf<String>()
                     var rounds = 0
                     while (rounds < 4) {
-                        if (!BotService.isRunning || StartModule.queueStopRequested || StartModule.queueSkipRequested || Thread.currentThread().isInterrupted) break
-                        val res = campaign.handleDialogs()
-                        if (res !is DialogHandlerResult.Handled) break
-                        names.add(res.dialog.name)
-                        rounds++
-                        game.wait(game.dialogWaitDelay, skipWaitingForLoading = true)
+                        if (seam.isStopped()) break
+                        when (val res = seam.handleDialogStep()) {
+                            is DialogHandlerResult.Handled -> {
+                                names.add(res.dialog.name)
+                                rounds++
+                                seam.waitAfterConfirm()
+                            }
+                            is DialogHandlerResult.Unhandled,
+                            is DialogHandlerResult.Deferred,
+                            -> {
+                                sawUnhandledOrVisibleDialog = true
+                                break
+                            }
+                            DialogHandlerResult.NoDialogDetected -> break
+                        }
+                    }
+                    if (!sawUnhandledOrVisibleDialog && !seam.isStopped() && seam.isDialogVisible()) {
+                        sawUnhandledOrVisibleDialog = true
                     }
                     names
                 },
-                clickBack = { ButtonBack.click(game.imageUtils) },
-                waitAfterBack = { game.wait(1.0, skipWaitingForLoading = true) },
-                waitSettle = { game.wait(0.5, skipWaitingForLoading = true) },
-                isStillOnSkillList = {
-                    val b = game.imageUtils.getSourceBitmap()
-                    isSkillListScreenVisible(b) || DialogUtils.check(game.imageUtils, sourceBitmap = b)
-                },
-                isStopped = { !BotService.isRunning || StartModule.queueStopRequested || StartModule.queueSkipRequested || Thread.currentThread().isInterrupted },
+                clickBack = { seam.clickBack() },
+                waitAfterBack = { seam.waitAfterBack() },
+                waitSettle = { seam.waitSettle() },
+                isStillOnSkillList = { seam.isStillOnSkillListOrDialog() },
+                isStopped = { seam.isStopped() },
                 onServerCommitted = { lastConfirmCommittedOnServer = true },
+                sawUnhandledOrVisibleDialog = { sawUnhandledOrVisibleDialog },
+                foregroundGeneration = { seam.foregroundGeneration() },
+                ownUiInFront = { seam.ownUiInFront() },
+                isCleanSkillListWithoutDialog = { seam.isCleanSkillListWithoutDialog() },
+                isNothingSelected = { seam.isNothingSelected() },
+                onEmptySelectionConfirmed = { lastConfirmEmptySelection = true },
                 onConfirmMissing = { attempt ->
                     MessageLog.w(TAG, "[WARN] confirmAndExit:: Confirm button not found or rejected on attempt $attempt; retrying without pressing Back.")
                 },
@@ -1247,14 +1401,14 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
                 },
             )
         if (!committed) {
-            game.imageUtils.saveBitmap(filename = "confirm_and_exit_stuck", fullRes = true)
-            MessageLog.e(TAG, "[ERROR] confirmAndExit:: Failed to commit and exit the skill list screen after $maxAttempts attempts. Purchases may be uncommitted.")
+            seam.onConfirmFailed(maxAttempts)
         }
         return committed
     }
 
     /** Resets all unconfirmed skill purchases and exits the [SkillList] screen, retrying until the screen leaves. */
     fun cancelAndExit(): Boolean {
+        testCancelAndExit?.let { return it() }
         val exited =
             cancelAndExitSkillList(
                 clickReset = { ButtonReset.clickIfNotStopped(game.imageUtils, isStopped = ::isGestureAborted) },
@@ -1720,7 +1874,7 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
         }
 
         // Update the entry's status and detected price.
-        entry.bIsObtained = ownedAfterScan(bIsObtained, entry.name, ownedThisSession)
+        entry.setObtainedByScan(ownedAfterScan(bIsObtained, entry.name, ownedThisSession))
         entry.bIsVirtual = false
         entry.updateScreenPrice(parsedPrice)
 
@@ -1741,7 +1895,7 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
         val prev: SkillListEntry? = row.prev
         if (prev != null && !prev.bIsObtained && inPlaceRowProvesOwnedPrev(row.skillData, prev.skillData)) {
             // Marked like a resolved ○ below, so the ◎ rates only its own gain over the ○ and a plan reset keeps the ○.
-            prev.bIsObtained = true
+            prev.setObtainedByScan(true)
             prev.bIsVirtual = true
         }
         val owned: Set<String> = campaign.trainee.ownedSkillNames + ownedThisSession
@@ -1756,7 +1910,7 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
         }
         val resolved: String = inPlaceUpgradeRowName(row.skillData, upgrade.skillData, price, rowObtained, owned)
         if (resolved == name) return name
-        row.bIsObtained = true
+        row.setObtainedByScan(true)
         row.bIsVirtual = true
         if (upgradeRowsLogged.add(name)) {
             MessageLog.i(TAG, "[SKILLS] \"$name\" is owned or its row price $price is above its cost ${row.skillData.cost}: reading the row as its upgrade \"$resolved\".")
@@ -1799,7 +1953,7 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
         }
 
         // Update the entry with detected data.
-        entry.bIsObtained = ownedAfterScan(bIsObtained, entry.name, ownedThisSession)
+        entry.setObtainedByScan(ownedAfterScan(bIsObtained, entry.name, ownedThisSession))
         entry.bIsVirtual = false
         entry.updateScreenPrice(skillPrice)
 
@@ -1867,12 +2021,7 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
                     h = (CanonicalScreen.height * 0.12).toInt(),
                 )
             } else {
-                BoundingBox(
-                    x = (localPoint.x - (CanonicalScreen.width * 0.86)).toInt(),
-                    y = (localPoint.y - (CanonicalScreen.height * 0.0583)).toInt(),
-                    w = (CanonicalScreen.width * 0.91).toInt(),
-                    h = (CanonicalScreen.height * 0.12).toInt(),
-                )
+                skillRowBox(localPoint)
             }
 
         // Crop the refined skill box for analysis.
@@ -2100,17 +2249,17 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
      * Executes the purchase of a skill: taps the Skill Up (+) button, verifies the tap registered,
      * and only then commits it and decrements the committed-spend budget.
      *
-     * Verification uses two independent signals: the per-skill "−" selected-state ([isRowSelected])
-     * and the global Skill Points drop ([detectSkillPoints]). The budget ([skillPoints]) tracks
+     * Verification uses the global Skill Points drop ([detectSkillPoints]); [tapUntilBought] decides
+     * when a tap may be repeated. The budget ([skillPoints]) tracks
      * committed spend and decrements per verified buy regardless of whether the on-screen total moves
      * on selection or only at Confirm; the true post-Confirm SP is reconciled separately after Confirm.
      *
      * @param name The name of the skill to purchase.
      * @param skillUpButtonLocation The screen location where the [ButtonSkillUp] was detected.
-     * @return The updated [SkillListEntry] if the purchase was verified, or null if not found,
-     *   unaffordable, the row has no (+), or the tap did not register.
+     * @return What the verified purchase paid for: the skill, plus its next tier if that was bought with it. Null if not found,
+     *   unaffordable, the row has no (+), or no buy could be verified.
      */
-    fun buySkill(name: String, skillUpButtonLocation: Point): SkillListEntry? {
+    fun buySkill(name: String, skillUpButtonLocation: Point): List<SkillCharge>? {
         val entry: SkillListEntry? = entries[name]
         if (entry == null) {
             MessageLog.w(TAG, "[WARN] buySkill:: Skill \"$name\" not found in initialized entries mapping.")
@@ -2140,45 +2289,62 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
         // A buy landing on exactly 0 leaves no readable digit, so the row's (+) vanishing is the fallback signal.
         val zeroLandingCheckable: Boolean = entry.screenPrice == spBefore && isSkillUpButtonAt(tapTarget)
 
-        val maxAttempts = 3
-        var spAfter: Int? = null
-        var verifiedBalance: Int? = null
-        for (attempt in 1..maxAttempts) {
-            entry.buy(tapTarget)
-            game.wait(0.5, skipWaitingForLoading = true)
-            spAfter = detectSkillPoints()
-            val skillUpStillVisible: Boolean = !zeroLandingCheckable || spAfter != null || isSkillUpButtonAt(tapTarget)
-            verifiedBalance = verifiedBalanceAfterBuyTap(spBefore, entry.screenPrice, spAfter, skillUpStillVisible)
-            if (verifiedBalance != null) break
-            game.wait(0.3, skipWaitingForLoading = true)
-        }
-
-        if (verifiedBalance == null) {
-            skillPoints = spBefore // miss -> budget unchanged
+        val result: BuyTapResult =
+            tapUntilBought(spBefore, entry.screenPrice, tap = { entry.buy(tapTarget) }) {
+                game.wait(BUY_TAP_LOOK_DELAY_S, skipWaitingForLoading = true)
+                val frame: Bitmap = game.imageUtils.getSourceBitmap()
+                BuyTapLook(
+                    points = detectSkillPoints(frame),
+                    skillUpVisible = { !zeroLandingCheckable || isSkillUpButtonAt(tapTarget, frame) },
+                    rowStillPlanned = { isRowStillPlanned(entry, tapTarget, frame) },
+                )
+            }
+        if (result !is BuyTapResult.Bought) {
+            skillPoints = spBefore // no verified buy -> budget unchanged
             deadTapSkills.add(name)
+            val reason: String =
+                if (result is BuyTapResult.Missed) {
+                    "did NOT register after repeated attempts: Skill Points did not drop"
+                } else {
+                    "could not be checked, so it was not repeated: Skill Points or the row could not be read as unchanged"
+                }
             MessageLog.e(
                 TAG,
-                "[ERROR] buySkill:: \"$name\" tap at (${tapTarget.x.toInt()}, ${tapTarget.y.toInt()}) did NOT register after $maxAttempts attempts — " +
-                    "Skill Points did not drop ($spBefore -> ${spAfter ?: "unreadable"}). NOT counted as bought; excluded from re-planning this session. " +
+                "[ERROR] buySkill:: \"$name\" tap at (${tapTarget.x.toInt()}, ${tapTarget.y.toInt()}) $reason ($spBefore -> ${result.pointsRead ?: "unreadable"}). " +
+                    "NOT counted as bought; excluded from re-planning this session. " +
                     "Last Skill Points OCR: \"${sanitizeOcrExcerpt(lastSkillPointsOcrText)}\".",
             )
             return null
         }
+        return commitVerifiedBuy(entry, spBefore, result)
+    }
 
-        // Verified. Reconcile the budget with the screen: the parsed price can drift from the actual
+    /** Marks what a verified buy of [entry] really bought as owned and sets the budget. A charge for two tiers owns both. */
+    internal fun commitVerifiedBuy(entry: SkillListEntry, spBefore: Int, bought: BuyTapResult.Bought): List<SkillCharge> {
+        val name: String = entry.name
+        val plannedPrice: Int = entry.screenPrice
+        val spAfter: Int? = bought.pointsRead
+        val spent: Int? = spAfter?.let { spBefore - it }
+        val nextTier: SkillListEntry? =
+            entry.next?.takeIf { entry.bIsInPlace && it.bIsInPlace && !it.bIsObtained && spent != null && nextTierAlsoCharged(spent, plannedPrice, it.screenPrice) }
+        // Reconcile the budget with the screen: the parsed price can drift from the actual
         // charge as discount tiers shift with accumulated purchases, which once made the committed
         // tracker refuse an affordable skill (tracker at 42, screen at 55).
-        skillPoints = verifiedBalance
+        skillPoints = if (nextTier != null && spAfter != null) spAfter else bought.balance
         entry.markObtained()
-        ownedThisSession += namesCoveredByVerifiedBuy(name, { entries[it]?.skillData?.bIsGold == true }) { entries[it]?.prev?.name }
+        nextTier?.markObtained()
+        val highest: SkillListEntry = nextTier ?: entry
+        ownedThisSession += namesCoveredByVerifiedBuy(highest.name, { entries[it]?.skillData?.bIsGold == true }) { entries[it]?.prev?.name }
         if (spAfter == null) {
             MessageLog.i(TAG, "[SKILLS] buySkill:: \"$name\" spent the whole balance: Skill Points unreadable and its (+) is gone or disabled, so counted as bought with 0 left.")
         }
 
-        if (spAfter != null && (spBefore - spAfter) != entry.screenPrice) {
+        if (nextTier != null) {
+            MessageLog.w(TAG, "[WARN] buySkill:: Buying \"$name\" also bought its next tier \"${nextTier.name}\": $spent Skill Points spent instead of $plannedPrice. Both count as owned.")
+        } else if (spent != null && spent != plannedPrice) {
             MessageLog.d(
                 TAG,
-                "[DEBUG] buySkill:: \"$name\" screen SP moved ${spBefore - spAfter} vs expected ${entry.screenPrice} " +
+                "[DEBUG] buySkill:: \"$name\" screen SP moved $spent vs expected $plannedPrice " +
                     "(discount/OCR drift; committed-spend used for budget).",
             )
         }
@@ -2186,7 +2352,16 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
             TAG,
             "[INFO] Verified buy \"$name\": committed SP $spBefore -> $skillPoints (screen reads ${spAfter ?: "unreadable"}).",
         )
-        return entry
+        val total: Int = spBefore - skillPoints
+        return if (nextTier == null) listOf(SkillCharge(entry, total)) else listOf(SkillCharge(entry, plannedPrice), SkillCharge(nextTier, total - plannedPrice))
+    }
+
+    /** Whether the row whose (+) sits at [skillUp] still offers [entry] in [frame]. A row that cannot be read is no proof. */
+    private fun isRowStillPlanned(entry: SkillListEntry, skillUp: Point, frame: Bitmap): Boolean {
+        val row: Bitmap = game.imageUtils.createSafeBitmap(frame, skillRowBox(skillUp), "buyTapRow") ?: return false
+        val price: Int = getSkillListEntryPrice(row, "buyTapRow") ?: return false
+        val title: String = getSkillListEntryTitle(row, "buyTapRow") ?: return false
+        return rowOffersPlannedTier(entry.name, entry.screenPrice, title, game.skillDatabase.checkSkillName(title, fuzzySearch = true), price)
     }
 
     /**
@@ -2220,9 +2395,9 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
      * True while an enabled (+) sits within a tight band around [point]; a wider band could catch a neighbouring row's button.
      * A greyed (+) still matches the template, and after a buy that spends the whole balance the row's (+) may stay greyed rather than vanish.
      */
-    private fun isSkillUpButtonAt(point: Point): Boolean {
+    private fun isSkillUpButtonAt(point: Point, frame: Bitmap? = null): Boolean {
         val region: IntArray = intArrayOf((point.x - 60).toInt().coerceAtLeast(0), (point.y - 30).toInt().coerceAtLeast(0), 120, 60)
-        return ButtonSkillUp.findAll(game.imageUtils, region = region, ignoreDisabled = true).isNotEmpty()
+        return ButtonSkillUp.findAll(game.imageUtils, region = region, sourceBitmap = frame, ignoreDisabled = true).isNotEmpty()
     }
 
     /**
@@ -2422,6 +2597,28 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
 }
 
 /**
+ * True when the Learn screen's Confirm pill is darkened, which the game does only while no skill is selected. The
+ * Reset pill must still be white, so a dimmed screen does not count. Points are the two labels' centres.
+ *
+ * Measured on 1080 px wide MuMu frames: green 118-137 dark, 190-220 with a pick; Reset 231 or more in every channel.
+ */
+internal fun isSkillListSelectionEmpty(sampler: SparkPixelSampler, width: Int, height: Int, confirmX: Int, confirmY: Int, resetX: Int, resetY: Int): Boolean {
+    val scale = width / 1080.0
+
+    fun allAround(centreX: Int, centreY: Int, offsets: List<Int>, matches: (Int) -> Boolean): Boolean =
+        offsets.all { dx ->
+            listOf(-24, 0, 24).all { dy ->
+                val x = centreX + (dx * scale).roundToInt()
+                val y = centreY + (dy * scale).roundToInt()
+                x in 0 until width && y in 0 until height && matches(sampler.argb(x, y))
+            }
+        }
+
+    return allAround(confirmX, confirmY, listOf(-180, -150, -120, 120, 150, 180)) { green(it) in 90..165 && green(it) > red(it) && green(it) - blue(it) >= 50 } &&
+        allAround(resetX, resetY, listOf(-95, -80, 80, 95)) { minOf(red(it), green(it), blue(it)) >= 225 }
+}
+
+/**
  * Pure driver for [SkillList.confirmAndExit].
  * Never presses Back after a failed Confirm click (which would open the unsaved-picks discard prompt),
  * and treats any post-Back `skill_list_confirm_exit` dialog as an uncommitted failure.
@@ -2441,12 +2638,25 @@ internal fun confirmAndExitSkillList(
     onSucceeded: (Int) -> Unit = {},
     isStopped: () -> Boolean = { false },
     onServerCommitted: () -> Unit = {},
+    onDialogSeen: () -> Unit = {},
+    sawUnhandledOrVisibleDialog: () -> Boolean = { false },
+    foregroundGeneration: () -> Long = { 0L },
+    ownUiInFront: () -> Boolean = { false },
+    isCleanSkillListWithoutDialog: () -> Boolean = { true },
+    isNothingSelected: () -> Boolean = { false },
+    onEmptySelectionConfirmed: () -> Unit = {},
 ): Boolean {
     var purchasesCommittedOnEarlierAttempt = false
+    var anyConfirmMissedOrRejected = false
+    var anyDialogSeen = false
+    var anyForegroundInterrupted = false
+    var cleanEmptyConfirmAttempts = 0
     for (attempt in 1..maxAttempts) {
         if (isStopped()) return false
         if (!purchasesCommittedOnEarlierAttempt) {
+            val genBefore = foregroundGeneration()
             if (!clickConfirm()) {
+                anyConfirmMissedOrRejected = true
                 onConfirmMissing(attempt)
                 waitAfterConfirm()
                 continue
@@ -2454,13 +2664,23 @@ internal fun confirmAndExitSkillList(
             if (isStopped()) return false
             waitAfterConfirm()
             if (isStopped()) return false
+            val fgChanged = ownUiInFront() || foregroundGeneration() != genBefore
+            if (fgChanged) anyForegroundInterrupted = true
             val purchaseDialogs = drainDialogs()
+            val dialogObserved = purchaseDialogs.isNotEmpty() || sawUnhandledOrVisibleDialog()
+            if (dialogObserved) {
+                anyDialogSeen = true
+                onDialogSeen()
+            }
             if (purchaseDialogs.contains("skills_learned")) {
                 purchasesCommittedOnEarlierAttempt = true
                 onServerCommitted()
             }
             if (isStopped()) return false
             if (!purchasesCommittedOnEarlierAttempt && !purchaseDialogs.contains("skill_list_confirmation")) {
+                if (!dialogObserved && !fgChanged && isCleanSkillListWithoutDialog() && isNothingSelected()) {
+                    cleanEmptyConfirmAttempts++
+                }
                 onRetry(attempt)
                 continue
             }
@@ -2479,8 +2699,17 @@ internal fun confirmAndExitSkillList(
         waitAfterBack()
         if (isStopped()) return false
         val postBackDialogs = drainDialogs()
+        if (postBackDialogs.isNotEmpty() || sawUnhandledOrVisibleDialog()) {
+            anyDialogSeen = true
+        }
+        if (postBackDialogs.contains("skills_learned")) {
+            onDialogSeen()
+            purchasesCommittedOnEarlierAttempt = true
+            onServerCommitted()
+        }
         if (isStopped()) return false
         if (postBackDialogs.contains("skill_list_confirm_exit")) {
+            onDialogSeen()
             onUnsavedExitDialog(attempt)
             return false
         }
@@ -2496,6 +2725,15 @@ internal fun confirmAndExitSkillList(
             }
         }
         onRetry(attempt)
+    }
+    if (!isStopped() &&
+        !purchasesCommittedOnEarlierAttempt &&
+        !anyDialogSeen &&
+        !anyConfirmMissedOrRejected &&
+        !anyForegroundInterrupted &&
+        cleanEmptyConfirmAttempts == maxAttempts
+    ) {
+        onEmptySelectionConfirmed()
     }
     return false
 }

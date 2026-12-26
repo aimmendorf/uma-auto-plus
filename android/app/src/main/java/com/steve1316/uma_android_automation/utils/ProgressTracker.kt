@@ -9,7 +9,7 @@ import java.util.concurrent.atomic.AtomicLong
 // Detect-only progress measurement. The heartbeat only shows that something called wait(); these
 // record when the bot last made real progress and whether the captured frame froze while it acted,
 // for the queue ledger. Nothing in the bot reads them back to stop, retry, tap or relaunch, except the
-// tap count: the same-turn freeze check needs the taps sent between its captures.
+// tap count: the same-turn freeze check and the Trackblazer recovery ask whether taps were sent.
 
 /** The meaningful events that count as progress, with their ledger key. */
 internal enum class ProgressEvent(val key: String) {

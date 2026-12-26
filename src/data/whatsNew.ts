@@ -10,6 +10,18 @@ export const RELEASE_NOTES_BASE_URL = "https://github.com/lhceist41/uma-auto-plu
  * no dialog. To announce a new release, add its entry here.
  */
 export const whatsNewEntries: Record<string, WhatsNewEntry> = {
+    "1.10.4": {
+        highlights: [
+            "Fixed: a repeating turn gets one Rest before the bot gives up (not on a race day), a hung game is reopened more reliably, and a slow skill evolution screen stops the queue less often.",
+            "Changed: in careers the bot starts from now on, a lost G1, G2 or G3 race that is not a career goal is retried once if the career has a retry to spare, with the free retry or an Alarm Clock you hold. Buying a clock for 10 Carats needs an Alarm Clock Carat Policy that covers the race (default: Never).",
+            "Changed: presets and trainee rotation now leave Disable Race Retries as you set it. Turn it on to keep your Alarm Clocks. If you had it on before this update, make sure it is still on.",
+            "Fixed: gold skill prices include lower tiers you do not own (thanks to aimmendorf), a skill tap is repeated only after a check that it missed, and with the Pre-Finals skill plan on the bot also buys skills on the first finale turn when turn 72 is a goal race.",
+            "Fixed: if the app closes after the queue's last career has finished, the next Start no longer plays that career again.",
+            "Changed: the bot stops when earlier skill picks may still be selected at career end.",
+            "Fixed: with Treat Planned Races as Mandatory on, the bot scrolls through the race list for a planned race, a planned Japanese Derby no longer turns into the Oaks (same course, now told apart by fans), and the log says so if it does not find the race.",
+            "Fixed: a trainee rotation no longer replaces your own settings, and an Alarm Clock Carat Policy change made while its queue runs now holds.",
+        ],
+    },
     "1.10.3": {
         highlights: [
             "Fixed: the Agnes Tachyon event's \"Research Gauge UP!\" popup is closed with Next in Daily Races, Team Trials and the Daily Legend Race, so Daily Races no longer stop on it.",

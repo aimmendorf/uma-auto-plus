@@ -21,12 +21,15 @@ import com.steve1316.uma_android_automation.bot.navigatorStuckKey
 import com.steve1316.uma_android_automation.bot.EvolutionOcrBlock
 import com.steve1316.uma_android_automation.bot.SkillEvolutionDevice
 import com.steve1316.uma_android_automation.bot.SkillEvolutionFrame
-import com.steve1316.uma_android_automation.bot.SkillEvolutionOutcome
+import com.steve1316.uma_android_automation.bot.SKILL_EVOLUTION_FOLLOW_UP_STUCK
+import com.steve1316.uma_android_automation.bot.SkillEvolutionPicks
 import com.steve1316.uma_android_automation.bot.SkillEvolutionRunner
 import com.steve1316.uma_android_automation.bot.analyzeSkillEvolutionFrameDetailed
-import com.steve1316.uma_android_automation.bot.isAllowedSkillEvolutionFollowUpTitle
 import com.steve1316.uma_android_automation.bot.isSkillEvolutionConfirmEnabled
 import com.steve1316.uma_android_automation.bot.isSkillEvolutionTitle
+import com.steve1316.uma_android_automation.bot.refusesSkillEvolutionConfirm
+import com.steve1316.uma_android_automation.bot.skillEvolutionFollowUpEvolves
+import com.steve1316.uma_android_automation.bot.skillEvolutionFollowUpFrame
 import com.steve1316.uma_android_automation.types.BoundingBox
 import com.steve1316.uma_android_automation.bot.GAME_NOT_RESPONDING
 import com.steve1316.uma_android_automation.bot.GameReopen
@@ -78,6 +81,7 @@ import com.steve1316.uma_android_automation.bot.SparkTextNorm
 import com.steve1316.uma_android_automation.bot.SparkTxState
 import com.steve1316.uma_android_automation.bot.SparkWhiteClass
 import com.steve1316.uma_android_automation.bot.finalizeVerdictUsable
+import com.steve1316.uma_android_automation.bot.incompleteKeepDialogVerdict
 import com.steve1316.uma_android_automation.bot.keepDialogVerdict
 import com.steve1316.uma_android_automation.bot.CompleteCareerBalances
 import com.steve1316.uma_android_automation.bot.classifyCompleteCareerBalances
@@ -683,6 +687,26 @@ internal enum class PostEvolutionCutInStep { TAP, SKIP_ALREADY_GONE }
 internal fun postEvolutionCutInStep(stillCutIn: Boolean): PostEvolutionCutInStep =
     if (stillCutIn) PostEvolutionCutInStep.TAP else PostEvolutionCutInStep.SKIP_ALREADY_GONE
 
+/** Looks in a row a POST_RUN_RESULTS screen gets without a tap before the navigation fails on it. */
+internal class PostRunRedetects {
+    var used = 0
+        private set
+
+    fun tryAgain(): Boolean {
+        if (used >= MAX) return false
+        used++
+        return true
+    }
+
+    fun reset() {
+        used = 0
+    }
+
+    companion object {
+        const val MAX = 3
+    }
+}
+
 /**
  * Matches OCR text from the game's close/quit confirmation dialog (Global 1.36.0 header
  * "Confirm Application Close" / body "Close application?", as well as quit/exit/close game/app
@@ -935,6 +959,10 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
          * typed TIMED_OUT_PARTIAL that never authorizes a spend or a choice. */
         private const val SPARK_SCAN_MAX_SCROLLS = 6
         private const val SPARK_SCAN_BUDGET_MS = 45_000L
+
+        /** What a scan still takes after its budget ran out: one more swipe with its re-read (5 s live), the swipes
+         * back to the top (2 s each) and the Confirm. */
+        private const val SPARK_KEEP_SCAN_TAIL_MS = 25_000L
 
         /** Settle beat before the one same-position re-read of a frame whose stitch was refused.
          * Long enough for the bottom-bumper rubber-band to finish; the failing capture sits
@@ -1279,12 +1307,51 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
          * or Title Screen covers it. OpenCV template matching is brightness-invariant, so a dimmed
          * Career button behind a modal scrim can still match and keep tapping through the overlay.
          */
+        internal fun classifyHomeCandidateScreen(
+            careerButtonMatched: Boolean,
+            dialogBannerUp: Boolean,
+            titleScreenShown: Boolean,
+            umaOutingBannerShown: Boolean,
+            loadingScreenShown: Boolean,
+        ): LaunchScreenState? =
+            when {
+                isUsableHomeScreen(
+                    careerButtonMatched = careerButtonMatched,
+                    dialogBannerUp = dialogBannerUp,
+                    titleScreenShown = titleScreenShown,
+                    umaOutingBannerShown = umaOutingBannerShown,
+                    loadingScreenShown = loadingScreenShown,
+                ) -> LaunchScreenState.HOME_SCREEN
+                careerButtonMatched && !dialogBannerUp && !titleScreenShown && !umaOutingBannerShown && loadingScreenShown ->
+                    LaunchScreenState.GAME_LOADING
+                else -> null
+            }
+
+        internal fun shouldWaitLoadingInPostRunResults(
+            dialogBannerUp: Boolean,
+            loadingScreenShown: Boolean,
+        ): Boolean = !dialogBannerUp && loadingScreenShown
+
         internal fun isUsableHomeScreen(
             careerButtonMatched: Boolean,
             dialogBannerUp: Boolean,
             titleScreenShown: Boolean,
             umaOutingBannerShown: Boolean,
-        ): Boolean = careerButtonMatched && !dialogBannerUp && !titleScreenShown && !umaOutingBannerShown
+            loadingScreenShown: Boolean = false,
+        ): Boolean =
+            careerButtonMatched && !dialogBannerUp && !titleScreenShown && !umaOutingBannerShown && !loadingScreenShown
+
+        /**
+         * Whether the current frame is the launch Final Confirmation screen. The Start Career
+         * templates stay active everywhere; the colour-only two-tab probe is gated off while the
+         * previous career's post-run screens are still ahead of Home, because transient sliding
+         * banners such as CAREER RANK can mimic the left-green/right-white tab signature.
+         */
+        internal fun preRunConfirmationDetected(
+            templateMatched: Boolean,
+            colourProbe: () -> Boolean,
+            previousCareerScreensAhead: Boolean,
+        ): Boolean = templateMatched || (!previousCareerScreensAhead && colourProbe())
 
         /**
          * Returns true when a stuck between-run dialog state never landed a button tap on this
@@ -1488,6 +1555,26 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             sharedRaceControl: () -> Boolean,
         ): Boolean = careerOnlyControl() || (allowSharedRaceControls && sharedRaceControl())
 
+        /**
+         * Classifies the Grand Concert Complete Career screen. The cold-start Home probe
+         * (`isHomeProbe = true`), a no-campaign pass (`!campaignWillDriveThisScreen`), or a
+         * cold-start refusal pass (`refusingUnfinishedPriorCareer = true`) treats it as
+         * `CAREER_SUMMARY` so an already-credited career is not revoked as unfinished; a normal
+         * `navigate()` pass hands off to `ACTIVE_TRAINING_MENU` so the campaign's Lessons drain
+         * owns it even when cold-start shared race controls are off.
+         */
+        internal fun grandConcertCompleteCareerState(
+            campaignWillDriveThisScreen: Boolean,
+            isHomeProbe: Boolean,
+            allowSharedRaceControls: Boolean = true,
+            refusingUnfinishedPriorCareer: Boolean = false,
+        ): LaunchScreenState =
+            if (campaignWillDriveThisScreen && !isHomeProbe && !refusingUnfinishedPriorCareer) {
+                LaunchScreenState.ACTIVE_TRAINING_MENU
+            } else {
+                LaunchScreenState.CAREER_SUMMARY
+            }
+
         internal fun shouldAbortSkillListExitAfterReset(
             botRunning: Boolean,
             queueStopRequested: Boolean,
@@ -1583,6 +1670,22 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             if (!isStopped()) waitAfterBack()
             return false
         }
+
+        /** Screens only a finished career shows. Post-run results are left out: their Next also matches inside a career. */
+        private val FINISHED_CAREER_END_STATES = setOf(LaunchScreenState.CAREER_SUMMARY, LaunchScreenState.COMPLETE_CAREER_CONFIRMATION)
+
+        /**
+         * Setup screens found by their own template, so they prove a new career's setup. Trainee Select is an OCR read, and the TP and
+         * Veteran popups are not the setup's alone; Start Career follows all of them. While a finished career's screens are ahead,
+         * Start Career itself is template-only ([preRunConfirmationDetected]).
+         */
+        private val NEW_CAREER_SETUP_STATES =
+            setOf(
+                LaunchScreenState.SCENARIO_SELECT,
+                LaunchScreenState.LEGACY_SELECT_SCREEN,
+                LaunchScreenState.SUPPORT_DECK_SCREEN,
+                LaunchScreenState.PRE_RUN_CONFIRMATION,
+            )
 
         /**
          * Guards MID_CAREER_SKILL_SCREEN against continuing an unfinished career during between-run
@@ -1700,6 +1803,10 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                         "Resolved Deck $resolved (production identity matches)."
                     ocrDeck != null && dotDeck != null && ocrDeck != dotDeck ->
                         "Blocked: OCR parsed Deck $ocrDeck while Support Formation page dots read Deck $dotDeck (contradiction fails closed in production)."
+                    dotProbe is SupportDeckTypeProbe.DeckDotProbeResult.NotSupportFormation ->
+                        "Blocked: current screen failed Support Formation geometry check."
+                    dotProbe is SupportDeckTypeProbe.DeckDotProbeResult.Contradictory ->
+                        "Blocked: Support Formation page dots were contradictory (active=${dotProbe.activeSlots}, inactive=${dotProbe.inactiveSlots})."
                     dotDeck == null && ocrDeck == null ->
                         "Unresolved: neither OCR nor Support Formation page dots identified a deck. Park on Support Formation or check deckNumberColFraction / deckNumberRowYFraction / deckNumberBox*."
                     else ->
@@ -2150,6 +2257,9 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
      * [resumeInProgressCareerMode] it changes nothing else. Set per navigate(). */
     private var careerInFlightMode: Boolean = false
 
+    /** This navigation tapped Start Career itself, which a career already in the slot never offers. Set per navigate(). */
+    private var tappedStartCareer: Boolean = false
+
     /** True once this navigation clicked Resume on Continue Career, which proves a career occupies the
      * game's slot. Kept across a launch started over from the title screen. */
     @Volatile
@@ -2223,6 +2333,10 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
     private var postRunLabelBefore: String? = null
     private var lastPostRunLabel: String? = null
 
+    private var postRunRedetects = PostRunRedetects()
+
+    private var skillEvolutionPicks = SkillEvolutionPicks()
+
     // --- Cold-start Trainee Select liveness (2026-08-10) ---
     // True while THIS launch still owes a roster verification: rotation is on, or a single-run target
     // is armed, and a career is actually being launched (not a finalize-to-home pass). It gates the
@@ -2237,6 +2351,14 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
     // into the career-creation flow. Scopes the roster-liveness expectation so it never suppresses the
     // legitimate between-run results Next that precedes Home.
     private var launchFlowEntered: Boolean = false
+
+    /** The finished career's end screen was seen, by this pass or by an earlier one that never reached Home, so that career's screens follow until Home or a new career's setup. */
+    private var finishedCareerEndSeen: Boolean = false
+
+    /** For the [isOnHomeScreen] probe of a resume after a credited run; [navigate] restores it itself. */
+    internal fun restoreFinishedCareerEndSeen() {
+        finishedCareerEndSeen = StartModule.finishedCareerEndSeen(context)
+    }
     // Bounded settle-and-reprobe counter for the roster-liveness expectation. Reset per navigate() and
     // whenever a fresh probe re-recognizes the roster or scenario screen.
     private var rosterExpectationReprobes: Int = 0
@@ -2324,12 +2446,18 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
     /** Non-null accessor for imageUtils. Only call after ensureInitialised() returns true. */
     private val iu: CustomImageUtils get() = imageUtils!!
 
+    internal var testScreenDetector: ((deepHomeProbe: Boolean, allowSharedRaceControls: Boolean) -> LaunchScreenState)? = null
+    /** Stands in for the screen handlers behind [handleState]'s refusals, which need a real capture; null leaves a state to its handler. */
+    internal var testScreenHandler: ((LaunchScreenState) -> TransitionResult?)? = null
+    internal var testBackPress: (() -> Boolean)? = null
+    internal var testBackSettle: ((Double) -> Unit)? = null
+
     /**
      * Initialises the temporary Game instance for image utilities.
      * Returns false if initialisation failed.
      */
     private fun ensureInitialised(): Boolean {
-        if (imageUtils != null) return true
+        if (imageUtils != null || testScreenDetector != null) return true
         return try {
             val game = Game(context)
             tempGame = game
@@ -2376,7 +2504,14 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
     /** Presses the game's Back until Home shows; presses nothing on a screen without a Back. */
     fun backOutToHome(): Boolean {
         if (!ensureInitialised()) return false
-        return backOutOfLaunch(::isOnHomeScreen, { ButtonBack.click(iu) }, { waitSafe(1.5) }, LAUNCH_BACK_OUT_MAX_PRESSES)
+        return backOutOfLaunch(
+            isHome = ::isOnHomeScreen,
+            pressBack = { testBackPress?.invoke() ?: ButtonBack.click(iu) },
+            settle = { testBackSettle?.invoke(1.5) ?: waitSafe(1.5) },
+            maxBacks = LAUNCH_BACK_OUT_MAX_PRESSES,
+            isLoading = { lastHomeProbeState == LaunchScreenState.GAME_LOADING && BotService.isRunning && !StartModule.queueStopRequested },
+            waitLoading = { testBackSettle?.invoke(1.0) ?: waitSafe(1.0) },
+        )
     }
 
     /**
@@ -2410,6 +2545,8 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
     @Volatile
     internal var lastHomeProbeQuickModeDialog: Boolean = false
 
+    private var inHomeProbe: Boolean = false
+
     /** Measures the device's text-scale gate on the current frame (used before cold-start Home launches). */
     internal fun measureTextScale(): String = iu.measureTextScale()
 
@@ -2417,6 +2554,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         lastHomeProbeState = null
         lastHomeProbeQuickModeDialog = false
         if (!ensureInitialised()) return false
+        inHomeProbe = true
         return try {
             val state = detectScreenState(deepHomeProbe = true, allowSharedRaceControls = false)
             if (state == LaunchScreenState.QUICK_MODE_PROMPT) {
@@ -2442,6 +2580,8 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             throw e
         } catch (_: Exception) {
             false
+        } finally {
+            inHomeProbe = false
         }
     }
 
@@ -2504,6 +2644,8 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         dialogTappedOnThisScreen = false
         postRunLabelBefore = null
         lastPostRunLabel = null
+        postRunRedetects = PostRunRedetects()
+        skillEvolutionPicks = SkillEvolutionPicks()
         trainingSelectionBackPressed = false
         autoFillAlreadyDone = false
         skipToggleAlreadyDone = false
@@ -2587,6 +2729,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         followsFinishedCareer = previousCareerComplete
         resumeInProgressCareerMode = resumeInProgressCareer
         careerInFlightMode = careerInFlight
+        tappedStartCareer = false
         // Resolve the trainee THIS launch must roster-verify. The queue launch paths (StartModule's
         // cold-start and between-run navigate() calls) pass a blank singleRunTrainee, so a queued
         // rotation-off run would otherwise arm no target and tap through Trainee Select onto the
@@ -2619,6 +2762,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         rosterSelectionPending =
             RosterLivenessPolicy.rosterSelectionPending(finalizeToHome, rotationEnabled, singleRunTraineeTarget.isNotBlank())
         launchFlowEntered = false
+        finishedCareerEndSeen = refuseUnfinishedCareerOnColdStart && StartModule.finishedCareerEndSeen(context)
         rosterExpectationReprobes = 0
 
         // Smart Borrow must never pick a support of the ACTIVE TRAINEE's character: the game
@@ -2836,6 +2980,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                     dialogTappedOnThisScreen = false
                     postRunLabelBefore = null
                     lastPostRunLabel = null
+                    postRunRedetects.reset()
                 }
                 val oscillationExempt =
                     detectedState == LaunchScreenState.ACTIVE_TRAINING_MENU ||
@@ -2960,6 +3105,16 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 // without ever suppressing the legitimate between-run results Next that precedes Home.
                 if (detectedState == LaunchScreenState.HOME_SCREEN) {
                     launchFlowEntered = true
+                    StartModule.saveFinishedCareerEndSeen(context, false)
+                }
+                // The player can go on past Home by hand; the launch from here is a new career's.
+                if (detectedState in NEW_CAREER_SETUP_STATES) {
+                    finishedCareerEndSeen = false
+                    StartModule.saveFinishedCareerEndSeen(context, false)
+                }
+                if (!finishedCareerEndSeen && (refuseUnfinishedCareerOnColdStart || followsFinishedCareer) && detectedState in FINISHED_CAREER_END_STATES) {
+                    finishedCareerEndSeen = true
+                    StartModule.saveFinishedCareerEndSeen(context, true)
                 }
                 betweenRunRecovery.onScreen(detectedState)
                 betweenRunRecovery.dataDownloadDone(detectedState, SystemClock.elapsedRealtime())?.let {
@@ -2974,7 +3129,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 // Skip button (a false positive) that would otherwise disable the roster + scenario
                 // detectors for the rest of the launch (the 2026-08-10 cold-start liveness failure).
                 // Gate the latch on the roster obligation being settled.
-                val previousCareerScreensAhead = (previousCareerCompleteMode || finalizeToHomeMode) && !launchFlowEntered
+                val previousCareerScreensAhead = previousCareerScreensAhead()
                 val updatedLatch =
                     applyLaunchStateLatch(
                         detectedState = detectedState,
@@ -3031,7 +3186,12 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                     return NavigationResult(
                         success = false,
                         lastDetectedState = LaunchScreenState.UNKNOWN.name,
-                        failureReason = "Could not identify the current screen after $unknownLimit consecutive attempts. No known buttons or UI elements matched.",
+                        failureReason =
+                            if (currentState == LaunchScreenState.SKILL_EVOLUTION_DIALOG && skillEvolutionPicks.followUpLeftOpen) {
+                                SKILL_EVOLUTION_FOLLOW_UP_STUCK
+                            } else {
+                                "Could not identify the current screen after $unknownLimit consecutive attempts. No known buttons or UI elements matched."
+                            },
                         failedTransition = "${currentState.name} -> UNKNOWN",
                         isRecoverable = true,
                         recommendedAction = "Manually navigate to the in-career training screen and restart the queue.",
@@ -3267,6 +3427,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         allowSharedRaceControls: Boolean = false,
     ): LaunchScreenState {
         lastLoadingConfirmedTransition = false
+        testScreenDetector?.let { return it(deepHomeProbe, allowSharedRaceControls) }
         val bitmap = iu.getSourceBitmap()
 
         // Detection order is performance-sensitive: each check on a non-matching screen still
@@ -3347,15 +3508,14 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         // Never treat a dimmed Career button behind a modal dialog (Date Changed, Notices after
         // daily reset), Uma Outing/login overlay, or Title Screen as a usable Home screen: fall
         // through so the dialog, title screen, or outing handler runs first.
-        if (ButtonCareerHome.check(iu, sourceBitmap = bitmap) &&
-            isUsableHomeScreen(
+        if (ButtonCareerHome.check(iu, sourceBitmap = bitmap)) {
+            classifyHomeCandidateScreen(
                 careerButtonMatched = true,
                 dialogBannerUp = hasDialogBannerForHomeGuard(bitmap),
                 titleScreenShown = isTitleScreen(bitmap),
                 umaOutingBannerShown = LabelUmaOutingBanner.check(iu, sourceBitmap = bitmap),
-            )
-        ) {
-            return LaunchScreenState.HOME_SCREEN
+                loadingScreenShown = gameLoading(bitmap),
+            )?.let { return it }
         }
 
         // Trainee Select roster (rotation switch or a single run with an applied-preset trainee).
@@ -3700,10 +3860,18 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         // (a template-matching gap the mode-gate work exposed). The tab-independent colour probe (exactly
         // one of the two mode tabs is green-selected) recognizes BOTH tabs so handlePreRunConfirmation can refuse or correct the
         // wrong mode. It is additive: the templates still match Normal Career first and are unchanged.
-        if (ButtonStartCareer.check(iu, sourceBitmap = bitmap) ||
-            ButtonStartCareerOffset.check(iu, sourceBitmap = bitmap) ||
-            ButtonStartCareerRight.check(iu, sourceBitmap = bitmap) ||
-            finalConfirmationScreenPresent(SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }.onScreen(ScreenBand.DIALOG, bitmap.width, bitmap.height))
+        // Gate the colour-only probe off while the previous career's screens are still ahead of Home,
+        // because transient sliding banners such as CAREER RANK can mimic the left-green/right-white tab bar.
+        if (detectPreRunConfirmationOnScreen(
+                templateMatched = {
+                    ButtonStartCareer.check(iu, sourceBitmap = bitmap) ||
+                        ButtonStartCareerOffset.check(iu, sourceBitmap = bitmap) ||
+                        ButtonStartCareerRight.check(iu, sourceBitmap = bitmap)
+                },
+                colourProbe = {
+                    finalConfirmationScreenPresent(SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }.onScreen(ScreenBand.DIALOG, bitmap.width, bitmap.height))
+                },
+            )
         ) {
             return LaunchScreenState.PRE_RUN_CONFIRMATION
         }
@@ -3746,22 +3914,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         }
         val skipState = readSkipPill(bitmap)
         skipStateLog.record(skipState)
-        if (skipState.pillVisible) {
-            // A frozen loading frame can keep an event's pill on screen, and no body tap advances it.
-            if (gameLoading(bitmap)) return LaunchScreenState.GAME_LOADING
-            val previousCareerScreensAhead = (previousCareerCompleteMode || finalizeToHomeMode) && !launchFlowEntered
-            if (isLaunchQuickModePrompt(resumeInProgressCareerMode || careerInFlightMode || careerResumed, skipToggleAlreadyDone, previousCareerScreensAhead)) {
-                return LaunchScreenState.QUICK_MODE_PROMPT
-            }
-            val reason =
-                when {
-                    resumeInProgressCareerMode || careerInFlightMode || careerResumed -> "a career resume is in progress"
-                    previousCareerScreensAhead -> "the previous career's screens come before Home"
-                    else -> "this launch already handled its Quick Mode screen"
-                }
-            MessageLog.i(TAG, "[NAV] Skip pill -> TAP_TO_CONTINUE, not the launch Quick Mode screen: $reason.")
-            return LaunchScreenState.TAP_TO_CONTINUE
-        }
+        classifySkipPillOnScreen(skipState) { gameLoading(bitmap) }?.let { return it }
 
         // The Grand Concert Complete Career screen also shows a Complete Career button, but on a
         // run START it still holds unspent value (the Lessons drain) that the campaign must run
@@ -3783,9 +3936,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             GrandConcert.supportsScreen(bitmap.width, bitmap.height) &&
             grandConcertCareerCompleteScreenPresent(SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }, bitmap.width, bitmap.height)
         ) {
-            if (!allowSharedRaceControls) return LaunchScreenState.CAREER_SUMMARY
-            MessageLog.i(TAG, "[NAV] Grand Concert Complete Career screen -> ACTIVE_TRAINING_MENU (the campaign's Lessons drain owns it).")
-            return LaunchScreenState.ACTIVE_TRAINING_MENU
+            detectGrandConcertCompleteCareerIfPresent { true }?.let { return it }
         }
 
         // Career summary screen - "Complete Career" button visible (the button to initiate completion).
@@ -3804,7 +3955,8 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         // with the CAREER button obscured by decorative banners.
         if (ButtonMenuBarHomeSelected.check(iu, sourceBitmap = bitmap) &&
             !hasDialogBannerForHomeGuard(bitmap) &&
-            !isTitleScreen(bitmap)
+            !isTitleScreen(bitmap) &&
+            !gameLoading(bitmap)
         ) {
             return LaunchScreenState.HOME_SCREEN
         }
@@ -3932,6 +4084,87 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         ) : TransitionResult()
     }
 
+    /** The career before this launch still has screens to show before Home. */
+    private fun previousCareerScreensAhead(): Boolean =
+        (previousCareerCompleteMode || finalizeToHomeMode || finishedCareerEndSeen) && !launchFlowEntered
+
+    internal fun detectPreRunConfirmationOnScreen(
+        templateMatched: () -> Boolean,
+        colourProbe: () -> Boolean,
+    ): Boolean {
+        val previousCareerScreensAhead = previousCareerScreensAhead()
+        return preRunConfirmationDetected(
+            templateMatched = templateMatched(),
+            colourProbe = colourProbe,
+            previousCareerScreensAhead = previousCareerScreensAhead,
+        )
+    }
+
+    internal fun classifySkipPillOnScreen(
+        skipState: PersistentSkipState,
+        isLoading: () -> Boolean,
+    ): LaunchScreenState? {
+        if (skipState.pillVisible) {
+            // A frozen loading frame can keep an event's pill on screen, and no body tap advances it.
+            if (isLoading()) return LaunchScreenState.GAME_LOADING
+            val previousCareerScreensAhead = previousCareerScreensAhead()
+            val careerAlreadyRunning = resumeInProgressCareerMode || careerResumed || (careerInFlightMode && !tappedStartCareer)
+            if (isLaunchQuickModePrompt(careerAlreadyRunning, skipToggleAlreadyDone, previousCareerScreensAhead)) {
+                return LaunchScreenState.QUICK_MODE_PROMPT
+            }
+            val reason =
+                when {
+                    careerAlreadyRunning -> "a career resume is in progress"
+                    previousCareerScreensAhead -> "the previous career's screens come before Home"
+                    else -> "this launch already handled its Quick Mode screen"
+                }
+            MessageLog.i(TAG, "[NAV] Skip pill -> TAP_TO_CONTINUE, not the launch Quick Mode screen: $reason.")
+            return LaunchScreenState.TAP_TO_CONTINUE
+        }
+        return null
+    }
+
+    internal fun evaluateHomeScreenOverlayOrLoading(
+        dialogBannerUp: Boolean,
+        titleScreenShown: Boolean,
+        umaOutingBannerShown: Boolean,
+        loading: Boolean,
+        onWaitLoading: () -> Unit = { waitSafe(1.0) },
+    ): TransitionResult? {
+        if (!isUsableHomeScreen(
+                careerButtonMatched = true,
+                dialogBannerUp = dialogBannerUp,
+                titleScreenShown = titleScreenShown,
+                umaOutingBannerShown = umaOutingBannerShown,
+                loadingScreenShown = loading,
+            )
+        ) {
+            if (loading) {
+                MessageLog.i(TAG, "[NAV] [HOME] Loading screen shown while checking Home; waiting before tapping CAREER.")
+                onWaitLoading()
+            } else {
+                MessageLog.i(TAG, "[NAV] [HOME] Dialog, title screen, or outing overlay appeared over Home; re-detecting before tapping CAREER.")
+            }
+            return TransitionResult.Continue
+        }
+        return null
+    }
+
+    internal fun detectGrandConcertCompleteCareerIfPresent(matched: () -> Boolean): LaunchScreenState? {
+        val campaignWillDriveThisScreen = !finalizeToHomeMode && !previousCareerCompleteMode
+        if (!campaignWillDriveThisScreen || !matched()) return null
+        val state =
+            grandConcertCompleteCareerState(
+                campaignWillDriveThisScreen = true,
+                isHomeProbe = inHomeProbe,
+                refusingUnfinishedPriorCareer = refusesUnfinishedCareerNow(),
+            )
+        if (state == LaunchScreenState.ACTIVE_TRAINING_MENU) {
+            MessageLog.i(TAG, "[NAV] Grand Concert Complete Career screen -> ACTIVE_TRAINING_MENU (the campaign's Lessons drain owns it).")
+        }
+        return state
+    }
+
     private fun hasRealCareerLaunch(): Boolean = hasExportedCareerLaunch()
 
     private fun refusesUnfinishedCareerNow(): Boolean =
@@ -3986,6 +4219,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 return careerNotFinished("${state.name} -> (the career is still in progress)")
             }
         }
+        testScreenHandler?.invoke(state)?.let { return it }
         return when (state) {
             LaunchScreenState.ACTIVE_TRAINING_MENU ->
                 if (careerStillInSlotAfterFinish(followsFinishedCareer, newCareerLaunched) { true }) {
@@ -4230,14 +4464,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                         val confirmReady = confirmPt != null && isSkillEvolutionConfirmEnabled(sampler, bitmap.width, bitmap.height, confirmPt.x, confirmPt.y)
                         val hasDialog = DialogUtils.check(iu, sourceBitmap = bitmap)
                         val title = if (hasDialog) DialogUtils.getTitle(iu, bitmap, logOnMiss = false) else null
-                        val followUp = hasDialog && isAllowedSkillEvolutionFollowUpTitle(title) && (confirmReady || ButtonOk.check(iu, sourceBitmap = bitmap))
-                        return SkillEvolutionFrame(
-                            isSkillEvolutionDialog = false,
-                            isFollowUpConfirmDialog = followUp,
-                            confirmEnabled = false,
-                            blocks = emptyList(),
-                            dontEvolveRows = emptyList(),
-                        )
+                        return skillEvolutionFollowUpFrame(hasDialog, title, confirmReady, { ButtonOk.check(iu, sourceBitmap = bitmap) }, { showsEvolutionsToConfirm(bitmap) })
                     }
                     val confirmEnabled = confirmPt != null && isSkillEvolutionConfirmEnabled(sampler, bitmap.width, bitmap.height, confirmPt.x, confirmPt.y)
                     val listTopY = gameY(260.0, ScreenBand.DIALOG, bitmap.width, bitmap.height).toInt().coerceIn(0, (bitmap.height - 2).coerceAtLeast(0))
@@ -4289,7 +4516,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                     return true
                 }
 
-                override fun tapConfirm(): Boolean = ButtonConfirm.click(iu)
+                override fun tapConfirm(): Boolean = skillEvolutionPicks.onConfirmTap(ButtonConfirm.click(iu), evolveSkills)
 
                 override fun tapFollowUpConfirm(): Boolean = ButtonConfirm.click(iu) || ButtonOk.click(iu) || ButtonClose.click(iu)
 
@@ -4322,20 +4549,22 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 override fun shouldStop(): Boolean = !BotService.isRunning || StartModule.queueStopRequested
             }
 
-        return when (val outcome = SkillEvolutionRunner.resolve(device, evolveSkills = evolveSkills) { MessageLog.i(TAG, it) }) {
-            SkillEvolutionOutcome.Confirmed,
-            SkillEvolutionOutcome.FallbackConfirmed,
-            SkillEvolutionOutcome.LeftDialog,
-            -> TransitionResult.Continue
-            is SkillEvolutionOutcome.Failed ->
-                TransitionResult.Failed(
-                    reason = outcome.reason,
-                    transition = "SKILL_EVOLUTION_DIALOG -> next screen",
-                    isRecoverable = true,
-                    recommendedAction = "Select skill evolutions in the game and confirm, then restart the queue.",
-                    reasonKey = STUCK_ON_SCREEN,
-                )
-        }
+        val outcome = SkillEvolutionRunner.resolve(device, evolveSkills = evolveSkills, onMainDialog = skillEvolutionPicks::enterDialog) { MessageLog.i(TAG, it) }
+        val failure = skillEvolutionPicks.failureAfter(outcome) ?: return TransitionResult.Continue
+        return TransitionResult.Failed(
+            reason = failure,
+            transition = "SKILL_EVOLUTION_DIALOG -> next screen",
+            isRecoverable = true,
+            recommendedAction = "Select skill evolutions in the game and confirm, then restart the queue.",
+            reasonKey = STUCK_ON_SCREEN,
+        )
+    }
+
+    /** True when [bitmap] lists evolutions to commit, as "Proceed with the selected evolutions?" does. */
+    private fun showsEvolutionsToConfirm(bitmap: Bitmap): Boolean {
+        val top = gameY(160.0, ScreenBand.DIALOG, bitmap.width, bitmap.height).toInt()
+        val bottom = gameY(1555.0, ScreenBand.DIALOG, bitmap.width, bitmap.height).toInt()
+        return skillEvolutionFollowUpEvolves(SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }, bitmap.width, bitmap.height, top, bottom)
     }
 
     /** True when [bitmap] shows the full-screen post-career "EVOLVED! <skill>" cut-in ([PostCareerScreenProbes]). */
@@ -4550,7 +4779,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                         careerStartTapped = careerStartTapped,
                         careerLaunchAccepted = careerLaunchAccepted,
                     ),
-                previousCareerScreensAhead = (previousCareerCompleteMode || finalizeToHomeMode) && !launchFlowEntered,
+                previousCareerScreensAhead = previousCareerScreensAhead(),
                 loadingConfirmsTransition = true,
             )
         careerLaunchAccepted = updatedLatch.careerLaunchAccepted
@@ -5915,6 +6144,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
 
     private fun handleSparksKeepConfirmationInner(abandoned: java.util.concurrent.atomic.AtomicBoolean): TransitionResult {
         val transition = "SPARKS_KEEP_CONFIRMATION -> POST_RUN_RESULTS"
+        val startMs = System.currentTimeMillis()
         val transaction = SparkRerollGate.transaction
         val bitmap = iu.getSourceBitmap()
         val pill = SparkTextNorm.confirmationPill(readSparkOcrRegion(bitmap, SPARK_CONFIRMATION_SET_NAME_OCR_REGION, ScreenBand.DIALOG, "spark_keep_pill"))
@@ -5958,6 +6188,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             val original = transaction.originalRead
             val maxStarRetries = 2
             var retries = 0
+            val incompleteReads = mutableListOf<SparkSetReading>()
             var dialogReading: SparkSetReading
             while (true) {
                 if (!BotService.isRunning || StartModule.queueStopRequested) {
@@ -5982,7 +6213,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                         SparkSetReading(named, SparkScanTermination.COMPLETE_END_MARKER, 0)
                     } else {
                         // 11+ rows or an unparseable frame: the scrolling reader proves the end.
-                        readCompleteSparkSet(SPARKS_CONFIRM_GEOMETRY, "keep confirmation")
+                        readCompleteSparkSet(SPARKS_CONFIRM_GEOMETRY, "keep confirmation", budgetMs = keepDialogScanBudgetMs(System.currentTimeMillis() - startMs))
                     }
                 // The scrolling reader carries no per-slot evidence; rows below the fold get none, so their star check stays strict.
                 val evidence =
@@ -5993,12 +6224,31 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                         else -> null
                     }
                 if (!dialogReading.complete || dialogReading.rows.isEmpty()) {
-                    return sparkSelectionBlocked(
-                        transition,
-                        transaction,
-                        "the keep dialog's set could not be read completely (${dialogReading.termination.name}, ${dialogReading.rows.size} rows); " +
-                            "not confirming a set that cannot be recorded",
-                    )
+                    // A stop cuts the scan short too, and must not look like a list that cannot be read.
+                    if (!BotService.isRunning || StartModule.queueStopRequested) continue
+                    incompleteReads += dialogReading
+                    val verdict =
+                        incompleteKeepDialogVerdict(
+                            original,
+                            incompleteReads,
+                            retries,
+                            resolveName = { name, kind -> sparkNameCatalog?.resolve(name, kind)?.canonicalName },
+                        )
+                    if (verdict is SparkKeepVerdict.Retry) {
+                        MessageLog.w(TAG, "[SPARKS] keep_confirmation_reread ${dialogReading.termination.name} rows=${dialogReading.rows.size}; reading the list once more.")
+                        waitSafe(0.8)
+                        continue
+                    }
+                    if (verdict is SparkKeepVerdict.Confirm && original != null) {
+                        MessageLog.w(
+                            TAG,
+                            "[SPARKS] keep_confirmation_incomplete rows=${dialogReading.rows.size}/${original.rows.size} decision=confirm_first_read " +
+                                "(no reroll was paid, and the rows that were read match the complete SPARKS read)",
+                        )
+                        dialogReading = original
+                        break
+                    }
+                    return sparkSelectionBlocked(transition, transaction, (verdict as? SparkKeepVerdict.Block)?.reason ?: "the keep dialog's set could not be read completely; not confirming")
                 }
                 // No complete original read exists (partial SPARKS scan): nothing to fuse
                 // against. The dialog read alone is the record, as before.
@@ -6278,6 +6528,10 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
      * into a bounded, queue-stopping failure before the 180s stall watchdog would hard-kill the
      * process, and without ever tapping. */
     private val SPARK_KEEP_CONFIRM_DEADLINE_MS = 90_000L
+
+    /** Keeps a repeated scan of the keep dialog inside [SPARK_KEEP_CONFIRM_DEADLINE_MS]; at 0 the scan reads the visible rows only. */
+    private fun keepDialogScanBudgetMs(elapsedMs: Long): Long =
+        (SPARK_KEEP_CONFIRM_DEADLINE_MS - SPARK_KEEP_SCAN_TAIL_MS - elapsedMs).coerceIn(0L, SPARK_SCAN_BUDGET_MS)
 
     /** One-shot flag: the full spark set was read off the keep-set confirmation dialog. */
     private var sparksFullSetRecorded = false
@@ -7260,6 +7514,12 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         val captureGen = OwnUiForeground.generation()
         val bitmap = iu.getSourceBitmap()
 
+        if (shouldWaitLoadingInPostRunResults(dialogBannerUp = DialogUtils.check(iu, sourceBitmap = bitmap), loadingScreenShown = gameLoading(bitmap))) {
+            MessageLog.i(TAG, "[NAV] Loading screen shown during post-run results; waiting instead of tapping.")
+            waitSafe(1.0)
+            return TransitionResult.Continue
+        }
+
         // "Rewards Collected": tap its Close by geometry, because the template cascade below
         // provably cannot see it. Gated on a positive title read so a blind tap can never land on
         // some other screen, and the tap is a dismissal only - it collects nothing and spends
@@ -7365,6 +7625,18 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             }
         }
 
+        val evolveSkills = SettingsHelper.getBooleanSetting("runQueue", "evolveSkillsOnCompletion", true)
+        if (refusesSkillEvolutionConfirm(evolveSkills, skillEvolutionPicks.confirmed, { showsEvolutionsToConfirm(bitmap) }, { ButtonConfirm.check(iu, sourceBitmap = bitmap) })) {
+            if (redetectPostRun("a skill evolution this run did not pick is waiting for Confirm")) return TransitionResult.Continue
+            return TransitionResult.Failed(
+                reason = "The game asks to confirm skill evolutions the bot did not pick.",
+                transition = "POST_RUN_RESULTS -> next screen (refused to confirm evolutions)",
+                isRecoverable = true,
+                recommendedAction = "Confirm or cancel the skill evolutions in the game, then restart the queue.",
+                reasonKey = STUCK_ON_SCREEN,
+            )
+        }
+
         var clickedButton = ""
         val clicked =
             when {
@@ -7429,6 +7701,9 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 waitSafe(1.5)
                 return TransitionResult.Continue
             }
+            // Detection reads an older frame than this handler: on a slow emulator the dialog it saw can
+            // close in between, and the "EVOLVED!" cut-in behind it has no button (2026-12-21).
+            if (redetectPostRun("no button on the current screen")) return TransitionResult.Continue
             return TransitionResult.Failed(
                 reason = "POST_RUN_RESULTS state detected but could not click any advancement button.",
                 transition = "POST_RUN_RESULTS -> next screen",
@@ -7436,8 +7711,17 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             )
         }
         lastPostRunLabel = clickedButton
+        postRunRedetects.reset()
         MessageLog.i(TAG, "[NAV] Post-run results screen: clicked '$clickedButton' to advance.")
         return TransitionResult.Continue
+    }
+
+    /** Waits without a tap so the next loop reads the screen again; false once the looks are used up. */
+    private fun redetectPostRun(why: String): Boolean {
+        if (!postRunRedetects.tryAgain()) return false
+        MessageLog.i(TAG, "[NAV] Post-run results: $why; looking again (${postRunRedetects.used} of ${PostRunRedetects.MAX}).")
+        waitSafe(1.0)
+        return true
     }
 
     /**
@@ -7537,16 +7821,13 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         }
         MessageLog.i(TAG, "[NAV] On home screen. Attempting to click CAREER button (multi-detector)...")
         val bitmap = iu.getSourceBitmap()
-        if (!isUsableHomeScreen(
-                careerButtonMatched = true,
-                dialogBannerUp = hasDialogBannerForHomeGuard(bitmap),
-                titleScreenShown = isTitleScreen(bitmap),
-                umaOutingBannerShown = LabelUmaOutingBanner.check(iu, sourceBitmap = bitmap),
-            )
-        ) {
-            MessageLog.i(TAG, "[NAV] [HOME] Dialog, title screen, or outing overlay appeared over Home; re-detecting before tapping CAREER.")
-            return TransitionResult.Continue
-        }
+        val loading = gameLoading(bitmap)
+        evaluateHomeScreenOverlayOrLoading(
+            dialogBannerUp = hasDialogBannerForHomeGuard(bitmap),
+            titleScreenShown = isTitleScreen(bitmap),
+            umaOutingBannerShown = LabelUmaOutingBanner.check(iu, sourceBitmap = bitmap),
+            loading = loading,
+        )?.let { return it }
         if (refusesUnfinishedCareerNow() && homeShowsCareerInProgress()) {
             return careerNotFinished("HOME_SCREEN -> (the career is still in progress)")
         }
@@ -7708,7 +7989,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                 val outcome =
                     SupportDeckSelector.run(
                         requested = requiredDeck,
-                        readDeck = { readDeckNumber(iu.getSourceBitmap()) },
+                        readDeck = { lookAgain { readDeckNumber(iu.getSourceBitmap()) } },
                         tapArrow = { direction -> tapDeckArrow(direction) },
                     )
             ) {
@@ -7824,7 +8105,8 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                     supportDeckPostBorrowVerified = false
                 }
                 if (!supportDeckPostBorrowVerified) {
-                    val postBorrow = readDeckNumber(bitmap)
+                    var frame: Bitmap? = bitmap
+                    val postBorrow = lookAgain { readDeckNumber(frame ?: iu.getSourceBitmap()).also { frame = null } }
                     when {
                         postBorrow == null -> {
                             MessageLog.e(TAG, "[SUPPORT_DECK] expected Deck $requiredDeck but the deck identity was unreadable after borrow; refusing Start Career.")
@@ -7986,7 +8268,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             supportDeckPostBorrowVerified = true
             MessageLog.i(TAG, "[NAV] [LAUNCH] Build-aware launch READY_TO_START_CAREER: verified borrow ${launch.intent?.displayName} (deck ${launch.deckNumberAtEnd}).")
         } else {
-            val currentDeck = readDeckNumber(iu.getSourceBitmap())
+            val currentDeck = lookAgain { readDeckNumber(iu.getSourceBitmap()) }
             val revoked = revokeCachedBuildAwareReadyIfDeckDrifted(existing, currentDeck, requiredDeck)
             if (revoked != null) {
                 lastBuildAwareLaunchResult = revoked
@@ -8494,6 +8776,10 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
     }
 
     private fun readDeckNumber(bitmap: Bitmap): Int? = readDeckNumberWithRaw(bitmap).second
+
+    /** One unreadable frame must not end a launch: looks again, without a tap, before the caller refuses. */
+    private fun <T : Any> lookAgain(read: () -> T?): T? =
+        SupportDeckSelector.readLookingAgain(pause = { waitSafe(SupportDeckSelector.LOOK_AGAIN_SECONDS) }, stopped = ::isHardStopped, read = read)
 
     /**
      * OCRs the "Deck N" selector label, returning the raw OCR text alongside the parsed 1..10 identity
@@ -12326,6 +12612,15 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             )
         }
 
+        // A Start on this screen skips Trainee Select. A launch that went through it has cleared the switch there.
+        if (rotationSwitchOwed()) {
+            return TransitionResult.Failed(
+                reason = "Trainee rotation required a switch this launch but Trainee Select was not handled before Start Career; the wrong trainee may be selected.",
+                transition = "PRE_RUN_CONFIRMATION -> CINEMATIC_INTRO",
+                recommendedAction = "Go back to Trainee Select or Home in the game, then press Start.",
+            )
+        }
+
         // Explicit-deck defense-in-depth (2026-08-13 wrong-deck incident). The required deck is
         // selected + verified on the Support Formation screen, which fails closed on a wrong/unknown
         // deck before this final Start Career. If the flow reached this screen without that
@@ -12379,6 +12674,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
 
         if (ButtonStartCareer.click(iu) || ButtonStartCareerOffset.click(iu) || ButtonStartCareerRight.click(iu)) {
             careerStartTapped = true
+            tappedStartCareer = true
             onStartCareerTapped(
                 clearPriorCareerState = { StartModule.clearPriorCareerInFlightState(context) },
                 publishLaunchDeck = { publishLaunchDeckObservation(launchDeck) },
@@ -12502,11 +12798,13 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         }
     }
 
-    /** Reads the current Final Confirmation mode from a FRESH screen capture. */
-    private fun readFinalConfirmationMode(): FinalConfirmationMode {
-        val bitmap = iu.getSourceBitmap()
-        return classifyFinalConfirmationMode(SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }.onScreen(ScreenBand.DIALOG, bitmap.width, bitmap.height))
-    }
+    /** Reads the current Final Confirmation mode, each look from a FRESH screen capture. */
+    private fun readFinalConfirmationMode(): FinalConfirmationMode =
+        lookAgain {
+            val bitmap = iu.getSourceBitmap()
+            classifyFinalConfirmationMode(SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }.onScreen(ScreenBand.DIALOG, bitmap.width, bitmap.height))
+                .takeUnless { it == FinalConfirmationMode.MODE_UNRECOGNIZED }
+        } ?: FinalConfirmationMode.MODE_UNRECOGNIZED
 
     /**
      * Ticks the "Event Boost (TP Usage x2)" checkbox on the Final Confirmation screen if it is OFF.
@@ -12671,6 +12969,8 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
             MessageLog.i(TAG, "[NAV] Event choices are showing; handing the career to the campaign to pick one.")
             return TransitionResult.Success
         }
+        // A career launched before this Start can still have its Quick Mode dialog open, and no body tap closes it.
+        if (!finalizeToHomeMode && handleQuickModeDialogIfPresent()) return TransitionResult.Continue
         MessageLog.i(TAG, "[NAV] TAP_TO_CONTINUE: body-tapping to advance the in-career screen.")
         CoordinateTap.tap(gestureUtils, (bitmap.width * 0.5).toDouble(), (bitmap.height * 0.677).toDouble(), "tap_to_continue_advance")
         waitSafe(0.8)
@@ -12701,6 +13001,8 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
         // confirms the pill left Off, and if it did not, the career's first main or event screen
         // tries once more (Campaign.setFastSkipIfOff).
         val bitmap = iu.getSourceBitmap()
+        // Loading can start after detection's frame and keeps the pill on screen; the next look decides again.
+        if (gameLoading(bitmap) || isHardStopped()) return TransitionResult.Continue
         val pillState = readSkipPill(bitmap)
         val tapX = bitmap.width * SKIP_PILL_CENTRE_X_FRACTION
         val tapY = gameY(1920 * SKIP_PILL_CENTRE_Y_FRACTION, ScreenBand.BOTTOM, bitmap.width, bitmap.height)
@@ -12711,11 +13013,12 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
                     MessageLog.i(TAG, "[NAV] Skip pill reads Off; tapping it twice at ($tapX, $tapY) to set it to fast.")
                     CoordinateTap.tap(gestureUtils, tapX, tapY, "skip_toggle_tap_1")
                     waitSafe(0.6)
-                    CoordinateTap.tap(gestureUtils, tapX, tapY, "skip_toggle_tap_2")
+                    if (!isHardStopped()) CoordinateTap.tap(gestureUtils, tapX, tapY, "skip_toggle_tap_2")
                     waitSafe(0.6)
                 },
                 reRead = { readSkipPill(iu.getSourceBitmap()) },
             )
+        if (isHardStopped()) return TransitionResult.Continue
         when (outcome) {
             SkipFixOutcome.NOT_OFF -> MessageLog.i(TAG, "[NAV] Skip pill reads ${pillState.name}, not Off; leaving the player's Skip mode as it is.")
             SkipFixOutcome.LEFT_OFF -> MessageLog.i(TAG, "[NAV] Skip pill set to fast.")
@@ -12967,6 +13270,7 @@ class CareerLaunchNavigator(private val context: Context) : AutoCloseable {
      * during navigator retry loops (which use their own sleep instead of [Game.wait]).
      */
     private fun waitSafe(seconds: Double) {
+        if (testScreenHandler != null) return
         val totalMs = (seconds * 1000).toLong()
         val checkInterval = 100L
         var remaining = totalMs

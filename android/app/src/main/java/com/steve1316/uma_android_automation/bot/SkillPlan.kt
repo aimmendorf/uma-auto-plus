@@ -4,10 +4,12 @@ import android.graphics.Bitmap
 import com.steve1316.automation_library.utils.MessageLog
 import com.steve1316.automation_library.utils.SettingsHelper
 import com.steve1316.uma_android_automation.MainActivity
+import com.steve1316.uma_android_automation.StartModule
 import com.steve1316.uma_android_automation.bot.Campaign
 import com.steve1316.uma_android_automation.bot.campaigns.GrandConcert
 import com.steve1316.uma_android_automation.types.Aptitude
 import com.steve1316.uma_android_automation.types.RunningStyle
+import com.steve1316.uma_android_automation.types.SkillCharge
 import com.steve1316.uma_android_automation.types.SkillData
 import com.steve1316.uma_android_automation.types.SkillEvolveState
 import com.steve1316.uma_android_automation.types.SkillList
@@ -88,6 +90,10 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
 
     /** Staged buys awaiting Confirm commit; applied to ownedSkillNames and onSkillBought only after Confirm succeeds. */
     private val stagedSessionBuys: MutableList<StagedSkillBuy> = mutableListOf()
+
+    /** Post-selection SP and finalize evidence captured when Confirm exits COMMIT_UNVERIFIED, applied if a retry commits. */
+    private var stagedSpAfterConfirm: Int? = null
+    private var stagedCommittedEvidence: FinalizeEvidence? = null
 
     /** Outcome recorded by the most recent [start] pass. */
     internal var lastSpendOutcome: SkillSpendOutcome? = null
@@ -1835,29 +1841,13 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
 
         // Determine if there are other in-place versions of this skill that need to be purchased.
         if (entry.bIsInPlace) {
-            val namesToBuy: List<String> =
-                listOf(entry.name) +
-                    entry.getUpgradeNames().filter { it in skillsToBuy && it !in skillList.deadTapSkills }
-
-            for (name in namesToBuy) {
-                val spBeforeBuy: Int = skillList.skillPoints
-                val purchaseResult: SkillListEntry? = skillList.buySkill(name, point)
-                if (purchaseResult != null) {
-                    MessageLog.i(TAG, "[INFO] Buying \"${purchaseResult.name}\" for ${purchaseResult.price} pts")
-                    sessionVerifiedBuys.add(purchaseResult.name)
-                    stagedSessionBuys.add(StagedSkillBuy(purchaseResult.name, spBeforeBuy - skillList.skillPoints, purchaseResult.skillData.bIsGold))
-                } else {
-                    break
-                }
+            for (name in namesBoughtOnInPlaceRow(entry, skillsToBuy, skillList.deadTapSkills)) {
+                // Already bought together with the tier below it.
+                if (skillList.getAllSkills()[name]?.bIsObtained == true) continue
+                recordVerifiedBuy(skillList.buySkill(name, point) ?: break)
             }
         } else {
-            val spBeforeBuy: Int = skillList.skillPoints
-            val purchaseResult: SkillListEntry? = skillList.buySkill(entry.name, point)
-            if (purchaseResult != null) {
-                MessageLog.i(TAG, "[INFO] Buying \"${purchaseResult.name}\" for ${purchaseResult.price} pts")
-                sessionVerifiedBuys.add(purchaseResult.name)
-                stagedSessionBuys.add(StagedSkillBuy(purchaseResult.name, spBeforeBuy - skillList.skillPoints, purchaseResult.skillData.bIsGold))
-            }
+            skillList.buySkill(entry.name, point)?.let { recordVerifiedBuy(it) }
         }
 
         // Check if all planned skills have been purchased to allow for an early exit.
@@ -1868,6 +1858,14 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
         }
 
         return false
+    }
+
+    private fun recordVerifiedBuy(charges: List<SkillCharge>) {
+        for ((entry, points) in charges) {
+            MessageLog.i(TAG, "[INFO] Buying \"${entry.name}\" for $points pts")
+            sessionVerifiedBuys.add(entry.name)
+            stagedSessionBuys.add(StagedSkillBuy(entry.name, points, entry.skillData.bIsGold))
+        }
     }
 
     // //////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1895,6 +1893,8 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
         sessionRecoveryObservedPrice = null
         sessionVerifiedBuys.clear()
         stagedSessionBuys.clear()
+        stagedSpAfterConfirm = null
+        stagedCommittedEvidence = null
         lastSpendOutcome = null
 
         val initialBitmap: Bitmap = game.imageUtils.getSourceBitmap()
@@ -2073,6 +2073,8 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
         // with dead-tapped names excluded, and the pool shrinks until the loop converges.
         val maxPlanRounds = 3
         var totalEntriesSeen = 0
+        // Saved before the first tap: a kill or an error from here on leaves the picks on screen for the next run to find.
+        if (bIsCareerComplete) StartModule.setSkillPicksPending(game.myContext, true)
         for (planRound in 1..maxPlanRounds) {
             for (skill in skillsToPurchase) {
                 proposedByName.putIfAbsent(skill.key, ProposedSkill(skill.key, skill.value))
@@ -2230,6 +2232,29 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
             )
         if (serverCommitted) {
             stagedSessionBuys.clear()
+            stagedSpAfterConfirm = null
+            stagedCommittedEvidence = null
+        } else {
+            val committedConfirmed = confirmedPurchases(skillList, allPlannedNames, ownedAtParse)
+            val committedIncomplete =
+                SkillSpendTelemetry.confirmationIsIncomplete(
+                    proposedByName.values.toList(),
+                    committedConfirmed.toSet(),
+                    skillPoints,
+                    skillList.skillPoints,
+                )
+            stageUnverifiedCommitSnapshot(
+                spAfterConfirm = skillList.skillPoints,
+                committedEvidence =
+                    computeFinalizeEvidence(
+                        outcome = SkillSpendOutcome.COMMITTED,
+                        trigger = effectiveTrigger,
+                        planKey = resolvedPlanKey,
+                        skillList = skillList,
+                        spAfter = skillList.skillPoints,
+                        confirmedIncomplete = committedIncomplete,
+                    ),
+            )
         }
         recordSkillSpend(
             commitSummary.outcome,
@@ -2245,6 +2270,11 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
         return committed || shouldReturnHandledOnAbort(effectiveTrigger)
     }
 
+    internal fun stageUnverifiedCommitSnapshot(spAfterConfirm: Int, committedEvidence: FinalizeEvidence) {
+        stagedSpAfterConfirm = spAfterConfirm
+        stagedCommittedEvidence = committedEvidence
+    }
+
     internal fun commitStagedPurchasesOnRetry(committed: Boolean) {
         if (!committed) return
         stagedSessionBuys.forEach { buy ->
@@ -2252,16 +2282,22 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
             campaign.onSkillBought(buy.name, buy.spSpent, buy.isGold)
         }
         stagedSessionBuys.clear()
+        stagedSpAfterConfirm?.let { campaign.trainee.skillPoints = it }
+        stagedSpAfterConfirm = null
+        stagedCommittedEvidence?.let {
+            lastSessionEvidence = it.copy(timestampMs = System.currentTimeMillis())
+        }
+        stagedCommittedEvidence = null
         lastSpendOutcome = SkillSpendOutcome.COMMITTED
     }
 
     /**
      * On screen as obtained now and not owned at parse. Evidence, never intent: a silently missed tap must not count
-     * as a purchase.
+     * as a purchase. A next tier bought along with a planned skill counts although nobody planned it.
      */
     private fun confirmedPurchases(skillList: SkillList, planned: Set<String>, ownedAtParse: Set<String>): List<String> {
         val obtained: Map<String, SkillListEntry> = skillList.getObtainedSkills()
-        return planned.filter { it in obtained && it !in ownedAtParse }
+        return (planned + sessionVerifiedBuys).filter { it in obtained && it !in ownedAtParse }
     }
 
     /** Best-effort: runCatching so a corpus failure cannot change what [start] returns. */
@@ -2440,6 +2476,10 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
         )
     }
 }
+
+/** The skills one in-place row can sell in turn. A gold past them has its own row, so a tap here would buy the ◎ in its name. */
+internal fun namesBoughtOnInPlaceRow(entry: SkillListEntry, skillsToBuy: List<String>, deadTapSkills: Set<String>): List<String> =
+    listOf(entry.name) + entry.getUpgrades().takeWhile { it.bIsInPlace }.map { it.name }.filter { it in skillsToBuy && it !in deadTapSkills }
 
 internal data class StagedSkillBuy(
     val name: String,

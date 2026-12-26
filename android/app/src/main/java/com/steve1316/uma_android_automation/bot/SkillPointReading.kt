@@ -28,6 +28,52 @@ fun verifiedBalanceAfterBuyTap(spBefore: Int, screenPrice: Int, spAfterRead: Int
         else -> null
     }
 
+/** What one capture shows after a Skill Up tap. The points and the row must come from the same capture: the game redraws them together. */
+internal class BuyTapLook(val points: Int?, val skillUpVisible: () -> Boolean, val rowStillPlanned: () -> Boolean)
+
+internal sealed interface BuyTapResult {
+    val pointsRead: Int?
+
+    data class Bought(val balance: Int, override val pointsRead: Int?) : BuyTapResult
+
+    /** Every tap was proven to have done nothing. */
+    data class Missed(override val pointsRead: Int?) : BuyTapResult
+
+    /** Neither a buy nor a miss could be proven, so there was no further tap. */
+    data class Unclear(override val pointsRead: Int?) : BuyTapResult
+}
+
+private const val BUY_TAP_ATTEMPTS = 3
+
+/** Consecutive looks with unchanged points before a tap counts as missed: a bought row can keep its old points and price past the first look. */
+private const val BUY_TAP_UNCHANGED_LOOKS = 3
+private const val BUY_TAP_MAX_LOOKS = 6
+
+/**
+ * Taps Skill Up until the buy shows. After a bought ○ the same (+) sells the ◎, so a tap is repeated only when the points are readable and
+ * unchanged and the row still offers the planned tier. The first look skips the row: a buy that shows at once needs no extra reading.
+ */
+internal fun tapUntilBought(spBefore: Int, screenPrice: Int, tap: () -> Unit, look: () -> BuyTapLook): BuyTapResult {
+    var points: Int? = null
+    repeat(BUY_TAP_ATTEMPTS) {
+        tap()
+        var unchanged = 0
+        for (n in 1..BUY_TAP_MAX_LOOKS) {
+            val seen: BuyTapLook = look()
+            points = seen.points
+            val balance: Int? = verifiedBalanceAfterBuyTap(spBefore, screenPrice, points, skillUpStillVisible = points != null || seen.skillUpVisible())
+            if (balance != null) return BuyTapResult.Bought(balance, points)
+            unchanged = if (points == spBefore && (n == 1 || seen.rowStillPlanned())) unchanged + 1 else 0
+            if (unchanged == BUY_TAP_UNCHANGED_LOOKS) break
+        }
+        if (unchanged < BUY_TAP_UNCHANGED_LOOKS) return BuyTapResult.Unclear(points)
+    }
+    return BuyTapResult.Missed(points)
+}
+
+/** True when the points that left cover the planned tier and the next one. The next tier's price is computed from the discount, so it may be off by one. */
+internal fun nextTierAlsoCharged(spent: Int, plannedPrice: Int, nextTierPrice: Int): Boolean = kotlin.math.abs(spent - plannedPrice - nextTierPrice) <= 1
+
 enum class SkillPointConfirmation {
     CONFIRMED,
 

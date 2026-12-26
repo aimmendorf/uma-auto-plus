@@ -791,6 +791,48 @@ class SupportDeckSelectorTest {
             assertTrue(contradictionLines[1].contains("ocrDeck=2 dotDeck=1 resolved=null"), contradictionLines[1])
             assertTrue(contradictionLines[2].contains("contradiction fails closed in production"), contradictionLines[2])
             assertFalse(contradictionLines[2].contains("deckNumberBox*"), contradictionLines[2])
+
+            // Off Support Formation: guidance names the Support Formation geometry check instead of malformed OCR.
+            val nonFormationSampler = SparkPixelSampler { _, _ -> 0xFF000000.toInt() }
+            val nonFormationLines =
+                CareerLaunchNavigator.formatDeckNumberDiagnosticLines(
+                    ocrLabel = { "Deck 1" },
+                    sampler = nonFormationSampler,
+                    width = img.width,
+                    height = img.height,
+                    boxX = 85,
+                    boxY = 339,
+                    boxW = 220,
+                    boxH = 65,
+                )
+            assertTrue(
+                nonFormationLines[2].contains("Blocked: current screen failed Support Formation geometry check."),
+                nonFormationLines[2],
+            )
+            assertFalse(nonFormationLines[2].contains("rejected as malformed"), nonFormationLines[2])
+
+            // Contradictory page dots (two active green dots on a valid Support Formation): guidance names contradictory dots.
+            val contradictorySampler =
+                SparkPixelSampler { x, y ->
+                    // Paint page dot slot 2 (x=456, y=1442) with slot 1's active green pixel so slots 1 and 2 are both active.
+                    if (x in 450..462 && y in 1436..1448) img.getRGB(432, 1442) else img.getRGB(x, y)
+                }
+            val contradictoryDotLines =
+                CareerLaunchNavigator.formatDeckNumberDiagnosticLines(
+                    ocrLabel = { "Deck 1" },
+                    sampler = contradictorySampler,
+                    width = img.width,
+                    height = img.height,
+                    boxX = 85,
+                    boxY = 339,
+                    boxW = 220,
+                    boxH = 65,
+                )
+            assertTrue(
+                contradictoryDotLines[2].contains("Blocked: Support Formation page dots were contradictory ("),
+                contradictoryDotLines[2],
+            )
+            assertFalse(contradictoryDotLines[2].contains("rejected as malformed"), contradictoryDotLines[2])
         }
 
         @Test
@@ -942,8 +984,83 @@ class SupportDeckSelectorTest {
     }
 
     @Nested
+    @DisplayName("looking again at an unreadable number")
+    inner class LookingAgain {
+        private var looks = 0
+        private var pauses = 0
+        private var stopped = false
+
+        private fun reader(vararg values: Int?): () -> Int? {
+            val reads = values.toMutableList()
+            return {
+                looks++
+                reads.removeAt(0)
+            }
+        }
+
+        private fun look(read: () -> Int?): Int? = SupportDeckSelector.readLookingAgain(pause = { pauses++ }, stopped = { stopped }, read = read)
+
+        private fun select(requested: Int, read: () -> Int?, taps: MutableList<SupportDeckSelector.Direction>) =
+            SupportDeckSelector.run(requested, { look(read) }, { taps.add(it) })
+
+        @Test
+        fun `an unreadable first look, then the required deck, verifies without a tap`() {
+            val taps = mutableListOf<SupportDeckSelector.Direction>()
+            assertEquals(SupportDeckSelector.Outcome.Verified, select(5, reader(null, 5), taps))
+            assertTrue(taps.isEmpty())
+            assertEquals(2 to 1, looks to pauses)
+        }
+
+        @Test
+        fun `an unreadable look after an arrow tap is repeated without another tap`() {
+            val taps = mutableListOf<SupportDeckSelector.Direction>()
+            assertEquals(SupportDeckSelector.Outcome.Verified, select(5, reader(4, null, null, 5), taps))
+            assertEquals(listOf(SupportDeckSelector.Direction.RIGHT), taps)
+        }
+
+        @Test
+        fun `three unreadable looks block`() {
+            val taps = mutableListOf<SupportDeckSelector.Direction>()
+            assertTrue(select(5, reader(null, null, null, 5), taps) is SupportDeckSelector.Outcome.Blocked)
+            assertEquals(3 to 2, looks to pauses)
+            assertTrue(taps.isEmpty())
+        }
+
+        @Test
+        fun `a wrong number that was read gets no second look`() {
+            assertEquals(4, look(reader(4, 5)))
+            assertEquals(1 to 0, looks to pauses)
+        }
+
+        @Test
+        fun `a stop ends the looking`() {
+            stopped = true
+            assertEquals(null, look(reader(null, 5)))
+            assertEquals(1 to 0, looks to pauses)
+        }
+    }
+
+    @Nested
     @DisplayName("navigator wiring (source guard)")
     inner class NavigatorWiring {
+        @Test
+        fun `every deck read that decides a launch looks again on fresh captures, and only looks`() {
+            assertTrue(deckHandler().contains("readDeck = { lookAgain { readDeckNumber(iu.getSourceBitmap()) } }"), "first look and after an arrow tap")
+            assertTrue(deckHandler().contains("lookAgain { readDeckNumber(frame ?: iu.getSourceBitmap()).also { frame = null } }"), "after the borrow")
+            assertTrue(nav.contains("val currentDeck = lookAgain { readDeckNumber(iu.getSourceBitmap()) }"), "the build-aware retry")
+            val helper = nav.substringAfter("private fun <T : Any> lookAgain(read: () -> T?): T? =").substringBefore("\n\n")
+            assertTrue(helper.contains("pause = { waitSafe(SupportDeckSelector.LOOK_AGAIN_SECONDS) }, stopped = ::isHardStopped"))
+            assertFalse(helper.contains("tap", ignoreCase = true) || helper.contains("click"))
+        }
+
+        @Test
+        fun `an unreadable Final Confirmation mode is looked at again on a fresh capture, a read one is taken at once`() {
+            val mode = nav.substringAfter("private fun readFinalConfirmationMode(): FinalConfirmationMode =").substringBefore("\n\n")
+            assertTrue(mode.indexOf("lookAgain {") in 0 until mode.indexOf("iu.getSourceBitmap()"), "each look captures")
+            assertTrue(mode.contains(".takeUnless { it == FinalConfirmationMode.MODE_UNRECOGNIZED }"), "only an unrecognized mode is looked at again")
+            assertTrue(mode.contains("} ?: FinalConfirmationMode.MODE_UNRECOGNIZED"), "still refused after the last look")
+        }
+
         private val nav by lazy { sourceFile("CareerLaunchNavigator.kt").readText().replace("\r\n", "\n") }
 
         private fun deckHandler(): String {

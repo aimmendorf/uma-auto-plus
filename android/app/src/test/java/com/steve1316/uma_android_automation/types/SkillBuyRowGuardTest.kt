@@ -108,15 +108,16 @@ class SkillBuyRowGuardTest {
         @Test
         fun `both scan paths apply the owned-this-session set`() {
             for (fn in listOf("fun analyzeSkillListEntry(", "fun analyzeSkillListEntryThreadSafe(")) {
-                assertTrue(body(fn).contains("entry.bIsObtained = ownedAfterScan(bIsObtained, entry.name, ownedThisSession)"), fn)
+                assertTrue(body(fn).contains("entry.setObtainedByScan(ownedAfterScan(bIsObtained, entry.name, ownedThisSession))"), fn)
             }
         }
 
         @Test
         fun `only a verified buy feeds the set, and the plan reset keeps it`() {
-            val buy = body("fun buySkill(")
+            assertTrue(body("fun buySkill(").contains("return commitVerifiedBuy(entry, spBefore, result)"))
+            val buy = body("internal fun commitVerifiedBuy(")
             val verified = buy.indexOf("entry.markObtained()")
-            assertTrue(verified >= 0 && buy.indexOf("ownedThisSession += namesCoveredByVerifiedBuy(name, { entries[it]?.skillData?.bIsGold == true })") > verified)
+            assertTrue(verified >= 0 && buy.indexOf("ownedThisSession += namesCoveredByVerifiedBuy(highest.name, { entries[it]?.skillData?.bIsGold == true })") > verified)
             assertEquals(1, Regex("ownedThisSession \\+=").findAll(src).count())
             assertTrue(body("fun sellAllSkills(").contains("name !in ownedThisSession"))
         }

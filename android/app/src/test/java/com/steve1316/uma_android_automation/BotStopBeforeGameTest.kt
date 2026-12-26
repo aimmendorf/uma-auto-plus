@@ -105,7 +105,7 @@ class BotStopBeforeGameTest {
         assertTrue(body.contains("if (queueStopReason == null) throw e"), "a player's stop or an internal interrupt keeps escaping as before")
         assertTrue(body.contains("Thread.interrupted()"), "the interrupt flag is cleared")
         assertTrue(body.contains("queueStopRequested = true"), body)
-        val firstCheck = src.substring(loop, src.indexOf("break", loop))
+        val firstCheck = src.substring(loop, src.indexOf("Exiting queue.", loop))
         assertTrue(firstCheck.contains("if (queueStopRequested || !BotService.isRunning) {"), firstCheck)
     }
 }

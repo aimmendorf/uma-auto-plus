@@ -11,6 +11,11 @@ Ground truth for the pixel probes in `utils/PostCareerScreenProbes.kt`.
 | skill_evolution_cutin_tap.png | The same post-career "EVOLVED! <skill>" cut-in captured moments later with the bottom "TAP" prompt visible. |
 | skill_evolution_two_top.png | Post-career Skill Evolution dialog with two evolvable skills before scrolling: block 1 ("Very Important Positioning") full card with left radio circle at x=59..132, and block 2 ("Speedy Santa") clipped at the bottom of the scroll viewport. |
 | skill_evolution_two_scrolled.png | The same two-skill Skill Evolution dialog after scrolling down: block 1's "Don't evolve" radio selected at x=72..118, y=710, and block 2 ("Speedy Santa") fully visible at y=1204..1448. |
+| skill_evolution_follow_up.png | The "Confirmation" dialog after Confirm on Skill Evolution ("Proceed with the selected evolutions?"), with two evolutions. |
+| skill_evolution_cutin_sliding.png | First of two cut-ins, with the skill name still sliding across the banner. |
+| skill_evolution_cutin_second.png | Second of the two cut-ins, with "TAP" fading in. |
+| career_rank.png | The CAREER RANK screen that follows the cut-ins; a negative. |
+| rewards_support_cards.png | The REWARDS page with support cards, points and items; a negative. |
 | quit_game_dialog.png | The game's "Confirm Application Close" dialog ("Close application?" with Cancel and OK buttons) opened by Back on Home; used to verify OCR band coverage and ensure post-career probes ignore it. |
 
 ## Sources and color space
@@ -43,6 +48,13 @@ conversion or editing was applied.
 Direct 1080x1920 `adb screencap` PNG captures in true RGB of a post-career Skill Evolution dialog
 with two evolvable skills on game 1.36.0, taken at the top of the list and after scrolling down.
 No channel conversion or editing was applied.
+
+### Two-evolution career end of 2026-12-21
+
+`skill_evolution_follow_up.png`, `skill_evolution_cutin_sliding.png`, `skill_evolution_cutin_second.png`,
+`career_rank.png` and `rewards_support_cards.png` are 1080x1920 emulator screen captures in true RGB of
+one career end, re-encoded without the alpha channel (pixels unchanged). The small icon at the top is
+the bot's own overlay button.
 
 ### `quit_game_dialog.png`
 

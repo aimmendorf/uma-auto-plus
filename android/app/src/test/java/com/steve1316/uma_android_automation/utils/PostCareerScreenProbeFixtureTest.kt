@@ -46,9 +46,9 @@ class PostCareerScreenProbeFixtureTest {
     }
 
     @Test
-    @DisplayName("recognizes both live Skill Evolution cut-in screenshots (with and without TAP visible)")
+    @DisplayName("recognizes the live Skill Evolution cut-ins (TAP visible or not, skill name still sliding in, second of two)")
     fun recognizesSkillEvolutionCutIn() {
-        for (name in listOf("skill_evolution_cutin_now", "skill_evolution_cutin_tap")) {
+        for (name in listOf("skill_evolution_cutin_now", "skill_evolution_cutin_tap", "skill_evolution_cutin_sliding", "skill_evolution_cutin_second")) {
             assertTrue(matchesCutIn("postcareer", name)) {
                 "$name must be recognized as the Skill Evolution cut-in so the navigator taps through it."
             }
@@ -66,6 +66,10 @@ class PostCareerScreenProbeFixtureTest {
         for (name in listOf("sparks_screen", "confirmation_original", "keep_confirmation_plain", "umamusume_details", "rating_record", "spark_selection_intro")) {
             assertFalse(matches("sparks", name)) { "$name must not be misread as the event-rewards summary." }
             assertFalse(matchesCutIn("sparks", name)) { "$name must not be misread as the Skill Evolution cut-in." }
+        }
+        for (name in listOf("skill_evolution_follow_up", "career_rank", "rewards_support_cards")) {
+            assertFalse(matches("postcareer", name)) { "$name must not be misread as the event-rewards summary." }
+            assertFalse(matchesCutIn("postcareer", name)) { "$name must not be misread as the Skill Evolution cut-in." }
         }
         assertFalse(matchesCutIn("postcareer", "event_points_rewards_summary")) {
             "event_points_rewards_summary must not be misread as the Skill Evolution cut-in."

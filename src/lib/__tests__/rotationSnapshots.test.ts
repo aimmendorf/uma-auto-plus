@@ -724,7 +724,7 @@ describe("custom presets in trainee rotation", () => {
         expect(excludesRow?.value).toBe("Some Sibling")
     })
 
-    it("reconciles rotation slots and snapshots when a custom preset is overwritten to a different trainee or renamed", () => {
+    it("reconciles rotation slots interactively, and refuses out-of-date slots at Start instead of patching only rot* snapshots", () => {
         const base = makeRotationBase()
         const overwritten: CustomPreset = {
             ...customBaseOguri,
@@ -741,6 +741,73 @@ describe("custom presets in trainee rotation", () => {
             excludeOutfits: deriveExcludeOutfits("Oguri Cap"),
         }
 
+        // At Start, an un-reconciled slot (e.g. from importing an older settings file) must refuse
+        // with trainee_mismatch and emit zero rot0_* rows — otherwise Kotlin would launch Oguri Cap
+        // (from runQueue.traineeRotation) with Agnes Tachyon's prepared build.
+        const staleResult = buildRotationSnapshotRows(base, [staleSlot], [overwritten])
+        expect(staleResult.rows).toEqual([])
+        expect(staleResult.missing).toEqual([
+            {
+                index: 0,
+                presetKey: "custom:cp_1",
+                scenario: "Grandmasters",
+                reason: "trainee_mismatch",
+                displayName: "Tachyon Ace",
+            },
+        ])
+
+        // Same-character outfit-specific preset vs stale base/other-outfit slot is also refused at Start.
+        const outfitPreset: CustomPreset = {
+            ...customBaseOguri,
+            id: "cp_kita_alt",
+            name: "Kitasan Crane",
+            traineeName: "Kitasan Black (Crane's Ambition)",
+            scenario: "Grandmasters",
+        }
+        const staleOutfitSlot = {
+            inGameName: "Kitasan Black",
+            presetKey: "custom:cp_kita_alt",
+            customPresetName: "Kitasan Crane",
+            scenario: "Grandmasters",
+            excludeOutfits: deriveExcludeOutfits("Kitasan Black"),
+        }
+        const staleOutfitResult = buildRotationSnapshotRows(base, [staleOutfitSlot], [outfitPreset])
+        expect(staleOutfitResult.rows).toEqual([])
+        expect(staleOutfitResult.missing).toEqual([
+            {
+                index: 0,
+                presetKey: "custom:cp_kita_alt",
+                scenario: "Grandmasters",
+                reason: "trainee_mismatch",
+                displayName: "Kitasan Crane",
+            },
+        ])
+        // Opening Run Queue Settings repairs that outfit-specific stale slot even without previousPresets.
+        const reconciledOutfit = reconcileRotationEntriesForCustomPresets([staleOutfitSlot], [outfitPreset])
+        expect(reconciledOutfit.changed).toBe(true)
+        expect(reconciledOutfit.rotation[0].inGameName).toBe("[Crane's Ambition] Kitasan Black")
+        expect(reconciledOutfit.rotation[0].excludeOutfits).toEqual([])
+        expect(buildRotationSnapshotRows(base, reconciledOutfit.rotation, [outfitPreset]).missing).toEqual([])
+
+        // A blank slot pointing at a trainee-specific preset is also refused at Start rather than
+        // silently filled only in rot0_*.
+        const blankSpecificResult = buildRotationSnapshotRows(
+            base,
+            [{ inGameName: "   ", presetKey: "custom:cp_1", customPresetName: "Tachyon Ace", scenario: "Grandmasters" }],
+            [overwritten]
+        )
+        expect(blankSpecificResult.rows).toEqual([])
+        expect(blankSpecificResult.missing).toEqual([
+            {
+                index: 0,
+                presetKey: "custom:cp_1",
+                scenario: "Grandmasters",
+                reason: "missing_trainee_name",
+                displayName: "Tachyon Ace",
+            },
+        ])
+
+        // Once the saved rotation list is reconciled, both the list and rot0_* agree and Start succeeds.
         const expectedTachyonExcludes = deriveExcludeOutfits("Agnes Tachyon")
         const reconciled = reconcileRotationEntriesForCustomPresets([staleSlot], [overwritten])
         expect(reconciled.changed).toBe(true)
@@ -748,7 +815,7 @@ describe("custom presets in trainee rotation", () => {
         expect(reconciled.rotation[0].excludeOutfits).toEqual(expectedTachyonExcludes)
         expect(reconciled.rotation[0].customPresetName).toBe("Tachyon Ace")
 
-        const { rows, missing } = buildRotationSnapshotRows(base, [staleSlot], [overwritten])
+        const { rows, missing } = buildRotationSnapshotRows(base, reconciled.rotation, [overwritten])
         expect(missing).toEqual([])
         expect(rows.find((r) => r.category === "rot0_general" && r.key === "appliedPresetTrainee")?.value).toBe("Agnes Tachyon")
         expect(rows.find((r) => r.category === "rot0_general" && r.key === "appliedPresetTraineeExcludes")?.value).toBe(expectedTachyonExcludes.join("\n"))
@@ -801,6 +868,11 @@ describe("custom presets in trainee rotation", () => {
         const reconciledWithSamePrev = reconcileRotationEntriesForCustomPresets([altSlot], [preset], [preset])
         expect(reconciledWithSamePrev.changed).toBe(false)
         expect(reconciledWithSamePrev.rotation[0]).toBe(altSlot)
+
+        // Start-time snapshot building also accepts a user-chosen same-character alt outfit on a base-character preset.
+        const snap = buildRotationSnapshotRows(makeRotationBase(), [altSlot], [preset])
+        expect(snap.missing).toEqual([])
+        expect(snap.rows.find((r) => r.category === "rot0_general" && r.key === "appliedPresetTrainee")?.value).toBe("[Christmas] Oguri Cap")
     })
 
     it("updates linked rotation slot outfit and excludes when a preset is overwritten between outfits of the same character", () => {
