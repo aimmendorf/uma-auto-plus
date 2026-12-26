@@ -26,6 +26,25 @@ instead of echoing its own source (the same anti-overfit split as Taiki vs Copan
 | `veteran_splus_a_details_top.png` | Symboli Rudolf [Emperor's Path] | S+ | 17022 |
 | `veteran_splus_b_details_top.png` | Mihono Bourbon [CODE: ICING] | S+ | 16885 |
 
+## High-tier rank fixtures (SS / SS+ / UG / UF / UE calibration, MuMu 2026-12-25)
+
+Five top-600 crops (`1080x600`, origin unchanged) captured on live Global MuMu runs covering the
+post-S+ tiers (`SS` through `UE`). They ground `PostCareerActualScoreTest` in real medal pixels
+and provide calibration frames for future `VeteranBadgeClassifier` templates:
+
+- `SS` and `SS+` medals share the gold colour family (`medianHue ~38.4 deg` -> `ringFamily = 'S'`)
+  with `S`/`S+`, while failing both `S` and `S+` NCC acceptance (`visualRank = null`).
+- `UG5`, `UF3`, and `UE` medals share the iridescent blue-violet palette (`medianHue ~257.6..261.7 deg`
+  -> `ringFamily = 'F'`, `visualRank = null`).
+
+| File | Trainee | Tier | Rating | Notes |
+|---|---|---|---|---|
+| `veteran_ss_details_top.png` | Tamamo Cross [Fast as Lightning] | SS | 18720 | Gold medal (`'S'`, 38.4 deg); NCC S=0.652, S+=0.697 |
+| `veteran_ssplus_details_top.png` | Zenno Rob Roy [Heroic Author] | SS+ | 19299 | Gold medal (`'S'`, 38.4 deg); NCC S=0.756, S+=0.670 |
+| `veteran_ug5_details_top.png` | Zenno Rob Roy [Heroic Author] | UG5 | 21635 | Iridescent blue-violet (`'F'`, 257.6 deg) |
+| `veteran_uf3_details_top.png` | Ines Fujin [Melt Your Heart] | UF3 | 25376 | Iridescent blue-violet (`'F'`, 257.8 deg); also UD1 Speed / UG1 Wit stat badges |
+| `veteran_ue_details_top.png` | Mayano Top Gun [Sunlight Bouquet] | UE | 29356 | Iridescent blue-violet (`'F'`, 261.7 deg); third-party Trainer name masked at `x=540..775, y=386..438` |
+
 ## Rank residual medal crops (PL-R1b margin-aware acceptance, MuMu 2026-08-21)
 
 Nine genuine overall-rank **A** medals from the live full scan `rs-1787321365843-07ccfed7` that the

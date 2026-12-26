@@ -6,6 +6,9 @@ import com.steve1316.uma_android_automation.utils.DETAIL_TITLE_H
 import com.steve1316.uma_android_automation.utils.DETAIL_TITLE_W
 import com.steve1316.uma_android_automation.utils.DETAIL_TITLE_X
 import com.steve1316.uma_android_automation.utils.DETAIL_TITLE_Y
+import com.steve1316.uma_android_automation.utils.FixturePng
+import com.steve1316.uma_android_automation.utils.SparkPixelSampler
+import com.steve1316.uma_android_automation.utils.classifyRankMedalDetailed
 import com.steve1316.uma_android_automation.utils.resolveVeteranRank
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -422,6 +425,49 @@ class PostCareerActualScoreTest {
         }
         assertEquals(CareerEndActualScore(5, null, null), stash)
         assertEquals(listOf("read", "close", "close"), events)
+    }
+
+    @Test
+    fun `real SS through UE Details fixtures resolve end-to-end through classifyRankMedalDetailed and fail closed on mismatches`() {
+        fun readFixture(fixtureName: String, rating: Int): Pair<com.steve1316.uma_android_automation.utils.RankMedalRead, CareerEndActualScore> {
+            val stream = requireNotNull(javaClass.getResourceAsStream("/fixtures/veteranroster/$fixtureName")) {
+                "missing fixture $fixtureName"
+            }
+            val png = stream.use { FixturePng.read(it) }
+            val medal = classifyRankMedalDetailed(SparkPixelSampler { x, y -> png.getRGB(x, y) })
+            val resolution = resolveVeteranRank(medal.tier, medal.family, rating)
+            val obs = header(
+                score = rating,
+                rank = resolution.rank,
+                rejected = resolution.rejectReason,
+                visualRank = medal.tier,
+                rankFamily = medal.family?.toString(),
+            )
+            val actual = capturePostCareerActualScore(true, 15, null, { true }) { obs }!!
+            return medal to actual
+        }
+
+        val accepted = listOf(
+            Triple("veteran_ss_details_top.png", 18_720, Pair('S', "SS")),
+            Triple("veteran_ssplus_details_top.png", 19_299, Pair('S', "SS+")),
+            Triple("veteran_ug5_details_top.png", 21_635, Pair('F', "UG5")),
+            Triple("veteran_uf3_details_top.png", 25_376, Pair('F', "UF3")),
+            Triple("veteran_ue_details_top.png", 29_356, Pair('F', "UE")),
+        )
+        for ((fixture, rating, expected) in accepted) {
+            val (expectedFamily, expectedRank) = expected
+            val (medal, actual) = readFixture(fixture, rating)
+            assertNull(medal.tier, "$fixture should stay visually uncalibrated")
+            assertEquals(expectedFamily, medal.family, "$fixture colour family")
+            assertEquals(CareerEndActualScore(15, rating, expectedRank), actual, "$fixture actual score")
+        }
+
+        // Real gold SS/SS+ pixels still reject bogus UG+ ratings (>= 19,600), and real calibrated A+/S+ pixels reject SS/UG+ ratings.
+        assertEquals(CareerEndActualScore(15, null, null), readFixture("veteran_ss_details_top.png", 21_635).second)
+        assertEquals(CareerEndActualScore(15, null, null), readFixture("veteran_ssplus_details_top.png", 19_600).second)
+        assertEquals(CareerEndActualScore(15, null, null), readFixture("veteran_aplus_a_details_top.png", 18_720).second)
+        assertEquals(CareerEndActualScore(15, null, null), readFixture("veteran_splus_a_details_top.png", 18_720).second)
+        assertEquals(CareerEndActualScore(15, null, null), readFixture("veteran_splus_a_details_top.png", 21_635).second)
     }
 
     @Test
