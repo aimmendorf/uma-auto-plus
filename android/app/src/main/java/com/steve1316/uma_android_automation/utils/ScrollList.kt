@@ -16,6 +16,13 @@ import kotlin.math.abs
 const val MAX_PROCESS_TIME_DEFAULT_MS = 60000
 
 /**
+ * Post-scroll settle wait in [ScrollList.process] after [ScrollList.scrollDown]/[ScrollList.scrollUp]
+ * already halted inertia via `stopScrolling()` (`0.2s` tap settle). Keeping `0.1s` here gives `300 ms`
+ * (~18 frames at 60 fps) of total settle after velocity halt instead of the redundant `0.2s + 0.5s = 700 ms`.
+ */
+internal const val POST_SCROLL_SETTLE_DELAY_S = 0.1
+
+/**
  * Dedicated budget for a FULL career-end skill-list read, in milliseconds.
  *
  * The career-end Learn list is the longest list the bot scrolls: on the reference emulator a
@@ -403,11 +410,131 @@ class ScrollList private constructor(private val game: Game, private val bboxLis
                 return null
             }
 
+            if (!isPlausibleListBoundingBox(bbox, bitmap.width, bitmap.height)) {
+                MessageLog.w(
+                    TAG,
+                    "[WARN] getListBoundingRegion:: Implausibly small scroll list region $bbox on ${bitmap.width}x${bitmap.height} screen. Falling back to component detection.",
+                )
+                return null
+            }
+
             if (game.debugMode) {
                 game.imageUtils.saveBitmapWithBbox(bitmap, "getListBoundingRegion_$debugString", bbox)
             }
 
             return bbox
+        }
+
+        /** Minimum fraction of screen width a real game scroll list spans (rejects false-positive decorative boxes such as w=272 on 1080px). */
+        internal const val MIN_LIST_WIDTH_RATIO: Double = 0.45
+
+        /** Minimum fraction of screen height a real game scroll list spans (rejects short false-positive boxes such as h=220 on 1920px). */
+        internal const val MIN_LIST_HEIGHT_RATIO: Double = 0.12
+
+        /**
+         * Synthesizes canonical row bounding boxes for any [anchorPoints] (e.g. a buyable skill's
+         * `(+)` button on a card whose protruding "Ready to evolve!" ribbon caused rectangle contour
+         * detection to drop it) inside the interior of [bboxNoScrollbar] that are not already
+         * covered by a detected rectangle in [detectedRects].
+         *
+         * Separate [topEdgeMarginY] and [bottomEdgeMarginY] prevent synthesizing boxes for partially
+         * clipped edge rows (top-clipped rows would crop above [bboxNoScrollbar.y] into the list
+         * header and fail OCR; bottom-clipped rows wait cleanly for the next scroll frame without
+         * pushing `scrollStartLoc` down and causing over-swipes).
+         */
+        internal fun rescueMissingAnchorBoxes(
+            detectedRects: List<BoundingBox>,
+            anchorPoints: List<Point>,
+            bboxNoScrollbar: BoundingBox,
+            frameHeight: Int,
+            anchorOffsetFromTop: Int,
+            rescuedHeight: Int,
+            edgeMarginY: Int,
+            topEdgeMarginY: Int = edgeMarginY,
+            bottomEdgeMarginY: Int = edgeMarginY,
+        ): List<BoundingBox> {
+            if (anchorPoints.isEmpty() || frameHeight <= 0 || rescuedHeight <= 0) return emptyList()
+            val minX = bboxNoScrollbar.x.toDouble()
+            val maxX = (bboxNoScrollbar.x + bboxNoScrollbar.w).toDouble()
+            val minY = (bboxNoScrollbar.y + topEdgeMarginY).toDouble()
+            val maxY = (bboxNoScrollbar.y + bboxNoScrollbar.h - bottomEdgeMarginY).toDouble()
+            if (minY > maxY) return emptyList()
+
+            val dedupGap = (rescuedHeight / 2).coerceAtLeast(1)
+            val rescued = mutableListOf<BoundingBox>()
+            val rescuedAnchorYs = mutableListOf<Double>()
+
+            for (point in anchorPoints.sortedBy { it.y }) {
+                if (point.x < minX || point.x > maxX || point.y < minY || point.y > maxY) continue
+                val coveredByRect = detectedRects.any { r -> point.y >= r.y && point.y <= r.y + r.h }
+                if (coveredByRect) continue
+                if (rescuedAnchorYs.any { kotlin.math.abs(it - point.y) < dedupGap }) continue
+
+                val entryY = (point.y - anchorOffsetFromTop).toInt().coerceIn(0, (frameHeight - 1).coerceAtLeast(0))
+                val entryH = rescuedHeight.coerceAtMost(frameHeight - entryY)
+                if (entryH <= 0) continue
+
+                rescued.add(BoundingBox(x = bboxNoScrollbar.x, y = entryY, w = bboxNoScrollbar.w, h = entryH))
+                rescuedAnchorYs.add(point.y)
+            }
+            return rescued
+        }
+
+        /**
+         * Computes the Y start coordinate for the next scroll gesture from [entryBboxes] while
+         * avoiding bottom-clipped overflow entries that would otherwise push the swipe start down
+         * and overshoot more than one viewport height.
+         */
+        internal fun computeScrollStartY(
+            entryBboxes: List<BoundingBox>,
+            bboxList: BoundingBox,
+            avgEntryHeight: Int,
+        ): Double? {
+            if (entryBboxes.isEmpty()) return null
+            val listBottom = bboxList.y + bboxList.h
+            val anchorBox = entryBboxes.lastOrNull { it.y + it.h <= listBottom + 20 } ?: entryBboxes.last()
+            val maxStartY = (listBottom - avgEntryHeight.coerceAtLeast(0)).coerceAtLeast(bboxList.y)
+            return anchorBox.y.coerceAtMost(maxStartY).toDouble()
+        }
+
+        /**
+         * Computes the Y end coordinate for a scroll swipe from [startY] while capping single-step
+         * travel when [entryHeight] is known so Frame 1 (where 3 full cards fit and [startY] sits
+         * near the viewport bottom) cannot overshoot an entire row above [bboxList.y] and silently
+         * skip the first off-screen card (e.g. a top-pinned "Ready to evolve!" skill).
+         *
+         * Calibrated against live 1080x1920 MuMu `[SCROLL_DIAG]` traces (250px card, 278px pitch,
+         * ~95-110px Android/Unity drag slop): `2.65 * entryHeight` (`662px` swipe -> `~555px` actual
+         * displacement) advances an exact `2.00` cards/frame on interior 2-card frames while keeping
+         * Frame 0's first off-screen card centered at `y ~ 1012` (+311px below `y = 701`).
+         */
+        internal fun computeScrollEndY(
+            startY: Double,
+            bboxList: BoundingBox,
+            entryHeight: Int,
+            bScrollBottomToTop: Boolean = false,
+        ): Int {
+            if (!bScrollBottomToTop) {
+                val rawEndY = (bboxList.y - entryHeight).coerceAtLeast(0)
+                if (entryHeight <= 0) return rawEndY
+                val maxTravel = minOf((entryHeight * 2.65).toInt(), (bboxList.h - (entryHeight * 0.65).toInt()).coerceAtLeast(entryHeight))
+                val cappedEndY = (startY.toInt() - maxTravel).coerceAtLeast(0)
+                return maxOf(rawEndY, cappedEndY)
+            }
+            val rawEndY = (bboxList.y + bboxList.h + (entryHeight * 1.5)).toInt().coerceAtLeast(0)
+            if (entryHeight <= 0) return rawEndY
+            val maxTravel = minOf((entryHeight * 2.65).toInt(), (bboxList.h - (entryHeight * 0.65).toInt()).coerceAtLeast(entryHeight))
+            val cappedEndY = (startY.toInt() + maxTravel).coerceAtLeast(0)
+            return minOf(rawEndY, cappedEndY)
+        }
+
+        /** True when [bbox] is wide and tall enough to represent a real scroll-list container on a [screenWidth]x[screenHeight] frame. */
+        internal fun isPlausibleListBoundingBox(bbox: BoundingBox, screenWidth: Int, screenHeight: Int): Boolean {
+            if (bbox.w <= 0 || bbox.h <= 0 || screenWidth <= 0 || screenHeight <= 0) return false
+            val viewportWidth = if (screenWidth > screenHeight) (screenHeight * 9) / 16 else screenWidth
+            val minWidth = (viewportWidth * MIN_LIST_WIDTH_RATIO).toInt()
+            val minHeight = (screenHeight * MIN_LIST_HEIGHT_RATIO).toInt()
+            return bbox.w >= minWidth && bbox.h >= minHeight
         }
 
         /**
@@ -443,13 +570,28 @@ class ScrollList private constructor(private val game: Game, private val bboxLis
             val list = create(game, sourceBitmap, listTopLeftComponent, listBottomRightComponent, entryDetectionConfig)
             if (list != null) {
                 MessageLog.d(TAG, "[DEBUG] processWithFallback:: Standard ScrollList detected. Processing...")
-                return list.process(
-                    maxTimeMs = maxTimeMs,
-                    bScrollBottomToTop = bScrollBottomToTop,
-                    keyExtractor = keyExtractor,
-                    entryComponent = fallbackComponent,
-                    bForceComponentDetection = bForceComponentDetection,
-                    onEntry = onEntry,
+                var deliveredAny = false
+                val processed =
+                    list.process(
+                        maxTimeMs = maxTimeMs,
+                        bScrollBottomToTop = bScrollBottomToTop,
+                        keyExtractor = keyExtractor,
+                        entryComponent = fallbackComponent,
+                        bForceComponentDetection = bForceComponentDetection,
+                        onEntry = { sl, entry ->
+                            deliveredAny = true
+                            onEntry.onEntryDetected(sl, entry)
+                        },
+                    )
+                if (processed && deliveredAny) {
+                    return true
+                }
+                // A false-positive interior corner match (e.g. IconDialogScrollListBottomRight matching
+                // inside the Choose Recreation Partner dialog above Row 4) truncates bboxList and yields
+                // 0 entries. Fall through to full-frame component detection instead of failing closed.
+                MessageLog.w(
+                    TAG,
+                    "[WARN] processWithFallback:: Standard ScrollList yielded 0 entries (processed=$processed, termination=${list.lastTermination}); falling back to full-frame ${fallbackComponent.template.basename} detection.",
                 )
             }
 
@@ -524,9 +666,17 @@ class ScrollList private constructor(private val game: Game, private val bboxLis
      * @param bForceComponentDetection If true, force component-based detection even if the scroll list region is found.
      * @return A list of [ScrollListEntry] objects for each entry that we detected.
      */
-    private fun detectEntries(bitmap: Bitmap? = null, entryComponent: ComponentInterface? = null, bForceComponentDetection: Boolean = false): List<ScrollListEntry> {
+    private fun detectEntries(
+        bitmap: Bitmap? = null,
+        entryComponent: ComponentInterface? = null,
+        bForceComponentDetection: Boolean = false,
+        logDiagnostics: Boolean = false,
+        hasPrecomputedScrollBar: Boolean = false,
+        precomputedScrollBar: BoundingBox? = null,
+    ): List<ScrollListEntry> {
         val sourceBitmap = bitmap ?: game.imageUtils.getSourceBitmap()
-        val bboxBar: BoundingBox? = getListScrollBarBoundingRegion(sourceBitmap).first
+        val bboxBar: BoundingBox? =
+            if (hasPrecomputedScrollBar) precomputedScrollBar else getListScrollBarBoundingRegion(sourceBitmap).first
 
         // We want to cut the scroll bar region out of the search region. This way, the scroll bar doesn't cause entries to merge together.
         // This is really only important for lists where entries can have overlay icons (such as selection brackets) around them that can overlap with the scrollbar.
@@ -613,15 +763,55 @@ class ScrollList private constructor(private val game: Game, private val bboxLis
             }
 
         // Adjust BoundingBox coordinates to be screen-relative and create ScrollListEntry objects.
-        val result: List<ScrollListEntry> =
-            rects.mapIndexed { index, it ->
-                val entryBBox =
-                    BoundingBox(
-                        x = it.x + bboxList.x,
-                        y = it.y + bboxList.y,
-                        w = it.w,
-                        h = it.h,
+        val screenRects: List<BoundingBox> =
+            rects.map {
+                BoundingBox(
+                    x = it.x + bboxList.x,
+                    y = it.y + bboxList.y,
+                    w = it.w,
+                    h = it.h,
+                )
+            }
+        val rescuedBoxes: List<BoundingBox> =
+            if (entryComponent != null && !bForceComponentDetection) {
+                val anchorRegion = intArrayOf(bboxNoScrollbar.x, bboxNoScrollbar.y, bboxNoScrollbar.w, bboxNoScrollbar.h)
+                val anchorPoints = entryComponent.findAll(game.imageUtils, sourceBitmap = sourceBitmap, region = anchorRegion)
+                val anchorOffset = game.imageUtils.relHeight(114)
+                val rescuedHeight = game.imageUtils.relHeight(236)
+                val missing =
+                    rescueMissingAnchorBoxes(
+                        detectedRects = screenRects,
+                        anchorPoints = anchorPoints,
+                        bboxNoScrollbar = bboxNoScrollbar,
+                        frameHeight = sourceBitmap.height,
+                        anchorOffsetFromTop = anchorOffset,
+                        rescuedHeight = rescuedHeight,
+                        edgeMarginY = game.imageUtils.relHeight(45),
+                        topEdgeMarginY = (anchorOffset - game.imageUtils.relHeight(14)).coerceAtLeast(0),
+                        bottomEdgeMarginY = ((rescuedHeight - anchorOffset) - game.imageUtils.relHeight(14)).coerceAtLeast(0),
                     )
+                for (box in missing) {
+                    MessageLog.i(
+                        TAG,
+                        "[SCROLL] Rescued missed ${entryComponent.template.basename} entry at (${box.x}, ${box.y}, ${box.w}x${box.h}).",
+                    )
+                }
+                if (logDiagnostics) {
+                    val rectBands = screenRects.sortedBy { it.y }.joinToString(",") { "${it.y}..${it.y + it.h}" }
+                    val anchorYs = anchorPoints.sortedBy { it.y }.joinToString(",") { "${it.y.toInt()}" }
+                    val rescuedBands = missing.sortedBy { it.y }.joinToString(",") { "${it.y}..${it.y + it.h}" }
+                    MessageLog.i(
+                        TAG,
+                        "[SCROLL_DIAG] list=(${bboxNoScrollbar.x},${bboxNoScrollbar.y},${bboxNoScrollbar.w}x${bboxNoScrollbar.h}) rects=[$rectBands] anchors=[$anchorYs] rescued=[$rescuedBands]",
+                    )
+                }
+                missing
+            } else {
+                emptyList()
+            }
+
+        val result: List<ScrollListEntry> =
+            (screenRects + rescuedBoxes).mapIndexed { index, entryBBox ->
                 val entryBitmap = game.imageUtils.createSafeBitmap(sourceBitmap, entryBBox, "Entry_$index")
 
                 ScrollListEntry(
@@ -859,8 +1049,8 @@ class ScrollList private constructor(private val game: Game, private val bboxLis
         val durationMs: Long = durationMs.coerceAtLeast(250L)
         val x0: Int = ((startLoc?.x ?: (bboxList.x + (bboxList.w / 2)))).toInt()
         val y0: Int = ((startLoc?.y ?: (bboxList.y + (bboxList.h / 2)))).toInt()
-        // Add some extra height since scrolling isn't accurate.
-        val y1: Int = (bboxList.y - entryHeight).toInt().coerceAtLeast(0)
+        // Cap single-step swipe travel so 3-row top frames never jump an unread card past the top edge.
+        val y1: Int = computeScrollEndY(y0.toDouble(), bboxList, entryHeight, bScrollBottomToTop = false)
         OwnUiForeground.waitForGame()
         game.gestureUtils.swipeCanonical(x0.toFloat(), y0.toFloat(), x0.toFloat(), y1.toFloat(), duration = durationMs)
         stopScrolling()
@@ -882,8 +1072,7 @@ class ScrollList private constructor(private val game: Game, private val bboxLis
         val durationMs: Long = durationMs.coerceAtLeast(250L)
         val x0: Int = ((startLoc?.x ?: (bboxList.x + (bboxList.w / 2)))).toInt()
         val y0: Int = ((startLoc?.y ?: (bboxList.y + (bboxList.h / 2)))).toInt()
-        // Add some extra height since scrolling isn't accurate.
-        val y1: Int = (bboxList.y + bboxList.h + (entryHeight * 1.5)).toInt().coerceAtLeast(0)
+        val y1: Int = computeScrollEndY(y0.toDouble(), bboxList, entryHeight, bScrollBottomToTop = true)
         OwnUiForeground.waitForGame()
         game.gestureUtils.swipeCanonical(x0.toFloat(), y0.toFloat(), x0.toFloat(), y1.toFloat(), duration = durationMs)
         stopScrolling()
@@ -915,6 +1104,7 @@ class ScrollList private constructor(private val game: Game, private val bboxLis
         shouldRetryOverlap: ((ScrollListEntry, String) -> Boolean)? = null,
         onFrameStart: ((Bitmap) -> Unit)? = null,
         onFrameEnd: (() -> Unit)? = null,
+        logDiagnostics: Boolean = false,
         onEntry: OnEntryDetectedCallback,
     ): Boolean {
         var bitmap = game.imageUtils.getSourceBitmap()
@@ -970,6 +1160,13 @@ class ScrollList private constructor(private val game: Game, private val bboxLis
         var lastObservedAtTrackBottom = false
         var deadlineGraceUsed = false
 
+        // Reuse the settled post-scroll capture and scrollbar bbox from the end of iteration N
+        // as the first attempt of iteration N+1 (zero screen mutations occur between them), halving
+        // per-frame MediaProjection captures, OpenCV detectScrollBar passes, and RssGc pauses.
+        var nextFrameBitmap: Bitmap? = null
+        var nextFrameScrollBar: BoundingBox? = null
+        var hasNextFrameScrollBar = false
+
         var index = 0
         while (true) {
             if (scanDeadlineExceeded(System.currentTimeMillis() - startTime, maxTimeMs)) {
@@ -986,10 +1183,25 @@ class ScrollList private constructor(private val game: Game, private val bboxLis
             // Whether this frame revealed at least one entry not present in the previous frame.
             // Drives content-based end detection when no scrollbar is available.
             var foundNewEntries = false
+            val initialBitmap = nextFrameBitmap
+            val initialScrollBar = nextFrameScrollBar
+            val hasInitialScrollBar = hasNextFrameScrollBar
+            nextFrameBitmap = null
+            nextFrameScrollBar = null
+            hasNextFrameScrollBar = false
             var retries = 3
             while (retries > 0) {
-                bitmap = game.imageUtils.getSourceBitmap()
-                val detectedEntries = detectEntries(bitmap, entryComponent, bForceComponentDetection)
+                val usePreCaptured = retries == 3 && initialBitmap != null
+                bitmap = if (usePreCaptured) initialBitmap!! else game.imageUtils.getSourceBitmap()
+                val detectedEntries =
+                    detectEntries(
+                        bitmap = bitmap,
+                        entryComponent = entryComponent,
+                        bForceComponentDetection = bForceComponentDetection,
+                        logDiagnostics = logDiagnostics,
+                        hasPrecomputedScrollBar = usePreCaptured && hasInitialScrollBar,
+                        precomputedScrollBar = if (usePreCaptured) initialScrollBar else null,
+                    )
 
                 if (detectedEntries.isNotEmpty()) {
                     currentFrameEntries =
@@ -1116,7 +1328,8 @@ class ScrollList private constructor(private val game: Game, private val bboxLis
             // edge swipes under-register and pin mid-list on MuMu. The horizontal center is reliably inside
             // the scrollable area. The start Y stays at the last visible entry so the upward drag still
             // spans the full list height.
-            val scrollStartLoc: Point? = if (currentFrameEntries.isEmpty()) null else Point((bboxList.x + (bboxList.w / 2)).toDouble(), currentFrameEntries.last().bbox.y.toDouble())
+            val scrollStartY = computeScrollStartY(currentFrameEntries.map { it.bbox }, bboxList, avgEntryHeight)
+            val scrollStartLoc: Point? = scrollStartY?.let { Point((bboxList.x + (bboxList.w / 2)).toDouble(), it) }
 
             // Always attempt a scroll. When the scrollbar wasn't detected on this frame
             // (bIsScrollable == false) but the caller supplied a keyExtractor - so we can detect the
@@ -1132,14 +1345,17 @@ class ScrollList private constructor(private val game: Game, private val bboxLis
             } else {
                 scrollDown(startLoc = scrollStartLoc, entryHeight = avgEntryHeight, force = force)
             }
-            // Slight delay to allow screen to settle before next iteration.
-            game.wait(0.5, skipWaitingForLoading = true)
+            // Slight delay to allow screen to settle before next iteration (stopScrolling() already waited 0.2s after halting velocity).
+            game.wait(POST_SCROLL_SETTLE_DELAY_S, skipWaitingForLoading = true)
 
             // END-OF-LIST DETECTION
-            // A scroll can reveal a scrollbar that wasn't rendered while idle, so re-detect here.
-            val scrollBarBboxes: Pair<BoundingBox?, BoundingBox?> = getListScrollBarBoundingRegion()
+            // A scroll can reveal a scrollbar that wasn't rendered while idle, so re-detect here and
+            // reuse this exact settled capture + scrollbar bbox for the next iteration's first detection pass.
+            val postScrollBitmap: Bitmap = game.imageUtils.getSourceBitmap()
+            val scrollBarBboxes: Pair<BoundingBox?, BoundingBox?> = getListScrollBarBoundingRegion(postScrollBitmap)
             val bboxBar: BoundingBox? = scrollBarBboxes.first
             val bboxThumb: BoundingBox? = scrollBarBboxes.second
+            var escalatedThisIteration = false
             when {
                 bboxThumb != null -> {
                     // Scrollbar present: terminate on thumb movement. If the thumb didn't advance,
@@ -1186,6 +1402,7 @@ class ScrollList private constructor(private val game: Game, private val bboxLis
                             }
                             if (!bEscalatedScroll) {
                                 bEscalatedScroll = true
+                                escalatedThisIteration = true
                                 consecutiveNoMove = 0
                                 MessageLog.w(TAG, "[WARN] process:: Thumb pinned mid-track at y=${bboxThumb.y} (track bottom $trackBottom); escalating with one slow full swipe.")
                                 if (bScrollBottomToTop) {
@@ -1235,6 +1452,11 @@ class ScrollList private constructor(private val game: Game, private val bboxLis
                     lastTermination = termination
                     return succeeded
                 }
+            }
+            if (!escalatedThisIteration) {
+                nextFrameBitmap = postScrollBitmap
+                nextFrameScrollBar = bboxBar
+                hasNextFrameScrollBar = true
             }
         }
     }

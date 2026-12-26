@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
+import org.opencv.core.Point
 
 /** Scrollbar geometry is the Trackblazer shop's on 1080x1920: a 690 px track and a 168 px thumb, 1 px below the track top when just opened. */
 @DisplayName("ScrollList top proof and frame overlap")
@@ -140,6 +141,143 @@ class ScrollListTopAndOverlapTest {
             assertTrue(helperCall.contains("skipCount = skipCount"))
             assertTrue(helperCall.contains("lastTermination = ScanTermination.TIMED_OUT_PARTIAL"))
             assertTrue(helperCall.contains("if (overlapExitedEarly) return true"))
+        }
+    }
+
+    @Nested
+    @DisplayName("rescueMissingAnchorBoxes")
+    inner class RescueMissingAnchorBoxes {
+        private val listBbox = BoundingBox(x = 23, y = 600, w = 997, h = 950)
+
+        @Test
+        fun `rescues buyable skill row dropped by rectangle detection without duplicating covered rows`() {
+            val detectedRects =
+                listOf(
+                    BoundingBox(x = 35, y = 840, w = 970, h = 210),
+                    BoundingBox(x = 35, y = 1065, w = 970, h = 210),
+                )
+            val anchors =
+                listOf(
+                    // Missed "Ready to evolve!" top card whose ribbon touched y<=0 or broke approxPolyDP.
+                    Point(950.0, 720.0),
+                    // Already covered by rect 0.
+                    Point(950.0, 945.0),
+                    // Missed middle card.
+                    Point(950.0, 1380.0),
+                    // Partially clipped at bottom edge (<45px margin): wait for next scroll frame.
+                    Point(950.0, 1525.0),
+                )
+            val rescued =
+                ScrollList.rescueMissingAnchorBoxes(
+                    detectedRects = detectedRects,
+                    anchorPoints = anchors,
+                    bboxNoScrollbar = listBbox,
+                    frameHeight = 1920,
+                    anchorOffsetFromTop = 114,
+                    rescuedHeight = 236,
+                    edgeMarginY = 45,
+                )
+            assertEquals(2, rescued.size)
+            assertEquals(BoundingBox(x = 23, y = 606, w = 997, h = 236), rescued[0])
+            assertEquals(BoundingBox(x = 23, y = 1266, w = 997, h = 236), rescued[1])
+        }
+
+        @Test
+        fun `deduplicates nearby anchor hits on the same row`() {
+            val rescued =
+                ScrollList.rescueMissingAnchorBoxes(
+                    detectedRects = emptyList(),
+                    anchorPoints = listOf(Point(948.0, 720.0), Point(952.0, 726.0)),
+                    bboxNoScrollbar = listBbox,
+                    frameHeight = 1920,
+                    anchorOffsetFromTop = 114,
+                    rescuedHeight = 236,
+                    edgeMarginY = 45,
+                )
+            assertEquals(1, rescued.size)
+            assertEquals(606, rescued[0].y)
+        }
+
+        @Test
+        fun `asymmetric interior margins reject top-clipped and bottom-clipped edge rows while rescuing interior cards`() {
+            val rescued =
+                ScrollList.rescueMissingAnchorBoxes(
+                    detectedRects = listOf(BoundingBox(x = 23, y = 930, w = 997, h = 230)),
+                    anchorPoints =
+                        listOf(
+                            // Top-clipped row (Alt log: point.y=680 on list.y=600 -> entryY=566 above header): reject.
+                            Point(950.0, 680.0),
+                            // Full top interior row (point.y=720 -> entryY=606 inside list): rescue.
+                            Point(950.0, 720.0),
+                            // Already covered by rect.
+                            Point(950.0, 1045.0),
+                            // Bottom-clipped row (Main log: point.y=1490 on list bottom 1550 -> entryY=1376): reject.
+                            Point(950.0, 1490.0),
+                        ),
+                    bboxNoScrollbar = listBbox,
+                    frameHeight = 1920,
+                    anchorOffsetFromTop = 114,
+                    rescuedHeight = 236,
+                    edgeMarginY = 45,
+                    topEdgeMarginY = 100,
+                    bottomEdgeMarginY = 108,
+                )
+            assertEquals(1, rescued.size)
+            assertEquals(BoundingBox(x = 23, y = 606, w = 997, h = 236), rescued[0])
+        }
+
+        @Test
+        fun `computeScrollStartY ignores bottom-clipped overflow entries and clamps to viewport`() {
+            val entries =
+                listOf(
+                    BoundingBox(x = 23, y = 700, w = 997, h = 230),
+                    BoundingBox(x = 23, y = 1150, w = 997, h = 230),
+                    // Overflowing bottom-clipped card extending to y=1616 past listBottom=1550.
+                    BoundingBox(x = 23, y = 1380, w = 997, h = 236),
+                )
+            assertEquals(1150.0, ScrollList.computeScrollStartY(entries, listBbox, avgEntryHeight = 232))
+            // Even when only an overflowing entry exists, start Y is clamped to listBottom - avgEntryHeight.
+            assertEquals(1318.0, ScrollList.computeScrollStartY(listOf(entries.last()), listBbox, avgEntryHeight = 232))
+        }
+
+        @Test
+        fun `computeScrollEndY caps 3-row top-frame swipe travel while preserving full 2-card interior cadence`() {
+            // Exact Zenno/Brian Career-End skill list geometry: list=(11,701,1036x841), entryHeight=250 (278px pitch).
+            // Frame 1 fits 3 full rows (732..984, 1011..1261, 1289..1539), startY=1289.
+            // Uncapped rawEndY=451 produced an 838px swipe that jumped Row 3 ("Refraction Arc") past y=701;
+            // the 2.65x cap (662px swipe -> ~555px actual scroll after ~100px drag slop) lands Card 3 centered at y~1012.
+            val skillListBbox = BoundingBox(x = 11, y = 701, w = 1036, h = 841)
+            val frame1EndY = ScrollList.computeScrollEndY(1289.0, skillListBbox, entryHeight = 250, bScrollBottomToTop = false)
+            assertEquals(627, frame1EndY)
+            assertEquals(662, 1289 - frame1EndY)
+
+            // Interior 2-row frames stay at exact 2.00 cards/swipe (~621-662px) instead of crawling at 1.57 cards/swipe.
+            val frame2Low = ScrollList.computeScrollEndY(1072.0, skillListBbox, entryHeight = 250, bScrollBottomToTop = false)
+            assertEquals(451, frame2Low)
+            val frame2High = ScrollList.computeScrollEndY(1120.0, skillListBbox, entryHeight = 250, bScrollBottomToTop = false)
+            assertEquals(458, frame2High)
+
+            // Unknown entryHeight preserves legacy behavior.
+            assertEquals(701, ScrollList.computeScrollEndY(1120.0, skillListBbox, entryHeight = 0, bScrollBottomToTop = false))
+
+            // Bottom-to-top scroll caps travel symmetrically.
+            val upEndY = ScrollList.computeScrollEndY(800.0, skillListBbox, entryHeight = 250, bScrollBottomToTop = true)
+            assertEquals(1462, upEndY)
+        }
+
+        @Test
+        fun `process reuses post-scroll capture and scrollbar across iterations and avoids redundant double settle`() {
+            assertEquals(0.1, POST_SCROLL_SETTLE_DELAY_S, 1e-9)
+            var dir: java.io.File? = java.io.File(System.getProperty("user.dir") ?: ".").absoluteFile
+            val rel = "android/app/src/main/java/com/steve1316/uma_android_automation/utils/ScrollList.kt"
+            while (dir != null && !java.io.File(dir, rel).isFile) dir = dir.parentFile
+            val src = java.io.File(dir ?: throw AssertionError("$rel not found"), rel).readText().replace("\r\n", "\n")
+            val processBody = src.substringAfter("fun process(")
+            assertTrue(processBody.contains("game.wait(POST_SCROLL_SETTLE_DELAY_S, skipWaitingForLoading = true)"))
+            assertTrue(processBody.contains("val postScrollBitmap: Bitmap = game.imageUtils.getSourceBitmap()"))
+            assertTrue(processBody.contains("getListScrollBarBoundingRegion(postScrollBitmap)"))
+            assertTrue(processBody.contains("hasPrecomputedScrollBar = usePreCaptured && hasInitialScrollBar"))
+            assertTrue(processBody.contains("if (!escalatedThisIteration)"))
         }
     }
 }

@@ -900,6 +900,146 @@ internal fun rowOffersPlannedTier(planned: String, plannedPrice: Int, readTitle:
 }
 
 /**
+ * Lossless fast-path for Learn-list title glyph template matching: only run the 3 upscaled OpenCV
+ * `○`/`◎`/`×` templates when the base name belongs to a tiered skill family or the raw OCR text
+ * is not already an exact match in [exactSkillNames]. Across all shipped skills, exact non-tiered
+ * names have zero overlap with tiered bases, so skipping glyph matching on exact non-tiered reads
+ * cannot misclassify a tiered skill.
+ */
+internal fun shouldScanTitleGlyphs(
+    rawSkillName: String,
+    baseName: String,
+    exactSkillNames: Set<String>,
+    tieredBaseNames: Set<String>,
+): Boolean {
+    if (baseName in tieredBaseNames || rawSkillName in tieredBaseNames) return true
+    return rawSkillName !in exactSkillNames
+}
+
+/** Extracts every base skill name that has at least one `○`, `◎`, or `×` tiered entry in [skillNames]. */
+internal fun extractTieredBaseNames(skillNames: Collection<String>): Set<String> {
+    val result = HashSet<String>()
+    for (name in skillNames) {
+        for (glyph in TIER_GLYPHS) {
+            if (name.endsWith(glyph)) {
+                result.add(name.removeSuffix(glyph))
+                break
+            }
+        }
+    }
+    return result
+}
+
+/**
+ * Computes the title OCR crop within a skill card bitmap (`entry.bitmap` or `(+)`-anchored
+ * `croppedSkillBox`). Starting at `4.5%` height clears the `"Ready to evolve!"` / `"Evolvable"`
+ * ribbon's bottom overhang on anchored cards (6px on 230px) while staying clear of all title
+ * ascenders (`>= 13px` on 230px, `>= 25px` on 250px); stopping at `31.5%` excludes the top of
+ * description line 1 (`~81px` on 250px).
+ */
+internal fun skillTitleCropBox(bitmapWidth: Int, bitmapHeight: Int): BoundingBox =
+    BoundingBox(
+        x = (bitmapWidth * 0.142).toInt(),
+        y = (bitmapHeight * 0.045).toInt(),
+        w = (bitmapWidth * 0.57).toInt(),
+        h = (bitmapHeight * 0.270).toInt(),
+    )
+
+private val EVOLVE_RIBBON_ONLY_LINE =
+    Regex("(?i)^(?:r[ea]{1,2}dy\\s+to\\s+|to\\s+)?(?:ev[o0][l1i]v\\w*|v[o0][l1i]ve)[!1|]*$")
+private val EVOLVE_RIBBON_PARTIAL_PREFIX_LINE = Regex("(?i)^r[ea]{1,2}dy\\s+to$")
+private val EVOLVE_RIBBON_INLINE_PREFIX =
+    Regex("(?i)^(?:r[ea]{1,2}dy\\s+to\\s+|to\\s+)?(?:ev[o0][l1i]v(?:e[!1|]*|ab[l1i]e)|v[o0][l1i]ve[!1|]*)\\s+")
+private val EVOLVE_RIBBON_INLINE_SUFFIX =
+    Regex("(?i)\\s+(?:r[ea]{1,2}dy\\s+to\\s+|to\\s+)?(?:ev[o0][l1i]v(?:e[!1|]*|ab[l1i]e)|v[o0][l1i]ve[!1|]*)$")
+
+/**
+ * Strips `"Ready to evolve!"` / `"Evolvable"` ribbon text artifacts that leak into title OCR
+ * (multi-line or same-line prefix/suffix) without touching any legitimate skill name.
+ */
+internal fun stripEvolveRibbonNoise(raw: String): String {
+    val keptLines =
+        raw.split('\n', '\r')
+            .map { it.trim() }
+            .filter { line ->
+                line.isNotEmpty() &&
+                    !EVOLVE_RIBBON_ONLY_LINE.matches(line) &&
+                    !EVOLVE_RIBBON_PARTIAL_PREFIX_LINE.matches(line)
+            }
+    var cleaned = keptLines.joinToString(" ").trim()
+    while (true) {
+        val next = cleaned.replaceFirst(EVOLVE_RIBBON_INLINE_PREFIX, "").trim()
+        if (next == cleaned) break
+        cleaned = next
+    }
+    cleaned = cleaned.replaceFirst(EVOLVE_RIBBON_INLINE_SUFFIX, "").trim()
+    return cleaned.ifEmpty { raw.trim() }
+}
+
+/**
+ * Upper bound on the screen SP price a row resolved to [skillData] can legitimately display
+ * AFTER [resolveInPlaceUpgradeRow] has already promoted in-place `○ -> ◎` and `× -> ○` rows.
+ *
+ * A standalone non-gold white/inherited skill with no prerequisites (`downgradeCosts.isEmpty()`)
+ * can only be discounted (`<= skillData.cost`), never bundled above its own base cost — catching
+ * misreads where a bundled gold skill (e.g., 276-360 SP) fuzzy-matches a 160-180 SP white skill.
+ */
+internal fun maxPlausibleScreenPriceForRow(
+    skillData: SkillData,
+    downgradeCosts: List<Int>,
+    hasUnreleasedInPlaceUpgrade: Boolean = false,
+): Int =
+    when {
+        skillData.bIsInPlace -> if (hasUnreleasedInPlaceUpgrade) skillData.cost * 2 else skillData.cost
+        downgradeCosts.isNotEmpty() -> skillData.cost + downgradeCosts.sum()
+        skillData.bIsGold -> skillData.cost * 2
+        else -> skillData.cost
+    }
+
+/**
+ * True when [analyzeSkillListEntry] must discard the raw `entry.bitmap` cached title and re-OCR
+ * directly from the `(+)`-anchored `croppedSkillBox`.
+ *
+ * Triggers when:
+ * 1. No cached title resolved (`cachedCanonical == null`).
+ * 2. An evolve ribbon (`READY` or `EVOLVABLE`) is present on the row and the raw read did not
+ *    exact-match a gold skill (ribbon contour expansion shifts `entry.bitmap` upward and can
+ *    corrupt any evolved skill title into an unrelated white skill).
+ * 3. The row is unobtained and its parsed screen price exceeds [maxPlausiblePrice] for the
+ *    cached skill (mathematically impossible for standalone white skills).
+ */
+internal fun shouldReocrSkillRowTitle(
+    cachedCanonical: String?,
+    cachedRawTitle: String?,
+    cachedIsGold: Boolean,
+    evolveState: SkillEvolveState,
+    bIsObtained: Boolean,
+    parsedPrice: Int?,
+    maxPlausiblePrice: Int?,
+): Boolean {
+    if (cachedCanonical == null) return true
+    if (evolveState != SkillEvolveState.NONE && (!cachedIsGold || cachedRawTitle != cachedCanonical)) return true
+    if (!bIsObtained && parsedPrice != null && maxPlausiblePrice != null && parsedPrice > maxPlausiblePrice) return true
+    return false
+}
+
+/**
+ * True when a row during a buy pass should undergo full button + price analysis rather than being
+ * skipped as a non-target skill. Uncertain (`null`) OCR always returns `true` so a target is never
+ * missed on a noisy title read; any member of a target skill's upgrade/downgrade chain (e.g.
+ * `Corner Recovery ○` / `Firm Conditions ○` / `Right-Handed ×`) also returns `true`.
+ */
+internal fun isRowRelevantToBuyTargets(
+    canonicalTitle: String?,
+    targetNames: Set<String>,
+    chainNamesOf: (String) -> Collection<String>,
+): Boolean {
+    if (canonicalTitle == null) return true
+    if (canonicalTitle in targetNames) return true
+    return chainNamesOf(canonicalTitle).any { it in targetNames }
+}
+
+/**
  * Handles all interactions with the skill list screen and manages the [Trainee]'s skill data.
  *
  * This class provides functionality to detect available skills, parse their details (name, price),
@@ -915,6 +1055,12 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
 
     /** A mapping of skill names to their corresponding [SkillListEntry] objects. */
     private var entries: Map<String, SkillListEntry> = generateSkillListEntries()
+
+    /** Precomputed base names of skills that have `○`, `◎`, or `×` variants in [entries]. */
+    private val tieredSkillBaseNames: Set<String> = extractTieredBaseNames(entries.keys)
+
+    /** Precomputed gold skill names for constrained re-matching when a row carries an evolve ribbon. */
+    private val goldSkillNames: Set<String> = entries.values.filter { it.skillData.bIsGold }.mapTo(HashSet()) { it.name }
 
     /** The current amount of skill points available to spend. */
     var skillPoints: Int = 0
@@ -1462,13 +1608,7 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
         val srcBitmap: Bitmap = bitmap ?: game.imageUtils.getSourceBitmap()
 
         // Define the region within the entry where the title is located.
-        val bbox =
-            BoundingBox(
-                x = (srcBitmap.width * 0.142).toInt(),
-                y = 0,
-                w = (srcBitmap.width * 0.57).toInt(),
-                h = (srcBitmap.height * 0.338).toInt(),
-            )
+        val bbox = skillTitleCropBox(srcBitmap.width, srcBitmap.height)
 
         // Crop the title region and perform OCR.
         val croppedTitle = game.imageUtils.createSafeBitmap(srcBitmap, bbox, "bboxTitle_$debugString")
@@ -1480,7 +1620,7 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
             game.imageUtils.saveBitmap(croppedTitle, filename = "bboxTitle_$debugString")
         }
 
-        var skillName: String = extractText(croppedTitle)
+        var skillName: String = stripEvolveRibbonNoise(extractText(croppedTitle))
         if (skillName == "") {
             Log.e(TAG, "[ERROR] getSkillListEntryTitle:: Failed to extract skill name string via OCR.")
             return null
@@ -1495,30 +1635,33 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
             skillName = skillName.drop("remove".length).trim()
         }
 
-        // Detect special icons (◎, ○, ×) that indicate skill levels or status. A single-ring template also scores well on the outer ring of a
-        // double circle, so the best score wins. The crop is normalized to the 1080 width so the upscale holds on any device.
-        val glyphScale: Double = SKILL_LIST_GLYPH_UPSCALE * 1080.0 / CanonicalScreen.width
-        val match: ComponentInterface? =
-            game.imageUtils.findBestTemplateMatch(
-                croppedTitle,
-                SKILL_LIST_GLYPHS,
-                (croppedTitle.width * glyphScale).toInt(),
-                (croppedTitle.height * glyphScale).toInt(),
-                SKILL_LIST_GLYPH_MIN_CONFIDENCE,
-            )
-
-        // Map the detected icon to its corresponding Unicode character.
-        var iconChar: String =
-            when (match) {
-                IconSkillTitleDoubleCircle -> "◎"
-                IconSkillTitleCircle -> "○"
-                IconSkillTitleX -> "×"
-                else -> ""
-            }
-
         // The base skill name with any trailing misread-glyph letter removed. The database
         // stores glyphs as " <glyph>" with a leading space.
         val baseName: String = stripTrailingGlyphNoise(skillName)
+
+        // Detect special icons (◎, ○, ×) that indicate skill levels or status. Only run the 3
+        // upscaled OpenCV glyph templates when this title can belong to a tiered family or did not
+        // already exact-match a known non-tiered skill in the database.
+        var iconChar = ""
+        if (shouldScanTitleGlyphs(skillName, baseName, entries.keys, tieredSkillBaseNames)) {
+            val glyphScale: Double = SKILL_LIST_GLYPH_UPSCALE * 1080.0 / CanonicalScreen.width
+            val match: ComponentInterface? =
+                game.imageUtils.findBestTemplateMatch(
+                    croppedTitle,
+                    SKILL_LIST_GLYPHS,
+                    (croppedTitle.width * glyphScale).toInt(),
+                    (croppedTitle.height * glyphScale).toInt(),
+                    SKILL_LIST_GLYPH_MIN_CONFIDENCE,
+                )
+
+            iconChar =
+                when (match) {
+                    IconSkillTitleDoubleCircle -> "◎"
+                    IconSkillTitleCircle -> "○"
+                    IconSkillTitleX -> "×"
+                    else -> ""
+                }
+        }
 
         // Template match found no glyph, but OCR left a trailing letter that is really a misread
         // rank glyph: ○ reads as "O"/"0", × as "x"/"X". OCR has no stable misread for ◎, so only the templates find it.
@@ -1799,56 +1942,171 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
      * @param cachedTitle Optional pre-detected title to avoid redundant OCR.
      * @return The updated [SkillListEntry] object, or null if analysis fails.
      */
-    fun analyzeSkillListEntry(bitmap: Bitmap, bIsObtained: Boolean, debugString: String = "", cachedTitle: String? = null): SkillListEntry? {
-        lastAnalyzedSkillName = null
-        // The cached title is raw OCR text; run it through fuzzy DB correction first and fall back
-        // to OCRing the refined cropped box if it does not match a known skill name.
-        var skillName: String? = cachedTitle?.let { game.skillDatabase.checkSkillName(it, fuzzySearch = true) }
-        val needsTitleOcr: Boolean = skillName == null
-        val latch = CountDownLatch(if (needsTitleOcr) 2 else 1)
-        var skillPrice: Int? = null
+    private fun maxPlausiblePriceForEntry(entry: SkillListEntry): Int {
+        val downgradeCosts = entry.getDowngrades().map { it.baseCost }
+        val hasUnreleasedInPlaceUpgrade = entry.bIsInPlace && entry.next == null && entry.skillData.upgrade != null
+        return maxPlausibleScreenPriceForRow(entry.skillData, downgradeCosts, hasUnreleasedInPlaceUpgrade)
+    }
 
-        // Start thread for title extraction when not cached or cached OCR did not match the database.
-        if (needsTitleOcr) {
+    private fun resolveTitleWithConstraints(
+        rawTitle: String,
+        evolveState: SkillEvolveState,
+        bIsObtained: Boolean,
+        parsedPrice: Int?,
+    ): String? {
+        if (evolveState != SkillEvolveState.NONE) {
+            val priceFeasibleGolds =
+                if (!bIsObtained && parsedPrice != null && parsedPrice > 0) {
+                    goldSkillNames.filterTo(HashSet()) { name ->
+                        val e = entries[name]
+                        e != null && parsedPrice <= maxPlausiblePriceForEntry(e)
+                    }
+                } else {
+                    emptySet()
+                }
+            val directGold = game.skillDatabase.checkSkillNameInSubset(rawTitle, goldSkillNames, fuzzySearch = true)
+            if (directGold != null) {
+                val directEntry = entries[directGold]
+                val directPlausible = bIsObtained || parsedPrice == null || directEntry == null || parsedPrice <= maxPlausiblePriceForEntry(directEntry)
+                if (directPlausible) return directGold
+            }
+            if (priceFeasibleGolds.isNotEmpty()) {
+                game.skillDatabase.checkSkillNameInSubset(rawTitle, priceFeasibleGolds, fuzzySearch = true)?.let { return it }
+            }
+            if (directGold != null) return directGold
+        }
+        if (!bIsObtained && parsedPrice != null && parsedPrice > 0) {
+            val priceFeasible =
+                entries.values
+                    .filter { parsedPrice <= maxPlausiblePriceForEntry(it) }
+                    .mapTo(HashSet()) { it.name }
+            if (priceFeasible.isNotEmpty()) {
+                game.skillDatabase.checkSkillNameInSubset(rawTitle, priceFeasible, fuzzySearch = true)?.let { return it }
+            }
+        }
+        return game.skillDatabase.checkSkillName(rawTitle, fuzzySearch = true)
+    }
+
+    fun analyzeSkillListEntry(
+        bitmap: Bitmap,
+        bIsObtained: Boolean,
+        debugString: String = "",
+        cachedTitle: String? = null,
+        cachedCanonicalTitle: String? = null,
+        evolveState: SkillEvolveState = SkillEvolveState.NONE,
+    ): SkillListEntry? {
+        lastAnalyzedSkillName = null
+        // The cached title is raw OCR text from entry.bitmap; reuse a pre-resolved canonical match
+        // when it passes evolve-ribbon and price-coherence checks, otherwise re-OCR from the
+        // (+)-anchored croppedSkillBox so a protruding evolve ribbon cannot corrupt the title.
+        var skillName: String? = cachedCanonicalTitle ?: cachedTitle?.let { game.skillDatabase.checkSkillName(it, fuzzySearch = true) }
+        val cachedEntryBeforePrice: SkillListEntry? = skillName?.let { entries[it] }
+        val needsUpfrontTitleOcr: Boolean =
+            shouldReocrSkillRowTitle(
+                cachedCanonical = skillName,
+                cachedRawTitle = cachedTitle,
+                cachedIsGold = cachedEntryBeforePrice?.skillData?.bIsGold == true,
+                evolveState = evolveState,
+                bIsObtained = bIsObtained,
+                parsedPrice = null,
+                maxPlausiblePrice = null,
+            )
+        var skillPrice: Int? = null
+        var freshTitleRaw: String? = null
+
+        if (!needsUpfrontTitleOcr) {
+            // Single task: avoid allocating a daemon Thread + CountDownLatch(1) on the hot path.
+            skillPrice = if (bIsObtained) 0 else getSkillListEntryPrice(bitmap, debugString)
+        } else {
+            val latch = CountDownLatch(2)
+
             Thread {
                 try {
-                    val tmpSkillName: String? = getSkillListEntryTitle(bitmap, debugString)
-                    if (tmpSkillName == null) {
+                    freshTitleRaw = getSkillListEntryTitle(bitmap, debugString)
+                    if (freshTitleRaw == null) {
                         Log.e(TAG, "[ERROR] analyzeSkillListEntry:: getSkillListEntryTitle() returned null.")
-                        return@Thread
                     }
-                    // Validate and potentially fix the name using the database (fuzzy matching).
-                    skillName = game.skillDatabase.checkSkillName(tmpSkillName, fuzzySearch = true)
                 } catch (e: Exception) {
                     Log.e(TAG, "[ERROR] analyzeSkillListEntry:: Error processing skill name: ${e.stackTraceToString()}")
                 } finally {
                     latch.countDown()
                 }
             }.apply { isDaemon = true }.start()
+
+            Thread {
+                try {
+                    // If the skill is already obtained, the price is effectively 0 for the purpose of purchase logic.
+                    val tmpSkillPrice: Int? = if (bIsObtained) 0 else getSkillListEntryPrice(bitmap, debugString)
+                    if (tmpSkillPrice == null) {
+                        Log.e(TAG, "[ERROR] analyzeSkillListEntry:: getSkillListEntryPrice() returned null.")
+                        return@Thread
+                    }
+                    skillPrice = tmpSkillPrice
+                } catch (e: Exception) {
+                    Log.e(TAG, "[ERROR] analyzeSkillListEntry:: Error processing skill price: ${e.stackTraceToString()}")
+                } finally {
+                    latch.countDown()
+                }
+            }.apply { isDaemon = true }.start()
+
+            // Wait for both extraction operations to complete or timeout.
+            try {
+                latch.await(3, TimeUnit.SECONDS)
+            } catch (_: InterruptedException) {
+                Log.e(TAG, "[ERROR] analyzeSkillListEntry:: Parallel analysis timed out.")
+            }
+
+            val raw = freshTitleRaw
+            if (raw != null) {
+                val recovered = resolveTitleWithConstraints(raw, evolveState, bIsObtained, skillPrice)
+                if (recovered != null) {
+                    if (skillName != null && recovered != skillName) {
+                        MessageLog.i(
+                            TAG,
+                            "[SKILLS] Re-read row title from anchored box (evolve=$evolveState, price=$skillPrice): cached=\"$skillName\" -> \"$recovered\" (raw=\"${sanitizeOcrExcerpt(raw)}\").",
+                        )
+                    }
+                    skillName = recovered
+                } else if (evolveState != SkillEvolveState.NONE) {
+                    // Refuse to fall back to a non-gold cached title on a row with an evolve ribbon.
+                    skillName = null
+                }
+            } else if (evolveState != SkillEvolveState.NONE) {
+                skillName = null
+            }
         }
 
-        // Start thread for price extraction.
-        Thread {
-            try {
-                // If the skill is already obtained, the price is effectively 0 for the purpose of purchase logic.
-                val tmpSkillPrice: Int? = if (bIsObtained) 0 else getSkillListEntryPrice(bitmap, debugString)
-                if (tmpSkillPrice == null) {
-                    Log.e(TAG, "[ERROR] analyzeSkillListEntry:: getSkillListEntryPrice() returned null.")
-                    return@Thread
+        // Price-coherence guard for the cached fast path: if the resolved row's price exceeds its
+        // maximum possible cost (e.g. a bundled gold row misread as a 160 SP white skill), re-OCR
+        // from the anchored box and resolve against price-feasible skills.
+        val fastPathName = skillName
+        val fastPathPrice = skillPrice
+        if (!needsUpfrontTitleOcr && fastPathName != null && fastPathPrice != null && !bIsObtained) {
+            val resolvedForCheck = resolveInPlaceUpgradeRow(fastPathName, fastPathPrice, bIsObtained)
+            val entryForCheck = entries[resolvedForCheck]
+            val maxPlausible = entryForCheck?.let { maxPlausiblePriceForEntry(it) }
+            if (shouldReocrSkillRowTitle(
+                    cachedCanonical = resolvedForCheck,
+                    cachedRawTitle = cachedTitle,
+                    cachedIsGold = entryForCheck?.skillData?.bIsGold == true,
+                    evolveState = evolveState,
+                    bIsObtained = bIsObtained,
+                    parsedPrice = fastPathPrice,
+                    maxPlausiblePrice = maxPlausible,
+                )
+            ) {
+                val anchoredRaw = getSkillListEntryTitle(bitmap, debugString)
+                val recovered = anchoredRaw?.let { resolveTitleWithConstraints(it, evolveState, bIsObtained, fastPathPrice) }
+                if (recovered != null) {
+                    if (recovered != fastPathName) {
+                        MessageLog.i(
+                            TAG,
+                            "[SKILLS] Price-guard re-read row title from anchored box (price=$fastPathPrice > max=$maxPlausible for \"$resolvedForCheck\"): -> \"$recovered\" (raw=\"${sanitizeOcrExcerpt(anchoredRaw)}\").",
+                        )
+                    }
+                    skillName = recovered
                 }
-                skillPrice = tmpSkillPrice
-            } catch (e: Exception) {
-                Log.e(TAG, "[ERROR] analyzeSkillListEntry:: Error processing skill price: ${e.stackTraceToString()}")
-            } finally {
-                latch.countDown()
             }
-        }.apply { isDaemon = true }.start()
-
-        // Wait for both extraction operations to complete or timeout.
-        try {
-            latch.await(3, TimeUnit.SECONDS)
-        } catch (_: InterruptedException) {
-            Log.e(TAG, "[ERROR] analyzeSkillListEntry:: Parallel analysis timed out.")
         }
 
         // Validate results.
@@ -1990,12 +2248,20 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
      * @param readEvolveRibbon Whether to scan the frame band above this row for an evolve ribbon.
      * @return The [ScrollEntryOutcome] describing whether the row decoded, was ignored as obtained, or failed.
      */
-    private fun onScrollListEntry(entry: ScrollListEntry, cachedTitle: String? = null, readEvolveRibbon: Boolean = false): ScrollEntryOutcome {
-        // Search for the Skill Up (+) button.
+    private fun onScrollListEntry(
+        entry: ScrollListEntry,
+        cachedTitle: String? = null,
+        cachedCanonicalTitle: String? = null,
+        readEvolveRibbon: Boolean = false,
+        preReadEvolveState: SkillEvolveState? = null,
+    ): ScrollEntryOutcome {
+        // Search for the Skill Up (+) button first; only probe ObtainedPill when (+) is absent
+        // because isObtainedOnlySkillRow is always false whenever Skill Up is present.
         val skillUpLoc: Point? = ButtonSkillUp.findImageWithBitmap(game.imageUtils, sourceBitmap = entry.bitmap)
-        // Search for the "Obtained" pill icon.
-        val obtainedPillLoc: Point? = IconObtainedPill.findImageWithBitmap(game.imageUtils, sourceBitmap = entry.bitmap)
-        val cachedCanonicalTitle: String? = cachedTitle?.let { game.skillDatabase.checkSkillName(it, fuzzySearch = true) }
+        val obtainedPillLoc: Point? =
+            if (skillUpLoc == null) IconObtainedPill.findImageWithBitmap(game.imageUtils, sourceBitmap = entry.bitmap) else null
+        val resolvedCachedCanonical: String? =
+            cachedCanonicalTitle ?: cachedTitle?.let { game.skillDatabase.checkSkillName(it, fuzzySearch = true) }
 
         // If neither is found, the entry bitmap is likely invalid or misaligned.
         if (skillUpLoc == null && obtainedPillLoc == null) {
@@ -2003,7 +2269,7 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
             if (game.debugMode) {
                 game.imageUtils.saveBitmap(entry.bitmap, "SkillList_${entry.index}")
             }
-            return ScrollEntryOutcome.Failed(cachedCanonicalTitle, hasSkillUp = false)
+            return ScrollEntryOutcome.Failed(resolvedCachedCanonical, hasSkillUp = false)
         }
 
         val bIsObtained: Boolean = isObtainedOnlySkillRow(hasSkillUp = skillUpLoc != null, hasObtainedPill = obtainedPillLoc != null)
@@ -2028,22 +2294,28 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
         val croppedSkillBox = game.imageUtils.createSafeBitmap(entry.bitmap, bboxSkillBox, "bboxSkillBox_${entry.index}")
         if (croppedSkillBox == null) {
             MessageLog.e(TAG, "[ERROR] onScrollListEntry:: createSafeBitmap for skillBoxBitmap returned null.")
-            return if (bIsObtained) ScrollEntryOutcome.IgnoredObtained(cachedCanonicalTitle) else ScrollEntryOutcome.Failed(cachedCanonicalTitle, hasSkillUp = skillUpLoc != null)
+            return if (bIsObtained) ScrollEntryOutcome.IgnoredObtained(resolvedCachedCanonical) else ScrollEntryOutcome.Failed(resolvedCachedCanonical, hasSkillUp = skillUpLoc != null)
         }
         if (game.debugMode) {
             game.imageUtils.saveBitmap(croppedSkillBox, filename = "bboxSkillBox_${entry.index}")
         }
 
+        // Read the evolve ribbon BEFORE analyzing the row so a ribbon-corrupted raw title cannot
+        // impersonate a white skill and bypass gold-tier anchored re-OCR.
+        val detectedEvolveState: SkillEvolveState =
+            preReadEvolveState ?: if (readEvolveRibbon) readEvolveState(entry) else SkillEvolveState.NONE
+
         // Analyze the entry to extract name, price, and status.
-        val skillListEntry: SkillListEntry? = analyzeSkillListEntry(croppedSkillBox, bIsObtained, "${entry.index}", cachedTitle)
+        val skillListEntry: SkillListEntry? =
+            analyzeSkillListEntry(croppedSkillBox, bIsObtained, "${entry.index}", cachedTitle, resolvedCachedCanonical, detectedEvolveState)
         if (skillListEntry == null) {
             MessageLog.e(TAG, "[ERROR] onScrollListEntry:: (${entry.index}) analysis returned null SkillListEntry.")
-            val resolvedCanonical = lastAnalyzedSkillName ?: cachedCanonicalTitle
+            val resolvedCanonical = lastAnalyzedSkillName ?: resolvedCachedCanonical
             return if (bIsObtained) ScrollEntryOutcome.IgnoredObtained(resolvedCanonical) else ScrollEntryOutcome.Failed(resolvedCanonical, hasSkillUp = skillUpLoc != null)
         }
 
         if (readEvolveRibbon && skillListEntry.skillData.bIsGold) {
-            skillListEntry.evolveState = readEvolveState(entry)
+            skillListEntry.evolveState = detectedEvolveState
             if (skillListEntry.evolveState == SkillEvolveState.READY) {
                 MessageLog.i(TAG, "[SKILLS] Ready to evolve: ${skillListEntry.name} (${skillListEntry.screenPrice} SP)")
             }
@@ -2052,7 +2324,7 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
         // Translate the local bitmap point back to global screen space coordinates.
         val point = Point(localPoint.x + entry.bbox.x, localPoint.y + entry.bbox.y)
 
-        return ScrollEntryOutcome.Decoded(skillListEntry, point, lastAnalyzedSkillName ?: cachedCanonicalTitle)
+        return ScrollEntryOutcome.Decoded(skillListEntry, point, lastAnalyzedSkillName ?: resolvedCachedCanonical)
     }
 
     /**
@@ -2063,12 +2335,18 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
      *
      * @param bUseMockData If True, returns predefined mock skill data instead of scanning the screen.
      * @param scanHistory Optional career-scoped history of unnamed failures across complete planning scans.
+     * @param targetSkillNames Optional buy-pass target skill names; when provided, rows whose resolved title
+     *   and entire upgrade chain are disjoint from [targetSkillNames] skip button/price OCR completely.
+     * @param onSkippedNonTarget Optional callback invoked for each non-target row skipped during a buy pass;
+     *   return `true` to stop the pass early (e.g. when no remaining target fits the live SP budget).
      * @param onEntry Optional callback fired for each detected entry during the scan.
      * @return A mapping of all detected skill names to their [SkillListEntry] objects.
      */
     internal fun parseSkillListEntries(
         bUseMockData: Boolean = false,
         scanHistory: SkillScanUnnamedHistory? = null,
+        targetSkillNames: Set<String>? = null,
+        onSkippedNonTarget: (() -> Boolean)? = null,
         onEntry: OnEntryDetectedCallback? = null,
     ): Map<String, SkillListEntry> {
         if (bUseMockData) {
@@ -2094,13 +2372,31 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
             return emptyMap()
         }
 
-        // Cache titles during the scan to optimize performance.
+        // Cache raw OCR titles and their canonical DB resolutions for this scan so fuzzy matching
+        // runs at most once per distinct OCR string across overlap checks and row decoding.
         val skillTitleMap = mutableMapOf<Int, String>()
+        val canonicalTitleCache = HashMap<String, String?>()
+        fun resolveCanonicalTitle(rawTitle: String?): String? {
+            if (rawTitle == null) return null
+            return if (canonicalTitleCache.containsKey(rawTitle)) {
+                canonicalTitleCache[rawTitle]
+            } else {
+                game.skillDatabase.checkSkillName(rawTitle, fuzzySearch = true).also { canonicalTitleCache[rawTitle] = it }
+            }
+        }
         val retriedOverlapIndices = mutableSetOf<Int>()
         val rowTracker = SkillScanRowTracker()
+        val targetHasGoldSkill: Boolean =
+            targetSkillNames?.any { name ->
+                val e = entries[name]
+                e?.skillData?.bIsGold == true || e?.evolveState != SkillEvolveState.NONE
+            } == true
         try {
             list.process(
                 maxTimeMs = scanBudgetMs,
+                entryComponent = ButtonSkillUp,
+                bForceComponentDetection = false,
+                logDiagnostics = scanBudgetMs >= CAREER_END_SCAN_BUDGET_MS && onEntry == null,
                 keyExtractor = { entry ->
                     val title = getSkillListEntryTitle(entry.bitmap)
                     if (title != null) skillTitleMap[entry.index] = title
@@ -2108,7 +2404,7 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
                 },
                 shouldRetryOverlap = { entry, rawKey ->
                     val cleanRawKey = rawKey.takeUnless { it.startsWith("UNKNOWN_") }
-                    val canonical = cleanRawKey?.let { game.skillDatabase.checkSkillName(it, fuzzySearch = true) }
+                    val canonical = resolveCanonicalTitle(cleanRawKey)
                     if (rowTracker.shouldRetryOverlap(cleanRawKey, canonical)) {
                         retriedOverlapIndices.add(entry.index)
                         true
@@ -2122,8 +2418,38 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
             ) { _, entry: ScrollListEntry ->
                 // Process each entry bitmap found by the ScrollList.
                 val cachedTitle: String? = skillTitleMap[entry.index]
+                val cachedCanonical: String? = resolveCanonicalTitle(cachedTitle)
                 val isOverlapRetry: Boolean = retriedOverlapIndices.remove(entry.index)
-                when (val outcome = onScrollListEntry(entry, cachedTitle, readEvolveRibbon = onEntry == null)) {
+                var pass2EvolveState: SkillEvolveState? = null
+                if (targetSkillNames != null &&
+                    !isRowRelevantToBuyTargets(cachedCanonical, targetSkillNames) { entries[it]?.getVersionNames() ?: emptyList() }
+                ) {
+                    // When a buy pass targets any gold/evolve-capable skill, check for an evolve
+                    // ribbon before skipping a non-target row so a ribbon-corrupted raw title
+                    // cannot hide a planned evolved skill during purchase.
+                    val ribbon = if (targetHasGoldSkill) readEvolveState(entry) else SkillEvolveState.NONE
+                    if (ribbon == SkillEvolveState.NONE) {
+                        rowTracker.record(
+                            cachedTitle = cachedCanonical,
+                            decodedName = cachedCanonical,
+                            isObtained = entries[cachedCanonical]?.bIsObtained == true,
+                            rawKey = cachedTitle,
+                            isOverlapRetry = isOverlapRetry,
+                        )
+                        return@process onSkippedNonTarget?.invoke() ?: false
+                    }
+                    pass2EvolveState = ribbon
+                }
+                when (
+                    val outcome =
+                        onScrollListEntry(
+                            entry = entry,
+                            cachedTitle = cachedTitle,
+                            cachedCanonicalTitle = cachedCanonical,
+                            readEvolveRibbon = onEntry == null,
+                            preReadEvolveState = pass2EvolveState,
+                        )
+                ) {
                     is ScrollEntryOutcome.Decoded -> {
                         rowTracker.record(
                             cachedTitle = outcome.preUpgradeName,

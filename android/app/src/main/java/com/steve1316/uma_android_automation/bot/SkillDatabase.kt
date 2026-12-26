@@ -321,6 +321,22 @@ class SkillDatabase(private val game: Game) {
     }
 
     /**
+     * Resolve [name] strictly within a constrained [allowedNames] subset of the skill database
+     * (e.g., gold-only skills when an evolve ribbon is detected, or price-feasible skills when
+     * the cached title's base cost cannot explain the row's screen price).
+     */
+    fun checkSkillNameInSubset(name: String, allowedNames: Set<String>, fuzzySearch: Boolean = true): String? {
+        if (allowedNames.isEmpty()) return null
+        return resolveSkillNameInTable(name, allowedNames, fuzzySearch = fuzzySearch) { query, choices ->
+            TextUtils.matchStringInList(
+                query = query,
+                choices = choices,
+                threshold = SIMILARITY_THRESHOLD,
+            )
+        }
+    }
+
+    /**
      * Retrieve [SkillData] for the specified skill name.
      *
      * @param name The name of the skill to retrieve.

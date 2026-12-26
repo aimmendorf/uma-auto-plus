@@ -89,6 +89,94 @@ class SkillBuyRowGuardTest {
     }
 
     @Nested
+    @DisplayName("Skill scan speed and lossless accuracy guards")
+    inner class ScanSpeedGuards {
+        @Test
+        fun `shouldScanTitleGlyphs skips 3-template matching only on exact non-tiered skills and never on tiered or noisy reads`() {
+            val allSkills =
+                setOf(
+                    "Swinging Maestro",
+                    "Victory Cheer!",
+                    "Firm Conditions ○",
+                    "Firm Conditions ◎",
+                    "Firm Conditions ×",
+                    "Corner Recovery ○",
+                    "Corner Recovery ◎",
+                )
+            val tieredBases = extractTieredBaseNames(allSkills)
+            assertEquals(setOf("Firm Conditions", "Corner Recovery"), tieredBases)
+
+            // Exact non-tiered skills skip glyph template matching cleanly.
+            assertFalse(shouldScanTitleGlyphs("Swinging Maestro", "Swinging Maestro", allSkills, tieredBases))
+            assertFalse(shouldScanTitleGlyphs("Victory Cheer!", "Victory Cheer!", allSkills, tieredBases))
+
+            // Tiered bases (even if OCR dropped or garbled the glyph) ALWAYS scan glyphs.
+            assertTrue(shouldScanTitleGlyphs("Firm Conditions", "Firm Conditions", allSkills, tieredBases))
+            assertTrue(shouldScanTitleGlyphs("Firm Conditions O", "Firm Conditions", allSkills, tieredBases))
+            assertTrue(shouldScanTitleGlyphs("Corner Recovery 0", "Corner Recovery", allSkills, tieredBases))
+
+            // Unknown / noisy OCR reads ALWAYS scan glyphs.
+            assertTrue(shouldScanTitleGlyphs("Swinging Maestr0", "Swinging Maestr", allSkills, tieredBases))
+        }
+
+        @Test
+        fun `shipped skills table has zero exact-name overlaps with tiered bases`() {
+            var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
+            val rel = "src/data/skills.json"
+            while (dir != null && !File(dir, rel).isFile) dir = dir.parentFile
+            val json = org.json.JSONObject(File(dir ?: throw AssertionError("$rel not found"), rel).readText())
+            val names = json.keys().asSequence().map { json.getJSONObject(it).optString("name_en") }.filter { it.isNotEmpty() }.toSet()
+            val tieredBases = extractTieredBaseNames(names)
+            assertTrue(tieredBases.isNotEmpty())
+            assertEquals(emptySet<String>(), tieredBases.intersect(names))
+        }
+
+        @Test
+        fun `isRowRelevantToBuyTargets skips unrelated resolved skills while keeping targets, chains, and null OCR`() {
+            val chains =
+                mapOf(
+                    "Firm Conditions ×" to listOf("Firm Conditions ×", "Firm Conditions ○", "Firm Conditions ◎", "Firm Course Menace"),
+                    "Firm Conditions ○" to listOf("Firm Conditions ×", "Firm Conditions ○", "Firm Conditions ◎", "Firm Course Menace"),
+                    "Firm Conditions ◎" to listOf("Firm Conditions ×", "Firm Conditions ○", "Firm Conditions ◎", "Firm Course Menace"),
+                    "Firm Course Menace" to listOf("Firm Conditions ×", "Firm Conditions ○", "Firm Conditions ◎", "Firm Course Menace"),
+                    "Corner Recovery ○" to listOf("Corner Recovery ○", "Swinging Maestro"),
+                    "Swinging Maestro" to listOf("Corner Recovery ○", "Swinging Maestro"),
+                    "Focus" to listOf("Focus", "Concentration"),
+                )
+            val targets = setOf("Swinging Maestro", "Firm Conditions ◎")
+
+            // Exact targets, chain prerequisites, negative twins, and unreadable (null) OCR stay relevant.
+            assertTrue(isRowRelevantToBuyTargets("Swinging Maestro", targets) { chains[it].orEmpty() })
+            assertTrue(isRowRelevantToBuyTargets("Corner Recovery ○", targets) { chains[it].orEmpty() })
+            assertTrue(isRowRelevantToBuyTargets("Firm Conditions ○", targets) { chains[it].orEmpty() })
+            assertTrue(isRowRelevantToBuyTargets("Firm Conditions ×", targets) { chains[it].orEmpty() })
+            assertTrue(isRowRelevantToBuyTargets(null, targets) { chains[it].orEmpty() })
+
+            // Unrelated resolved skills are skipped without price OCR.
+            assertFalse(isRowRelevantToBuyTargets("Focus", targets) { chains[it].orEmpty() })
+            assertFalse(isRowRelevantToBuyTargets("Unstoppable", targets) { chains[it].orEmpty() })
+        }
+
+        @Test
+        fun `SkillList, SkillListEntry, and SkillPlan wire fast-path guards without weakening buy verification`() {
+            var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
+            val base = "android/app/src/main/java/com/steve1316/uma_android_automation"
+            while (dir != null && !File(dir, "$base/types/SkillList.kt").isFile) dir = dir.parentFile
+            val root = dir ?: throw AssertionError("$base not found")
+            val skillListSrc = File(root, "$base/types/SkillList.kt").readText().replace("\r\n", "\n")
+            val entrySrc = File(root, "$base/types/SkillListEntry.kt").readText().replace("\r\n", "\n")
+            val planSrc = File(root, "$base/bot/SkillPlan.kt").readText().replace("\r\n", "\n")
+
+            assertTrue(skillListSrc.contains("if (skillUpLoc == null) IconObtainedPill.findImageWithBitmap"))
+            assertTrue(skillListSrc.contains("shouldScanTitleGlyphs(skillName, baseName, entries.keys, tieredSkillBaseNames)"))
+            assertTrue(skillListSrc.contains("isRowRelevantToBuyTargets(cachedCanonical, targetSkillNames)"))
+            assertTrue(entrySrc.contains("ignoreWaiting = true"))
+            assertTrue(planSrc.contains("targetSkillNames = targetNames"))
+            assertTrue(planSrc.contains("onSkippedNonTarget ="))
+        }
+    }
+
+    @Nested
     @DisplayName("SkillList wiring")
     inner class WiringTests {
         // SkillList needs a live Game, so its call sites are pinned by source.

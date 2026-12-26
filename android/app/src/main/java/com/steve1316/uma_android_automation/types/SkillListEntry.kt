@@ -664,10 +664,13 @@ class SkillListEntry private constructor(
             return
         }
 
+        // Selecting (+) on the Learn screen is a local UI toggle (server commit happens on Confirm),
+        // and SkillList.buySkill() still waits BUY_TAP_LOOK_DELAY_S and verifies the live SP drop.
         checkNotNull(game).tap(
             skillUpLocation.x,
             skillUpLocation.y,
             ButtonSkillUp.template.path,
+            ignoreWaiting = true,
         )
     }
 

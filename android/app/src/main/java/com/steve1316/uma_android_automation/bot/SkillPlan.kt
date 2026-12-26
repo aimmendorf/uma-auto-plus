@@ -1811,6 +1811,27 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
      * @param skillList The [SkillList] managing the current scan.
      * @return True if all planned skills have been purchased, triggering an early exit; false otherwise.
      */
+    private fun shouldExitBuyPassEarly(skillsToBuy: Collection<String>, skillList: SkillList): Boolean {
+        val obtained: Map<String, SkillListEntry> = skillList.getObtainedSkills()
+        val outstandingSkills: List<String> = skillsToBuy.filter { it !in obtained }
+        if (outstandingSkills.isEmpty()) {
+            MessageLog.i(TAG, "[SKILLS] All skills purchased. Exiting loop early...")
+            return true
+        }
+        val bAnyStillBuyable =
+            outstandingSkills.any { name ->
+                // An unknown price means the row has not been seen this scan: keep scrolling. Dead-tapped
+                // names never justify more scrolling.
+                val livePrice: Int? = skillList.getAllSkills()[name]?.screenPrice
+                name !in skillList.deadTapSkills && (livePrice == null || livePrice <= skillList.skillPoints)
+            }
+        if (!bAnyStillBuyable) {
+            MessageLog.i(TAG, "[SKILLS] No remaining planned skill fits the ${skillList.skillPoints} SP budget (outstanding: ${outstandingSkills.joinToString(", ")}). Exiting the pass early...")
+            return true
+        }
+        return false
+    }
+
     private fun onSkillListEntryDetected(entry: SkillListEntry, point: Point, skillsToBuy: List<String>, skillList: SkillList): Boolean {
         // Evaluate exits on every NON-candidate entry, not only after a buy (the post-buy check never re-runs once
         // the last buyable skill is bought, so one unbuyable leftover made every pass walk the full list); a
@@ -1820,23 +1841,7 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
                 // A dead-tapped row already ran the full tap-retry budget this session.
                 entry.name !in skillList.deadTapSkills
         if (!bIsBuyCandidate) {
-            val outstandingSkills: List<String> = skillsToBuy.filter { it !in skillList.getObtainedSkills() }
-            if (outstandingSkills.isEmpty()) {
-                MessageLog.i(TAG, "[SKILLS] All skills purchased. Exiting loop early...")
-                return true
-            }
-            val bAnyStillBuyable =
-                outstandingSkills.any { name ->
-                    // An unknown price means the row has not been seen this scan: keep scrolling. Dead-tapped
-                    // names never justify more scrolling.
-                    val livePrice: Int? = skillList.getAllSkills()[name]?.screenPrice
-                    name !in skillList.deadTapSkills && (livePrice == null || livePrice <= skillList.skillPoints)
-                }
-            if (!bAnyStillBuyable) {
-                MessageLog.i(TAG, "[SKILLS] No remaining planned skill fits the ${skillList.skillPoints} SP budget (outstanding: ${outstandingSkills.joinToString(", ")}). Exiting the pass early...")
-                return true
-            }
-            return false
+            return shouldExitBuyPassEarly(skillsToBuy, skillList)
         }
 
         // Determine if there are other in-place versions of this skill that need to be purchased.
@@ -1850,14 +1855,8 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
             skillList.buySkill(entry.name, point)?.let { recordVerifiedBuy(it) }
         }
 
-        // Check if all planned skills have been purchased to allow for an early exit.
-        val obtained: Map<String, SkillListEntry> = skillList.getObtainedSkills()
-        if (skillsToBuy.all { it in obtained }) {
-            MessageLog.i(TAG, "[SKILLS] All skills purchased. Exiting loop early...")
-            return true
-        }
-
-        return false
+        // Exit immediately once all planned skills are bought or no remaining target fits the live budget.
+        return shouldExitBuyPassEarly(skillsToBuy, skillList)
     }
 
     private fun recordVerifiedBuy(charges: List<SkillCharge>) {
@@ -2100,7 +2099,14 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
                     MessageLog.e(TAG, "[SKILLS] The Accessibility Service is off and cannot be restored without WRITE_SECURE_SETTINGS; skill taps in this pass will not land.")
                 }
                 var entriesSeenThisPass = 0
-                skillList.parseSkillListEntries { currentList: SkillList, entry: SkillListEntry, point: Point ->
+                val targetNames = skillsToPurchase.keys.toSet()
+                skillList.parseSkillListEntries(
+                    targetSkillNames = targetNames,
+                    onSkippedNonTarget = {
+                        entriesSeenThisPass++
+                        shouldExitBuyPassEarly(targetNames, skillList)
+                    },
+                ) { currentList: SkillList, entry: SkillListEntry, point: Point ->
                     entriesSeenThisPass++
                     onSkillListEntryDetected(
                         entry = entry,
