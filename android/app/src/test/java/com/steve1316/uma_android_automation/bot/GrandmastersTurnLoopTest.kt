@@ -27,6 +27,7 @@ import com.steve1316.uma_android_automation.components.DialogWisdomAcquired
 import com.steve1316.uma_android_automation.types.GameDate
 import com.steve1316.uma_android_automation.types.RaceGrade
 import com.steve1316.uma_android_automation.utils.FixturePng
+import com.steve1316.uma_android_automation.utils.GoddessColor
 import com.steve1316.uma_android_automation.utils.GrandmastersTryAgainAction
 import com.steve1316.uma_android_automation.utils.SparkPixelSampler
 import com.steve1316.uma_android_automation.utils.decideGrandmastersTryAgain
@@ -34,6 +35,7 @@ import com.steve1316.uma_android_automation.utils.grandmastersSpecialRaceMainPre
 import com.steve1316.uma_android_automation.utils.grandmastersThoseWhoRanBeforeCharmedRows
 import com.steve1316.uma_android_automation.utils.grandmastersThoseWhoRanBeforeScreenPresent
 import com.steve1316.uma_android_automation.utils.grandmastersViewResultsLocked
+import com.steve1316.uma_android_automation.utils.parseThoseWhoRanBeforeRowGoddess
 import com.steve1316.uma_android_automation.utils.selectThoseWhoRanBeforeOption
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -157,12 +159,51 @@ class GrandmastersTurnLoopTest {
         }
 
         @Test
-        fun `selects charmed goddess in priority Red then Yellow then Blue, defaulting to Red when none charmed`() {
-            assertEquals(1, selectThoseWhoRanBeforeOption(setOf(0, 1, 2)))
-            assertEquals(1, selectThoseWhoRanBeforeOption(setOf(0, 1)))
-            assertEquals(2, selectThoseWhoRanBeforeOption(setOf(0, 2)))
+        fun `selects highest Insight Level row on Those Who Ran Before and breaks exact level ties by Red then Yellow then Blue`() {
+            // Game sorts rows descending by Insight Level (Row 0 = max). When levels are unknown (resume),
+            // always prefer the topmost charmed row (or Row 0) rather than dropping to Row 1/2.
+            assertEquals(0, selectThoseWhoRanBeforeOption(setOf(0, 1, 2)))
+            assertEquals(0, selectThoseWhoRanBeforeOption(setOf(0, 1)))
+            assertEquals(0, selectThoseWhoRanBeforeOption(setOf(0, 2)))
             assertEquals(0, selectThoseWhoRanBeforeOption(setOf(0)))
-            assertEquals(1, selectThoseWhoRanBeforeOption(emptySet()))
+            assertEquals(0, selectThoseWhoRanBeforeOption(emptySet()))
+
+            // Unique highest level (e.g. Red Lv5 on Row 0 vs Yellow Lv4 on Row 1, both charmed):
+            // must pick Row 0 (Lv5) and NEVER downgrade to Row 1 (Lv4).
+            assertEquals(
+                0,
+                selectThoseWhoRanBeforeOption(
+                    charmedRows = setOf(0, 1),
+                    goddessLevels = mapOf(GoddessColor.RED to 5, GoddessColor.YELLOW to 4, GoddessColor.BLUE to 1),
+                    rowColors = listOf(GoddessColor.RED, GoddessColor.YELLOW, GoddessColor.BLUE),
+                ),
+            )
+
+            // Exact top-level tie (Blue Lv5 Row 0 vs Red Lv5 Row 1): breaks tie in favor of Red (Row 1).
+            assertEquals(
+                1,
+                selectThoseWhoRanBeforeOption(
+                    charmedRows = setOf(0, 1),
+                    goddessLevels = mapOf(GoddessColor.RED to 5, GoddessColor.BLUE to 5, GoddessColor.YELLOW to 1),
+                    rowColors = listOf(GoddessColor.BLUE, GoddessColor.RED, GoddessColor.YELLOW),
+                ),
+            )
+
+            // Tie between Blue Lv5 Row 0 and Yellow Lv5 Row 1 (Red Lv3 on Row 2): must NOT pick Row 2 Red!
+            assertEquals(
+                1,
+                selectThoseWhoRanBeforeOption(
+                    charmedRows = setOf(0, 1),
+                    goddessLevels = mapOf(GoddessColor.RED to 3, GoddessColor.BLUE to 5, GoddessColor.YELLOW to 5),
+                    rowColors = listOf(GoddessColor.BLUE, GoddessColor.YELLOW, GoddessColor.RED),
+                ),
+            )
+
+            // Row title OCR parser recognizes all three goddess names despite OCR noise.
+            assertEquals(GoddessColor.RED, parseThoseWhoRanBeforeRowGoddess("Darley Arabian"))
+            assertEquals(GoddessColor.YELLOW, parseThoseWhoRanBeforeRowGoddess("Byerley Turk"))
+            assertEquals(GoddessColor.BLUE, parseThoseWhoRanBeforeRowGoddess("Godolphin Barb"))
+            assertEquals(null, parseThoseWhoRanBeforeRowGoddess("???"))
         }
     }
 
@@ -1113,7 +1154,14 @@ class GrandmastersTurnLoopTest {
                 "TIMED_OUT must return false so callers do not read energy/mood over an unclosed modal",
             )
             assertTrue(absorbFn.contains("grandmastersInsightTreePresent("), "must probe for reopened Active Insight Tree")
-            assertTrue(absorbFn.contains("checkMainScreen() || super.checkMandatoryRacePrepScreen()"), "must stop polling early when training or race-day main screen is already visible")
+            val visibility = absorbFn.substringAfter("isMainOrRaceDayVisible = {").substringBefore("tapCloseTree = {")
+            assertTrue(
+                visibility.contains("val frameBmp = game.imageUtils.getSourceBitmap()") &&
+                    visibility.contains("checkMainScreen(frameBmp)") &&
+                    visibility.contains("checkMandatoryRacePrepScreen(frameBmp)") &&
+                    visibility.contains("frame.visible"),
+                "must stop polling early when the same frame shows Main or Mandatory Race Prep",
+            )
         }
 
         @Test

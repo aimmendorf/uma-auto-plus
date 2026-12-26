@@ -35,7 +35,10 @@ import com.steve1316.uma_android_automation.utils.CanonicalScreen
 import com.steve1316.uma_android_automation.utils.CustomImageUtils
 import com.steve1316.uma_android_automation.utils.FragmentRead
 import com.steve1316.uma_android_automation.utils.FragmentStat
+import com.steve1316.uma_android_automation.utils.GrandmastersTrainingFragmentAccumulator
+import com.steve1316.uma_android_automation.utils.SparkPixelSampler
 import com.steve1316.uma_android_automation.utils.StatusBoard
+import com.steve1316.uma_android_automation.utils.readGrandmastersTrainingFragments
 import org.opencv.core.Point
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -107,8 +110,17 @@ class Training(private val game: Game, private val campaign: Campaign) {
     /** Set by [recommendTraining] when [goalFloorRest] fires, so [handleTrainingWithOutcome] rests although trainings passed the gate. */
     private var goalFloorRestPending: Boolean = false
 
+    /** True when the most recent [recommendTraining] call overrode the top-scored pick via [goalFloorOverride]. */
+    private var lastGoalFloorOverridden: Boolean = false
+
     /** The day a goal-floor rest did not advance the turn; that day trains the gate-passing pick as before. */
     private var goalFloorRestFailedDay: Int? = null
+
+    /** Set by [recommendTraining] when Grandmasters weak-Wit recovery fires, so [handleTrainingWithOutcome] holds deferred Wisdom and recovers energy. */
+    private var gmWeakWitRecoveryPending: Boolean = false
+
+    /** The day a Grandmasters weak-Wit recovery did not advance the turn; that day trains the gate-passing Wit pick instead. */
+    private var gmWeakWitRecoveryFailedDay: Int? = null
 
     /**
      * List of analysis results cached for reuse during the current turn. [processAnalysisResults] filters them per call without
@@ -264,6 +276,12 @@ class Training(private val game: Game, private val campaign: Campaign) {
         /** Grand Concert only: performance-point type(s) this facility grants, read from its analysis frame's panel annotation; null amount = glyph seen, number unread. */
         var performanceGains: Map<PerformancePointType, Int?> = emptyMap()
 
+        /** Grandmasters only: merged training fragment badge read across tab switches; null when unread or non-GM. */
+        var gmFragment: FragmentRead? = null
+
+        /** Grandmasters only: true when a group support card ([IconStatBlockGroup]) is present on this facility. */
+        var hasGroupSupport: Boolean = false
+
         fun toSkippedOption(skipReason: String): TrainingOption =
             TrainingOption(
                 name = name,
@@ -277,6 +295,8 @@ class Training(private val game: Game, private val campaign: Campaign) {
                 numSkillHints = numSkillHints,
                 trainingLevel = trainingLevel,
                 skipReason = skipReason,
+                gmFragment = gmFragment,
+                hasGroupSupport = hasGroupSupport,
             )
     }
 
@@ -307,6 +327,8 @@ class Training(private val game: Game, private val campaign: Campaign) {
         val trainingLevel: Int? = null,
         val skipReason: String? = null,
         val performanceGains: Map<PerformancePointType, Int?> = emptyMap(),
+        val gmFragment: FragmentRead? = null,
+        val hasGroupSupport: Boolean = false,
     ) {
         override fun equals(other: Any?): Boolean {
             if (this === other) return true
@@ -326,6 +348,8 @@ class Training(private val game: Game, private val campaign: Campaign) {
             if (trainingLevel != other.trainingLevel) return false
             if (skipReason != other.skipReason) return false
             if (performanceGains != other.performanceGains) return false
+            if (gmFragment != other.gmFragment) return false
+            if (hasGroupSupport != other.hasGroupSupport) return false
 
             return true
         }
@@ -343,6 +367,8 @@ class Training(private val game: Game, private val campaign: Campaign) {
             result = 31 * result + (trainingLevel ?: 0)
             result = 31 * result + (skipReason?.hashCode() ?: 0)
             result = 31 * result + performanceGains.entries.hashCode()
+            result = 31 * result + (gmFragment?.hashCode() ?: 0)
+            result = 31 * result + hasGroupSupport.hashCode()
             return result
         }
     }
@@ -383,6 +409,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
         val grandConcertPoints: GrandConcertPointContext? = null,
         val longGoalStaminaFloor: LongGoalStaminaFloor? = null,
         val grandmastersFragments: GrandmastersFragmentContext? = null,
+        val grandmastersContext: GrandmastersPolicyContext? = null,
     ) {
         override fun equals(other: Any?): Boolean {
             if (this === other) return true
@@ -407,6 +434,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
             if (grandConcertPoints != other.grandConcertPoints) return false
             if (longGoalStaminaFloor != other.longGoalStaminaFloor) return false
             if (grandmastersFragments != other.grandmastersFragments) return false
+            if (grandmastersContext != other.grandmastersContext) return false
 
             return true
         }
@@ -429,6 +457,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
             result = 31 * result + (grandConcertPoints?.hashCode() ?: 0)
             result = 31 * result + (longGoalStaminaFloor?.hashCode() ?: 0)
             result = 31 * result + (grandmastersFragments?.hashCode() ?: 0)
+            result = 31 * result + (grandmastersContext?.hashCode() ?: 0)
             return result
         }
     }
@@ -789,8 +818,12 @@ class Training(private val game: Game, private val campaign: Campaign) {
         /** Stats gained per finale race win, per stat. Slightly above the actual +10 to account for misc event/card gains. */
         private const val FINALE_RACE_STAT_BONUS = 15
 
-        /** Stats gained per stat on winning the single Grandmasters finale race on turn 78. */
-        private const val GRANDMASTERS_FINALE_RACE_STAT_BONUS = 20
+        /**
+         * Stats gained per stat from the single Grandmasters finale race on turn 78 plus scenario wrap-up
+         * events. Measured T77 -> final gains on uncapped stats are +57..+80, so reserving 45 prevents
+         * T73-T77 training clicks from wasting turns into the 1300 Wit / 1500 Speed caps.
+         */
+        private const val GRANDMASTERS_FINALE_RACE_STAT_BONUS = 45
 
         /** Bonding-phase tiebreaker: Wit costs no energy and Guts the most, so on an equal bond score prefer Wit. Held below 0.5, the smallest gap between distinct bar sums, so it can only break a tie. */
         private const val BONDING_ENERGY_TIEBREAK = 0.2
@@ -828,6 +861,18 @@ class Training(private val game: Game, private val campaign: Campaign) {
                 }
             return getRemainingFinaleRaces(currentDay, scenario) * perRaceBonus
         }
+
+        /**
+         * Effective stat cap before over-buffer gating. Grandmasters already accounts for its single
+         * turn-78 finale and wrap-up gains via [GRANDMASTERS_FINALE_RACE_STAT_BONUS] (+45), so it
+         * omits the legacy 100-point buffer; all other scenarios keep `statCap - 100 - finaleBonus`.
+         */
+        internal fun effectiveStatCapFor(statCap: Int, finaleBonus: Int, scenario: String): Int =
+            if (GrandmastersScenario.matches(scenario)) {
+                statCap - finaleBonus
+            } else {
+                statCap - 100 - finaleBonus
+            }
 
         /**
          * Last training turn of the scenario: turn 77 in Grandmasters (turns 73-77 are the 5-turn
@@ -1138,6 +1183,31 @@ class Training(private val game: Game, private val campaign: Campaign) {
             return score
         }
 
+        /**
+         * Effective stat gain used to judge whether a Grandmasters training qualifies for
+         * risky-training failure tolerance: discounts gains past [SOFT_CAP_STAT_VALUE] so
+         * soft-capped single clicks don't gamble at high failure rates, while crediting
+         * multi-stat mega-rainbows whose combined soft-cap-adjusted gain reaches
+         * `riskyTrainingMinStatGain + 20` (with at least 20 effective main gain).
+         */
+        internal fun effectiveRiskyStatGain(
+            statName: StatName,
+            statGains: Map<StatName, Int>,
+            currentStats: Map<StatName, Int>,
+            riskyTrainingMinStatGain: Int,
+        ): Int {
+            val rawMain = statGains[statName] ?: 0
+            val mainCur = currentStats[statName] ?: 0
+            val effMain = softCapAdjustedGain(mainCur, rawMain).toInt()
+            if (effMain >= riskyTrainingMinStatGain) return effMain
+            if (effMain < 20) return effMain
+            val effTotal =
+                statGains.entries.sumOf { (stat, gain) ->
+                    if (gain > 0) softCapAdjustedGain(currentStats[stat] ?: 0, gain) else 0.0
+                }.toInt()
+            return if (effTotal >= riskyTrainingMinStatGain + 20) riskyTrainingMinStatGain else effMain
+        }
+
         /** Effective failure-chance ceiling for a training with [mainStatGain], applying risky-training settings when enabled. */
         internal fun effectiveFailureChanceLimit(
             mainStatGain: Int,
@@ -1205,26 +1275,92 @@ class Training(private val game: Game, private val campaign: Campaign) {
         /** Smallest STAMINA main gain the goal floor will take; below it a Rest or another stat serves the goal better. */
         const val GOAL_FLOOR_MIN_GAIN: Int = 10
 
+        /** Excess Guts threshold above which Guts offsets Long-goal Stamina requirements. */
+        const val GOAL_FLOOR_GUTS_BASELINE: Int = 350
+
+        /** Cap on effective Stamina credited from excess Guts so high Guts never removes Stamina safety completely. */
+        const val GOAL_FLOOR_GUTS_MAX_CREDIT: Int = 150
+
+        /** Minimum turns before a 3000m+ goal at which Summer Camp's Lv5 board outweighs an empty Stamina override. */
+        const val GOAL_FLOOR_SUMMER_CAMP_FAR_TURNS: Int = 10
+
+        /**
+         * Effective Stamina against a 3000m+ goal floor, crediting 25% of Guts above [GOAL_FLOOR_GUTS_BASELINE]
+         * (capped at [GOAL_FLOOR_GUTS_MAX_CREDIT]). Low-Guts builds (`guts <= 350`) receive zero credit, and
+         * unread/non-positive Stamina (`stamina <= 0`) fails closed and returns [stamina] with zero Guts credit.
+         */
+        fun effectiveStaminaForGoalFloor(stamina: Int, guts: Int): Int {
+            if (stamina <= 0) return stamina
+            val excessGuts = (guts - GOAL_FLOOR_GUTS_BASELINE).coerceAtLeast(0)
+            val credit = (excessGuts / 4).coerceAtMost(GOAL_FLOOR_GUTS_MAX_CREDIT)
+            return stamina + credit
+        }
+
         /** Mirrors the scoring-mode branch in [analyzeTrainings]: Year 2+ ratio scoring, not the Junior friendship or the Unity Cup gauge mode. */
         fun usesStatEfficiencyScoring(scenario: String, date: GameDate): Boolean =
             !(scenario == "Unity Cup" && date.year < DateYear.SENIOR) && !(date.bIsPreDebut || date.year == DateYear.JUNIOR)
 
         /**
-         * The STAMINA option to take instead of [best] when [config] carries a long-goal floor the trainee is under, in a
-         * Year-2+ scoring mode, and STAMINA passed the failure gate (it is in [trainingScores]) with a main gain of at least
-         * [GOAL_FLOOR_MIN_GAIN]; null keeps [best]. A post-score rule like the Trackblazer C3 rescue: a deck with Speed
-         * rainbows on most turns doubles the Speed score, which no target ratio outweighs, and a 3000m+ goal reached short
-         * on Stamina ends the career.
+         * For GM, retain a safe winner or choose the highest scoring admitted offer reaching the ramped
+         * floor on displayed gains. With no safe alternative (or outside GM), keep the prior minimum-gain
+         * Stamina rescue. A null result leaves the original pick intact.
          */
         fun goalFloorOverride(config: TrainingConfig, trainingScores: Map<TrainingOption, Double>, best: TrainingOption?): TrainingOption? {
             if (config.scenario == "Trackblazer") return null
             val floor = config.longGoalStaminaFloor ?: return null
             if (!usesStatEfficiencyScoring(config.scenario, config.currentDate)) return null
+            val rawStamina = config.currentStats[StatName.STAMINA] ?: 0
+            val effectiveStamina =
+                if (GrandmastersScenario.matches(config.scenario)) {
+                    effectiveStaminaForGoalFloor(
+                        stamina = rawStamina,
+                        guts = config.currentStats[StatName.GUTS] ?: 0,
+                    )
+                } else {
+                    rawStamina
+                }
+            if (effectiveStamina >= floor.floor) return null
+            // Scores contain only offers admitted by the existing risk gate. Keep hint priority if already safe.
+            if (GrandmastersScenario.matches(config.scenario) && best != null && rawStamina > 0) {
+                val protectCamp = config.currentDate.isSummer() &&
+                    floor.nearestGoalTurn - config.currentDate.day >= GOAL_FLOOR_SUMMER_CAMP_FAR_TURNS &&
+                    (best.numRainbow > 0 || best.relationshipBars.size >= 2)
+                val safe = trainingScores.filter { (offer, score) ->
+                    score.isFinite() && projectsToFloor(config, offer, floor.floor) &&
+                        !(protectCamp && offer.name == StatName.STAMINA && offer.relationshipBars.isEmpty() && offer != best)
+                }
+                if (best in safe) return null
+                safe.maxByOrNull { it.value }?.let { return it.key }
+            }
             if (best?.name == StatName.STAMINA) return null
-            if ((config.currentStats[StatName.STAMINA] ?: 0) >= floor.floor) return null
             if (StatName.STAMINA in config.blacklist) return null
             val stamina = trainingScores.keys.firstOrNull { it.name == StatName.STAMINA } ?: return null
-            return stamina.takeIf { (it.statGains[StatName.STAMINA] ?: 0) >= GOAL_FLOOR_MIN_GAIN }
+            if ((stamina.statGains[StatName.STAMINA] ?: 0) < GOAL_FLOOR_MIN_GAIN) return null
+            // Do not hijack a Summer Camp rainbow or multi-support Lv5 facility with an empty 0-support Stamina
+            // click when the long goal is still 10+ turns away (e.g. Senior Tenno Sho Spring during Classic Summer).
+            val turnsUntilGoal = floor.nearestGoalTurn - config.currentDate.day
+            if (
+                GrandmastersScenario.matches(config.scenario) &&
+                config.currentDate.isSummer() &&
+                turnsUntilGoal >= GOAL_FLOOR_SUMMER_CAMP_FAR_TURNS &&
+                stamina.relationshipBars.isEmpty() &&
+                best != null &&
+                (best.numRainbow > 0 || best.relationshipBars.size >= 2)
+            ) {
+                return null
+            }
+            return if (!GrandmastersScenario.matches(config.scenario)) stamina else stamina.takeIf { trainingScores[it]?.isFinite() == true && it.failureChance >= 0 && it.skipReason == null }
+        }
+
+        private fun projectsToFloor(config: TrainingConfig, offer: TrainingOption, floor: Int): Boolean {
+            if (offer.name in config.blacklist || offer.failureChance < 0 || offer.skipReason != null) return false
+            val stamina = config.currentStats[StatName.STAMINA] ?: return false
+            if (stamina <= 0) return false
+            val guts = config.currentStats[StatName.GUTS] ?: 0
+            return effectiveStaminaForGoalFloor(
+                stamina + (offer.statGains[StatName.STAMINA] ?: 0),
+                if (guts > 0) guts + (offer.statGains[StatName.GUTS] ?: 0) else 0,
+            ) >= floor
         }
 
         /** Fewest turns before the goal at which the floor still rests: a rest the turn before leaves no turn to train the Stamina. */
@@ -1241,9 +1377,24 @@ class Training(private val game: Game, private val campaign: Campaign) {
             if (config.scenario == "Trackblazer") return false
             val floor = config.longGoalStaminaFloor ?: return false
             if (best == null || best.name == StatName.STAMINA) return false
+            if (GrandmastersScenario.matches(config.scenario) && projectsToFloor(config, best, floor.floor)) return false
             if (!usesStatEfficiencyScoring(config.scenario, config.currentDate)) return false
-            if (floor.nearestGoalTurn - config.currentDate.day < GOAL_FLOOR_REST_MIN_TURNS) return false
-            if ((config.currentStats[StatName.STAMINA] ?: 0) >= floor.floor) return false
+            val turnsUntilGoal = floor.nearestGoalTurn - config.currentDate.day
+            if (turnsUntilGoal < GOAL_FLOOR_REST_MIN_TURNS) return false
+            if (GrandmastersScenario.matches(config.scenario) && config.currentDate.isSummer() && turnsUntilGoal >= GOAL_FLOOR_SUMMER_CAMP_FAR_TURNS) {
+                return false
+            }
+            val rawStamina = config.currentStats[StatName.STAMINA] ?: 0
+            val effectiveStamina =
+                if (GrandmastersScenario.matches(config.scenario)) {
+                    effectiveStaminaForGoalFloor(
+                        stamina = rawStamina,
+                        guts = config.currentStats[StatName.GUTS] ?: 0,
+                    )
+                } else {
+                    rawStamina
+                }
+            if (effectiveStamina >= floor.floor) return false
             if (StatName.STAMINA in config.blacklist) return false
             val stamina = skippedStamina?.takeIf { it.name == StatName.STAMINA } ?: return false
             if (stamina.skipReason?.startsWith(SKIP_HIGH_FAILURE_CHANCE) != true) return false
@@ -1268,6 +1419,36 @@ class Training(private val game: Game, private val campaign: Campaign) {
         }
 
         /**
+         * Ratio-based stat completion multiplier shared by Year 2+ stat-efficiency scoring and
+         * Grandmasters Layer 2 score-unit calibration.
+         */
+        internal fun ratioMultiplierForCompletion(completionPercent: Double): Double =
+            when {
+                completionPercent < 30.0 -> 5.0 // Severely behind.
+                completionPercent < 50.0 -> 4.0 // Significantly behind.
+                completionPercent < 70.0 -> 3.0 // Moderately behind.
+                completionPercent < 90.0 -> 2.0 // Slightly behind.
+                completionPercent < 110.0 -> 1.0 // At target.
+                completionPercent < 130.0 -> 0.5 // Slightly over.
+                else -> 0.3 // Well over.
+            }
+
+        /**
+         * Smooth completion-ratio multiplier for Grandmasters Year 2+ stat-efficiency scoring.
+         * Removes discontinuous step cliffs (e.g. 49.9% -> 4.0x vs 70.1% -> 2.0x) that allowed
+         * single rainbows on a lagging stat to outscore +100 double rainbows on an ahead stat,
+         * while preserving the 5.0x..2.0x scale of [ratioMultiplierForCompletion] so Layer 2
+         * economic and goddess-policy deltas stay calibrated in exact proportion.
+         */
+        internal fun gmRatioMultiplierForCompletion(completionPercent: Double): Double =
+            when {
+                completionPercent < 100.0 -> (5.0 - 3.0 * (completionPercent.coerceAtLeast(0.0) / 100.0)).coerceAtLeast(2.0)
+                completionPercent < 110.0 -> 1.0
+                completionPercent < 130.0 -> 0.5
+                else -> 0.3
+            }
+
+        /**
          * Calculate the stat efficiency score based on the ratio completion toward targets.
          *
          * This method treats stat targets as desired ratios and scores training based on how well it balances the overall stat distribution.
@@ -1278,6 +1459,22 @@ class Training(private val game: Game, private val campaign: Campaign) {
          */
         fun calculateStatEfficiencyScore(config: TrainingConfig, training: TrainingOption): Double {
             var score = 0.0
+
+            val isGrandmasters = GrandmastersScenario.matches(config.scenario)
+            val gmMinCoreCompletion: Double? =
+                if (isGrandmasters) {
+                    val coreStats =
+                        config.statPrioritization
+                            .take(minOf(4, config.statPrioritization.size))
+                            .filter { (config.statTargets[it] ?: 0) > 0 }
+                    coreStats.minOfOrNull { stat ->
+                        val cur = config.currentStats[stat] ?: 0
+                        val tgt = config.statTargets[stat] ?: 1
+                        (cur.toDouble() / tgt) * 100.0
+                    }
+                } else {
+                    null
+                }
 
             for (statName in StatName.entries) {
                 val currentStat = config.currentStats[statName] ?: 0
@@ -1292,54 +1489,61 @@ class Training(private val game: Game, private val campaign: Campaign) {
 
                     // Ratio-based multiplier: Stats furthest behind get the highest priority.
                     val ratioMultiplier =
-                        when {
-                            completionPercent < 30.0 -> 5.0
-
-                            // Severely behind.
-                            completionPercent < 50.0 -> 4.0
-
-                            // Significantly behind.
-                            completionPercent < 70.0 -> 3.0
-
-                            // Moderately behind.
-                            completionPercent < 90.0 -> 2.0
-
-                            // Slightly behind.
-                            completionPercent < 110.0 -> 1.0
-
-                            // At target.
-                            completionPercent < 130.0 -> 0.5
-
-                            // Slightly over.
-                            else -> 0.3 // Well over.
+                        if (isGrandmasters) {
+                            gmRatioMultiplierForCompletion(completionPercent)
+                        } else {
+                            ratioMultiplierForCompletion(completionPercent)
                         }
 
                     // Priority-based tiebreaker (only applies when completion is similar).
-                    // Find the completion percentage of the highest priority stat for comparison.
-                    val highestPriorityStat: StatName? = config.statPrioritization.firstOrNull()
-                    val highestPriorityCompletion =
-                        if (highestPriorityStat != null) {
-                            val hpCurrent = config.currentStats[highestPriorityStat] ?: 0
-                            val hpTarget = config.statTargets[highestPriorityStat] ?: 1
-                            (hpCurrent.toDouble() / hpTarget) * 100.0
-                        } else {
-                            completionPercent
-                        }
-
-                    // Only apply priority bonus if this stat's completion is within 10% of highest priority stat.
+                    // In Grandmasters, anchor the tiebreaker to the lagging core-stat frontier so
+                    // an already-ahead #1 stat (e.g. 3-Speed deck Speed at 65% vs Stamina at 41%)
+                    // never keeps an unconditional 1.5x while penalizing lagging stats down to 1.0x.
                     val priorityMultiplier =
-                        if (priorityIndex != -1 && kotlin.math.abs(completionPercent - highestPriorityCompletion) <= 10.0) {
-                            1.0 + (0.1 * (config.statPrioritization.size - priorityIndex))
+                        if (isGrandmasters && gmMinCoreCompletion != null) {
+                            if (priorityIndex != -1 && completionPercent <= gmMinCoreCompletion + 10.0) {
+                                1.0 + (0.08 * (config.statPrioritization.size - priorityIndex))
+                            } else {
+                                1.0
+                            }
                         } else {
-                            1.0
+                            val highestPriorityStat: StatName? = config.statPrioritization.firstOrNull()
+                            val highestPriorityCompletion =
+                                if (highestPriorityStat != null) {
+                                    val hpCurrent = config.currentStats[highestPriorityStat] ?: 0
+                                    val hpTarget = config.statTargets[highestPriorityStat] ?: 1
+                                    (hpCurrent.toDouble() / hpTarget) * 100.0
+                                } else {
+                                    completionPercent
+                                }
+                            if (priorityIndex != -1 && kotlin.math.abs(completionPercent - highestPriorityCompletion) <= 10.0) {
+                                1.0 + (0.1 * (config.statPrioritization.size - priorityIndex))
+                            } else {
+                                1.0
+                            }
                         }
 
                     // Level-based amplifier on the primary stat's contribution; see [levelBoostMultiplier].
-                    val levelMultiplier =
+                    // In Grandmasters, taper the level boost smoothly to 1.0 as the stat pulls ahead of
+                    // the lagging core frontier (0..10% lead) or approaches soft cap (>= 1200 / >= 80%),
+                    // preventing a Lv5 Speed facility from starving Lv1-2 Stamina.
+                    val rawLevelMultiplier =
                         if (config.enableTrainingLevelWeighting && statName == training.name && priorityIndex != -1) {
                             levelBoostMultiplier(priorityIndex + 1, training.trainingLevel)
                         } else {
                             1.0
+                        }
+                    val levelMultiplier =
+                        if (isGrandmasters && gmMinCoreCompletion != null && rawLevelMultiplier > 1.0) {
+                            val levelNeedFactor =
+                                if (currentStat >= SOFT_CAP_STAT_VALUE || completionPercent >= 80.0) {
+                                    0.0
+                                } else {
+                                    (1.0 - (completionPercent - gmMinCoreCompletion).coerceAtLeast(0.0) / 10.0).coerceIn(0.0, 1.0)
+                                }
+                            1.0 + (rawLevelMultiplier - 1.0) * levelNeedFactor
+                        } else {
+                            rawLevelMultiplier
                         }
 
                     // Main stat gain bonus: If training improves its MAIN stat by a large amount, it is most likely an undetected rainbow.
@@ -1494,6 +1698,49 @@ class Training(private val game: Game, private val campaign: Campaign) {
         }
 
         /**
+         * Share of a rainbow winner's score that a non-rainbow hinted option must reach in post-Junior
+         * Grandmasters to override it. Prevents random 0-rainbow `!` hints from stealing Stamina/Speed
+         * rainbows while leaving non-rainbow vs non-rainbow (and rainbow vs rainbow) at 0.75.
+         */
+        const val GM_NON_RAINBOW_HINT_OVER_RAINBOW_MIN_SHARE = 0.88
+
+        /**
+         * Selects the best scored training from [trainingScores], delegating to
+         * [selectBestTrainingWithHintPriority] while disabling skill-hint override strictly on
+         * Grandmasters Junior Year turns (`currentDate.day in 1..24`). Post-Junior Grandmasters
+         * (`day >= 25`) retains [HINT_PRIORITY_MIN_SCORE_SHARE] (0.75) except that a 0-rainbow hinted
+         * facility must reach [GM_NON_RAINBOW_HINT_OVER_RAINBOW_MIN_SHARE] (0.88) to override a
+         * rainbow winner. All non-GM scenarios retain legacy behavior unchanged.
+         */
+        fun selectScoredTraining(
+            config: TrainingConfig,
+            trainingScores: Map<TrainingOption, Double>,
+            enablePrioritizeSkillHints: Boolean,
+        ): TrainingOption? {
+            val isGm = GrandmastersScenario.matches(config.scenario)
+            val effectivePrioritizeHints =
+                enablePrioritizeSkillHints &&
+                    !(isGm && config.currentDate.day in 1..24)
+            if (!effectivePrioritizeHints || !isGm) {
+                return selectBestTrainingWithHintPriority(trainingScores, effectivePrioritizeHints)
+            }
+            val best = trainingScores.maxByOrNull { it.value } ?: return null
+            val bestHinted = trainingScores.filterKeys { it.numSkillHints > 0 }.maxByOrNull { it.value }
+            if (bestHinted != null) {
+                val minShare =
+                    if (best.key.numRainbow > 0 && bestHinted.key.numRainbow == 0) {
+                        GM_NON_RAINBOW_HINT_OVER_RAINBOW_MIN_SHARE
+                    } else {
+                        HINT_PRIORITY_MIN_SCORE_SHARE
+                    }
+                if (best.value <= 0.0 || bestHinted.value >= minShare * best.value) {
+                    return bestHinted.key
+                }
+            }
+            return best.key
+        }
+
+        /**
          * Per-stat runner-up list for a turn's DecisionTracer contest: scored entries first, then gate-filtered ones; [picked] is
          * omitted (null keeps all, for default-fallback branches with no contest winner). A non-finite score is the scorer's
          * hard-exclusion sentinel, so such entries are marked rejected ("excluded (hard penalty)") with no numeric score.
@@ -1562,7 +1809,171 @@ class Training(private val game: Game, private val campaign: Campaign) {
                             option.performanceGains[type]?.let { put(type.displayName, it) }
                         }
                     },
+                gmFragment = option.gmFragment,
+                hasGroupSupport = option.hasGroupSupport,
             )
+
+        /** True when [relationshipBars] includes a group support block (`IconStatBlockGroup`). */
+        internal fun hasGroupSupportBar(relationshipBars: List<CustomImageUtils.BarFillResult>): Boolean =
+            relationshipBars.any { it.isGroupSupport }
+
+        /** Compact single-facility Grandmasters offer token (e.g., `RED(SP)x2+GRP`, `BLUE(?)`, `-`). */
+        internal fun formatGrandmastersOfferToken(fragment: FragmentRead?, hasGroupSupport: Boolean): String {
+            val fragText =
+                if (fragment == null) {
+                    "-"
+                } else {
+                    val statLabel =
+                        when (fragment.stat) {
+                            FragmentStat.SPEED -> "SPD"
+                            FragmentStat.STAMINA -> "STA"
+                            FragmentStat.POWER -> "PWR"
+                            FragmentStat.GUTS -> "GUTS"
+                            FragmentStat.WIT -> "WIT"
+                            FragmentStat.SKILL_POINTS -> "SP"
+                            null -> "?"
+                        }
+                    val doubleSuffix = if (fragment.isDouble) "x2" else ""
+                    "${fragment.color.name}($statLabel)$doubleSuffix"
+                }
+            return if (hasGroupSupport) "$fragText+GRP" else fragText
+        }
+
+        /** Compact per-facility Grandmasters offer summary in canonical `StatName` order for logs. */
+        internal fun formatGrandmastersOffersSummary(optionsByStat: Map<StatName, TrainingOption>): String =
+            StatName.entries
+                .mapNotNull { stat ->
+                    val option = optionsByStat[stat] ?: return@mapNotNull null
+                    "$stat=${formatGrandmastersOfferToken(option.gmFragment, option.hasGroupSupport)}"
+                }
+                .joinToString(" ")
+
+        /**
+         * Applies Grandmasters Layer 2 policy adjustments to [baseScores] strictly when [config] is
+         * Grandmasters and carries a non-null [TrainingConfig.grandmastersContext]. Returns
+         * [baseScores] unmodified for all non-Grandmasters scenarios or when no GM context is set.
+         */
+        internal fun applyGrandmastersScoreAdjustments(
+            config: TrainingConfig,
+            baseScores: Map<TrainingOption, Double>,
+            isJuniorFriendshipMode: Boolean,
+        ): Pair<Map<TrainingOption, Double>, Map<StatName, GrandmastersOfferBreakdown>> {
+            val gmCtx = config.grandmastersContext
+            if (!GrandmastersScenario.matches(config.scenario) || gmCtx == null) {
+                return baseScores to emptyMap()
+            }
+            val statScoreUnit = GrandmastersPolicy.computeStatScoreUnit(config)
+            val adjusted = LinkedHashMap<TrainingOption, Double>(baseScores.size)
+            val breakdowns = LinkedHashMap<StatName, GrandmastersOfferBreakdown>(baseScores.size)
+            // A single unread badge or unreadable failure chance must not put competitors on different
+            // scales; readable non-zero failure chances stay comparable via survival-weighted econ.
+            val comparable = baseScores.all { (offer, score) ->
+                !score.isFinite() || (!isJuniorFriendshipMode && score <= 0.0) ||
+                    (offer.gmFragment != null && offer.failureChance in 0..100)
+            }
+            val rawEconomicDeltas = LinkedHashMap<TrainingOption, Double>(baseScores.size)
+            for ((option, baseScore) in baseScores) {
+                val excluded = !baseScore.isFinite() || (!isJuniorFriendshipMode && baseScore <= 0.0)
+                if (comparable && !excluded) {
+                    rawEconomicDeltas[option] =
+                        GrandmastersPolicy.scoreTrainingEconomicDelta(
+                            ctx = gmCtx,
+                            option = option,
+                            isJuniorFriendshipMode = isJuniorFriendshipMode,
+                            currentStats = config.currentStats,
+                            statTargets = config.statTargets,
+                            statPrioritization = config.statPrioritization,
+                        )
+                }
+            }
+            // Zero-center Year 2+ economic calibration across competing options so it preserves
+            // exact pairwise differences without adding a flat floor that distorts hint-share ratios
+            // or inflating single-option boards.
+            val econBaseline =
+                if (!isJuniorFriendshipMode && rawEconomicDeltas.size >= 2) {
+                    rawEconomicDeltas.values.minOrNull() ?: 0.0
+                } else {
+                    0.0
+                }
+            for ((option, baseScore) in baseScores) {
+                val baseBreakdown =
+                    GrandmastersPolicy.scoreTrainingOffer(
+                        ctx = gmCtx,
+                        option = option,
+                        isJuniorFriendshipMode = isJuniorFriendshipMode,
+                        statScoreUnit = statScoreUnit,
+                    )
+                val rawEcon = rawEconomicDeltas[option]
+                val economicDelta =
+                    when {
+                        rawEcon == null -> 0.0
+                        !isJuniorFriendshipMode && rawEconomicDeltas.size < 2 -> 0.0
+                        else -> (rawEcon - econBaseline).coerceAtLeast(0.0)
+                    }
+                val maxPositiveDelta =
+                    if (!isJuniorFriendshipMode && baseScore.isFinite() && baseScore > 0.0) {
+                        baseScore * GrandmastersPolicy.MAX_POSITIVE_YEAR2_BONUS_SHARE
+                    } else {
+                        Double.POSITIVE_INFINITY
+                    }
+                val breakdown =
+                    GrandmastersPolicy.withEconomicScoreDelta(
+                        breakdown = baseBreakdown,
+                        economicScoreDelta = economicDelta,
+                        alwaysAnnotate = rawEcon != null && rawEcon > 0.0,
+                        maxPositiveScaledDelta = maxPositiveDelta,
+                    )
+                adjusted[option] =
+                    GrandmastersPolicy.adjustTrainingScore(
+                        baseScore = baseScore,
+                        breakdown = breakdown,
+                        isJuniorFriendshipMode = isJuniorFriendshipMode,
+                    )
+                breakdowns[option.name] = breakdown
+            }
+            return adjusted to breakdowns
+        }
+
+        /**
+         * Builds the live [GrandmastersBoardSummary] for deferred Blue/Yellow Divine Wisdom evaluation.
+         * Returns `eligibleCount = 0` when the turn is backing out to recover energy (empty map,
+         * goal-floor rest, or GM weak-Wit recovery) so deferred Blue/Yellow Wisdom is held before spending.
+         */
+        internal fun buildDeferredGrandmastersBoardSummary(
+            forceStat: StatName?,
+            trainingMap: Map<StatName, TrainingOption>,
+            skippedTrainingMap: Map<StatName, TrainingOption>,
+            trainingSelected: StatName?,
+            goalFloorRestThisTurn: Boolean,
+            gmWeakWitRecoveryThisTurn: Boolean,
+            lastGoalFloorOverridden: Boolean,
+            currentStats: Map<StatName, Int>,
+            statTargets: Map<StatName, Int>,
+        ): GrandmastersBoardSummary =
+            if (forceStat == StatName.WIT) {
+                val witOption = trainingMap[StatName.WIT] ?: skippedTrainingMap[StatName.WIT]
+                if (witOption != null) {
+                    GrandmastersPolicy.buildBoardSummary(
+                        eligibleOptions = listOf(witOption),
+                        selected = witOption,
+                        goalFloorOverridden = false,
+                        currentStats = currentStats,
+                        statTargets = statTargets,
+                    )
+                } else {
+                    GrandmastersBoardSummary(eligibleCount = 0)
+                }
+            } else if (trainingMap.isEmpty() || goalFloorRestThisTurn || gmWeakWitRecoveryThisTurn) {
+                GrandmastersBoardSummary(eligibleCount = 0)
+            } else {
+                GrandmastersPolicy.buildBoardSummary(
+                    eligibleOptions = trainingMap.values,
+                    selected = trainingSelected?.let { trainingMap[it] },
+                    goalFloorOverridden = lastGoalFloorOverridden,
+                    currentStats = currentStats,
+                    statTargets = statTargets,
+                )
+            }
 
         /**
          * The skipped training a forced selection may execute: the top-scored one whose failure chance was read. An unread one is
@@ -1601,7 +2012,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
             val potentialStat: Int = currentStat + training.statGains.getOrElse(training.name) { 0 }
             val statCap = getCurrentStatCap(training.name, config)
             val finaleBonus = getFinaleStatBonus(config.currentDate.day, config.scenario)
-            val effectiveStatCap = statCap - 100 - finaleBonus
+            val effectiveStatCap = effectiveStatCapFor(statCap, finaleBonus, config.scenario)
 
             // Skip stats at the absolute cap, allowing SPARK_CAP_HEADROOM above the base cap: a truly capped stat shows +0 gains
             // and scores itself out, while a spark-raised stat keeps training.
@@ -1620,7 +2031,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
                 }
             }
 
-            if (potentialStat >= effectiveStatCap) {
+            if ((!GrandmastersScenario.matches(config.scenario) || config.disableTrainingOnMaxedStat) && potentialStat >= effectiveStatCap) {
                 val canUseAllowance = training.numRainbow > 0 && training.name !in config.statsTrainedOverBuffer
                 if (!canUseAllowance) {
                     return 0.0
@@ -1756,6 +2167,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
          * badge is unread, or when fewer than 2 tree slots remain free.
          */
         fun calculateGrandmastersFragmentMultiplier(config: TrainingConfig, training: TrainingOption): Double {
+            if (config.grandmastersContext != null) return 1.0
             if (config.currentDate.year <= DateYear.JUNIOR) return 1.0
             val ctx = config.grandmastersFragments ?: return 1.0
             val badge = ctx.badges[training.name] ?: return 1.0
@@ -2142,6 +2554,8 @@ class Training(private val game: Game, private val campaign: Campaign) {
 
         // List to store all training analysis results for parallel processing.
         val analysisResults = mutableListOf<TrainingAnalysisResult>()
+        val isGrandmasters = GrandmastersScenario.matches(game.scenario)
+        val gmFragmentAccumulator = GrandmastersTrainingFragmentAccumulator()
 
         // Speed is read first: a value still unreadable after the recovery below means the bot is not on the Training screen.
         // A single-training read does not know the selected facility yet and switched no tab, so it keeps the whole bottom half.
@@ -2271,6 +2685,20 @@ class Training(private val game: Game, private val campaign: Campaign) {
             }
             if (GrandmastersScenario.matches(game.scenario)) {
                 campaign.onTrainingFacilityAnalyzed(statName, StatName.entries.indexOf(statName), sourceBitmap)
+            }
+
+            if (isGrandmasters) {
+                // Read all five facility fragment badges off the already-captured settled frame and merge across
+                // tab switches so the initially-selected tab recovers its stat icon once another tab is tapped.
+                val frameSampler = SparkPixelSampler { x, y -> sourceBitmap.getPixel(x, y) }
+                val frameFragments =
+                    readGrandmastersTrainingFragments(
+                        sampler = frameSampler,
+                        width = sourceBitmap.width,
+                        height = sourceBitmap.height,
+                        selectedIndex = statName.ordinal,
+                    )
+                gmFragmentAccumulator.addFrame(frameFragments, selectedStat = statName)
             }
 
             // For Unity Cup in parallel mode, run Spirit Explosion Gauge analysis synchronously before moving to next training.
@@ -2443,6 +2871,11 @@ class Training(private val game: Game, private val campaign: Campaign) {
 
                 applyContextualStatGainBoost(result)
                 MessageLog.i(TAG, "[TRAINING] Contextually boosted results: ${result.statGains.toSortedMap(compareBy { it.ordinal })}")
+                if (isGrandmasters) {
+                    result.gmFragment = gmFragmentAccumulator.resolve()[result.name]
+                    result.hasGroupSupport = hasGroupSupportBar(result.relationshipBars)
+                    if (result.hasGroupSupport) campaign.onGroupSupportObserved()
+                }
 
                 // Determine which failure chance threshold to use.
                 val effectiveFailureChance =
@@ -2494,8 +2927,13 @@ class Training(private val game: Game, private val campaign: Campaign) {
                         numSkillHints = result.numSkillHints,
                         trainingLevel = result.trainingLevel,
                         performanceGains = result.performanceGains,
+                        gmFragment = result.gmFragment,
+                        hasGroupSupport = result.hasGroupSupport,
                     )
                 trainingMap[result.name] = newTraining
+                if (isGrandmasters) {
+                    MessageLog.i(TAG, "[TRAINING] [GM_OFFERS] ${formatGrandmastersOffersSummary(mapOf(newTraining.name to newTraining))}")
+                }
                 return@runTrainingFacilityScan false
             } else {
                 // For parallel processing, store result for later processing.
@@ -2538,8 +2976,14 @@ class Training(private val game: Game, private val campaign: Campaign) {
             throwIfStopped()
 
             // Apply secondary stat gain boosts based on context for all results before caching.
+            val mergedGmFragments = if (isGrandmasters) gmFragmentAccumulator.resolve() else emptyMap()
             for (result in analysisResults) {
                 applyContextualStatGainBoost(result)
+                if (isGrandmasters) {
+                    result.gmFragment = mergedGmFragments[result.name]
+                    result.hasGroupSupport = hasGroupSupportBar(result.relationshipBars)
+                    if (result.hasGroupSupport) campaign.onGroupSupportObserved()
+                }
             }
 
             normalizeFailureChances(analysisResults)
@@ -2585,9 +3029,16 @@ class Training(private val game: Game, private val campaign: Campaign) {
         skippedTrainingMap.clear()
 
         // Process results and output logs in training order.
+        val isGrandmasters = isGrandmastersScenario(game)
+        val currentStatsSnapshot = if (isGrandmasters) currentStatsOrEmpty(campaign) else emptyMap()
         for (result in results) {
-            // Check if risky training logic should apply based on main stat gain.
-            val mainStatGain: Int = result.statGains[result.name] ?: 0
+            // Check if risky training logic should apply based on effective gain (GM) or main stat gain.
+            val mainStatGain: Int =
+                if (isGrandmasters) {
+                    effectiveRiskyStatGain(result.name, result.statGains, currentStatsSnapshot, riskyTrainingMinStatGain)
+                } else {
+                    result.statGains[result.name] ?: 0
+                }
             val effectiveFailureChance =
                 effectiveFailureChanceLimit(
                     mainStatGain = mainStatGain,
@@ -2633,6 +3084,8 @@ class Training(private val game: Game, private val campaign: Campaign) {
                         numSkillHints = result.numSkillHints,
                         trainingLevel = result.trainingLevel,
                         skipReason = skipReason,
+                        gmFragment = result.gmFragment,
+                        hasGroupSupport = result.hasGroupSupport,
                     )
                 skippedTrainingMap[result.name] = skippedTraining
                 continue
@@ -2658,6 +3111,8 @@ class Training(private val game: Game, private val campaign: Campaign) {
                         numSkillHints = result.numSkillHints,
                         trainingLevel = result.trainingLevel,
                         skipReason = "low gain with charm",
+                        gmFragment = result.gmFragment,
+                        hasGroupSupport = result.hasGroupSupport,
                     )
                 skippedTrainingMap[result.name] = skippedTraining
                 continue
@@ -2696,6 +3151,8 @@ class Training(private val game: Game, private val campaign: Campaign) {
                             numSkillHints = result.numSkillHints,
                             trainingLevel = result.trainingLevel,
                             skipReason = "irregular: not admitted",
+                            gmFragment = result.gmFragment,
+                            hasGroupSupport = result.hasGroupSupport,
                         )
                     skippedTrainingMap[result.name] = skippedTraining
                     continue
@@ -2716,10 +3173,30 @@ class Training(private val game: Game, private val campaign: Campaign) {
                     numSkillHints = result.numSkillHints,
                     trainingLevel = result.trainingLevel,
                     performanceGains = result.performanceGains,
+                    gmFragment = result.gmFragment,
+                    hasGroupSupport = result.hasGroupSupport,
                 )
             trainingMap[result.name] = newTraining
         }
+
+        if (isGrandmastersScenario(game) && results.isNotEmpty()) {
+            val allOptions = LinkedHashMap<StatName, TrainingOption>(StatName.entries.size)
+            for (stat in StatName.entries) {
+                (trainingMap[stat] ?: skippedTrainingMap[stat])?.let { allOptions[stat] = it }
+            }
+            if (allOptions.isNotEmpty()) {
+                MessageLog.i(TAG, "[TRAINING] [GM_OFFERS] ${formatGrandmastersOffersSummary(allOptions)}")
+            }
+        }
     }
+
+    /** Null-safe scenario check for `processAnalysisResults` and `exceedsFailureThreshold`, which reflection-based tests invoke on Unsafe-allocated instances. */
+    private fun isGrandmastersScenario(activeGame: Game?): Boolean =
+        activeGame != null && GrandmastersScenario.matches(activeGame.scenario)
+
+    /** Null-safe stats snapshot for Unsafe-allocated test instances whose `campaign` or `trainee` may be uninitialized. */
+    private fun currentStatsOrEmpty(activeCampaign: Campaign?): Map<StatName, Int> =
+        activeCampaign?.trainee?.stats?.asMap().orEmpty()
 
     /**
      * Runs where a read completes: marks it [analysisCompleted], sets [needsEnergyRecovery] when Speed's first read was over every
@@ -2789,7 +3266,12 @@ class Training(private val game: Game, private val campaign: Campaign) {
     /** True when [statName] in [trainingMap] or [skippedTrainingMap] has a failure chance above the active limit. */
     internal fun exceedsFailureThreshold(statName: StatName): Boolean {
         val option = trainingMap[statName] ?: skippedTrainingMap[statName] ?: return false
-        val mainStatGain = option.statGains[statName] ?: 0
+        val mainStatGain =
+            if (isGrandmastersScenario(game)) {
+                effectiveRiskyStatGain(statName, option.statGains, currentStatsOrEmpty(campaign), riskyTrainingMinStatGain)
+            } else {
+                option.statGains[statName] ?: 0
+            }
         return exceedsFailureThreshold(
             failureChance = option.failureChance,
             mainStatGain = mainStatGain,
@@ -2830,8 +3312,15 @@ class Training(private val game: Game, private val campaign: Campaign) {
      * @param allowGoalFloorRest If true, [goalFloorRest] may return null and leave [goalFloorRestPending] set; only [handleTrainingWithOutcome] acts on it.
      * @return The name of the recommended training option, or null if no suitable option is found.
      */
-    fun recommendTraining(forceSelection: Boolean = false, isIrregularEvaluation: Boolean = false, allowGoalFloorRest: Boolean = false): StatName? {
+    fun recommendTraining(
+        forceSelection: Boolean = false,
+        isIrregularEvaluation: Boolean = false,
+        allowGoalFloorRest: Boolean = false,
+        allowGmWeakWitRecovery: Boolean = false,
+    ): StatName? {
         goalFloorRestPending = false
+        gmWeakWitRecoveryPending = false
+        lastGoalFloorOverridden = false
 
         // Build skillHintsPerLocation from the training map.
         val skillHintsPerLocation: Map<StatName, Int> = StatName.entries.associateWith { trainingMap[it]?.numSkillHints ?: 0 }
@@ -2871,18 +3360,29 @@ class Training(private val game: Game, private val campaign: Campaign) {
             )
         }
 
-        // Grandmasters: fetch this turn's fragment badges and free tree slots for Year 2+ scoring.
-        val grandmastersFragments = campaign.grandmastersFragmentContext()
-        if (grandmastersFragments != null) {
-            MessageLog.i(TAG, formatGrandmastersFragmentsLog(grandmastersFragments))
-        }
+        val currentStatsMap = campaign.trainee.stats.asMap()
+        val statTargetsMap = campaign.trainee.getStatTargetsByDistance()
+        val gmPolicyContext =
+            if (GrandmastersScenario.matches(game.scenario)) {
+                campaign.grandmastersPolicyContext(currentStats = currentStatsMap, statTargets = statTargetsMap)
+            } else {
+                null
+            }
+        val grandmastersFragments =
+            if (gmPolicyContext == null) {
+                campaign.grandmastersFragmentContext()?.also {
+                    MessageLog.i(TAG, formatGrandmastersFragmentsLog(it))
+                }
+            } else {
+                null
+            }
 
         // Build a TrainingConfig using the current game state for use with companion object scoring functions.
         val trainingConfig =
             TrainingConfig(
-                currentStats = campaign.trainee.stats.asMap(),
+                currentStats = currentStatsMap,
                 statPrioritization = statPrioritization,
-                statTargets = campaign.trainee.getStatTargetsByDistance(),
+                statTargets = statTargetsMap,
                 currentDate = campaign.date,
                 scenario = game.scenario,
                 enableRainbowTrainingBonus = enableRainbowTrainingBonus,
@@ -2897,38 +3397,94 @@ class Training(private val game: Game, private val campaign: Campaign) {
                 grandConcertPoints = grandConcertPoints,
                 longGoalStaminaFloor = resolveLongGoalStaminaFloor(),
                 grandmastersFragments = grandmastersFragments,
+                grandmastersContext = gmPolicyContext,
             )
 
         // Compute scores and determine the best training option.
         val scoringMode: String
-        val trainingScores: Map<TrainingOption, Double>
-        val skippedScores: Map<TrainingOption, Double>
+        val baseTrainingScores: Map<TrainingOption, Double>
+        val baseSkippedScores: Map<TrainingOption, Double>
+        val isJuniorFriendshipMode: Boolean
         if (game.scenario == "Unity Cup" && campaign.date.year < DateYear.SENIOR) {
             // Unity Cup (Year < 3): Use Spirit Explosion Gauge priority system.
             scoringMode = "Unity Cup (Spirit Gauge)"
-            trainingScores = trainingMap.values.associateWith { scoreUnityCupTraining(trainingConfig, it) }
-            skippedScores = skippedTrainingMap.values.associateWith { scoreUnityCupTraining(trainingConfig, it) }
+            isJuniorFriendshipMode = false
+            baseTrainingScores = trainingMap.values.associateWith { scoreUnityCupTraining(trainingConfig, it) }
+            baseSkippedScores = skippedTrainingMap.values.associateWith { scoreUnityCupTraining(trainingConfig, it) }
         } else if (campaign.date.bIsPreDebut || campaign.date.year == DateYear.JUNIOR) {
             // Junior Year: Focus on building relationship bars.
             scoringMode = "Friendship (Pre-Debut/Junior)"
-            trainingScores = trainingMap.values.associateWith { scoreFriendshipTraining(it, trainingConfig.scenario) }
-            skippedScores = skippedTrainingMap.values.associateWith { scoreFriendshipTraining(it, trainingConfig.scenario) }
+            isJuniorFriendshipMode = true
+            baseTrainingScores = trainingMap.values.associateWith { scoreFriendshipTraining(it, trainingConfig.scenario) }
+            baseSkippedScores = skippedTrainingMap.values.associateWith { scoreFriendshipTraining(it, trainingConfig.scenario) }
         } else {
             // For Year 2+ as a fallback, use ratio-based stat efficiency scoring.
             scoringMode = "Stat Efficiency (Year 2+)"
-            trainingScores = trainingMap.values.associateWith { calculateRawTrainingScore(trainingConfig, it) }
-            skippedScores = skippedTrainingMap.values.associateWith { calculateRawTrainingScore(trainingConfig, it) }
+            isJuniorFriendshipMode = false
+            baseTrainingScores = trainingMap.values.associateWith { calculateRawTrainingScore(trainingConfig, it) }
+            baseSkippedScores = skippedTrainingMap.values.associateWith { calculateRawTrainingScore(trainingConfig, it) }
         }
 
-        // Skill-hint priority is applied after mode scoring so it holds in every mode (the Friendship and Unity Cup scorers don't read hints;
-        // Year-2+ adds only a small bonus via calculateMiscScore). trainingScores holds only gate-passing trainings. See issue #372.
-        val scored: TrainingOption? = selectBestTrainingWithHintPriority(trainingScores, enablePrioritizeSkillHints)
+        val (trainingScores, gmTrainingBreakdowns) =
+            applyGrandmastersScoreAdjustments(trainingConfig, baseTrainingScores, isJuniorFriendshipMode)
+        val (skippedScores, _) =
+            applyGrandmastersScoreAdjustments(trainingConfig, baseSkippedScores, isJuniorFriendshipMode)
+        if (gmTrainingBreakdowns.isNotEmpty()) {
+            val summary =
+                StatName.entries.mapNotNull { stat ->
+                    val b = gmTrainingBreakdowns[stat] ?: return@mapNotNull null
+                    val opt = trainingMap[stat] ?: return@mapNotNull null
+                    val base = baseTrainingScores[opt]
+                    val adj = trainingScores[opt]
+                    val scoreShift =
+                        if (base != null && adj != null && base.isFinite() && adj.isFinite()) {
+                            String.format(Locale.US, "%.2f->%.2f", base, adj)
+                        } else {
+                            "excl"
+                        }
+                    "$stat($scoreShift,${b.decisionReason})"
+                }.joinToString(" | ")
+            if (summary.isNotEmpty()) {
+                MessageLog.i(TAG, "[TRAINING] [GM_POLICY] $summary")
+            }
+        }
+
+        // Apply hint priority after scoring, except in GM Junior. Only gate-passing offers compete (#372).
+        val scored: TrainingOption? = selectScoredTraining(trainingConfig, trainingScores, enablePrioritizeSkillHints)
         val goalFloorPick: TrainingOption? = goalFloorOverride(trainingConfig, trainingScores, scored)
+        lastGoalFloorOverridden = goalFloorPick != null
         val gatePassingBest: TrainingOption? = goalFloorPick ?: scored
         goalFloorRestPending =
             allowGoalFloorRest && goalFloorRestFailedDay != campaign.date.day &&
             goalFloorRest(trainingConfig, skippedTrainingMap[StatName.STAMINA], gatePassingBest, campaign.trainee.energy)
-        val best: TrainingOption? = if (goalFloorRestPending) null else gatePassingBest
+        val gmWeakWitRecoveryDecision =
+            if (allowGmWeakWitRecovery && !goalFloorRestPending && gatePassingBest != null) {
+                GrandmastersPolicy.evaluateWeakWitRecovery(
+                    config = trainingConfig,
+                    eligibleOptions = trainingMap.values,
+                    skippedOptions = skippedTrainingMap.values,
+                    selected = gatePassingBest,
+                    selectedScore = trainingScores[gatePassingBest] ?: 0.0,
+                    energy = campaign.trainee.energy,
+                    restrictedStats = restrictedTrainingNames,
+                    forceSelection = forceSelection,
+                    recoveryFailedToday = gmWeakWitRecoveryFailedDay == campaign.date.day || goalFloorRestFailedDay == campaign.date.day,
+                )
+            } else {
+                null
+            }
+        gmWeakWitRecoveryPending = gmWeakWitRecoveryDecision?.shouldRecover == true
+        val best: TrainingOption? = if (goalFloorRestPending || gmWeakWitRecoveryPending) null else gatePassingBest
+        if (gmWeakWitRecoveryPending && gmWeakWitRecoveryDecision != null) {
+            val blocked = gmWeakWitRecoveryDecision.highFailurePhysicals.joinToString(",")
+            MessageLog.i(
+                TAG,
+                "[TRAINING] [GM_RECOVERY] day=${campaign.date.day} energy=${campaign.trainee.energy} " +
+                    "reason=${gmWeakWitRecoveryDecision.reason} witGain=${gmWeakWitRecoveryDecision.spdPlusWitGain} " +
+                    "sup=${gmWeakWitRecoveryDecision.supportCount} rainbow=${gmWeakWitRecoveryDecision.numRainbow} " +
+                    "blocked=[$blocked] -> recoverEnergy",
+            )
+        }
         if (goalFloorRestPending) {
             trainingConfig.longGoalStaminaFloor?.let { floor ->
                 val skippedStamina = skippedTrainingMap[StatName.STAMINA]
@@ -2947,7 +3503,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
                     TAG,
                     "[TRAINING] [GOAL_FLOOR] ${floor.raceName} ${floor.distanceMeters}m at turn ${floor.goalTurn}: Stamina " +
                         "${trainingConfig.currentStats[StatName.STAMINA] ?: 0} is below the floor ${floor.floor} (full ${floor.fullFloor}), " +
-                        "taking STAMINA (+${goalFloorPick.statGains[StatName.STAMINA] ?: 0}) over ${scored?.name} " +
+                        "taking ${goalFloorPick.name} (+${goalFloorPick.statGains[StatName.STAMINA] ?: 0} STA, +${goalFloorPick.statGains[StatName.GUTS] ?: 0} GUTS) over ${scored?.name} " +
                         "(+${scored?.let { it.statGains[it.name] } ?: 0}).",
                 )
             }
@@ -2961,13 +3517,17 @@ class Training(private val game: Game, private val campaign: Campaign) {
         // recording is enabled); the null-safe call skips the allocation otherwise.
         val tracer = campaign.decisionTracer
 
-        if (goalFloorRestPending) {
+        if (goalFloorRestPending || gmWeakWitRecoveryPending) {
             lastSelectionSource = SelectionSource.ANALYSIS
             tracer?.recordTrainingSelection(
                 selected = null,
                 source = SelectionSource.ANALYSIS,
-                reason = "goal floor: Stamina under ${trainingConfig.longGoalStaminaFloor?.floor} for ${trainingConfig.longGoalStaminaFloor?.raceName} " +
-                    "and over the failure chance limit, resting instead of ${gatePassingBest?.name}",
+                reason = if (goalFloorRestPending) {
+                    "goal floor: Stamina under ${trainingConfig.longGoalStaminaFloor?.floor} for ${trainingConfig.longGoalStaminaFloor?.raceName} " +
+                        "and over the failure chance limit, resting instead of ${gatePassingBest?.name}"
+                } else {
+                    "gm weak-Wit recovery (${gmWeakWitRecoveryDecision?.reason}): energy=${campaign.trainee.energy}"
+                },
                 runnerUps = buildTracerRunnerUps(trainingScores, skippedScores, picked = null),
             )
             return null
@@ -3354,6 +3914,11 @@ class Training(private val game: Game, private val campaign: Campaign) {
         if (training.numSkillHints > 0) {
             sb.appendLine("  -> Skill hints: ${training.numSkillHints}")
         }
+
+        // Print Grandmasters fragment / group support observations when present.
+        if (training.gmFragment != null || training.hasGroupSupport) {
+            sb.appendLine("  -> Grandmasters offer: ${formatGrandmastersOfferToken(training.gmFragment, training.hasGroupSupport)}")
+        }
     }
 
     /**
@@ -3435,12 +4000,95 @@ class Training(private val game: Game, private val campaign: Campaign) {
                     MessageLog.i(TAG, "[TRAINING] forceStat override active: selecting $forceStat without running recommendTraining.")
                     forceStat
                 } else {
-                    recommendTraining(allowGoalFloorRest = true)
+                    recommendTraining(allowGoalFloorRest = true, allowGmWeakWitRecovery = true)
                 }
-            val goalFloorRestThisTurn = forceStat == null && goalFloorRestPending
+            var goalFloorRestThisTurn = forceStat == null && goalFloorRestPending
+            var gmWeakWitRecoveryThisTurn = forceStat == null && gmWeakWitRecoveryPending
             goalFloorRestPending = false
+            gmWeakWitRecoveryPending = false
 
-            if (trainingMap.isEmpty() || goalFloorRestThisTurn) {
+            // Grandmasters: evaluate any deferred Blue/Yellow Divine Wisdom using the live 5-facility board
+            // (including pre-summer forced Wit turns where forceStat == StatName.WIT).
+            // If absorbed on Main, clear the cache, re-enter Training, and re-analyze so buffed gains are scored.
+            if (GrandmastersScenario.matches(game.scenario) && (forceStat == null || forceStat == StatName.WIT)) {
+                val boardSummary =
+                    buildDeferredGrandmastersBoardSummary(
+                        forceStat = forceStat,
+                        trainingMap = trainingMap,
+                        skippedTrainingMap = skippedTrainingMap,
+                        trainingSelected = trainingSelected,
+                        goalFloorRestThisTurn = goalFloorRestThisTurn,
+                        gmWeakWitRecoveryThisTurn = gmWeakWitRecoveryThisTurn,
+                        lastGoalFloorOverridden = lastGoalFloorOverridden,
+                        currentStats = campaign.trainee.stats.asMap(),
+                        statTargets = campaign.trainee.getStatTargetsByDistance(),
+                    )
+                when (campaign.maybeAbsorbDeferredGrandmastersWisdom(boardSummary)) {
+                    DeferredGrandmastersWisdomOutcome.ABSORBED_ON_MAIN -> {
+                        clearAnalysisCache()
+                        if (ButtonTraining.click(game.imageUtils)) {
+                            game.wait(0.5)
+                            analyzeTrainings()
+                            trainingSelected = if (forceStat != null) forceStat else recommendTraining(allowGoalFloorRest = true, allowGmWeakWitRecovery = true)
+                            goalFloorRestThisTurn = forceStat == null && goalFloorRestPending
+                            gmWeakWitRecoveryThisTurn = forceStat == null && gmWeakWitRecoveryPending
+                            goalFloorRestPending = false
+                            gmWeakWitRecoveryPending = false
+                        } else {
+                            MessageLog.w(TAG, "[WARN] handleTraining:: Could not re-enter Training after absorbing deferred Grandmasters Wisdom.")
+                            MessageLog.v(TAG, "********************")
+                            return TrainingActionOutcome(selectedTraining = null, turnAdvanced = false)
+                        }
+                    }
+
+                    DeferredGrandmastersWisdomOutcome.BACKED_OUT_TO_MAIN_FAILED -> {
+                        clearAnalysisCache()
+                        MessageLog.w(TAG, "[WARN] handleTraining:: Backed out to Main for deferred Grandmasters Wisdom but absorption did not complete; re-evaluating from Main.")
+                        MessageLog.v(TAG, "********************")
+                        return TrainingActionOutcome(selectedTraining = null, turnAdvanced = false)
+                    }
+
+                    DeferredGrandmastersWisdomOutcome.NOT_APPLICABLE,
+                    DeferredGrandmastersWisdomOutcome.HELD_ON_TRAINING,
+                    -> Unit
+                }
+            }
+
+            fun backOutAndRecover() {
+                MessageLog.v(TAG, "[TRAINING] Backing out of Training and returning on the Main screen.")
+                checkTrainingNotStopped { isTrainingStopRequested(BotService.isRunning, StartModule.queueStopRequested, StartModule.queueSkipRequested, Thread.currentThread().isInterrupted) }
+                val attemptedDay = campaign.date.day
+                ButtonBack.click(game.imageUtils)
+                game.wait(1.0)
+                if (campaign.checkMainScreen()) {
+                    if (goalFloorRestThisTurn) {
+                        MessageLog.v(TAG, "[TRAINING] [GOAL_FLOOR] Will recover energy so STAMINA can pass the failure chance limit before the goal race.")
+                    } else if (gmWeakWitRecoveryThisTurn) {
+                        MessageLog.v(TAG, "[TRAINING] [GM_RECOVERY] Will recover energy instead of taking a weak sole Wit training.")
+                    } else if (restrictedTrainingNames.size == StatName.entries.size || (restrictedTrainingNames.size + blacklist.size) >= StatName.entries.size) {
+                        MessageLog.v(TAG, "[TRAINING] Will recover energy due to all available trainings being restricted or blacklisted.")
+                    } else {
+                        MessageLog.v(TAG, "[TRAINING] Will recover energy due to either failure chance was high enough to do so or no failure chances were detected via OCR.")
+                    }
+                    val reason = when {
+                        goalFloorRestThisTurn -> "Stamina under the goal floor and over the failure chance limit."
+                        gmWeakWitRecoveryThisTurn -> "Grandmasters low-energy sole weak Wit recovery."
+                        else -> "No training worth taking this turn."
+                    }
+                    advanced = campaign.recoverEnergy()
+                    if (advanced) campaign.decisionTracer?.recordRecoveryExecuted("RECOVER_ENERGY", reason)
+                } else {
+                    MessageLog.w(TAG, "[WARN] handleTraining:: Could not head back to the Main screen in order to recover energy.")
+                    advanced = false
+                }
+                if (!advanced && goalFloorRestThisTurn) goalFloorRestFailedDay = campaign.date.day
+                if (!advanced && gmWeakWitRecoveryThisTurn) gmWeakWitRecoveryFailedDay = attemptedDay
+            }
+
+            // Deliberate recovery on a nonempty board must not force Wit during T73–76.
+            if (gmWeakWitRecoveryThisTurn) {
+                backOutAndRecover()
+            } else if (trainingMap.isEmpty() || goalFloorRestThisTurn) {
                 // Check if we should force Wit training during the Finale instead of recovering energy.
                 // Always force Wit on the scenario's final training turn (77 in Grandmasters, 75 elsewhere)
                 // since recovering energy on the very last training turn provides zero benefit.
@@ -3478,7 +4126,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
                                 executedTraining = StatName.WIT
                                 advanced = true
                                 campaign.clearUnmovedEnergyRecoveries()
-                                campaign.onTrainingExecuted(StatName.WIT)
+                                campaign.onTrainingExecuted(StatName.WIT, trainingMap[StatName.WIT] ?: skippedTrainingMap[StatName.WIT])
                                 campaign.decisionTracer?.let { tracer ->
                                     // recommendTraining() already recorded selected=null for this empty-map turn; record the authoritative WIT selection now that
                                     // the forced tap succeeded, so lastOrNull() makes it the pick. Never runs on the failed-tap recovery branch, so a rest is never
@@ -3511,27 +4159,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
                         }
                     }
                 } else {
-                    MessageLog.v(TAG, "[TRAINING] Backing out of Training and returning on the Main screen.")
-                    checkTrainingNotStopped { isTrainingStopRequested(BotService.isRunning, StartModule.queueStopRequested, StartModule.queueSkipRequested, Thread.currentThread().isInterrupted) }
-                    ButtonBack.click(game.imageUtils)
-                    game.wait(1.0)
-
-                    if (campaign.checkMainScreen()) {
-                        if (goalFloorRestThisTurn) {
-                            MessageLog.v(TAG, "[TRAINING] [GOAL_FLOOR] Will recover energy so STAMINA can pass the failure chance limit before the goal race.")
-                        } else if (restrictedTrainingNames.size == StatName.entries.size || (restrictedTrainingNames.size + blacklist.size) >= StatName.entries.size) {
-                            MessageLog.v(TAG, "[TRAINING] Will recover energy due to all available trainings being restricted or blacklisted.")
-                        } else {
-                            MessageLog.v(TAG, "[TRAINING] Will recover energy due to either failure chance was high enough to do so or no failure chances were detected via OCR.")
-                        }
-                        val recoveryReason = if (goalFloorRestThisTurn) "Stamina under the goal floor and over the failure chance limit." else "No training worth taking this turn."
-                        advanced = campaign.recoverEnergy()
-                        if (advanced) campaign.decisionTracer?.recordRecoveryExecuted("RECOVER_ENERGY", recoveryReason)
-                        if (!advanced && goalFloorRestThisTurn) goalFloorRestFailedDay = campaign.date.day
-                    } else {
-                        MessageLog.w(TAG, "[WARN] handleTraining:: Could not head back to the Main screen in order to recover energy.")
-                        if (goalFloorRestThisTurn) goalFloorRestFailedDay = campaign.date.day
-                    }
+                    backOutAndRecover()
                 }
             } else {
                 // Now select the training option with the highest weight.
@@ -3660,7 +4288,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
                             val statGain = training.statGains[trainingSelected] ?: 0
                             val statCap = getCurrentStatCap(trainingSelected)
                             val finaleBonus = getFinaleStatBonus(campaign.date.day, game.scenario)
-                            val effectiveStatCap = statCap - 100 - finaleBonus
+                            val effectiveStatCap = effectiveStatCapFor(statCap, finaleBonus, game.scenario)
                             if (commitOverBufferRainbowAllowance(trainingSelected, training.numRainbow, currentStat, statGain, effectiveStatCap, statsTrainedOverBuffer)) {
                                 MessageLog.v(TAG, "[TRAINING] [$trainingSelected] One-time stat cap buffer allowance used for this stat.")
                             }
@@ -3668,7 +4296,7 @@ class Training(private val game: Game, private val campaign: Campaign) {
 
                         MessageLog.v(TAG, "[TRAINING] Process to execute training completed.")
                         campaign.clearUnmovedEnergyRecoveries()
-                        campaign.onTrainingExecuted(trainingSelected)
+                        campaign.onTrainingExecuted(trainingSelected, training)
                     },
                     onFailed = { warningOkFailed ->
                         campaign.decisionTracer?.markTrainingExecutionFailed(trainingSelected)

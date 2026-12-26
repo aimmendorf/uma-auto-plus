@@ -234,7 +234,7 @@ class PersistentSkipPillTest {
             val call = "if (count < cutsceneRebindThresholds.min()) setFastSkipIfOff(\"event screen\")"
             val i = campaign.indexOf(call)
             assertTrue(i >= 0)
-            assertTrue(campaign.indexOf("game.tap(540.0, 1300.0, taps = 1)", i) > i)
+            assertTrue(campaign.indexOf("game.tap(EVENT_CUTSCENE_ADVANCE_TAP_X, EVENT_CUTSCENE_ADVANCE_TAP_Y, taps = 1)", i) > i)
         }
 
         @Test

@@ -1,6 +1,7 @@
 package com.steve1316.uma_android_automation.utils
 
 import com.steve1316.uma_android_automation.types.StatName
+import com.steve1316.uma_android_automation.bot.GrandmastersActivityKind
 import kotlin.math.abs
 import kotlin.math.sqrt
 
@@ -916,6 +917,162 @@ fun readGrandmastersTrainingFragments(
     return out
 }
 
+/** Main buttons only, not the prediction stars on the race list. Unknown is not a double. */
+internal fun readGrandmastersMainOffers(sampler: SparkPixelSampler, width: Int, height: Int): Map<GrandmastersActivityKind,FragmentRead?> {
+    if (width < 720 || height < 1280 || grandmastersWisdomReadyOnMain(sampler,width,height)) return emptyMap()
+    fun x(v: Int) = gmScaleX(v, width)
+    fun y(v: Int) = gmScaleY(v, ScreenBand.BOTTOM, width, height)
+    fun read(left: Int, top: Int): FragmentRead? {
+        if (y(top) < 0 || y(top + 94) >= height) return null
+        val (r,b,gold) = countGoddessHsv(sampler,x(left),y(top),x(left+66),y(top+66),step=2)
+        val color = dominantGoddessColor(r,b,gold,minCount=gmScaledCount(250,width)) ?: return null
+        val double = detectX2Marker(sampler,x(left-8),y(top-12),x(left+104),y(top+94),width,height)
+        return FragmentRead(color,null,double)
+    }
+    return mapOf(GrandmastersActivityKind.REST to read(34,1394), GrandmastersActivityKind.RECREATION to read(288,1600),
+        GrandmastersActivityKind.RACE to read(784,1600))
+}
+
+/**
+ * Merges a single facility's [FragmentRead] across consecutive training-screen tab captures.
+ *
+ * When a facility tab is selected, its badge shifts upward and [readGrandmastersTrainingFragments]
+ * leaves [FragmentRead.stat] null. Switching to any other tab reveals the unselected badge so
+ * merging recovers [FragmentRead.stat] and preserves a detected [FragmentRead.isDouble] flag
+ * while keeping genuinely unreadable icons null.
+ */
+fun mergeGrandmastersFragmentRead(
+    existing: FragmentRead?,
+    incoming: FragmentRead?,
+    existingFromSelected: Boolean = false,
+    incomingFromSelected: Boolean = false,
+): FragmentRead? {
+    if (incoming == null) return existing
+    if (existing == null) return incoming
+    if (existing.color == incoming.color) {
+        return FragmentRead(
+            color = existing.color,
+            stat = existing.stat ?: incoming.stat,
+            isDouble = existing.isDouble || incoming.isDouble,
+        )
+    }
+    val preferIncoming =
+        (existingFromSelected && !incomingFromSelected) ||
+            (existing.stat == null && incoming.stat != null)
+    return if (preferIncoming) incoming else existing
+}
+
+/**
+ * Merges a per-tab [readGrandmastersTrainingFragments] capture [incoming] into [accumulated],
+ * preserving all five [StatName] entries in canonical order without mutating inputs.
+ */
+fun mergeGrandmastersTrainingFragments(
+    accumulated: Map<StatName, FragmentRead?>,
+    incoming: Map<StatName, FragmentRead?>,
+    incomingSelectedStat: StatName? = null,
+): Map<StatName, FragmentRead?> {
+    val merged = LinkedHashMap<StatName, FragmentRead?>(StatName.entries.size)
+    for (stat in StatName.entries) {
+        val prev = accumulated[stat]
+        val next = incoming[stat]
+        merged[stat] =
+            mergeGrandmastersFragmentRead(
+                existing = prev,
+                incoming = next,
+                existingFromSelected = prev != null && prev.stat == null,
+                incomingFromSelected = incomingSelectedStat == stat,
+            )
+    }
+    return merged
+}
+
+/**
+ * Multi-frame accumulator for Grandmasters training fragment badges across tab switches.
+ *
+ * Recovers stat icons from unselected tab captures and applies unselected-first voting for
+ * [FragmentRead.isDouble]: requires `>= 2` agreeing unselected votes when `>= 2` unselected reads
+ * were captured (blocking single-frame false positives on 5-tab scans), accepts `1/1` when only
+ * one unselected read exists, and falls back to the selected-tab read only when no unselected
+ * reads exist (e.g. `singleTraining`).
+ */
+class GrandmastersTrainingFragmentAccumulator {
+    private class FacilityVotes {
+        var resolvedColor: GoddessColor? = null
+        var resolvedFromSelected: Boolean = true
+        var resolvedStat: FragmentStat? = null
+        val unselectedByColor: MutableMap<GoddessColor, Int> = mutableMapOf()
+        val unselectedX2ByColor: MutableMap<GoddessColor, Int> = mutableMapOf()
+        val selectedByColor: MutableMap<GoddessColor, Int> = mutableMapOf()
+        val selectedX2ByColor: MutableMap<GoddessColor, Int> = mutableMapOf()
+    }
+
+    private val votesByStat: Map<StatName, FacilityVotes> = StatName.entries.associateWith { FacilityVotes() }
+
+    fun addFrame(incoming: Map<StatName, FragmentRead?>, selectedStat: StatName? = null) {
+        for (stat in StatName.entries) {
+            val read = incoming[stat] ?: continue
+            val isSelected = selectedStat == stat
+            val bucket = votesByStat.getValue(stat)
+
+            if (isSelected) {
+                bucket.selectedByColor[read.color] = (bucket.selectedByColor[read.color] ?: 0) + 1
+                if (read.isDouble) {
+                    bucket.selectedX2ByColor[read.color] = (bucket.selectedX2ByColor[read.color] ?: 0) + 1
+                }
+            } else {
+                bucket.unselectedByColor[read.color] = (bucket.unselectedByColor[read.color] ?: 0) + 1
+                if (read.isDouble) {
+                    bucket.unselectedX2ByColor[read.color] = (bucket.unselectedX2ByColor[read.color] ?: 0) + 1
+                }
+            }
+
+            val existingColor = bucket.resolvedColor
+            if (existingColor == null) {
+                bucket.resolvedColor = read.color
+                bucket.resolvedFromSelected = isSelected
+                bucket.resolvedStat = read.stat
+            } else if (existingColor == read.color) {
+                if (!isSelected) bucket.resolvedFromSelected = false
+                if (bucket.resolvedStat == null && read.stat != null) {
+                    bucket.resolvedStat = read.stat
+                }
+            } else {
+                val preferIncoming =
+                    (bucket.resolvedFromSelected && !isSelected) ||
+                        (bucket.resolvedStat == null && read.stat != null)
+                if (preferIncoming) {
+                    bucket.resolvedColor = read.color
+                    bucket.resolvedFromSelected = isSelected
+                    bucket.resolvedStat = read.stat
+                }
+            }
+        }
+    }
+
+    fun resolve(): Map<StatName, FragmentRead?> {
+        val out = LinkedHashMap<StatName, FragmentRead?>(StatName.entries.size)
+        for (stat in StatName.entries) {
+            val bucket = votesByStat.getValue(stat)
+            val color = bucket.resolvedColor
+            if (color == null) {
+                out[stat] = null
+            } else {
+                val unselectedCount = bucket.unselectedByColor[color] ?: 0
+                val unselectedX2 = bucket.unselectedX2ByColor[color] ?: 0
+                val selectedX2 = bucket.selectedX2ByColor[color] ?: 0
+                val isDouble =
+                    when {
+                        unselectedCount >= 2 -> unselectedX2 >= 2
+                        unselectedCount == 1 -> unselectedX2 >= 1
+                        else -> selectedX2 >= 1
+                    }
+                out[stat] = FragmentRead(color = color, stat = bucket.resolvedStat, isDouble = isDouble)
+            }
+        }
+        return out
+    }
+}
+
 private data class WisdomPinkPillMeasurement(
     val hits: Int,
     val solidRows: Int,
@@ -1123,6 +1280,15 @@ fun grandmastersInsightTreeLearnable(sampler: SparkPixelSampler, width: Int, hei
     return isGmDialogGreen(ar, ag, ab)
 }
 
+/** The dimmed green Absorb button, not merely the absence of green on a covered or stale tree. */
+fun grandmastersAbsorbDisabled(sampler: SparkPixelSampler, width: Int, height: Int): Boolean {
+    if (!grandmastersInsightTreePresent(sampler, width, height) || grandmastersAbsorbConfirmPresent(sampler, width, height)) return false
+    return listOf(640, 885).all { x ->
+        val (r, g, b) = gmMeanRgb(sampler, gmScaleX(x, width), gmScaleY(1770, ScreenBand.BOTTOM, width, height), width, height)
+        r in 50..100 && g in 98..150 && b < 30 && g - r > 28
+    }
+}
+
 /** Reads the goddess color of the Divine Wisdom node inside an open Insight Tree. */
 fun readGrandmastersInsightTreeWisdomColor(sampler: SparkPixelSampler, width: Int, height: Int): GoddessColor? {
     if (!grandmastersInsightTreePresent(sampler, width, height)) return null
@@ -1260,17 +1426,66 @@ fun grandmastersThoseWhoRanBeforeCharmedRows(sampler: SparkPixelSampler, width: 
 }
 
 /**
- * Chooses the option index (0=Godolphin Blue, 1=Darley Red, 2=Byerley Yellow) on "Those Who Ran Before".
- * Among Level 4+ charmed goddesses, prefers Darley (Wisdom of the Sun) > Byerley (Wisdom of the Earth) >
- * Godolphin (Wisdom of the Sea). When no goddess is Level 4+, defaults to Darley (option 1).
+ * Returns `[x, y, width, height]` of the goddess-name text strip on row [rowIndex] (`0..2`) of
+ * "Those Who Ran Before", scaled for a [width]x[height] frame.
  */
-fun selectThoseWhoRanBeforeOption(charmedRows: Set<Int>): Int =
-    when {
-        1 in charmedRows -> 1
-        2 in charmedRows -> 2
-        0 in charmedRows -> 0
-        else -> 1
+fun grandmastersThoseWhoRanBeforeRowTitleBounds(rowIndex: Int, width: Int, height: Int): IntArray {
+    val topY = GrandmastersGeometry.GODDESS_CHOICE_ROW_TOP_YS[rowIndex]
+    val rx = gmScaleX(220, width)
+    val ry = gmScaleY(topY + 25, ScreenBand.MIDDLE, width, height)
+    val rw = (gmScaleX(760, width) - rx).coerceAtLeast(1)
+    val rh = (gmScaleY(topY + 115, ScreenBand.MIDDLE, width, height) - ry).coerceAtLeast(1)
+    return intArrayOf(rx, ry, rw, rh)
+}
+
+/**
+ * Maps OCR text from a "Those Who Ran Before" option row to its [GoddessColor].
+ * Tolerates minor OCR noise by matching distinctive substrings of each goddess's name.
+ */
+fun parseThoseWhoRanBeforeRowGoddess(ocrText: String): GoddessColor? {
+    val norm = ocrText.lowercase().filter { it.isLetter() }
+    return when {
+        "darley" in norm || "arabian" in norm -> GoddessColor.RED
+        "byerley" in norm || "turk" in norm -> GoddessColor.YELLOW
+        "godolphin" in norm || "barb" in norm -> GoddessColor.BLUE
+        else -> null
     }
+}
+
+/**
+ * Chooses the 0-based option row index on "Those Who Ran Before".
+ *
+ * The game sorts the three rows dynamically in descending Insight Level order (Row 0 = highest
+ * Insight Level, Row 2 = lowest), NOT in a fixed goddess order. Therefore:
+ * 1. When one goddess strictly leads in [goddessLevels], always pick Row 0 (guaranteed max level).
+ * 2. When 2+ goddesses are tied at the top Insight Level, break the tie strictly among those top
+ *    tied rows (`0 until tiedTopCount`) using [rowColors] in preference order
+ *    Darley (RED) > Byerley (YELLOW) > Godolphin (BLUE), falling back to Row 0.
+ * 3. When [goddessLevels] is unavailable (e.g. mid-career resume), pick the topmost charmed row
+ *    (`charmedRows.minOrNull() ?: 0`), which is guaranteed to hold the maximum Insight Level.
+ */
+fun selectThoseWhoRanBeforeOption(
+    charmedRows: Set<Int>,
+    goddessLevels: Map<GoddessColor, Int>? = null,
+    rowColors: List<GoddessColor?> = emptyList(),
+): Int {
+    if (goddessLevels != null) {
+        val clampedLevels = GoddessColor.entries.map { (goddessLevels[it] ?: 0).coerceIn(0, 5) }
+        val maxLevel = clampedLevels.maxOrNull() ?: 0
+        val tiedTopCount = clampedLevels.count { it == maxLevel }.coerceIn(1, 3)
+        if (tiedTopCount == 1) {
+            return 0
+        }
+        val topRows = 0 until tiedTopCount
+        val tiePreference = listOf(GoddessColor.RED, GoddessColor.YELLOW, GoddessColor.BLUE)
+        for (preferred in tiePreference) {
+            val matchIdx = topRows.firstOrNull { idx -> rowColors.getOrNull(idx) == preferred }
+            if (matchIdx != null) return matchIdx
+        }
+        return charmedRows.filter { it in topRows }.minOrNull() ?: 0
+    }
+    return charmedRows.filter { it in 0..2 }.minOrNull() ?: 0
+}
 
 /** Action for the auto-opening Try Again dialog on a non-fatal Grandmasters special/finale race loss. */
 enum class GrandmastersTryAgainAction {

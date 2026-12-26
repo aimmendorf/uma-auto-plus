@@ -484,6 +484,10 @@ export interface Settings {
         // game shows when a Grand Concert career starts. Wire values: "dont_use", "shorten_all",
         // "scenario_only", "trainee_only".
         grandConcertQuickMode: string
+        // In Grandmasters, mid-career Skill Point Check sessions ramp up to 5 distinct velocity skill
+        // chains (hinted/cheapest first, starting from Junior Year through Pre-Finals) and conserve
+        // remaining SP for Finale discounts. Turn off for standard mid-career skill spending.
+        grandmastersMidCareerVelocityRamp: boolean
     }
 }
 
@@ -1006,6 +1010,7 @@ export const defaultSettings: Settings = {
         // "Don't use Quick Mode" preserves the event presentation every validated career ran
         // with; shortening is an opt-in. The bot taps this choice on the dialog at career start.
         grandConcertQuickMode: "dont_use",
+        grandmastersMidCareerVelocityRamp: true,
     },
 }
 

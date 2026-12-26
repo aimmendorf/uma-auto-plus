@@ -10,10 +10,12 @@ import com.steve1316.uma_android_automation.components.IconTrainingEventHorsesho
 import com.steve1316.uma_android_automation.types.Mood
 import com.steve1316.uma_android_automation.types.NegativeStatus
 import com.steve1316.uma_android_automation.types.PositiveStatus
-import com.steve1316.uma_android_automation.utils.GRANDMASTERS_GODDESS_CHOICE_NAMES
+import com.steve1316.uma_android_automation.utils.GrandmastersGeometry
 import com.steve1316.uma_android_automation.utils.SparkPixelSampler
 import com.steve1316.uma_android_automation.utils.grandmastersThoseWhoRanBeforeCharmedRows
+import com.steve1316.uma_android_automation.utils.grandmastersThoseWhoRanBeforeRowTitleBounds
 import com.steve1316.uma_android_automation.utils.grandmastersThoseWhoRanBeforeScreenPresent
+import com.steve1316.uma_android_automation.utils.parseThoseWhoRanBeforeRowGoddess
 import com.steve1316.uma_android_automation.utils.selectThoseWhoRanBeforeOption
 import net.ricecode.similarity.JaroWinklerStrategy
 import net.ricecode.similarity.StringSimilarityServiceImpl
@@ -220,6 +222,10 @@ class TrainingEvent(private val game: Game, private val campaign: Campaign) {
             confidence: Double,
             minimumConfidence: Double,
         ): Boolean = confidence >= minimumConfidence && eventTitle.lowercase().contains("those who ran before")
+
+        /** Matches *Progenitors and Guides*' repeatable after-training fragment choice event by title substring. */
+        internal fun isGrandmastersAncestorsEventTitle(eventTitle: String): Boolean =
+            eventTitle.lowercase().contains("a change of pace with the goddesses")
 
         /**
          * Unity Cup's 2-option Tutorial ends on its last option. Grand Concert follows "That's all, thank you." with "Are you sure?"
@@ -871,18 +877,41 @@ class TrainingEvent(private val game: Game, private val campaign: Campaign) {
             val bitmap = game.imageUtils.getSourceBitmap()
             val sampler = SparkPixelSampler { x, y -> bitmap.getPixel(x, y) }
             val charmedRows = grandmastersThoseWhoRanBeforeCharmedRows(sampler, bitmap.width, bitmap.height)
+            val goddessLevels = campaign.grandmastersPolicyContext()?.goddessLevels
+            val rowColors =
+                GrandmastersGeometry.GODDESS_CHOICE_ROW_TOP_YS.indices.map { idx ->
+                    val bounds = grandmastersThoseWhoRanBeforeRowTitleBounds(idx, bitmap.width, bitmap.height)
+                    val text =
+                        game.imageUtils.performOCROnRegion(
+                            sourceBitmap = bitmap,
+                            x = bounds[0],
+                            y = bounds[1],
+                            width = bounds[2],
+                            height = bounds[3],
+                            useThreshold = true,
+                            useGrayscale = true,
+                            scale = 1.0,
+                            ocrEngine = "mlkit",
+                            debugName = "gmGoddessRow_$idx",
+                        )
+                    parseThoseWhoRanBeforeRowGoddess(text)
+                }
             val scenarioOverride = checkScenarioEventOverride(game.scenario, "Those Who Ran Before")
             optionSelected =
                 if (scenarioOverride != null && scenarioOverride in 0 until trainingOptionLocations.size) {
                     scenarioOverride
                 } else {
-                    selectThoseWhoRanBeforeOption(charmedRows)
+                    selectThoseWhoRanBeforeOption(
+                        charmedRows = charmedRows,
+                        goddessLevels = goddessLevels,
+                        rowColors = rowColors,
+                    )
                 }
-            val label = GRANDMASTERS_GODDESS_CHOICE_NAMES.getOrElse(optionSelected) { "Option ${optionSelected + 1}" }
+            val label = rowColors.getOrNull(optionSelected)?.displayName ?: "Row ${optionSelected + 1}"
             MessageLog.i(
                 TAG,
                 "[GRANDMASTERS] \"Those Who Ran Before\" goddess choice event: charmedRows=$charmedRows, " +
-                    "selecting option ${optionSelected + 1} ($label).",
+                    "levels=$goddessLevels, rows=$rowColors, selecting option ${optionSelected + 1} ($label).",
             )
             specialEventHandled = true
         } else if (specialEventResult != null) {
@@ -918,11 +947,25 @@ class TrainingEvent(private val game: Game, private val campaign: Campaign) {
         // Guard against acting on a sub-threshold fuzzy match (mis-read title or un-imported support card returns the wrong event's rewards); below the floor, fall through to the safe first-option default.
         val matchAccepted = shouldActOnEventMatch(eventRewards, specialEventHandled, confidence, trainingEventRecognizer.minimumConfidence)
         if (matchAccepted) {
+            campaign.onSupportEventRecognized(characterOrSupportName, eventTitle)
             if (!specialEventHandled) {
                 // Check for character, support, or scenario event overrides.
                 val characterOverride = checkCharacterEventOverride(characterOrSupportName, eventTitle)
                 val supportOverride = checkSupportEventOverride(characterOrSupportName, eventTitle)
                 val scenarioOverride = checkScenarioEventOverride(characterOrSupportName, eventTitle)
+                val gmAncestorsChoice =
+                    if (
+                        characterOverride == null &&
+                        supportOverride == null &&
+                        scenarioOverride == null &&
+                        GrandmastersScenario.matches(game.scenario) &&
+                        eventRewards.size == 3 &&
+                        isGrandmastersAncestorsEventTitle(eventTitle)
+                    ) {
+                        campaign.chooseGrandmastersAncestorsEventOption()
+                    } else {
+                        null
+                    }
 
                 if (characterOverride != null) {
                     optionSelected = characterOverride
@@ -956,6 +999,19 @@ class TrainingEvent(private val game: Game, private val campaign: Campaign) {
                     }
 
                     MessageLog.v(TAG, "[TRAINING_EVENT] Scenario event override applied.")
+                    printEventSummary(eventTitle, characterOrSupportName, eventRewards, null, optionSelected, confidence)
+                } else if (gmAncestorsChoice != null && gmAncestorsChoice.optionIndex in eventRewards.indices) {
+                    optionSelected = gmAncestorsChoice.optionIndex
+                    val scoresText =
+                        gmAncestorsChoice.scoresByColor.entries.joinToString(",") { (c, s) ->
+                            "${c.name}=${String.format(java.util.Locale.US, "%.2f", s)}"
+                        }
+                    MessageLog.i(
+                        TAG,
+                        "[GRANDMASTERS] [EVENT] \"A Change of Pace with the Goddesses\": " +
+                            "picked ${gmAncestorsChoice.chosenColor.name} (option ${optionSelected + 1}) " +
+                            "exact=${gmAncestorsChoice.usedExactSimulation} reason=${gmAncestorsChoice.reason} scores=[$scoresText].",
+                    )
                     printEventSummary(eventTitle, characterOrSupportName, eventRewards, null, optionSelected, confidence)
                 } else {
                     // Initialize the List for normal event processing.

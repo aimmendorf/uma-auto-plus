@@ -3,6 +3,39 @@ package com.steve1316.uma_android_automation.bot
 import com.steve1316.uma_android_automation.types.StatName
 import org.json.JSONObject
 
+/** Only observations, never a claimed complete career. Mandatory and special races can share a date. */
+internal class GrandmastersRaceObservations {
+    private val seen = linkedMapOf<Pair<Int, Boolean>, Boolean>()
+    private var missedDate = false
+
+    fun observe(day: Int?, special: Boolean, firstSeen: Boolean) {
+        if (day == null || day <= 0 || (special && day !in setOf(24, 48, 72))) {
+            missedDate = true
+            return
+        }
+        val key = day to special
+        seen[key] = firstSeen || seen[key] == true
+    }
+
+    fun report(): JSONObject {
+        val rows = org.json.JSONArray()
+        var counted = 0
+        var wins = 0
+        for ((key, first) in seen) {
+            val (day, special) = key
+            val growth = special && day == 24
+            if (!growth) {
+                counted++
+                if (first) wins++
+            }
+            rows.put(JSONObject().put("day", day).put("special", special).put("counted", !growth)
+                .put("place", if (first) 1 else JSONObject.NULL))
+        }
+        return JSONObject().put("observations", rows).put("unresolvedDate", missedDate)
+            .put("countedObserved", counted).put("winsObserved", wins)
+    }
+}
+
 /**
  * The career the last `[CAREER_END]` record was written for, stored so a restarted process can tell
  * its end screen was already recorded and whether a queue run already credited it.

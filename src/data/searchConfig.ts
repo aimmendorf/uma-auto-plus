@@ -767,6 +767,13 @@ const searchConfig: SearchOption[] = [
         page: "ScenarioOverridesSettings",
     },
     {
+        id: "grandmasters-mid-career-velocity-ramp",
+        title: "Mid-Career Velocity Ramp",
+        description:
+            "During Grandmasters (Junior Year through Pre-Finals), mid-career Skill Point Check sessions prioritize up to 5 distinct discounted/cheapest velocity skill chains and conserve remaining SP for Finale discounts.",
+        page: "ScenarioOverridesSettings",
+    },
+    {
         id: "trackblazer-consecutive-races-limit",
         title: "Trackblazer Consecutive Races Limit",
         description: "Sets the maximum number of consecutive races the bot is allowed to run in the Trackblazer scenario before stopping.",

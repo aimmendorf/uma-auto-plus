@@ -322,6 +322,7 @@ const CUSTOM_PRESET_BASELINE: Pick<Settings, CustomPresetCategory> = {
         trackblazerPreferredDistances: [],
         trackblazerPreferredSurfaces: [],
         grandConcertQuickMode: "dont_use",
+        grandmastersMidCareerVelocityRamp: true,
     },
 }
 

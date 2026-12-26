@@ -368,6 +368,51 @@ class TrainingScoringTest {
     // A live Mejiro Ryan Grand Concert turn 38: Speed 41 (+12 Power) with two rainbows against Stamina 19 (+9 Guts) without one.
     private fun goalFloorSpeed(): TrainingOption = createDefaultTrainingOption(name = StatName.SPEED, statGains = statGainsToMap(intArrayOf(41, 0, 12, 0, 0)), numRainbow = 2)
 
+    @Test
+    fun gmT43SurvivalDependsOnRemainingOpportunitiesNotLaterEvents() {
+        val wit = createDefaultTrainingOption(name = StatName.WIT, statGains = mapOf(StatName.WIT to 108))
+        val sta = createDefaultTrainingOption(name = StatName.STAMINA, statGains = mapOf(StatName.STAMINA to 12))
+        val date = GameDate(year = DateYear.CLASSIC, month = DateMonth.OCTOBER, phase = DatePhase.EARLY)
+        val full = LongGoalStaminaFloor.fullFloorFor(3200)
+        val floor = LongGoalStaminaFloor("Spring", 3200, 56, LongGoalStaminaFloor.rampedFloor(full, 56 - date.day), full)
+        assertEquals(43, date.day)
+        assertEquals(376, floor.floor)
+        val cfg = goalFloorConfig(listOf(wit, sta), 339, floor, date, GrandmastersScenario.KEY)
+            .copy(currentStats = mapOf(StatName.GUTS to 372, StatName.STAMINA to 339))
+        val scores = mapOf(wit to 108.0, sta to 12.0)
+        // Supplied lower bounds for actions AFTER T43, not an inference from the observed finish.
+        fun pick(guaranteed: List<Int>?): TrainingOption {
+            val f = guaranteed?.let { floor.copy(floor = full - it.sum()) } ?: floor
+            return goalFloorOverride(cfg.copy(longGoalStaminaFloor = f), scores, wit) ?: wit
+        }
+        val path = List(8) { 24 } + 2
+        assertSame(sta, pick(null))
+        assertSame(wit, pick(path + 12))
+        assertSame(sta, pick(path + 11))
+        assertSame(sta, pick(path))
+    }
+
+    @Test
+    fun gmProjectionUsesOnlyPassingOffersAndRespectsBoundary() {
+        val speed = goalFloorSpeed()
+        val stamina = goalFloorStamina()
+        val power = createDefaultTrainingOption(name = StatName.POWER, statGains = mapOf(StatName.STAMINA to 13))
+        val cfg = goalFloorConfig(listOf(speed, stamina, power), stamina = 287, scenario = GrandmastersScenario.KEY)
+        val scores = mapOf(speed to 100.0, power to 80.0, stamina to 40.0)
+        assertSame(power, goalFloorOverride(cfg, scores, speed))
+        assertNull(goalFloorOverride(cfg, scores, power))
+        assertFalse(goalFloorRest(cfg, restStamina(), power, 29))
+        assertSame(stamina, goalFloorOverride(cfg, scores - power, speed))
+        val guts = createDefaultTrainingOption(name = StatName.GUTS, statGains = mapOf(StatName.GUTS to 79))
+        assertSame(guts, goalFloorOverride(cfg, scores + (guts to 90.0), speed))
+        assertNull(goalFloorOverride(cfg, scores + (guts to 90.0), power))
+        assertSame(stamina, goalFloorOverride(cfg, scores - power + (power.copy(failureChance = -1) to 90.0), speed))
+        assertSame(stamina, goalFloorOverride(cfg.copy(blacklist = listOf(StatName.POWER)), scores, speed))
+        assertSame(stamina, goalFloorOverride(cfg, scores + (power to Double.NEGATIVE_INFINITY), speed))
+        assertSame(stamina, goalFloorOverride(cfg.copy(currentStats = mapOf(StatName.STAMINA to 0, StatName.GUTS to 999)), scores, speed))
+        assertSame(stamina, goalFloorOverride(cfg.copy(currentStats = mapOf(StatName.STAMINA to 240)), scores, speed))
+    }
+
     private fun goalFloorStamina(staminaGain: Int = 19): TrainingOption = createDefaultTrainingOption(name = StatName.STAMINA, statGains = statGainsToMap(intArrayOf(0, staminaGain, 0, 9, 0)))
 
     private fun goalFloorConfig(
@@ -2316,47 +2361,207 @@ class TrainingScoringTest {
         assertEquals(45, getFinaleStatBonus(72, "URA Finale"))
         assertEquals(0, getFinaleStatBonus(75, "URA Finale"))
 
-        // Grandmasters has 1 finale race on turn 78 (+20 all stats): buffer stays active through turn 77.
+        // Grandmasters has 1 finale race on turn 78 (+45 buffer for finale + scenario wrap-up): stays active through turn 77.
         for (day in listOf(1, 70, 72, 73, 75, 76, 77)) {
             assertEquals(1, getRemainingFinaleRaces(day, GrandmastersScenario.KEY), "GM day $day has 1 finale race left")
-            assertEquals(20, getFinaleStatBonus(day, GrandmastersScenario.KEY), "GM day $day reserves +20 for the finale")
+            assertEquals(45, getFinaleStatBonus(day, GrandmastersScenario.KEY), "GM day $day reserves +45 for the finale")
         }
         assertEquals(0, getRemainingFinaleRaces(78, GrandmastersScenario.KEY))
         assertEquals(0, getFinaleStatBonus(78, GrandmastersScenario.KEY))
 
-        // Behavior inside calculateRawTrainingScore with disableTrainingOnMaxedStat = true:
-        // GM Speed cap is 1500, so effectiveStatCap = 1500 - 100 - 20 = 1380 on turns <= 77.
-        val speedTraining =
+        // effectiveStatCapFor: GM omits the legacy 100-point buffer and reserves only finaleBonus.
+        val gmT77Bonus = getFinaleStatBonus(77, GrandmastersScenario.KEY)
+        assertEquals(1455, Training.effectiveStatCapFor(getScenarioStatCap(GrandmastersScenario.KEY, StatName.SPEED), gmT77Bonus, GrandmastersScenario.KEY))
+        assertEquals(1355, Training.effectiveStatCapFor(getScenarioStatCap(GrandmastersScenario.KEY, StatName.STAMINA), gmT77Bonus, GrandmastersScenario.KEY))
+        assertEquals(1455, Training.effectiveStatCapFor(getScenarioStatCap(GrandmastersScenario.KEY, StatName.POWER), gmT77Bonus, GrandmastersScenario.KEY))
+        assertEquals(1255, Training.effectiveStatCapFor(getScenarioStatCap(GrandmastersScenario.KEY, StatName.GUTS), gmT77Bonus, GrandmastersScenario.KEY))
+        assertEquals(1255, Training.effectiveStatCapFor(getScenarioStatCap(GrandmastersScenario.KEY, StatName.WIT), gmT77Bonus, GrandmastersScenario.KEY))
+
+        // On GM turn 78 (finaleBonus == 0), every stat gets its full base cap.
+        val gmT78Bonus = getFinaleStatBonus(78, GrandmastersScenario.KEY)
+        for (stat in StatName.entries) {
+            val baseCap = getScenarioStatCap(GrandmastersScenario.KEY, stat)
+            assertEquals(baseCap, Training.effectiveStatCapFor(baseCap, gmT78Bonus, GrandmastersScenario.KEY), "GM T78 $stat gets full cap")
+        }
+
+        // Non-GM scenarios retain statCap - 100 - finaleBonus unchanged.
+        assertEquals(1255, Training.effectiveStatCapFor(1400, getFinaleStatBonus(72, "URA Finale"), "URA Finale"))
+        assertEquals(1300, Training.effectiveStatCapFor(1400, getFinaleStatBonus(75, "URA Finale"), "URA Finale"))
+        assertEquals(1055, Training.effectiveStatCapFor(1200, getFinaleStatBonus(60, "Unknown"), "Unknown"))
+
+        val baseOtherStats = mapOf(StatName.STAMINA to 600, StatName.POWER to 600, StatName.GUTS to 500, StatName.WIT to 500)
+        val speedPlus30 =
             TrainingOption(
                 name = StatName.SPEED,
-                statGains = mapOf(StatName.SPEED to 25),
+                statGains = mapOf(StatName.SPEED to 30),
                 failureChance = 0,
                 relationshipBars = arrayListOf(),
                 numRainbow = 0,
             )
-        // Turn 76 at Speed 1385: under GM (+20 buffer -> effective cap 1380) it stops (score 0);
-        // under URA 3-race logic (0 buffer at turn 76 -> effective cap 1400) it would still score > 0.
-        val gmTurn76 =
+        val speedPlus25 = speedPlus30.copy(statGains = mapOf(StatName.SPEED to 25))
+        val speedRainbow = speedPlus25.copy(numRainbow = 1)
+
+        // GM Speed 1375 + 30 (potential 1405 < 1455) scores positive with disableTrainingOnMaxedStat = true.
+        val gm1375 =
             createDefaultConfig(
-                trainingOptions = listOf(speedTraining),
-                currentStats = mapOf(StatName.SPEED to 1385, StatName.STAMINA to 600, StatName.POWER to 600, StatName.GUTS to 500, StatName.WIT to 500),
+                trainingOptions = listOf(speedPlus30),
+                currentStats = baseOtherStats + (StatName.SPEED to 1375),
                 currentDate = GameDate(76),
                 scenario = GrandmastersScenario.KEY,
                 disableTrainingOnMaxedStat = true,
             )
-        assertEquals(0.0, calculateRawTrainingScore(gmTurn76, speedTraining), "GM turn 76 must keep the +20 finale buffer active")
+        assertTrue(calculateRawTrainingScore(gm1375, speedPlus30) > 0.0, "GM Speed 1375+30 is below 1455 effective cap and must score positive")
 
-        // Turn 70 at Speed 1350 (+25 -> potential 1375): under GM (+20 buffer -> effective cap 1380) it still trains (score > 0);
-        // under the old 3-race +45 buffer (effective cap 1355) potential 1375 prematurely capped out.
-        val gmTurn70 =
+        // GM Speed 1460 (>= 1455) with disableTrainingOnMaxedStat = true is disabled unless using an unused rainbow allowance.
+        val gm1460ToggleTrue =
             createDefaultConfig(
-                trainingOptions = listOf(speedTraining),
-                currentStats = mapOf(StatName.SPEED to 1350, StatName.STAMINA to 600, StatName.POWER to 600, StatName.GUTS to 500, StatName.WIT to 500),
-                currentDate = GameDate(70),
+                trainingOptions = listOf(speedPlus25),
+                currentStats = baseOtherStats + (StatName.SPEED to 1460),
+                currentDate = GameDate(76),
                 scenario = GrandmastersScenario.KEY,
                 disableTrainingOnMaxedStat = true,
             )
-        assertTrue(calculateRawTrainingScore(gmTurn70, speedTraining) > 0.0, "GM turn 70 must not over-reserve 3 URA finale races")
+        assertEquals(0.0, calculateRawTrainingScore(gm1460ToggleTrue, speedPlus25), "GM Speed 1460 non-rainbow is disabled with toggle true")
+        assertTrue(
+            calculateRawTrainingScore(gm1460ToggleTrue.copy(trainingOptions = listOf(speedRainbow)), speedRainbow) > 0.0,
+            "GM Speed 1460 unused rainbow is allowed with toggle true",
+        )
+        assertEquals(
+            0.0,
+            calculateRawTrainingScore(
+                gm1460ToggleTrue.copy(trainingOptions = listOf(speedRainbow), statsTrainedOverBuffer = setOf(StatName.SPEED)),
+                speedRainbow,
+            ),
+            "GM Speed 1460 rainbow is disabled once allowance is used",
+        )
+
+        // GM with disableTrainingOnMaxedStat = false scores positive both crossing and above the 1455 threshold.
+        val gmCrossingToggleFalse =
+            createDefaultConfig(
+                trainingOptions = listOf(speedPlus30),
+                currentStats = baseOtherStats + (StatName.SPEED to 1440),
+                currentDate = GameDate(76),
+                scenario = GrandmastersScenario.KEY,
+                disableTrainingOnMaxedStat = false,
+            )
+        assertTrue(
+            calculateRawTrainingScore(gmCrossingToggleFalse, speedPlus30) > 0.0,
+            "GM Speed 1440+30 crossing 1455 must score positive when disableTrainingOnMaxedStat is false",
+        )
+        val gmAboveToggleFalse = gmCrossingToggleFalse.copy(currentStats = baseOtherStats + (StatName.SPEED to 1460))
+        assertTrue(
+            calculateRawTrainingScore(gmAboveToggleFalse, speedPlus30) > 0.0,
+            "GM Speed 1460+30 above 1455 must score positive when disableTrainingOnMaxedStat is false",
+        )
+
+        // Non-GM keeps potentialStat >= effectiveStatCap gated even when disableTrainingOnMaxedStat = false.
+        val uraCrossingToggleFalse =
+            createDefaultConfig(
+                trainingOptions = listOf(speedPlus30),
+                currentStats = baseOtherStats + (StatName.SPEED to 1240),
+                currentDate = GameDate(72),
+                scenario = "URA Finale",
+                disableTrainingOnMaxedStat = false,
+            )
+        assertEquals(
+            0.0,
+            calculateRawTrainingScore(uraCrossingToggleFalse, speedPlus30),
+            "Non-GM Speed 1240+30 crossing 1255 must remain blocked even when disableTrainingOnMaxedStat is false",
+        )
+    }
+
+    @Test
+    @DisplayName("goalFloor credits excess Guts above 350 (capped at 150) and protects Summer Camp rainbows from far-away goals")
+    fun testGoalFloorGutsCreditAndSummerCampFarGoalGuard() {
+        // Pure effectiveStaminaForGoalFloor math.
+        assertEquals(0, Training.effectiveStaminaForGoalFloor(stamina = 0, guts = 900))
+        assertEquals(-1, Training.effectiveStaminaForGoalFloor(stamina = -1, guts = 900))
+        assertEquals(250, Training.effectiveStaminaForGoalFloor(stamina = 250, guts = 320))
+        assertEquals(250, Training.effectiveStaminaForGoalFloor(stamina = 250, guts = 350))
+        assertEquals(300, Training.effectiveStaminaForGoalFloor(stamina = 250, guts = 550))
+        assertEquals(350, Training.effectiveStaminaForGoalFloor(stamina = 250, guts = 750))
+        assertEquals(400, Training.effectiveStaminaForGoalFloor(stamina = 250, guts = 1200), "credit caps at +150")
+
+        // Excess Guts satisfies Kikuka Sho floor (250 + 50 = 300 >= 300) without overriding Speed rainbow.
+        val speed = goalFloorSpeed()
+        val stamina = goalFloorStamina()
+        val highGutsSatisfied =
+            createDefaultConfig(
+                trainingOptions = listOf(speed, stamina),
+                currentStats = mapOf(StatName.SPEED to 646, StatName.STAMINA to 250, StatName.POWER to 388, StatName.GUTS to 550, StatName.WIT to 340),
+                preferredDistance = "Medium",
+                currentDate = classicLateJuly,
+                scenario = GrandmastersScenario.KEY,
+                longGoalStaminaFloor = kikukaFloor,
+            )
+        assertNull(goalFloorOverride(highGutsSatisfied, scoresOf(highGutsSatisfied), speed))
+
+        // Even with capped +150 Guts credit, critically low Stamina (100 + 150 = 250 < 300) still triggers the floor.
+        val highGutsStillShort = highGutsSatisfied.copy(currentStats = highGutsSatisfied.currentStats + (StatName.STAMINA to 100) + (StatName.GUTS to 1200))
+        assertSame(stamina, goalFloorOverride(highGutsStillShort, scoresOf(highGutsStillShort), speed))
+
+        // Classic Summer Camp (turn 37) with Tenno Sho Spring 19 turns away (turn 56):
+        // empty 0-support Stamina must NOT hijack a rainbow Speed or force a GM Summer Camp Rest.
+        val farTennoFloor = LongGoalStaminaFloor("Tenno Sho (Spring)", 3200, 56, 289, 550)
+        val classicEarlyJuly = GameDate(year = DateYear.CLASSIC, month = DateMonth.JULY, phase = DatePhase.EARLY)
+        val summerFarConfig =
+            createDefaultConfig(
+                trainingOptions = listOf(speed, stamina),
+                currentStats = mapOf(StatName.SPEED to 762, StatName.STAMINA to 240, StatName.POWER to 348, StatName.GUTS to 340, StatName.WIT to 370),
+                preferredDistance = "Medium",
+                currentDate = classicEarlyJuly,
+                scenario = GrandmastersScenario.KEY,
+                longGoalStaminaFloor = farTennoFloor,
+            )
+        assertNull(goalFloorOverride(summerFarConfig, scoresOf(summerFarConfig), speed), "far-away Tenno Sho must not hijack Classic Summer Camp rainbow")
+        assertFalse(goalFloorRest(summerFarConfig, restStamina(), restWit(), energy = 29), "far-away Tenno Sho must not force a GM Summer Camp rest")
+
+        // The same Tenno Sho floor DOES still rest in Senior February (5 turns away) when Guts credit is insufficient.
+        val nearTennoConfig = summerFarConfig.copy(currentDate = seniorEarlyFebruary, longGoalStaminaFloor = tennoSpringFloor)
+        assertTrue(goalFloorRest(nearTennoConfig, restStamina(), restWit(), energy = 29))
+
+        // Non-Grandmasters scenarios stay untouched: Guts credit does NOT waive the floor,
+        // and the Summer Camp far-goal guard does NOT fire.
+        for (scenario in listOf("URA Finale", "Unity Cup", "Grand Concert")) {
+            // Unity Cup uses stat-efficiency scoring only in Senior year (seniorEarlyFebruary with tennoSpringFloor:
+            // 320 Sta / 800 Gut -> eff 432 >= 355 would skip under GM, but raw 320 < 355 still triggers here).
+            val nonGmDate = if (scenario == "Unity Cup") seniorEarlyFebruary else classicLateJuly
+            val nonGmFloor = if (scenario == "Unity Cup") tennoSpringFloor else kikukaFloor
+            val nonGmSta = if (scenario == "Unity Cup") 320 else 250
+            val nonGmGut = if (scenario == "Unity Cup") 800 else 550
+            val nonGmConfig =
+                createDefaultConfig(
+                    trainingOptions = listOf(speed, stamina),
+                    currentStats = mapOf(StatName.SPEED to 646, StatName.STAMINA to nonGmSta, StatName.POWER to 388, StatName.GUTS to nonGmGut, StatName.WIT to 340),
+                    preferredDistance = "Medium",
+                    currentDate = nonGmDate,
+                    scenario = scenario,
+                    longGoalStaminaFloor = nonGmFloor,
+                )
+            assertSame(stamina, goalFloorOverride(nonGmConfig, scoresOf(nonGmConfig), speed), "$scenario must not apply Guts credit to goalFloorOverride")
+            assertTrue(goalFloorRest(nonGmConfig, restStamina(), restWit(), energy = 29), "$scenario must not apply Guts credit to goalFloorRest")
+
+            val nonGmSummerDate =
+                if (scenario == "Unity Cup") {
+                    GameDate(year = DateYear.SENIOR, month = DateMonth.JULY, phase = DatePhase.EARLY)
+                } else {
+                    classicEarlyJuly
+                }
+            val nonGmFarFloor =
+                if (scenario == "Unity Cup") {
+                    LongGoalStaminaFloor("Final Long Goal", 3200, 72, 355, 550)
+                } else {
+                    farTennoFloor
+                }
+            val nonGmSummerConfig =
+                summerFarConfig.copy(
+                    currentDate = nonGmSummerDate,
+                    scenario = scenario,
+                    longGoalStaminaFloor = nonGmFarFloor,
+                )
+            assertSame(stamina, goalFloorOverride(nonGmSummerConfig, scoresOf(nonGmSummerConfig), speed), "$scenario must not apply GM Summer Camp far-goal guard to goalFloorOverride")
+            assertTrue(goalFloorRest(nonGmSummerConfig, restStamina(), restWit(), energy = 29), "$scenario must not apply GM Summer Camp far-goal guard to goalFloorRest")
+        }
     }
 
     @Test
