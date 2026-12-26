@@ -20,10 +20,10 @@ function playerBase(): any {
 }
 
 describe("PERSONAL_SETTINGS", () => {
-    it("lists exactly the device timing, OCR tuning, display and stop-point keys", () => {
+    it("lists exactly the device timing, OCR tuning, display, stop-point and retry spend keys", () => {
         expect(PERSONAL_SETTINGS).toEqual({
             general: ["waitDelay", "dialogWaitDelay", "enableStopBeforeFinals", "enableStopAtDate", "stopAtDates", "enableCraneGameAttempt"],
-            racing: ["enableStopOnMandatoryRaces"],
+            racing: ["enableStopOnMandatoryRaces", "disableRaceRetries"],
             trainingEvent: ["ocrConfidence", "enableAutomaticOCRRetry", "enableHideOCRComparisonResults"],
             training: ["enableYoloStatDetection", "enableTrainingAnalysisValidation"],
             misc: ["enableSettingsDisplay", "enableMessageIdDisplay", "messageLogFontSize", "overlayButtonSizeDP"],
@@ -148,6 +148,37 @@ describe("Home preset apply keeps the player's personal settings", () => {
         expect(apply.indexOf("keepPersonalSettings(")).toBeGreaterThan(apply.indexOf("(merged as any)[category] = values"))
         expect(apply.indexOf("keepPersonalSettings(")).toBeGreaterThan(apply.indexOf("merged.skills.skillPointCheck = preservedSkillPointCheck"))
     })
+})
+
+describe("Disable Race Retries survives a preset apply and a rotation switch", () => {
+    const preset = characterPresets[0]
+    const shipped = (preset.settings as any).racing
+    // The player's two sibling values are the opposite of the preset's, so a kept one would show.
+    const baseWith = (disableRaceRetries: boolean): any => ({
+        general: {},
+        racing: { disableRaceRetries, enableFreeRaceRetry: !shipped.enableFreeRaceRetry, enableCompleteCareerOnFailure: !shipped.enableCompleteCareerOnFailure },
+    })
+    const applyPreset = (base: any): any => {
+        const merged: any = { ...base, racing: { ...base.racing, ...shipped } }
+        keepPersonalSettings(merged, base)
+        return merged.racing
+    }
+    const rotationPreset = (base: any): any => {
+        const { rows } = buildRotationSnapshotRows(base, [{ inGameName: "Test", presetKey: preset.name, scenario: preset.scenario }])
+        return Object.fromEntries(rows.filter((r) => r.category === "rot0_racing").map((r) => [r.key, r.value]))
+    }
+
+    for (const [path, run] of [
+        ["preset apply", applyPreset],
+        ["rotation snapshot", rotationPreset],
+    ] as const) {
+        it.each([true, false])(`${path} keeps the player's %s and takes the other retry settings from the preset`, (choice) => {
+            const racing = run(baseWith(choice))
+            expect(racing.disableRaceRetries).toBe(choice)
+            expect(racing.enableFreeRaceRetry).toBe(shipped.enableFreeRaceRetry)
+            expect(racing.enableCompleteCareerOnFailure).toBe(shipped.enableCompleteCareerOnFailure)
+        })
+    }
 })
 
 describe("base outfit names for the newest characters", () => {

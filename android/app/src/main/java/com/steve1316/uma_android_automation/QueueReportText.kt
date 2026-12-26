@@ -541,6 +541,11 @@ internal val REPORT_REASON_KEYS =
                 "it could not dismiss a confirmation dialog that was already open on resume, so it stopped without confirming it. The career is kept.",
                 "Close that dialog in the game",
             ),
+        "CAREER_END_PICKS_KEPT" to
+            KeyText(
+                "skills picked in an earlier attempt may still be selected on the career-end Learn screen, and they were never confirmed. The picks and the career are kept.",
+                "On the Learn screen in the game, press Confirm to buy the picks or Reset to drop them, and go back to the career's result screen",
+            ),
         "QUEUE_STATE_WRITE_FAILED" to
             KeyText(
                 "the bot could not save its queue state to storage, so it stopped before starting the next run.",

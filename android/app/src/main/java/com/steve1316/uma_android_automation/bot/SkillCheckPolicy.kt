@@ -43,9 +43,10 @@ data class SkillCheckDecision(
 
 /**
  * Pure decision behind the mid-career skill checks in `Campaign.performGlobalChecks`: whether to open the
- * skill screen and which plan to run, never which skills to buy. Pre-Finals wins over high-water when both
- * are due on day 72. Reaching the threshold with the `skillPointCheck` plan disabled returns BREAKPOINT_STOP,
- * not NONE, so a deliberate stop is not silently ignored.
+ * skill screen and which plan to run, never which skills to buy. Pre-Finals is due once from day 72 on, because a
+ * goal race on day 72 skips the Main screen that turn, and wins over high-water when both are due. Reaching
+ * the threshold with the `skillPointCheck` plan disabled returns BREAKPOINT_STOP, not NONE, so a deliberate
+ * stop is not silently ignored.
  */
 fun decideSkillCheck(
     skillPoints: Int,
@@ -60,7 +61,7 @@ fun decideSkillCheck(
     affordableSkillDue: Boolean = false,
     longGoalRecoveryDue: Boolean = false,
 ): SkillCheckDecision {
-    if (!alreadyHandledPreFinals && day == PRE_FINALS_DAY && preFinalsPlanEnabled) {
+    if (!alreadyHandledPreFinals && day >= PRE_FINALS_DAY && preFinalsPlanEnabled) {
         return SkillCheckDecision(SkillCheckAction.RUN_PLAN, SkillCheckTrigger.SCENARIO_FINALS, PLAN_PRE_FINALS)
     }
 

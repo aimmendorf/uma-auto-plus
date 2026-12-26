@@ -8,10 +8,11 @@
  * Anything that changes how a career is played (training, racing strategy and plan, skills, events,
  * the deck, the scenario) is NOT here: a preset owns those. `enableCraneGameAttempt` is personal: it
  * spends nothing and only chooses between attempting the crane game and stopping the run.
+ * `disableRaceRetries` is personal too: it is a spend choice (Alarm Clocks and Carats), not strategy.
  */
 export const PERSONAL_SETTINGS: Readonly<Record<string, readonly string[]>> = {
     general: ["waitDelay", "dialogWaitDelay", "enableStopBeforeFinals", "enableStopAtDate", "stopAtDates", "enableCraneGameAttempt"],
-    racing: ["enableStopOnMandatoryRaces"],
+    racing: ["enableStopOnMandatoryRaces", "disableRaceRetries"],
     trainingEvent: ["ocrConfidence", "enableAutomaticOCRRetry", "enableHideOCRComparisonResults"],
     training: ["enableYoloStatDetection", "enableTrainingAnalysisValidation"],
     misc: ["enableSettingsDisplay", "enableMessageIdDisplay", "messageLogFontSize", "overlayButtonSizeDP"],

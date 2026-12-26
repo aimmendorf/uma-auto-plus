@@ -414,13 +414,13 @@ const searchConfig: SearchOption[] = [
     {
         id: "disable-race-retries",
         title: "Disable Race Retries",
-        description: "When enabled, the bot will not retry mandatory races if they fail and will stop.",
+        description: "When enabled, the bot does not retry lost races, and it stops when a mandatory race fails.",
         page: "RacingSettings",
     },
     {
         id: "enable-free-race-retry",
         title: "Allow Daily Free Race Retry",
-        description: "When enabled, the bot will attempt to retry a failed mandatory race only if the daily free race retry is available.",
+        description: "When enabled, the bot retries a failed mandatory race, or a lost G1, G2 or G3 race once, only if the daily free race retry is available.",
         page: "RacingSettings",
         parentId: "disable-race-retries",
     },

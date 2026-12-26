@@ -51,8 +51,8 @@ class DailyExtrasAfterCareerTest {
 
     @Test
     fun `it runs only where a career's end flow reached Home`() {
-        assertEquals(2, Regex("runDailyExtrasAfterCareer\\(\\)\n").findAll(start).count(), "two calls")
-        assertEquals(3, Regex("runDailyExtrasAfterCareer\\(").findAll(start).count(), "two calls plus the helper")
+        assertEquals(3, Regex("runDailyExtrasAfterCareer\\(\\)\n").findAll(start).count(), "three calls: the last run, the stop after a career, and a last run finished on resume")
+        assertEquals(4, Regex("runDailyExtrasAfterCareer\\(").findAll(start).count(), "three calls plus the helper")
     }
 
     @Test

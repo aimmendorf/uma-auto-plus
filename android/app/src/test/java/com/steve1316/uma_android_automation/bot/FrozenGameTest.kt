@@ -211,6 +211,31 @@ class FrozenGameTest {
         }
 
         @Test
+        fun `after a reopen that did not help, a second frozen streak needs new frames, probes again and reaches the second try`() {
+            val watch = BackStreakWatch()
+            val key = stuckInputKey(RebindEpisode().stopKey(), OwnInputProbeResult.ARRIVED)
+            var presses = 0
+            var used = 0
+            var halted = false
+            val tripTicks = mutableListOf<Int>()
+            for (tick in 0 until 40) {
+                watch.startTick()
+                watch.backPressed(still, presses.toLong(), tick * 2_000L)
+                presses++
+                if (!watch.probeNow(tick * 2_000L) { false }) continue
+                tripTicks += tick
+                halted = !reopensUnresponsiveGame(key, careerObserved = true, reopensThisRun = used)
+                if (halted) break
+                used++
+                watch.reset()
+                presses = 0
+            }
+            assertEquals(listOf(4, 9, 14), tripTicks, "each streak collects its own frames")
+            assertEquals(MAX_UNRESPONSIVE_GAME_REOPENS_PER_RUN, used)
+            assertTrue(halted, "the third streak halts")
+        }
+
+        @Test
         fun `a LOST or INCONCLUSIVE probe keeps the old streak, one probe and then on to the 25-press stop`() {
             for (result in listOf(OwnInputProbeResult.LOST, OwnInputProbeResult.INCONCLUSIVE)) {
                 val run = drive(ticks = 30, probeResult = result)
@@ -422,6 +447,134 @@ class FrozenGameTest {
             }
         }
 
+        /** A turn whose chosen action always refuses, as watchSameTurn drives it: the reads that rested, and the read that stopped. */
+        private fun refusedTurn(
+            passes: Int = 40,
+            frameOf: (Int) -> IntArray = { live(it) },
+            probeResult: OwnInputProbeResult = OwnInputProbeResult.INCONCLUSIVE,
+            dayOf: (Int) -> Int = { 9 },
+            watch: SameTurnWatch = SameTurnWatch(),
+            canRest: (Int) -> Boolean = { true },
+        ): Pair<List<Int>, Int?> {
+            val rests = mutableListOf<Int>()
+            for (pass in 0 until passes) {
+                val now = pass * 14_000L
+                val reads = watch.dateRead(dayOf(pass), frameOf(pass), pass * 4L, now)
+                val probe = if (watch.probeNow(now) { false }) probeResult else null
+                if (backStreakStep(reads, SAME_TURN_STOP_READS, probe) != BackStreakStep.CONTINUE) return rests to reads
+                if (watch.restNow(now) { canRest(reads) }) rests += reads
+            }
+            return rests to null
+        }
+
+        @Test
+        fun `a turn whose action always refuses gets exactly one Rest at read 20, then the stop at 30`() {
+            assertEquals(listOf(20) to 30, refusedTurn())
+        }
+
+        @Test
+        fun `14 real turns that read as one get no Rest`() {
+            assertEquals(emptyList<Int>() to null, refusedTurn(passes = 14))
+            assertEquals(emptyList<Int>() to null, refusedTurn(passes = 19))
+        }
+
+        @Test
+        fun `a Rest that moved the turn starts the count over, and a later turn gets its own`() {
+            assertEquals(listOf(20, 20) to 30, refusedTurn(passes = 60, dayOf = { if (it < 20) 9 else 10 }))
+        }
+
+        @Test
+        fun `a race day or an unproven Main screen gets no Rest, and one read later it can come`() {
+            assertEquals(emptyList<Int>() to 30, refusedTurn(canRest = { false }))
+            assertEquals(listOf(23) to 30, refusedTurn(canRest = { it >= 23 }))
+        }
+
+        @Test
+        fun `a frozen game goes to the reopen, and without a proven probe it gets no Rest either`() {
+            assertEquals(emptyList<Int>() to 3, refusedTurn(frameOf = { still }, probeResult = OwnInputProbeResult.ARRIVED))
+            assertEquals(emptyList<Int>() to 30, refusedTurn(frameOf = { still }, probeResult = OwnInputProbeResult.LOST))
+        }
+
+        @Test
+        fun `a reopen on the same turn does not bring a second Rest`() {
+            val watch = SameTurnWatch()
+            assertEquals(listOf(20) to null, refusedTurn(passes = 25, watch = watch))
+            watch.reset()
+            assertEquals(emptyList<Int>() to 30, refusedTurn(watch = watch))
+        }
+
+        /**
+         * A turn with [earlier] recoveries that did not move it (false proven, null unconfirmed), whose taps work again from read [worksFrom].
+         * At the reads in [ownRests] the bot picks a Rest itself, proven unmoved. The energy count is cleared around the Rest at 20 only where the real
+         * `restOnRepeatedTurn` does it.
+         */
+        private fun turnWithEarlierRecoveries(earlier: List<Boolean?>, worksFrom: Int, ownRests: Set<Int> = emptySet()): String {
+            class Halt : RuntimeException()
+            val body = source("bot/Campaign.kt").substringAfter("private fun restOnRepeatedTurn(reads: Int): Boolean {").substringBefore("\n    }\n")
+            val clearsFirst = body.contains("\n        clearUnmovedEnergyRecoveries()\n") && body.indexOf("clearUnmovedEnergyRecoveries()") < body.indexOf("executeAction(")
+            val clearsAfter = body.contains("\n        executeAction(MainScreenAction.REST, false)\n        clearUnmovedEnergyRecoveries()\n")
+            val unmoved = UnmovedEnergyRecoveries()
+
+            fun rest(moved: Boolean?) = recoverEnergyAndConfirmTurn(9, unmoved, { false }, { true }, { false }, { moved }, {}, { false }, { throw Halt() })
+            earlier.forEach { rest(it) }
+            val watch = SameTurnWatch()
+            for (pass in 0 until 40) {
+                val now = pass * 14_000L
+                val reads = watch.dateRead(9, live(pass), pass * 4L, now)
+                if (backStreakStep(reads, SAME_TURN_STOP_READS, null) != BackStreakStep.CONTINUE) return "stopped at $reads"
+                try {
+                    if (watch.restNow(now) { true }) {
+                        if (clearsFirst) unmoved.clear()
+                        rest(if (earlier.isEmpty()) false else earlier.last())
+                        if (clearsAfter) unmoved.clear()
+                    } else if (reads >= worksFrom) {
+                        return "moved at $reads"
+                    } else if (reads in ownRests) {
+                        rest(false)
+                    }
+                } catch (_: Halt) {
+                    return "stopped at $reads"
+                }
+            }
+            return "never ended"
+        }
+
+        @Test
+        fun `the Rest never ends a run that would have gone on, whatever recoveries failed before it`() {
+            for (earlier in listOf(listOf(false), listOf(null, null))) {
+                assertEquals("moved at 25", turnWithEarlierRecoveries(earlier, worksFrom = 25), "$earlier")
+                assertEquals("stopped at 30", turnWithEarlierRecoveries(earlier, worksFrom = 99), "$earlier")
+            }
+        }
+
+        @Test
+        fun `the Rest at 20 does not count toward the limit of the bot's own Rests after it`() {
+            for (earlier in listOf(emptyList(), listOf(false), listOf(null, null))) {
+                assertEquals("moved at 25", turnWithEarlierRecoveries(earlier, worksFrom = 25, ownRests = setOf(22)), "$earlier")
+                assertEquals("stopped at 24", turnWithEarlierRecoveries(earlier, worksFrom = 25, ownRests = setOf(22, 24)), "$earlier")
+            }
+        }
+
+        @Test
+        fun `the Rest is wired after the reopen and the stop, on a proven Main screen without a race, and ends the pass`() {
+            val campaign = source("bot/Campaign.kt")
+            val watch = campaign.substring(campaign.indexOf("private fun watchSameTurn("), campaign.indexOf("private fun sameTurnProbe("))
+            assertTrue(watch.contains("BackStreakStep.CONTINUE -> return restOnRepeatedTurn(reads)"))
+            val rest = campaign.substringAfter("private fun restOnRepeatedTurn(reads: Int): Boolean {").substringBefore("\n    }\n")
+            assertTrue(
+                rest.contains(
+                    "{\n                checkMainScreen() && !IconRaceDayRibbon.check(game.imageUtils) && !LabelScheduledRace.check(game.imageUtils)\n            }\n",
+                ),
+                "these three and nothing else decide",
+            )
+            val act = rest.indexOf("executeAction(MainScreenAction.REST, false)")
+            assertTrue(act in rest.indexOf("if (!restDue) return false") until rest.indexOf("MessageLog."), "acts, then logs")
+            assertTrue(rest.trimEnd().endsWith("return true"), "no second action on this pass")
+            assertEquals(1, campaign.split("restOnRepeatedTurn(reads)").size - 1)
+            val restAction = campaign.substringAfter("            MainScreenAction.REST -> {\n").substringBefore("\n            }\n")
+            assertEquals(1, restAction.split("recoverEnergy(").size - 1)
+        }
+
         /** Two frozen reads of turn 30, then [between], then frozen reads of [nextDay]: how many of those reads the probe needed. */
         private fun readsToProbeAfter(
             nextDay: Int,
@@ -601,6 +754,7 @@ class FrozenGameTest {
             assertEquals(3, campaign.split("sameTurn.reset()").size - 1)
             val stuck = campaign.substring(campaign.indexOf("private fun stopForStuckInput("), campaign.indexOf("private fun stopIfTapsStopped("))
             assertTrue(stuck.indexOf("game.reopenGame(attempt = 2)") in 0 until stuck.indexOf("sameTurn.reset()"))
+            assertTrue(stuck.contains("sameTurn.reset()\n                backStreak.reset()\n"), "the Back streak starts over after the same reopen")
             val unknown = campaign.substring(campaign.indexOf("private fun recoverFromUnknownScreen("))
             assertTrue(unknown.indexOf("game.relaunchAfterAnrClose()") in 0 until unknown.indexOf("sameTurn.reset()"))
             assertTrue(unknown.indexOf("game.reopenGame(gameRestartAttemptsThisEpisode)") in 0 until unknown.lastIndexOf("sameTurn.reset()"))

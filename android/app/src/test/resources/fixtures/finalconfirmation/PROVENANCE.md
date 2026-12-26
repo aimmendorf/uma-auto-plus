@@ -14,6 +14,7 @@ origin), so the same absolute sample points read correctly on a full screen and 
 |---|---|
 | normal_career.png | Final Confirmation on the LEFT "Normal Career" tab: left pill green-selected, right "Independent Training" pill white-unselected |
 | independent_training.png | Same screen on the RIGHT "Independent Training" tab: right pill green-selected, left "Normal Career" pill white-unselected |
+| career_rank_transient.png | Top 1080x360 strip of the post-career "CAREER RANK" transition screen: sliding green diagonal band above white background; when shifted down 224 px during the animation, its left green band and right white area satisfy the two-tab colour probe (0.959 green left, 1.000 white right) |
 
 ## What these fixtures prove
 

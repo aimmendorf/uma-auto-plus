@@ -3,6 +3,7 @@ package com.steve1316.uma_android_automation.bot
 import com.steve1316.uma_android_automation.BetweenRunDialog
 import com.steve1316.uma_android_automation.components.DialogAgeConfirmation
 import com.steve1316.uma_android_automation.components.DialogPurchaseCarats
+import com.steve1316.uma_android_automation.components.DialogSkillListConfirmation
 import com.steve1316.uma_android_automation.utils.SparkPixelSampler
 import com.steve1316.uma_android_automation.utils.editDistance
 import kotlin.math.abs
@@ -44,6 +45,10 @@ internal data class SkillEvolutionFrame(
     val dontEvolveRows: List<DontEvolveRow>,
     val frameSignature: String = "",
     val hasClippedBlock: Boolean = false,
+    /** The follow-up dialog is up but its button does not read yet (still opening, or under the tap effect). */
+    val isFollowUpPending: Boolean = false,
+    /** The follow-up dialog lists at least one evolution ([skillEvolutionFollowUpEvolves]). */
+    val followUpEvolves: Boolean = false,
 )
 
 /** Detailed output of [analyzeSkillEvolutionFrameDetailed]. */
@@ -59,6 +64,9 @@ internal sealed interface SkillEvolutionOutcome {
     data object FallbackConfirmed : SkillEvolutionOutcome
 
     data object LeftDialog : SkillEvolutionOutcome
+
+    /** The looks ran out with the follow-up dialog still up: the navigator takes it from there. */
+    data object FollowUpOpen : SkillEvolutionOutcome
 
     data class Failed(val reason: String) : SkillEvolutionOutcome
 }
@@ -93,6 +101,72 @@ internal fun isAllowedSkillEvolutionFollowUpTitle(title: String?): Boolean {
     if (title == DialogPurchaseCarats.title || title == DialogAgeConfirmation.title) return false
     return true
 }
+
+/** True for the title of the "Proceed with the selected evolutions?" dialog. */
+internal fun isSkillEvolutionFollowUpTitle(title: String?): Boolean = title == DialogSkillListConfirmation.title
+
+/** An evolution is confirmed only with the setting on and picks the runner itself confirmed. */
+internal fun mayConfirmSkillEvolutionFollowUp(evolveSkills: Boolean, picksConfirmed: Boolean): Boolean = evolveSkills && picksConfirmed
+
+/** True when the generic post-run handler must leave a Confirm alone: it commits evolutions the bot may not confirm. */
+internal fun refusesSkillEvolutionConfirm(evolveSkills: Boolean, picksConfirmed: Boolean, evolves: () -> Boolean, confirmVisible: () -> Boolean): Boolean =
+    !mayConfirmSkillEvolutionFollowUp(evolveSkills, picksConfirmed) && evolves() && confirmVisible()
+
+/** The runner's reading of a frame without the Skill Evolution dialog. */
+internal fun skillEvolutionFollowUpFrame(
+    hasDialog: Boolean,
+    title: String?,
+    confirmReady: Boolean,
+    okVisible: () -> Boolean,
+    evolves: () -> Boolean,
+): SkillEvolutionFrame {
+    val ready = hasDialog && isAllowedSkillEvolutionFollowUpTitle(title) && (confirmReady || okVisible())
+    return SkillEvolutionFrame(
+        isSkillEvolutionDialog = false,
+        isFollowUpConfirmDialog = ready,
+        confirmEnabled = false,
+        blocks = emptyList(),
+        dontEvolveRows = emptyList(),
+        isFollowUpPending = hasDialog && !ready && isSkillEvolutionFollowUpTitle(title),
+        followUpEvolves = ready && evolves(),
+    )
+}
+
+/** What one navigation knows about its own Skill Evolution picks. */
+internal class SkillEvolutionPicks {
+    /** The runner tapped Confirm on its picks with the setting on. */
+    var confirmed = false
+        private set
+
+    /** The runner handed back an open follow-up dialog; it may do so once per navigation. */
+    var followUpLeftOpen = false
+        private set
+
+    /** The runner sees the main dialog before its own Confirm, so any earlier Confirm tap did not land. */
+    fun enterDialog() {
+        confirmed = false
+    }
+
+    /** Recorded at the tap: a later capture may throw, and the follow-up is still the bot's own. */
+    fun onConfirmTap(tapped: Boolean, evolveSkills: Boolean): Boolean {
+        confirmed = tapped && evolveSkills
+        return tapped
+    }
+
+    /** The reason to fail the navigation after [outcome], or null to go on. */
+    fun failureAfter(outcome: SkillEvolutionOutcome): String? =
+        when (outcome) {
+            is SkillEvolutionOutcome.Failed -> outcome.reason
+            SkillEvolutionOutcome.FollowUpOpen -> {
+                val again = followUpLeftOpen
+                followUpLeftOpen = true
+                if (again) SKILL_EVOLUTION_FOLLOW_UP_STUCK else null
+            }
+            SkillEvolutionOutcome.Confirmed, SkillEvolutionOutcome.FallbackConfirmed, SkillEvolutionOutcome.LeftDialog -> null
+        }
+}
+
+internal const val SKILL_EVOLUTION_FOLLOW_UP_STUCK = "The skill evolution confirmation dialog stayed open and could not be confirmed."
 
 /** Matches OCR of the exact green "Skill Evolution" header while rejecting follow-up confirmations and other dialogs. */
 internal fun isSkillEvolutionTitle(raw: String?): Boolean {
@@ -484,20 +558,51 @@ internal fun analyzeSkillEvolutionFrameDetailed(
 }
 
 /**
+ * True when the frame lists an evolution, as the follow-up dialog does: five evenly spaced green down
+ * arrows over a pink card. The arrow row is required because Sparks screens also show green over pink.
+ */
+internal fun skillEvolutionFollowUpEvolves(sampler: SparkPixelSampler, width: Int, height: Int, listTopY: Int, listBottomY: Int): Boolean {
+    if (width <= 0 || height <= 0) return false
+    val rows = listTopY.coerceAtLeast(0)..listBottomY.coerceAtMost(height - 1)
+    if ((rows step 3).none { isFiveArrowRow(sampler, width, it) }) return false
+    return analyzeSkillEvolutionFrameDetailed(sampler, width, height, emptyList(), listTopY, listBottomY).blocks.isNotEmpty()
+}
+
+/** Measured at 1080 wide: arrows up to 50 px wide, centres 77 px apart. */
+private fun isFiveArrowRow(sampler: SparkPixelSampler, width: Int, y: Int): Boolean {
+    val scale = width / 1080.0
+    val centers = mutableListOf<Double>()
+    var runStart = -1
+    for (x in (324 * scale).toInt()..(756 * scale).toInt()) {
+        val green = isEvolutionGreen(sampler.argb(x, y))
+        if (green && runStart < 0) runStart = x
+        if (!green && runStart >= 0) {
+            if ((x - runStart) / scale !in 9.0..60.0) return false
+            centers += (runStart + x) / 2.0 / scale
+            runStart = -1
+        }
+    }
+    return runStart < 0 && centers.size == 5 && centers.zipWithNext { a, b -> b - a }.all { it in 68.0..86.0 }
+}
+
+/**
  * Drives the post-career Skill Evolution dialog: selects the first evolution option for every
  * evolvable skill (scrolling as needed) when [evolveSkills] is true, or "Don't evolve" for every
  * skill when false, confirms once Confirm enables, and handles any follow-up confirmation dialog.
- * Falls back to selecting "Don't evolve" when evolution options cannot be read.
+ * Falls back to selecting "Don't evolve" when evolution options cannot be read. [resolve] reports each
+ * look at the main dialog before Confirm through its onMainDialog parameter.
  */
 internal object SkillEvolutionRunner {
     private const val MAX_SCROLLS = 6
     private const val MAX_STEPS = 24
     // 0.8s initial pause + 19 * 0.5s = 10.3s max wait for server response after Confirm.
     private const val FOLLOW_UP_POLLS = 19
+    private const val EVOLVES_WITH_SETTING_OFF = "Evolve Skills On Completion is off, but the game asks to confirm evolutions."
 
     fun resolve(
         device: SkillEvolutionDevice,
         evolveSkills: Boolean = true,
+        onMainDialog: () -> Unit = {},
         log: (String) -> Unit,
     ): SkillEvolutionOutcome {
         var fallbackMode = !evolveSkills
@@ -549,10 +654,15 @@ internal object SkillEvolutionRunner {
                 val after = device.captureFrame()
                 if (after.isFollowUpConfirmDialog) {
                     if (device.shouldStop()) return SkillEvolutionOutcome.LeftDialog
+                    if (after.followUpEvolves && !evolveSkills) {
+                        return SkillEvolutionOutcome.Failed(EVOLVES_WITH_SETTING_OFF)
+                    }
                     if (device.tapFollowUpConfirm()) {
                         log("[CAREER_END] Skill Evolution: confirmed follow-up dialog.")
                     }
                     device.waitSeconds(0.8)
+                } else if (after.isFollowUpPending) {
+                    device.waitSeconds(0.5)
                 } else if (!after.isSkillEvolutionDialog) {
                     return if (isFallback) SkillEvolutionOutcome.FallbackConfirmed else SkillEvolutionOutcome.Confirmed
                 } else {
@@ -562,7 +672,12 @@ internal object SkillEvolutionRunner {
             if (device.shouldStop()) return SkillEvolutionOutcome.LeftDialog
             val finalFrame = device.captureFrame()
             return when {
-                !finalFrame.isSkillEvolutionDialog && !finalFrame.isFollowUpConfirmDialog ->
+                finalFrame.followUpEvolves && !evolveSkills -> SkillEvolutionOutcome.Failed(EVOLVES_WITH_SETTING_OFF)
+                finalFrame.isFollowUpConfirmDialog || finalFrame.isFollowUpPending -> {
+                    log("[CAREER_END] Skill Evolution: the follow-up dialog is still open; handing back to the navigator.")
+                    SkillEvolutionOutcome.FollowUpOpen
+                }
+                !finalFrame.isSkillEvolutionDialog ->
                     if (isFallback) SkillEvolutionOutcome.FallbackConfirmed else SkillEvolutionOutcome.Confirmed
                 else -> SkillEvolutionOutcome.Failed("Skill Evolution dialog stayed open after tapping Confirm.")
             }
@@ -575,6 +690,7 @@ internal object SkillEvolutionRunner {
                 // Never confirm an unrelated dialog that appeared before Confirm was tapped; hand back to the navigator.
                 return SkillEvolutionOutcome.LeftDialog
             }
+            onMainDialog()
 
             if (frame.confirmEnabled) {
                 return confirmAndHandleFollowUp(isFallback = evolveSkills && fallbackMode)

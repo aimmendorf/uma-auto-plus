@@ -164,7 +164,7 @@ class GoalRaceIdentityTest {
         fun `the dialog path logs through the helpers`() {
             val campaign = source("$botDir/Campaign.kt")
             assertTrue(campaign.contains("MessageLog.i(TAG, Racing.raceRetryText(freeRetryShown, racing.retriesThisRace + 1, raceLimit, racing.raceRetries - 1, policy, racing.lastRaceGrade, lostGoalRace))"))
-            assertTrue(campaign.contains("MessageLog.i(TAG, Racing.raceRetryDeclinedText(racing.bAlarmClockPolicySkippedThisRace, racing.retriesThisRace, raceLimit, racing.raceRetries, policy))"))
+            assertTrue(campaign.contains("?: Racing.raceRetryDeclinedText(racing.bAlarmClockPolicySkippedThisRace, racing.retriesThisRace, raceLimit, racing.raceRetries, policy),"))
             assertFalse(campaign.contains("Retries remaining: \${racing.raceRetries}"))
             assertFalse(campaign.contains("No retries remaining but Try Again dialog detected"))
         }
@@ -181,13 +181,12 @@ class GoalRaceIdentityTest {
         }
 
         @Test
-        fun `a goal met below 1st does not force-end, because the bot no longer opens a Try Again dialog itself`() {
-            // The bot no longer taps a results-screen retry itself, so every Try Again dialog is the game's, shown after a failed goal.
-            val racing = source("$botDir/Racing.kt")
-            assertFalse(racing.contains("ButtonTryAgainAlt"), "no results-screen retry tap")
-            assertFalse(racing.contains("bRetryDialogOpenedByBot"))
-            assertFalse(source("android/app/src/main/java/com/steve1316/uma_android_automation/components/Button.kt").contains("ButtonTryAgainAlt"))
-            assertTrue(Racing.declinedRetryFailsGoal(runningGoalRace = true, finaleSeason = false))
+        fun `a goal met below 1st does not force-end when the bot closes the Try Again dialog it opened itself`() {
+            val standard = body(source("$botDir/Campaign.kt"), "private fun handleStandardTryAgainDialog(", "open fun onAfterTurnStartUpdates()")
+            val own = standard.indexOf("val runningGoalRace = racing.bRunningGoalRace && !ownDialog")
+            assertTrue(own >= 0 && standard.contains("val ownDialog = racing.openedTryAgainItself"))
+            assertEquals(1, Regex("racing\\.bRunningGoalRace").findAll(standard).count(), "every branch uses the flag without the bot's own dialog")
+            assertFalse(Racing.declinedRetryFailsGoal(runningGoalRace = false, finaleSeason = false))
         }
 
         @Test
@@ -209,7 +208,7 @@ class GoalRaceIdentityTest {
             val cleared = mandatory.indexOf("} finally {\n                bRunningGoalRace = false")
             assertTrue(set in 0 until race && race < finalize && finalize < cleared, "the flag spans the race and its results")
             val tryAgain = body(source("$botDir/Campaign.kt"), "private fun handleTryAgainDialog(", "open fun onAfterTurnStartUpdates()")
-            assertTrue(tryAgain.contains("if (Racing.declinedRetryFailsGoal(racing.bRunningGoalRace, date.bIsFinaleSeason || racing.bRunningFinaleRace)) markCareerForceEnded(\"MANDATORY_RACE_LOST\")"))
+            assertTrue(tryAgain.contains("if (Racing.declinedRetryFailsGoal(runningGoalRace, date.bIsFinaleSeason || racing.bRunningFinaleRace)) markCareerForceEnded(\"MANDATORY_RACE_LOST\")"))
         }
 
         @Test
@@ -500,7 +499,7 @@ class GoalRaceIdentityTest {
             assertTrue(disabledBlock.contains("throw CampaignBreakpointException(reason)"))
             assertTrue(disabledBlock.contains("executeDisabledFreeRetry("), "free retry arm must verify dialog closure before counting a retry")
             assertTrue(disabledBlock.contains("alarmClockPolicySkipped = racing.bAlarmClockPolicySkippedThisRace"))
-            assertTrue(disabledBlock.contains("raceRetriesRemaining = racing.raceRetries"))
+            assertTrue(disabledBlock.contains("raceRetriesRemaining = if (ordinaryRefusal != null) 0 else racing.raceRetries"))
             val stopArm = disabledBlock.substringAfter("DisabledRetriesTryAgainAction.STOP_AT_DIALOG -> {")
             assertFalse(stopArm.contains("markCareerForceEnded("), "stopping with dialog open must not mark the still-live career force-ended")
             assertFalse(stopArm.contains("dialog.close("), "stopping with dialog open must not tap Cancel")

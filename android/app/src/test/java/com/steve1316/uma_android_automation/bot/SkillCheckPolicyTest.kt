@@ -17,7 +17,7 @@ import org.junit.jupiter.api.Test
  *  - Reaching the threshold with the plan DISABLED is a deliberate bot stop (CampaignBreakpointException),
  *    not a no-op. A refactor that collapsed it into NONE would silently convert "notify me at 1000 SP"
  *    into "ignore 1000 SP", and the user would only find out by finding the bot still running.
- *  - Pre-Finals outranks the high-water check on day 72, matching the original evaluation order.
+ *  - Pre-Finals outranks the high-water check from day 72 on, matching the original evaluation order.
  */
 @DisplayName("decideSkillCheck Tests")
 class SkillCheckPolicyTest {
@@ -102,7 +102,7 @@ class SkillCheckPolicyTest {
     }
 
     @Nested
-    @DisplayName("pre-finals (day 72)")
+    @DisplayName("pre-finals (day 72 on)")
     inner class PreFinalsTests {
         @Test
         fun `day 72 with the plan enabled runs pre-finals`() {
@@ -113,10 +113,26 @@ class SkillCheckPolicyTest {
         }
 
         @Test
-        fun `only day 72 triggers pre-finals`() {
-            for (day in listOf(1, 71, 73, 75)) {
+        fun `no day before 72 triggers pre-finals`() {
+            for (day in listOf(1, 71)) {
                 val d = decide(day = day)
                 assertEquals(SkillCheckAction.NONE, d.action, "day $day must not trigger pre-finals")
+            }
+        }
+
+        @Test
+        fun `a day 72 goal race leaves pre-finals due on the finale turns, once`() {
+            // 73-75 is the usual finale, 76-78 only Grandmasters.
+            for (day in 73..78) {
+                // High-water off is the "Career end" setting, which still promises the Pre-Finals buy.
+                for (highWaterOn in listOf(true, false)) {
+                    val due = decide(skillPoints = 673, enableSkillPointCheck = highWaterOn, day = day)
+                    assertEquals(SkillCheckAction.RUN_PLAN, due.action, "day $day")
+                    assertEquals(SkillCheckTrigger.SCENARIO_FINALS, due.trigger, "day $day")
+                    assertEquals(PLAN_PRE_FINALS, due.planKey, "day $day")
+                }
+                val handled = decide(skillPoints = 673, enableSkillPointCheck = false, day = day, alreadyHandledPreFinals = true)
+                assertEquals(SkillCheckAction.NONE, handled.action, "day $day already handled")
             }
         }
 

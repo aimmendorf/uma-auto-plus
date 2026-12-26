@@ -438,10 +438,13 @@ data class SkillData(
      * - Distance-based Skills (i.e. [Distance/Style] Straightaway/Corners)
      */
     val bIsInPlace: Boolean =
-        type == SkillType.GREEN ||
-            bIsNegative ||
-            name.dropLast(2).endsWith("straightaways", ignoreCase = true) ||
-            name.dropLast(2).endsWith("corners", ignoreCase = true)
+        !bIsGold &&
+            (
+                type == SkillType.GREEN ||
+                    bIsNegative ||
+                    name.dropLast(2).endsWith("straightaways", ignoreCase = true) ||
+                    name.dropLast(2).endsWith("corners", ignoreCase = true)
+            )
 
     /** Mapping of community tier identifiers to their corresponding names. */
     private val communityTierNameMap: Map<Int, String> =

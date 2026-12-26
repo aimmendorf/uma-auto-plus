@@ -68,4 +68,42 @@ class SkillDataFloorTest {
         val minNonNegative = priced.filter { it.getInt("icon_id") % 10 != 4 }.minOf { it.getInt("cost") }
         assertEquals(70, minNonNegative, "the non-negative price floor moved - the 42 mid-career heuristic (70 at the deepest observed 40% discount) no longer derives")
     }
+
+    @Test
+    fun `no purple penalty has a downgrade and every gold over a circle and a double circle links above both`() {
+        val skills = loadSkills()
+        val byId = skills.associateBy { it.getInt("id") }
+        val penalties = skills.filter { it.getString("name_en").endsWith("×") || it.getInt("icon_id") % 10 == 4 }
+        assertTrue(penalties.isNotEmpty())
+        for (penalty in penalties) {
+            assertTrue(
+                penalty.isNull("downgrade"),
+                "\"${penalty.getString("name_en")}\" (${penalty.getInt("id")}) must never have a downgrade",
+            )
+        }
+        // Lowest tier first, the game's group_rate order.
+        val chains =
+            listOf(
+                listOf(200013, 200012, 200011, 200014),
+                listOf(200063, 200062, 200061, 200064),
+                listOf(200153, 200152, 200151, 200154),
+                listOf(200173, 200172, 200171, 200174),
+                listOf(200193, 200192, 200191, 200194),
+                listOf(200962, 200961, 200963),
+                listOf(201102, 201101, 201103),
+                listOf(201112, 201111, 201113),
+                listOf(201172, 201171, 201173),
+                listOf(201252, 201251, 201253),
+                listOf(201382, 201381, 201383),
+                listOf(201392, 201391, 201393),
+                listOf(201452, 201451, 201453),
+            )
+        for (chain in chains) {
+            for ((index, id) in chain.withIndex()) {
+                val row = requireNotNull(byId[id]) { "missing $id" }
+                assertEquals(chain.getOrNull(index - 1), if (row.isNull("downgrade")) null else row.getInt("downgrade"), "downgrade of $id")
+                assertEquals(chain.getOrNull(index + 1), if (row.isNull("upgrade")) null else row.getInt("upgrade"), "upgrade of $id")
+            }
+        }
+    }
 }

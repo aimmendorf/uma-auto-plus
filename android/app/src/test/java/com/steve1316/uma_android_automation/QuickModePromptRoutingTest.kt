@@ -1,5 +1,8 @@
 package com.steve1316.uma_android_automation
 
+import com.steve1316.automation_library.utils.BotService
+import com.steve1316.uma_android_automation.CareerLaunchNavigator.LaunchScreenState
+import com.steve1316.uma_android_automation.bot.CareerFinalizeGate
 import com.steve1316.uma_android_automation.components.persistentSkipPillRegion
 import com.steve1316.uma_android_automation.utils.PersistentSkipState
 import com.steve1316.uma_android_automation.utils.classifyPersistentSkip
@@ -86,15 +89,61 @@ class QuickModePromptRoutingTest {
                 "a second emission point would bypass the guard",
             )
             val emit = nav.indexOf("return LaunchScreenState.QUICK_MODE_PROMPT")
-            val guard = nav.lastIndexOf("isLaunchQuickModePrompt(resumeInProgressCareerMode || careerInFlightMode || careerResumed, skipToggleAlreadyDone, previousCareerScreensAhead)", emit)
+            val guard = nav.lastIndexOf("isLaunchQuickModePrompt(careerAlreadyRunning, skipToggleAlreadyDone, previousCareerScreensAhead)", emit)
             assertTrue(guard in (emit - 200) until emit, "the emission is guarded by the routing decision")
             val pillVisible = nav.lastIndexOf("if (skipState.pillVisible) {", emit)
             assertTrue(pillVisible in (emit - 600) until guard, "a frame with no pill never reaches the decision")
         }
 
         @Test
-        fun `only a between-run or finalize call before Home holds the prompt back`() {
-            assertTrue(nav.contains("val previousCareerScreensAhead = (previousCareerCompleteMode || finalizeToHomeMode) && !launchFlowEntered"))
+        fun `a career this navigation starts gets its prompt although another one was in the slot`() {
+            val prevRunning = BotService.isRunning
+            val prevStop = StartModule.queueStopRequested
+            val started = CareerLaunchNavigator::class.java.getDeclaredField("tappedStartCareer").apply { isAccessible = true }
+            try {
+                BotService.isRunning = true
+                CareerFinalizeGate.clear()
+                val navigator = CareerLaunchNavigator(object : android.content.ContextWrapper(null) {})
+                val pill = { navigator.classifySkipPillOnScreen(PersistentSkipState.OFF) { false } }
+
+                /** Reads a pill on the first screen, then reaches Home. */
+                fun firstPillThenHome(previousCareerComplete: Boolean): LaunchScreenState? {
+                    StartModule.queueStopRequested = false
+                    val pills = mutableListOf<LaunchScreenState?>()
+                    navigator.testScreenDetector = { _, _ ->
+                        pills += pill()
+                        if (pills.size == 1) LaunchScreenState.HOME_SCREEN else LaunchScreenState.UNKNOWN.also { StartModule.queueStopRequested = true }
+                    }
+                    navigator.navigate(reuseLastLaunchSetup = true, previousCareerComplete = previousCareerComplete, careerInFlight = true)
+                    return pills.first()
+                }
+
+                // The relaunch after a career end that was already counted.
+                assertEquals(LaunchScreenState.TAP_TO_CONTINUE, firstPillThenHome(previousCareerComplete = true), "the finished career's own pill")
+                assertEquals(LaunchScreenState.TAP_TO_CONTINUE, pill(), "Home alone does not prove a new career")
+                started.setBoolean(navigator, true)
+                assertEquals(LaunchScreenState.QUICK_MODE_PROMPT, pill(), "the new career's first pill")
+
+                // The same navigator re-enters a running career through the lobby.
+                assertEquals(LaunchScreenState.TAP_TO_CONTINUE, firstPillThenHome(previousCareerComplete = false))
+                assertEquals(LaunchScreenState.TAP_TO_CONTINUE, pill())
+            } finally {
+                BotService.isRunning = prevRunning
+                StartModule.queueStopRequested = prevStop
+            }
+        }
+
+        @Test
+        fun `only the bot's own Start Career tap marks the career as started here`() {
+            assertTrue(nav.contains("            careerStartTapped = true\n            tappedStartCareer = true\n            onStartCareerTapped("))
+            assertEquals(1, nav.occurrences("tappedStartCareer = true"))
+            assertEquals(1, nav.occurrences("        tappedStartCareer = false\n"), "reset per navigate() call")
+        }
+
+        @Test
+        fun `only screens of the previous career before Home hold the prompt back`() {
+            assertTrue(nav.contains("val previousCareerScreensAhead = previousCareerScreensAhead()"))
+            assertTrue(nav.contains("(previousCareerCompleteMode || finalizeToHomeMode || finishedCareerEndSeen) && !launchFlowEntered\n"))
             assertTrue(nav.contains("launchFlowEntered = false"), "reset per navigate() call")
         }
 
@@ -224,6 +273,67 @@ class QuickModePromptRoutingTest {
             val notOff = handler.substring(handler.indexOf("SkipFixOutcome.NOT_OFF ->"), handler.indexOf("SkipFixOutcome.LEFT_OFF ->"))
             assertFalse(notOff.contains("CoordinateTap"), "a pill that is not Off is never tapped")
             assertTrue(notOff.contains("leaving the player's Skip mode as it is"))
+        }
+
+        @Test
+        fun `the launch pill is not tapped on a loading frame or after a stop`() {
+            val handler = nav.substring(nav.indexOf("private fun handleQuickModePrompt(")).substringBefore("\n    private fun ")
+            val frame = handler.indexOf("val bitmap = iu.getSourceBitmap()")
+            val guard = handler.indexOf("if (gameLoading(bitmap) || isHardStopped()) return TransitionResult.Continue\n", frame)
+            assertTrue(frame >= 0 && guard > frame, "the frame the pill is read from is checked for loading")
+            assertTrue(guard < handler.indexOf("readSkipPill(bitmap)"), "before the pill is read or tapped")
+            assertTrue(handler.contains("if (!isHardStopped()) CoordinateTap.tap(gestureUtils, tapX, tapY, \"skip_toggle_tap_2\")"), "a stop between the taps ends them")
+            val stopped = handler.indexOf("if (isHardStopped()) return TransitionResult.Continue\n", handler.indexOf("reRead = "))
+            assertTrue(stopped >= 0 && stopped < handler.indexOf("skipToggleAlreadyDone = true"), "a stopped prompt is not marked done")
+            assertTrue(stopped < handler.indexOf("handleQuickModeDialogIfPresent()"), "and its dialog is not tapped")
+        }
+
+        @Test
+        fun `an Off pill after the cinematic confirmed Quick Mode is still the launch prompt that sets it to fast`() {
+            val states = CareerLaunchNavigator.LaunchScreenState.entries.associateBy { it.name }
+            val navigator = CareerLaunchNavigator(object : android.content.ContextWrapper(null) {})
+            var confirms = 0
+            val handled = mutableListOf<String>()
+            navigator.testScreenHandler = { state ->
+                handled += state.name
+                if (state.name == "CINEMATIC_INTRO") {
+                    val outcome =
+                        CareerLaunchNavigator.executeQuickModeDialogIfPresent(
+                            dialogPresent = true,
+                            configuredOption = "dont_use",
+                            readSelectedIndex = { 0 },
+                            tapRadioRow = {},
+                            tapConfirm = { confirms++ },
+                        )
+                    assertEquals("CONFIRMED_ALREADY_SELECTED", outcome.name)
+                }
+                CareerLaunchNavigator.TransitionResult.Continue.takeIf { state.name != "ACTIVE_TRAINING_MENU" }
+            }
+            val screens = mutableListOf("PRE_RUN_CONFIRMATION", "CINEMATIC_INTRO", null, "ACTIVE_TRAINING_MENU")
+            navigator.testScreenDetector = { _, _ -> screens.removeAt(0)?.let { states.getValue(it) } ?: navigator.classifySkipPillOnScreen(PersistentSkipState.OFF) { false }!! }
+            val prevRunning = com.steve1316.automation_library.utils.BotService.isRunning
+            val prevStop = StartModule.queueStopRequested
+            try {
+                com.steve1316.automation_library.utils.BotService.isRunning = true
+                StartModule.queueStopRequested = false
+                assertTrue(navigator.navigate(reuseLastLaunchSetup = true).careerLaunched)
+            } finally {
+                com.steve1316.automation_library.utils.BotService.isRunning = prevRunning
+                StartModule.queueStopRequested = prevStop
+            }
+            assertEquals(1, confirms)
+            assertEquals(listOf("PRE_RUN_CONFIRMATION", "CINEMATIC_INTRO", "QUICK_MODE_PROMPT", "ACTIVE_TRAINING_MENU"), handled)
+
+            // The real handlers need a capture: only the pill handler itself, after its taps, may end the prompt.
+            val writers = Regex("skipToggleAlreadyDone = true").findAll(nav).map { nav.lastIndexOf("\n    private fun ", it.range.first) }.toList()
+            assertEquals(listOf(nav.indexOf("\n    private fun handleQuickModePrompt(")), writers)
+        }
+
+        @Test
+        fun `a tap-to-continue screen with the Quick Mode dialog open is answered, not body-tapped`() {
+            val handler = nav.substring(nav.indexOf("private fun handleTapToContinue(")).substringBefore("\n    }\n")
+            val answer = handler.indexOf("if (!finalizeToHomeMode && handleQuickModeDialogIfPresent()) return TransitionResult.Continue\n")
+            assertTrue(answer >= 0 && answer < handler.indexOf("CoordinateTap.tap("), "the dialog is answered before any body tap")
         }
 
         @Test

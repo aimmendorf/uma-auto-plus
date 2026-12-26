@@ -3099,14 +3099,15 @@ class CustomImageUtils(context: Context, private val game: Game) : ImageUtils(co
      * Extracts the race name from the race selection screen using OCR.
      *
      * @param extraRaceLocation The screen location of the race entry.
+     * @param frame The capture [extraRaceLocation] was found on; a new one is taken when null.
      * @return The detected race name, or an empty string if detection fails.
      */
-    fun extractRaceName(extraRaceLocation: Point): String {
+    fun extractRaceName(extraRaceLocation: Point, frame: Bitmap? = null): String {
         try {
             // One capture shared across all retry attempts: the anchor point was located on THIS frame,
             // and race-list rows can still settle between attempts - a fresh capture per retry could OCR
             // a different row's name under the stale coordinates and pass the non-blank check.
-            val sourceBitmap = getSourceBitmap()
+            val sourceBitmap = frame ?: getSourceBitmap()
             val detectedText =
                 retryOcrOnMisread(isAcceptable = { it.isNotBlank() }) { thresholdIncrement ->
                     performOCRFromReference(

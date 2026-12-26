@@ -11,6 +11,7 @@ the pixel probe in `utils/TitleScreenProbe.kt`.
 | notices_over_home.png | The Notices dialog the game shows over Home after logging in following the daily reset. |
 | session_error.png | The "Session Error / Returning to Title screen due to inactivity." dialog with its one Title Screen button, over a dimmed Scenario Select. |
 | now_loading.png | The "Now Loading..." screen between the title and Home. |
+| queue_start_now_loading_bottom.png | Bottom-half (1080x960) crop of a live "Now Loading..." transition captured after tapping the Home tab during a queue start from an event page (channels unswapped back to RGB from the navigator's failure capture). |
 
 The first two and the last three come from a morning Start on 2026-09-27 after the game had idled
 overnight: the bot met the Session Error, and the frames were taken while the player followed it to

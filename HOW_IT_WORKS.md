@@ -244,7 +244,7 @@ Thread 8 (racing requirements) is **skipped during summer** since no races are a
 
 After stat updates, the bot performs several global checks that can stop or pause the campaign:
 
-1. **Pre-Finals Skill Shopping (turn 72):** If the `preFinals` skill plan is enabled, the bot opens the skill shop and purchases skills before entering the finale.
+1. **Pre-Finals Skill Shopping (turn 72):** If the `preFinals` skill plan is enabled, the bot opens the skill shop once and purchases skills before entering the finale. When turn 72 is a goal race, it does this on the first finale turn instead.
 2. **Adaptive skill triggers:** In Adaptive skill mode, a critical race one or two turns away, or an affordable planned skill, can open the skill screen before the threshold check (see section 14).
 3. **Skill Point Threshold:** If skill points reach the configured threshold, the bot either runs the `skillPointCheck` skill plan or stops entirely.
 4. **Stop Before Finals:** If `enableStopBeforeFinals` is on and the bot reaches turn 72, it stops so the user can take over for the finals.
@@ -508,7 +508,7 @@ Once a race is selected:
 
 1. **Strategy Selection:** The bot applies the Junior Year Race Strategy setting during Junior Year and the Original Race Strategy setting afterwards. Both default to Default, which keeps the strategy the game already has selected; Auto picks from the trainee's aptitudes, and Front, Pace, Late or End force one.
 2. **Skip or Manual:** If the "skip" button is available, the bot skips the race animation. Otherwise, it watches and fast-forwards.
-3. **Retries:** If a race is lost and retries are enabled, the bot can retry it from the game's Try Again dialog, which the game offers when a career goal race is lost. A retry uses the daily free retry or an Alarm Clock you hold; with neither left, the game offers to buy one for 10 carats and `alarmClockPolicy` decides (`Never` by default; `GoalRaces` buys only to retry a lost goal race; the others go by the race's grade). A lost goal race may use the rest of the career's retry budget (3, or 5 in Trackblazer), because losing it ends the career; once a purchase is declined, the race is not retried again. Any other race where Try Again appears gets at most 1 retry, and the bot never retries a race it won or a goal it passed. Each retry logs what it spends (the daily free retry or an Alarm Clock, and whether `alarmClockPolicy` buys one when none is held) and what this race's limit and the career's retry budget leave; a closed dialog logs the rule that stopped the retry.
+3. **Retries:** If a race is lost and retries are enabled, the bot can retry it. After a failed goal race the game opens its Try Again dialog by itself; after any other race below 1st the results screen shows a lit Try Again button beside Next. The bot presses that button once for each lost G1, G2 or G3 race that is not a career goal, as long as more than 1 of the career's retries is left (more than 2 in Trackblazer): the rest stay for goal races and the finale. Other grades, a goal race passed below 1st, and a race whose grade or goal status the bot could not tell, are not retried. A retry uses the daily free retry or an Alarm Clock you hold; with neither left, the game offers to buy one for 10 carats and `alarmClockPolicy` decides (`Never` by default; `GoalRaces` buys only to retry a lost goal race; the others go by the race's grade). A lost goal race may use the rest of the career's retry budget (3, or 5 in Trackblazer), because losing it ends the career; once a purchase is declined, the race is not retried again. Any other race gets at most 1 retry, and the bot never retries a race it won or a goal it passed. The retries left in a career are saved, and after a restart the bot takes the saved number up again on the next main screen. Until then only failed goal races are retried, with the full budget. When the bot does not know them, for example in a career you started by hand that is already past the debut, only failed goal races are retried. Each retry logs what it spends (the daily free retry or an Alarm Clock, and whether `alarmClockPolicy` buys one when none is held) and what this race's limit and the career's retry budget leave; a closed dialog, or a lit Try Again the bot leaves for Next, logs the rule that stopped the retry. With Disable Race Retries on, the button is pressed only when Allow Daily Free Race Retry is on too, and only the free retry is used.
 4. **Complete Career on Failure:** Only read when Disable Race Retries is on. If a mandatory race is lost and no daily free retry is used, this setting makes the bot close the Try Again dialog and finish the career instead of stopping. With race retries on, the bot always closes the dialog once its retries run out, and a closed dialog on a goal race records the career as `FORCE_END`.
 
 Grandmasters scenario races follow their own rule: losing one never ends the career ([13.6](#136-special-races)).
@@ -591,7 +591,7 @@ Everything else, decision logic, training, racing, events, and finale handling, 
 - **Consecutive race warnings** are automatically confirmed.
 - If `trainWitDuringFinale` is enabled, the bot trains Wit instead of resting between finale races.
 - If `enableStopBeforeFinals` is enabled, the bot stops at turn 72 so the user can manually handle skill purchases or other preparations.
-- If the `preFinals` skill plan is enabled, the bot automatically purchases skills on turn 72 before entering the finale.
+- If the `preFinals` skill plan is enabled, the bot automatically purchases skills on turn 72 before entering the finale, or on the first finale turn when turn 72 is a goal race.
 
 Grandmasters has a different finale ([section 13](#13-scenario-grandmasters)). There, injury checks are skipped only on turn 78, and `trainWitDuringFinale` covers turns 73-77. Stop Before Finals and the `preFinals` skill plan still act on turn 72, with the SWBC, five training turns and the final race ahead.
 
@@ -992,9 +992,7 @@ because the options change how much of the game the player sees. `QuickModePlann
 to an action and `handleQuickModePrompt` executes it: tap the configured row, verify the radio
 actually moved before confirming, then confirm. A setting the planner cannot honor hands off before
 the career starts, which costs nothing because no TP has been spent yet. The handler is implemented
-for Grand Concert like every other scenario, but it remains live-unproven there: every Grand Concert
-evidence career collected so far resumed an already-in-progress career rather than launching fresh
-through Start Career, so none of them exercised this prompt.
+for Grand Concert like every other scenario.
 
 **Decision engine.** `GrandConcertPolicy` scores an offer and picks what to buy. A song is valued on
 its immediate mastery bonus, its concert bonus multiplied by the turns that remain *after* the bonus
@@ -1602,14 +1600,6 @@ fallback (no recovery owned, none of the planned ones bought), which arms it in 
 objective. Outside these two cases, Manual careers and the `rank` and `sparks` objectives
 never arm it.
 
-Live status: the first armed profile (Grass Wonder (Saintly Jade Cleric) Unity Cup,
-`safe_completion`, Long) completed a supervised career with the gate evaluated at five spend
-sessions: `recoveryRuleActive=true` and `recoveryRequired=false` in every record, satisfied
-once by the session's own planned selection (Deep Breaths in the working set while the plan
-bought Cooldown) and otherwise by recoveries already owned from earlier planned purchases.
-The injection-purchase arm has not fired live -- no shipped profile genuinely lacks a planned
-or owned recovery -- so that arm's coverage remains the deterministic fixture suite.
-
 ### Evolved skills
 
 Some gold skills show a "Ready to evolve!" ribbon on the skill list once the trainee meets their
@@ -1633,7 +1623,12 @@ in Campaign: by the time the SPARKS screen appears the career task has already r
 spend half is the older feature: the opt-in `runQueue.enableSparkReroll` prices a 30 TP
 redraw with `SparkRerollPolicy` (verified band odds; a 2/3-star blue is never re-gambled) and
 completes the spend through the Confirm Reroll dialog, with the TP-restore ladder and the
-session cap shared with the career-start restore.
+session cap shared with the career-start restore. A Turf pink is never protected, because it helps
+no child, and the chooser does not count it as a matched pink (`isTurfAptitude`). Before paying, the
+bot reads the original set a second time; if that read does not reach the end, or differs in row
+count, kinds or stars, it keeps the original and spends nothing (`sparkReadsAgree`). The SPARKS list
+is read only on screens with a 16:9 or taller shape. Every capture is resized to 1080 wide first, so
+720x1280 and 1440x2560 count too. On a wider shape the rolled set is kept, with no reroll.
 
 Everything after the spend is the selection chooser. The game moves through four screens:
 the "Sparks Rerolled" result (the redrawn set + Next), a "Spark Selection" intro dialog, a
@@ -1745,10 +1740,13 @@ There are **three** live pill variants on that Confirmation dialog, not two. Bes
 career ends on carries a plain `Sparks` pill. It has its own state, `SPARKS_KEEP_CONFIRMATION`,
 because it names no side and none of the winner-header logic applies to it: confirming it is
 lossless (there is no second set), so it auto-confirms once a live transaction proves no 30 TP
-was committed and the dialog's own list has been read completely -- that read is the kept
-record, and it is cross-checked against the original read when one is complete. A plain pill
-after a confirmed spend, a side-named pill on a career that never spent, an unreadable dialog
-list, or a missing transaction all block instead. The first hardened build knew only the two
+was committed. When the dialog's list is read completely, that read is the kept record, and it
+is cross-checked against the original read when one is complete. When the list cannot be read to
+its end, but the original read was complete and no star mismatch came before, it is read once more: the
+bot then confirms, and records the original read, if neither partial read contradicts it and the second
+one got at least one readable row (`incompleteKeepDialogVerdict`). A plain pill after a confirmed spend,
+a `Rerolled Sparks` pill on a career that never spent, a dialog list that stays unreadable otherwise, or a
+missing transaction all block instead. The first hardened build knew only the two
 side names, classified this dialog as "not provably Original", and stopped a completed live
 career with a message claiming the header named the rerolled set; it said `Sparks`.
 
@@ -1782,20 +1780,6 @@ can never lose anything. On success the corpus gains the `rerolled` and `kept` s
 `type:"spark_choice"` record (career token, transaction id, both score breakdowns, chosen
 side, verified header, read completeness, spend facts); older sparks records keep their
 schema untouched.
-
-Live status: implemented against the capture set and fully replay-tested offline, with two
-supervised careers behind it. The first (2026-07-19) never reached the chooser -- the
-transaction had been destroyed by the launch-Home clear described above -- but proved the
-fail-safes. The second (2026-07-20), on the corrected lifecycle, proved the spend path end
-to end: the transaction survived the launch's Home pass, the original set was read
-completely, the EV gate priced and spent exactly 30 TP through the verified Confirm Reroll
-dialog, the rerolled set was read completely, and every dedicated state detected in order.
-It then exposed the chevron-tap defect at the pager (two aimed taps, zero page changes) and
-blocked exactly as designed: no Confirm, no Cancel, dialog preserved, records correct. That
-defect is what the swipe navigation above replaces. Still unproven live: the swipe's actual
-page change, winner scoring on live data, the verified-winner Confirm, the confirmation-pill
-check, the kept and choice records on a spend career, and the no-spend keep confirmation --
-all supervised territory for the next career.
 
 ## 16. The Start Persistence Barrier
 

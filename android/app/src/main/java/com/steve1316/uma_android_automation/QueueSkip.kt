@@ -48,15 +48,36 @@ internal fun unplayableRunStep(reasonKey: String, rotationEnabled: Boolean): Unp
         else -> UnplayableRunStep.HALT
     }
 
-/** Stops at the first Back not found. */
-internal fun backOutOfLaunch(isHome: () -> Boolean, pressBack: () -> Boolean, settle: () -> Unit, maxBacks: Int): Boolean {
-    repeat(maxBacks) {
+/** Stops at the first Back not found; waits out transient loading frames without pressing Back. */
+internal fun backOutOfLaunch(
+    isHome: () -> Boolean,
+    pressBack: () -> Boolean,
+    settle: () -> Unit,
+    maxBacks: Int,
+    isLoading: () -> Boolean = { false },
+    waitLoading: () -> Unit = settle,
+    maxLoadingWaits: Int = LAUNCH_BACK_OUT_LOADING_MAX_WAITS,
+): Boolean {
+    fun probeHomeAfterLoading(): Boolean {
         if (isHome()) return true
+        var waits = 0
+        while (isLoading() && waits < maxLoadingWaits) {
+            waitLoading()
+            waits++
+            if (isHome()) return true
+        }
+        return false
+    }
+    repeat(maxBacks) {
+        if (probeHomeAfterLoading()) return true
         if (!pressBack()) return false
         settle()
     }
-    return isHome()
+    return probeHomeAfterLoading()
 }
 
 /** Back presses from the furthest launch screen a trainee stop leaves (Final Confirmation) to Home, with one to spare. */
 internal const val LAUNCH_BACK_OUT_MAX_PRESSES = 6
+
+/** Bounded polls while waiting for a loading transition to settle during [backOutOfLaunch]. */
+internal const val LAUNCH_BACK_OUT_LOADING_MAX_WAITS = 5

@@ -114,13 +114,14 @@ class SkillListEntry private constructor(
     /** The absolute lowest price this skill can reach in the game (at the maximum 40% discount). */
     private val minScreenPrice: Int = (skillData.cost * (1.0 - DISCOUNT_VALUES.last())).roundToInt()
 
-    /**
-     * The maximum possible price displayed on the screen for this skill.
-     *
-     * For in-place skills (like status boosts) this is just the base cost. For multi-entry skills (like gold skills) the price includes all unpurchased prerequisites; since lower tiers are never
-     * dearer than their upgrades, doubling the base cost is a safe upper bound for OCR validation.
-     */
-    private val maxScreenPrice: Int = if (skillData.bIsInPlace) skillData.cost else skillData.cost * 2
+    /** A separate row bundles every unpaid prerequisite. Links and ownership can change after construction. */
+    private val maxScreenPrice: Int
+        get() =
+            when {
+                skillData.bIsInPlace -> skillData.cost
+                prev == null -> skillData.cost * 2
+                else -> skillData.cost + getDowngrades().sumOf { if (it.bIsObtained || (it.bIsNegative && it.bIsVirtual && !it.bHiddenByUpgrade)) 0 else it.baseCost }
+            }
 
     /**
      * The current price of the skill as it is shown in the game.
@@ -134,6 +135,10 @@ class SkillListEntry private constructor(
      * as related skills are purchased so errors don't compound.
      */
     private var originalScreenPrice: Int = screenPrice
+
+    // A rescan after buying a lower tier already excludes it. Retain references, not prices:
+    // its hint (and the cost of a virtual in-place upgrade) may be read after the Gold row.
+    private var bundledAtScan: List<SkillListEntry> = emptyList()
 
     // Tracks in-place virtual transitions caused by simulated/real purchases so sell() can restore
     // the exact pre-purchase visibility without exposing skills that were never on screen.
@@ -248,25 +253,18 @@ class SkillListEntry private constructor(
         return res.roundDiscount()
     }
 
-    /**
-     * Calculates the effective price of this specific skill level in the upgrade chain.
-     *
-     * For separate-entry (not in-place) skills, the on-screen price includes the cost of all previous unpurchased versions, so subtract the immediate predecessor to get this upgrade's standalone price.
-     *
-     * @return The calculated standalone price.
-     */
+    /** Count a virtual ◎, but not an absent × or unhinted separate row. An upgrade can hide a real row. */
+    private val bundledPrice: Int
+        get() = if (bIsVirtual && !bHiddenByUpgrade && (bIsNegative || !bIsInPlace)) 0 else price
+
     private fun calculatePrice(): Int {
-        val prev: SkillListEntry = prev ?: return screenPrice
+        if (bIsInPlace || bundledAtScan.isEmpty()) return screenPrice
+        return (originalScreenPrice - bundledAtScan.sumOf { it.bundledPrice }).coerceAtLeast(0)
+    }
 
-        // If this skill and its downgrade are separate entries in the list, we must
-        // calculate our specific cost by subtracting the predecessor's price.
-        // This ensures that `calculateDiscount` reflects only our specific hint level.
-        if (!bIsInPlace && !prev.bIsObtained && !prev.bIsVirtual) {
-            val adjustedPrice: Int = (screenPrice - prev.price).coerceIn(0, 500)
-            return adjustedPrice
-        }
-
-        return screenPrice
+    private fun remainingScreenPrice(): Int {
+        val paid = bundledAtScan.sumOf { if (it.bIsObtained) it.bundledPrice else 0 }
+        return (originalScreenPrice - paid).coerceAtLeast(0)
     }
 
     /**
@@ -337,16 +335,9 @@ class SkillListEntry private constructor(
      * @return The clamped value.
      */
     private fun clampValueForScreenPrice(value: Int): Int {
-        if (value in minScreenPrice..maxScreenPrice) {
-            return value
-        }
-
-        val prev: SkillListEntry? = prev
-        if (bIsInPlace || prev == null) {
-            return skillData.cost
-        }
-
-        return if (prev.bIsObtained) skillData.cost else skillData.cost * 2
+        val upper = maxScreenPrice
+        if (value in minScreenPrice..upper) return value
+        return if (prev == null) skillData.cost else upper
     }
 
     /**
@@ -361,15 +352,26 @@ class SkillListEntry private constructor(
         val clampedValue: Int = clampValueForScreenPrice(value)
         screenPrice = clampedValue
         originalScreenPrice = clampedValue
+        if (!bIsInPlace) {
+            bundledAtScan = getDowngrades().filterNot { it.bIsObtained }
+        }
         bHiddenByUpgrade = false
         bRevealedByDowngrade = false
 
         // Synchronize the price of the next version if this is an in-place upgrade chain.
         if (bIsInPlace) {
-            val next: SkillListEntry = next ?: return
+            val next = next?.takeIf { it.bIsInPlace } ?: return
             val nextBaseCost: Int = next.baseCost
             next.updateScreenPrice(((1.0 - discount) * nextBaseCost.toDouble()).roundToInt())
         }
+    }
+
+    /** Records what a scan showed. A tier it finds owned was never part of the price of an upgrade row read before it. */
+    fun setObtainedByScan(obtained: Boolean) {
+        if (obtained && !bIsObtained) {
+            getUpgrades().forEach { it.bundledAtScan -= this }
+        }
+        bIsObtained = obtained
     }
 
     /**
@@ -388,18 +390,14 @@ class SkillListEntry private constructor(
                 bRevealedByDowngrade = true
                 bIsVirtual = false
             }
-            val prev: SkillListEntry? = prev
-            if (prev != null) {
-                // Sync price to the predecessor's discount.
-                screenPrice = (skillData.cost.toDouble() * (1.0 - prev.discount)).roundToInt()
-            }
-        } else {
-            // Separate entries (like gold skills): only the top-up difference remains to pay.
-            screenPrice = (originalScreenPrice - entry.price).coerceIn(0, 500)
+            screenPrice = (baseCost * (1.0 - entry.discount)).roundToInt()
+        }
 
-            // Propagate forward through the chain.
-            val next: SkillListEntry? = next
-            next?.onDowngradePurchased(this)
+        // Buying ○ reveals only ◎, but immediately reduces the separate Gold row as well.
+        var tier: SkillListEntry? = this
+        while (tier != null) {
+            if (!tier.bIsInPlace) tier.screenPrice = tier.remainingScreenPrice()
+            tier = tier.next
         }
     }
 
@@ -451,8 +449,8 @@ class SkillListEntry private constructor(
             }
         }
 
-        // Restore our original baseline price.
-        screenPrice = originalScreenPrice
+        // A lower tier may still be owned during a partial rollback.
+        screenPrice = remainingScreenPrice()
 
         // Propagate the state change forward through the chain.
         val next: SkillListEntry? = next

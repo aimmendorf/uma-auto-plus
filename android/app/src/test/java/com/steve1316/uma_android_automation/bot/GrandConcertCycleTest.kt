@@ -1310,7 +1310,7 @@ class GrandConcertCycleTest {
         assertTrue(recoverMoodBody.contains("var recovered = false") && recoverMoodBody.contains("if (!clicked) {"))
         val trackblazerSrc = source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/campaigns/Trackblazer.kt")
         assertTrue(trackblazerSrc.contains("if (training.executeTraining(trainingSelected)) {"))
-        assertTrue(trackblazerSrc.contains("advanced = recoverMood()"))
+        assertTrue(trackblazerSrc.contains("if (recoverMood()) return \"RECOVER_MOOD\""))
 
         // Source wiring guard: Campaign.checkStopAtDate records deferred inexact pre-debut turns and passes priorObservedTurns() into seedStopInitialTurn.
         val checkBody = method(campaignSrc, "open fun checkStopAtDate(")

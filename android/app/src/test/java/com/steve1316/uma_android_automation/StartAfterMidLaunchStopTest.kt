@@ -39,11 +39,11 @@ class StartAfterMidLaunchStopTest {
         return text.substring(from, to)
     }
 
-    private enum class Screen { HOME, SCENARIO, TRAINEE, LEGACY, DECK, CAREER }
+    private enum class Screen { HOME, SCENARIO, TRAINEE, LEGACY, DECK, CONFIRM, CAREER }
 
     /**
      * Plays a launch from [start] on a game that preselects [preselected], with the navigator's
-     * Legacy Select and Support Formation rule: Back while the trainee pick is owed, else stop.
+     * Legacy Select and Support Formation rule: Back while the trainee pick is owed, else stop. Final Confirmation only stops.
      * Returns the trainee whose career started, or null when the launch stopped.
      */
     private fun launch(start: Screen, preselected: String, target: String, backFound: Boolean = true, rosterMisses: Int = 0): String? {
@@ -71,9 +71,10 @@ class StartAfterMidLaunchStopTest {
                         backs++
                         screen = if (screen == Screen.DECK) Screen.LEGACY else Screen.TRAINEE
                     } else {
-                        screen = if (screen == Screen.LEGACY) Screen.DECK else Screen.CAREER
+                        screen = if (screen == Screen.LEGACY) Screen.DECK else Screen.CONFIRM
                     }
                 }
+                Screen.CONFIRM -> if (owed) return null else screen = Screen.CAREER
                 Screen.CAREER -> return selected
             }
         }
@@ -88,6 +89,11 @@ class StartAfterMidLaunchStopTest {
             for (start in listOf(Screen.HOME, Screen.SCENARIO, Screen.TRAINEE, Screen.LEGACY, Screen.DECK)) {
                 assertEquals("Copano Rickey", launch(start, preselected = "Zenno Rob Roy", target = "Copano Rickey"), start.name)
             }
+        }
+
+        @Test
+        fun `a Start on Final Confirmation stops while the pick is owed`() {
+            assertNull(launch(Screen.CONFIRM, preselected = "Zenno Rob Roy", target = "Copano Rickey"))
         }
 
         @Test
@@ -137,6 +143,30 @@ class StartAfterMidLaunchStopTest {
             val rotation = deck.indexOf("if (rotationSwitchOwed()) {")
             assertTrue(rotation > back)
             assertTrue(deck.indexOf("TransitionResult.Failed(", rotation) > rotation)
+        }
+
+        @Test
+        fun `Final Confirmation refuses Start Career while a rotation switch is owed`() {
+            val confirm = block(navigator, "private fun handlePreRunConfirmation(): TransitionResult {", "\n    /**")
+            val owed = confirm.indexOf("if (rotationSwitchOwed()) {\n            return TransitionResult.Failed(")
+            assertTrue(owed >= 0)
+            assertTrue(owed < confirm.indexOf("tickEventBoostIfOff()"), "before the TP doubling tick")
+            assertTrue(owed < confirm.indexOf("ButtonStartCareer.click("))
+            // Picking the trainee by hand and pressing Start on this screen would only be refused again.
+            assertTrue(confirm.substring(owed).substringBefore("\n        }\n").contains("Go back to Trainee Select or Home in the game, then press Start."))
+        }
+
+        @Test
+        fun `a rotation launch that reaches Trainee Select clears the switch before it can leave that screen`() {
+            val trainee = block(navigator, "private fun handleTraineeSelectScreen(): TransitionResult {", "\n    }\n")
+            val cleared = trainee.indexOf("if (!singleRunMode) {\n            StartModule.setRotationSwitchPending(context, false)\n        }")
+            assertTrue(cleared >= 0)
+            assertTrue(cleared < trainee.indexOf("ButtonNext.click("), "cleared before the first Next")
+            // The same split as the check, so the launch that clears is the launch that asks.
+            assertTrue(trainee.contains("val singleRunMode = singleRunTraineeTarget.isNotBlank()"))
+            val owed = block(navigator, "private fun rotationSwitchOwed(): Boolean =", "\n\n")
+            assertTrue(owed.contains("singleRunTraineeTarget.isBlank() &&"))
+            assertTrue(owed.trimEnd().endsWith("SettingsHelper.getStringSetting(\"queueState\", \"rotationSwitchPending\") == \"true\""))
         }
 
         @Test

@@ -185,7 +185,8 @@ class PostCareerActualScoreTest {
             }
         }
 
-        // Any populated header.rank or diagnostics.visualRank (or non-visual reject) still fails closed above 17,499.
+        // Any populated header.rank or diagnostics.visualRank, calibrated lower-tier medal colour family (A/S)
+        // even without visualRank, or non-visual reject still fails closed above 17,499.
         val contradictions = listOf(
             header(score = 112_345, rank = "A+", rejected = null, visualRank = "A+", rankFamily = "A"),
             header(score = 18_828, rank = null, rejected = null, visualRank = "S+", rankFamily = "S"),
@@ -193,6 +194,12 @@ class PostCareerActualScoreTest {
             header(score = 18_828, rank = "S+", rejected = "visual_family_unresolved", visualRank = null, rankFamily = "S"),
             header(score = 18_828, rank = null, rejected = "visual_rating_mismatch", visualRank = null, rankFamily = "S"),
             header(score = 18_828, rank = null, rejected = "visual_family_mismatch", visualRank = null, rankFamily = "A"),
+            // Medal colour read as A or S without an exact visualRank (e.g. 112,345 or 18,828 on an A/S-coloured medal).
+            header(score = 112_345, rank = null, rejected = "visual_family_unresolved", visualRank = null, rankFamily = "A"),
+            header(score = 18_828, rank = null, rejected = "visual_family_unresolved", visualRank = null, rankFamily = "A"),
+            header(score = 18_828, rank = null, rejected = "visual_family_unresolved", visualRank = null, rankFamily = "S"),
+            header(score = 20_500, rank = null, rejected = null, visualRank = null, rankFamily = "A"),
+            header(score = 20_500, rank = null, rejected = null, visualRank = null, rankFamily = "S"),
         )
         for (obs in contradictions) {
             assertEquals(
@@ -201,6 +208,33 @@ class PostCareerActualScoreTest {
                 "obs=$obs",
             )
         }
+    }
+
+    @Test
+    fun `six-digit scores are treated as unreadable even with unresolved high-tier medal`() {
+        for (score in listOf(100_000, 112_345, 118_828, 999_999)) {
+            for (familyAndReject in listOf("D" to "visual_family_unresolved", "B" to null, null to "visual_family_unresolved", "A" to "visual_family_unresolved")) {
+                val (family, reject) = familyAndReject
+                val obs = header(
+                    score = score,
+                    rank = null,
+                    rejected = reject,
+                    visualRank = null,
+                    rankFamily = family,
+                )
+                assertEquals(
+                    CareerEndActualScore(10, null, null),
+                    capturePostCareerActualScore(true, 10, null, { true }) { obs },
+                    "score=$score family=$family reject=$reject",
+                )
+            }
+        }
+        // Highest valid 5-digit score still resolves when medal is uncalibrated.
+        val maxFiveDigit = capturePostCareerActualScore(true, 10, null, { true }) {
+            header(score = 99_999, rank = null, rejected = "visual_family_unresolved", visualRank = null, rankFamily = null)
+        }!!
+        assertEquals(99_999, maxFiveDigit.actualScore)
+        assertFalse(maxFiveDigit.actualRank.isNullOrBlank())
     }
 
     @Test
@@ -220,6 +254,10 @@ class PostCareerActualScoreTest {
         assertEquals(CareerEndActualScore(12, null, null), fromMedal("A+", 'A', 112_345))
         assertEquals(CareerEndActualScore(12, null, null), fromMedal("S+", 'S', 116_500))
         assertEquals(CareerEndActualScore(12, null, null), fromMedal("A+", 'S', 18_828))
+        assertEquals(CareerEndActualScore(12, null, null), fromMedal(null, 'A', 112_345))
+        assertEquals(CareerEndActualScore(12, null, null), fromMedal(null, 'A', 18_828))
+        assertEquals(CareerEndActualScore(12, null, null), fromMedal(null, 'S', 18_828))
+        assertEquals(CareerEndActualScore(12, null, null), fromMedal(null, 'D', 118_828))
         assertEquals(CareerEndActualScore(12, 18_828, "SS"), fromMedal(null, 'D', 18_828))
         assertEquals(CareerEndActualScore(12, 19_400, "SS+"), fromMedal(null, 'D', 19_400))
         assertEquals(CareerEndActualScore(12, 20_500, "UG2"), fromMedal(null, 'B', 20_500))
