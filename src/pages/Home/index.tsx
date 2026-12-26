@@ -904,6 +904,9 @@ const Home = () => {
                         if (m.reason === "missing_trainee_name") {
                             return `#${m.index + 1} ${label} (${m.scenario}) needs an In-Game Name`
                         }
+                        if (m.reason === "trainee_mismatch") {
+                            return `#${m.index + 1} ${label} (${m.scenario}) trainee changed`
+                        }
                         return `#${m.index + 1} ${label} (${m.scenario})`
                     })
                     .join(", ")
