@@ -296,6 +296,7 @@ const RunQueueSettings = () => {
                                                 const customId = parseCustomPresetId(entry.presetKey)
                                                 const resolvedCustom = customId ? customPresets.find((p) => p.id === customId) : undefined
                                                 const isOrphanedCustom = customPresetsHydrated && isCustom && !resolvedCustom
+                                                const isScenarioMismatch = customPresetsHydrated && isCustom && resolvedCustom !== undefined && resolvedCustom.scenario !== entry.scenario
                                                 const isUniversalMissingName = customPresetsHydrated && isCustom && resolvedCustom !== undefined && resolvedCustom.traineeName.trim() === "" && entry.inGameName.trim() === ""
                                                 const advisoryTarget = entry.presetKey ? presetTraineeName(entry.presetKey, customPresetsHydrated ? customPresets : undefined) : ""
                                                 const avoid = advisoryTarget ? avoidAdvisoryFor(advisoryTarget, entry.scenario) : null
@@ -321,7 +322,7 @@ const RunQueueSettings = () => {
                                                             paddingVertical: 9,
                                                             borderRadius: 6,
                                                             borderWidth: 1,
-                                                            borderColor: isOrphanedCustom ? "#eab308" : colors.border,
+                                                            borderColor: isOrphanedCustom || isScenarioMismatch ? "#eab308" : colors.border,
                                                             backgroundColor: colors.background,
                                                         }}
                                                     >
@@ -349,6 +350,49 @@ const RunQueueSettings = () => {
                                                             <Text style={{ flex: 1, fontSize: 12, color: colors.foreground, lineHeight: 16 }}>
                                                                 Custom preset &quot;{entry.customPresetName || "Unknown"}&quot; was deleted. Pick a replacement preset before starting.
                                                             </Text>
+                                                        </View>
+                                                    )}
+
+                                                    {isScenarioMismatch && resolvedCustom && (
+                                                        <View
+                                                            style={{
+                                                                marginTop: 10,
+                                                                paddingHorizontal: 10,
+                                                                paddingVertical: 8,
+                                                                backgroundColor: "rgba(234, 179, 8, 0.15)",
+                                                                borderLeftWidth: 3,
+                                                                borderLeftColor: "#eab308",
+                                                                borderRadius: 6,
+                                                                gap: 8,
+                                                            }}
+                                                        >
+                                                            <View style={{ flexDirection: "row", alignItems: "flex-start" }}>
+                                                                <TriangleAlert size={16} color="#eab308" style={{ marginRight: 6, marginTop: 2 }} />
+                                                                <Text style={{ flex: 1, fontSize: 12, color: colors.foreground, lineHeight: 16 }}>
+                                                                    Custom preset &quot;{resolvedCustom.name}&quot; now uses {resolvedCustom.scenario} (this slot is set to {entry.scenario}).
+                                                                </Text>
+                                                            </View>
+                                                            <TouchableOpacity
+                                                                onPress={() =>
+                                                                    updateRotationEntry(
+                                                                        i,
+                                                                        patchRotationEntryForPreset(entry, entry.presetKey, resolvedCustom.scenario, customPresets)
+                                                                    )
+                                                                }
+                                                                style={{
+                                                                    alignSelf: "flex-start",
+                                                                    paddingHorizontal: 10,
+                                                                    paddingVertical: 6,
+                                                                    borderRadius: 6,
+                                                                    borderWidth: 1,
+                                                                    borderColor: "#eab308",
+                                                                    backgroundColor: colors.background,
+                                                                }}
+                                                            >
+                                                                <Text style={{ fontSize: 12, fontWeight: "600", color: colors.foreground }}>
+                                                                    Update slot to {resolvedCustom.scenario}
+                                                                </Text>
+                                                            </TouchableOpacity>
                                                         </View>
                                                     )}
 

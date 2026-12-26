@@ -30,7 +30,7 @@ import { bumpSettingsRevision, createSingleFlight, isSameQueue, rowsFromSettings
 import { presetCharacter } from "../../data/presetMeta"
 import { applyCustomPresetToSettings, isCustomPresetKey, parseCustomPresetId, toCustomPresetKey, type CustomPreset } from "../../lib/customPresets"
 import { customPresetsStore, useCustomPresets, useCustomPresetsHydrated } from "../../lib/customPresetsStore"
-import { deriveInGameName, deriveExcludeOutfits, presetLine, presetSubtitle, presetTraineeName, type RotationEntry } from "../../lib/rotationSnapshots"
+import { deriveInGameName, deriveExcludeOutfits, formatMissingRotationPreset, presetLine, presetSubtitle, presetTraineeName, type RotationEntry } from "../../lib/rotationSnapshots"
 import { presetObjectiveOf } from "../../lib/adaptiveSkillPolicy"
 import { presetMoodFloorOf } from "../../lib/moodFloorPolicy"
 import { keepPersonalSettings } from "../../lib/personalSettings"
@@ -898,18 +898,7 @@ const Home = () => {
                 return
             }
             if (missing.length > 0) {
-                const detail = missing
-                    .map((m) => {
-                        const label = m.displayName ?? (isCustomPresetKey(m.presetKey) ? "Deleted custom preset" : m.presetKey)
-                        if (m.reason === "missing_trainee_name") {
-                            return `#${m.index + 1} ${label} (${m.scenario}) needs an In-Game Name`
-                        }
-                        if (m.reason === "trainee_mismatch") {
-                            return `#${m.index + 1} ${label} (${m.scenario}) trainee changed`
-                        }
-                        return `#${m.index + 1} ${label} (${m.scenario})`
-                    })
-                    .join(", ")
+                const detail = missing.map(formatMissingRotationPreset).join(", ")
                 showSnackbar(`Rotation has unresolved presets: ${detail}. Fix the rotation list before starting.`, "error")
                 return
             }

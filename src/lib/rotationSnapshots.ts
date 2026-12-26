@@ -221,6 +221,24 @@ export interface MissingRotationPreset {
     displayName?: string
 }
 
+/** Formats a single unresolved rotation entry with its failure reason for the Start snackbar. */
+export function formatMissingRotationPreset(missing: MissingRotationPreset): string {
+    const label = missing.displayName ?? (isCustomPresetKey(missing.presetKey) ? "Deleted custom preset" : missing.presetKey)
+    if (missing.reason === "deleted_custom_preset") {
+        return `#${missing.index + 1} ${label} (${missing.scenario}) was deleted`
+    }
+    if (missing.reason === "missing_trainee_name") {
+        return `#${missing.index + 1} ${label} (${missing.scenario}) needs an In-Game Name`
+    }
+    if (missing.reason === "trainee_mismatch") {
+        return `#${missing.index + 1} ${label} (${missing.scenario}) trainee changed`
+    }
+    if (missing.reason === "scenario_mismatch") {
+        return `#${missing.index + 1} ${label} (${missing.scenario}) scenario changed`
+    }
+    return `#${missing.index + 1} ${label} (${missing.scenario})`
+}
+
 export interface BuildRotationResult {
     /** Namespaced rows to persist: `rot{i}_{category}` so the Kotlin queue can copy them verbatim. */
     rows: RotationBatchRow[]

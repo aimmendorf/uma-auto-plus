@@ -93,19 +93,24 @@ describe("customPresetFiles (Save to Phone & Share)", () => {
 describe("custom preset UI overwrite and universal-slot wiring", () => {
     const readSrc = (rel: string) => fs.readFileSync(path.join(__dirname, "..", "..", rel), "utf8")
 
-    it("wires previousPresets and applied Home preset re-apply in PresetPicker and Home", () => {
+    it("wires previousPresets, scenario/trainee mismatch formatting, and applied Home preset re-apply", () => {
         const picker = readSrc("components/PresetPicker/index.tsx")
         const home = readSrc("pages/Home/index.tsx")
+        const snapshots = readSrc("lib/rotationSnapshots.ts")
         expect(picker).toContain("reconcileRotationEntriesForCustomPresets(currentRotation, latestCustom, previousPresets)")
         expect(picker).toContain("reapplyOverwrittenCustomPresetIfApplied")
         expect(picker).toContain("onAppliedPresetOverwritten")
         expect(home).toContain("onAppliedPresetOverwritten={async (preset, reconciledRotation)")
-        expect(home).toContain('m.reason === "missing_trainee_name"')
+        expect(home).toContain("missing.map(formatMissingRotationPreset)")
+        expect(snapshots).toContain('missing.reason === "missing_trainee_name"')
+        expect(snapshots).toContain('missing.reason === "scenario_mismatch"')
     })
 
-    it("warns in RunQueueSettings when a universal custom preset rotation slot has no In-Game Name", () => {
+    it("warns in RunQueueSettings when a universal custom preset lacks an In-Game Name or its scenario changed", () => {
         const runQueue = readSrc("pages/RunQueueSettings/index.tsx")
         expect(runQueue).toContain("isUniversalMissingName")
         expect(runQueue).toContain("needs an In-Game Name for rotation slots")
+        expect(runQueue).toContain("isScenarioMismatch")
+        expect(runQueue).toContain("Update slot to ")
     })
 })

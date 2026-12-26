@@ -3,6 +3,7 @@ import {
     baseCharacter,
     deriveInGameName,
     deriveExcludeOutfits,
+    formatMissingRotationPreset,
     patchRotationEntryForPreset,
     presetLine,
     presetOutfitLabel,
@@ -1001,5 +1002,55 @@ describe("custom presets in trainee rotation", () => {
         expect(alarmRow?.value).toBe("G1Only")
         const plansRow = rows.find((r) => r.category === "rot0_skills" && r.key === "plans")
         expect((plansRow?.value as any)?.skillPointCheck?.enabled).toBe(true)
+    })
+
+    it("formats every unresolved rotation reason cleanly for the Start snackbar", () => {
+        expect(
+            formatMissingRotationPreset({
+                index: 0,
+                presetKey: "custom:cp_1",
+                scenario: "Grandmasters",
+                reason: "scenario_mismatch",
+                displayName: "My Ace",
+            })
+        ).toBe("#1 My Ace (Grandmasters) scenario changed")
+
+        expect(
+            formatMissingRotationPreset({
+                index: 1,
+                presetKey: "custom:cp_2",
+                scenario: "Unity Cup",
+                reason: "trainee_mismatch",
+                displayName: "Flex",
+            })
+        ).toBe("#2 Flex (Unity Cup) trainee changed")
+
+        expect(
+            formatMissingRotationPreset({
+                index: 2,
+                presetKey: "custom:cp_3",
+                scenario: "Grandmasters",
+                reason: "missing_trainee_name",
+                displayName: "Universal",
+            })
+        ).toBe("#3 Universal (Grandmasters) needs an In-Game Name")
+
+        expect(
+            formatMissingRotationPreset({
+                index: 3,
+                presetKey: "custom:cp_4",
+                scenario: "Trackblazer",
+                reason: "deleted_custom_preset",
+                displayName: "Old Build",
+            })
+        ).toBe("#4 Old Build (Trackblazer) was deleted")
+
+        expect(
+            formatMissingRotationPreset({
+                index: 4,
+                presetKey: "Oguri Cap",
+                scenario: "URA Finale",
+            })
+        ).toBe("#5 Oguri Cap (URA Finale)")
     })
 })
