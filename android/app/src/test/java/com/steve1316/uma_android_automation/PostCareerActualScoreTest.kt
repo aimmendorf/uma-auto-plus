@@ -118,20 +118,21 @@ class PostCareerActualScoreTest {
     @Test
     fun `SS and higher observed scores map via scoreToRankLabel when medal is unresolved or provisional`() {
         val cases = listOf(
-            // Real SS/SS+ medals are cyan (~204 deg -> rankFamily = "D", visual_family_unresolved).
-            Triple(17_500, "SS", "D" to "visual_family_unresolved"),
-            Triple(18_828, "SS", "D" to "visual_family_unresolved"),
-            Triple(19_400, "SS+", "D" to "visual_family_unresolved"),
-            // Real UG medals are pink/magenta (~342/286 deg -> provisional B/E with rejectReason = null).
-            Triple(20_500, "UG2", "B" to null),
-            Triple(20_500, "UG2", "E" to null),
-            // Real UF/UE medals map to F/E/B/D/null across unresolved or provisional paths.
-            Triple(25_500, "UF3", "F" to "visual_family_unresolved"),
-            Triple(25_500, "UF3", null to "visual_family_unresolved"),
-            Triple(25_500, "UF3", "E" to null),
-            Triple(25_500, "UF3", "B" to null),
-            Triple(25_500, "UF3", "D" to "visual_family_unresolved"),
-            Triple(30_007, "UE2", null to "visual_family_unresolved"),
+            // Real SS/SS+ medals are gold (measured 38.4 deg -> rankFamily = "S", visualRank = null, visual_family_unresolved).
+            Triple(17_500, "SS", "S" to "visual_family_unresolved"),
+            Triple(18_720, "SS", "S" to "visual_family_unresolved"),
+            Triple(19_400, "SS+", "S" to "visual_family_unresolved"),
+            Triple(19_599, "SS+", "S" to "visual_family_unresolved"),
+            // Real UG/UF/UE medals are iridescent blue-violet (measured 257.6..261.7 deg -> rankFamily = "F", visual_family_unresolved).
+            Triple(19_600, "UG", "F" to "visual_family_unresolved"),
+            Triple(21_635, "UG5", "F" to "visual_family_unresolved"),
+            Triple(25_376, "UF3", "F" to "visual_family_unresolved"),
+            Triple(29_356, "UE", "F" to "visual_family_unresolved"),
+            // Uncalibrated/provisional non-A/S families above 19,599 also resolve cleanly.
+            Triple(21_635, "UG5", null to "visual_family_unresolved"),
+            Triple(25_376, "UF3", "E" to null),
+            Triple(25_376, "UF3", "B" to null),
+            Triple(29_356, "UE", null to "visual_family_unresolved"),
         )
         for ((score, expectedRank, familyAndReject) in cases) {
             val (rankFamily, rejectReason) = familyAndReject
@@ -194,12 +195,13 @@ class PostCareerActualScoreTest {
             header(score = 18_828, rank = "S+", rejected = "visual_family_unresolved", visualRank = null, rankFamily = "S"),
             header(score = 18_828, rank = null, rejected = "visual_rating_mismatch", visualRank = null, rankFamily = "S"),
             header(score = 18_828, rank = null, rejected = "visual_family_mismatch", visualRank = null, rankFamily = "A"),
-            // Medal colour read as A or S without an exact visualRank (e.g. 112,345 or 18,828 on an A/S-coloured medal).
+            // Orange A medal never contradicts SS+ or higher; gold S medal contradicts UG+ (>= 19,600).
             header(score = 112_345, rank = null, rejected = "visual_family_unresolved", visualRank = null, rankFamily = "A"),
-            header(score = 18_828, rank = null, rejected = "visual_family_unresolved", visualRank = null, rankFamily = "A"),
-            header(score = 18_828, rank = null, rejected = "visual_family_unresolved", visualRank = null, rankFamily = "S"),
+            header(score = 18_720, rank = null, rejected = "visual_family_unresolved", visualRank = null, rankFamily = "A"),
+            header(score = 19_600, rank = null, rejected = "visual_family_unresolved", visualRank = null, rankFamily = "S"),
             header(score = 20_500, rank = null, rejected = null, visualRank = null, rankFamily = "A"),
-            header(score = 20_500, rank = null, rejected = null, visualRank = null, rankFamily = "S"),
+            header(score = 21_635, rank = null, rejected = "visual_family_unresolved", visualRank = null, rankFamily = "S"),
+            header(score = 25_376, rank = null, rejected = "visual_family_unresolved", visualRank = null, rankFamily = "S"),
         )
         for (obs in contradictions) {
             assertEquals(
@@ -253,17 +255,19 @@ class PostCareerActualScoreTest {
 
         assertEquals(CareerEndActualScore(12, null, null), fromMedal("A+", 'A', 112_345))
         assertEquals(CareerEndActualScore(12, null, null), fromMedal("S+", 'S', 116_500))
-        assertEquals(CareerEndActualScore(12, null, null), fromMedal("A+", 'S', 18_828))
+        assertEquals(CareerEndActualScore(12, null, null), fromMedal("S+", 'S', 18_720))
+        assertEquals(CareerEndActualScore(12, null, null), fromMedal("A+", 'S', 18_720))
         assertEquals(CareerEndActualScore(12, null, null), fromMedal(null, 'A', 112_345))
-        assertEquals(CareerEndActualScore(12, null, null), fromMedal(null, 'A', 18_828))
-        assertEquals(CareerEndActualScore(12, null, null), fromMedal(null, 'S', 18_828))
-        assertEquals(CareerEndActualScore(12, null, null), fromMedal(null, 'D', 118_828))
-        assertEquals(CareerEndActualScore(12, 18_828, "SS"), fromMedal(null, 'D', 18_828))
-        assertEquals(CareerEndActualScore(12, 19_400, "SS+"), fromMedal(null, 'D', 19_400))
-        assertEquals(CareerEndActualScore(12, 20_500, "UG2"), fromMedal(null, 'B', 20_500))
-        assertEquals(CareerEndActualScore(12, 20_500, "UG2"), fromMedal(null, 'E', 20_500))
-        assertEquals(CareerEndActualScore(12, 25_500, "UF3"), fromMedal(null, 'F', 25_500))
-        assertEquals(CareerEndActualScore(12, 25_500, "UF3"), fromMedal(null, null, 25_500))
+        assertEquals(CareerEndActualScore(12, null, null), fromMedal(null, 'A', 18_720))
+        assertEquals(CareerEndActualScore(12, null, null), fromMedal(null, 'S', 19_600))
+        assertEquals(CareerEndActualScore(12, null, null), fromMedal(null, 'S', 21_635))
+        assertEquals(CareerEndActualScore(12, null, null), fromMedal(null, 'F', 118_828))
+        assertEquals(CareerEndActualScore(12, 18_720, "SS"), fromMedal(null, 'S', 18_720))
+        assertEquals(CareerEndActualScore(12, 19_400, "SS+"), fromMedal(null, 'S', 19_400))
+        assertEquals(CareerEndActualScore(12, 21_635, "UG5"), fromMedal(null, 'F', 21_635))
+        assertEquals(CareerEndActualScore(12, 25_376, "UF3"), fromMedal(null, 'F', 25_376))
+        assertEquals(CareerEndActualScore(12, 29_356, "UE"), fromMedal(null, 'F', 29_356))
+        assertEquals(CareerEndActualScore(12, 25_376, "UF3"), fromMedal(null, null, 25_376))
         assertEquals(CareerEndActualScore(12, 12_345, "A+"), fromMedal("A+", 'A', 12_345))
     }
 

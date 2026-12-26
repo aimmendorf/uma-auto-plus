@@ -202,14 +202,24 @@ import java.util.Locale
 /**
  * Visual medal classification stops at S+ (17,499); higher observed scores map deterministically
  * via [scoreToRankLabel] only when the rating is within 5 digits (`<= 99,999`), no calibrated
- * lower medal (A/A+/S/S+) or lower-tier medal colour family (`A`/`S`) was matched, and the medal
- * resolution stayed unresolved or provisional (e.g., cyan SS/SS+ -> family D, pink/magenta UG ->
- * provisional B/E, UF/UE -> F/E/B/D/null).
+ * lower medal (A/A+/S/S+) was matched, the medal resolution stayed unresolved or provisional, and
+ * the medal colour family does not contradict the tier:
+ * - SS / SS+ (17,500..19,599): real medals are gold (~38 deg -> family `S`, matching neither `S`
+ *   nor `S+` template), so `S` is allowed here while orange `A` is rejected.
+ * - UG+ (19,600+): real UG/UF/UE medals are iridescent blue-violet (~258..262 deg -> family `F`),
+ *   so both lower calibrated families (`A` orange, `S` gold) are rejected.
  */
 private const val VISUAL_RANK_UPPER_BOUND = 17_499
+private const val GOLD_MEDAL_UPPER_BOUND = 19_599
 private const val MAX_ACTUAL_SCORE = 99_999
 private const val VISUAL_FAMILY_UNRESOLVED = "visual_family_unresolved"
-private val CALIBRATED_LOWER_RANK_FAMILIES = setOf("A", "S")
+
+private fun contradictsHighTierMedalFamily(rating: Int, rankFamily: String?): Boolean =
+    when (rankFamily) {
+        "A" -> true
+        "S" -> rating > GOLD_MEDAL_UPPER_BOUND
+        else -> false
+    }
 
 internal data class OcrRegionPx(val x: Int, val y: Int, val w: Int, val h: Int)
 
@@ -276,7 +286,7 @@ internal fun capturePostCareerActualScore(
             rating > VISUAL_RANK_UPPER_BOUND &&
                 header.rank.isNullOrBlank() &&
                 visualRank.isNullOrBlank() &&
-                rankFamily !in CALIBRATED_LOWER_RANK_FAMILIES &&
+                !contradictsHighTierMedalFamily(rating, rankFamily) &&
                 (rejectReason == null || rejectReason == VISUAL_FAMILY_UNRESOLVED) ->
                 scoreToRankLabel(rating)
             rating <= VISUAL_RANK_UPPER_BOUND &&
