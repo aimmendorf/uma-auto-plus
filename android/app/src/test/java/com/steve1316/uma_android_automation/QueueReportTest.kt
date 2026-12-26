@@ -346,6 +346,34 @@ class QueueReportTest {
         }
 
         @Test
+        fun `only a matching career end supplies an actual score and never replaces the estimate`() {
+            val actual = CareerEndActualScore(9, 12_345, "S")
+            assertNull(actualScoreForRun(null, actual), "skipped run with no career end")
+            assertNull(actualScoreForRun(10, actual), "stale observation after resume")
+            assertNull(actualScoreForRun(9, null), "new session")
+            assertNull(actualScoreForRun(0, actual.copy(seq = 0)), "no career has ended")
+            assertEquals(actual, actualScoreForRun(9, actual))
+
+            val ledger = SessionLedger("s", 1_000L, "1", 1)
+            val run = RunRecord(1, 1_100L, 2_000L, "TASK_RESULT_COMPLETE", null, null, "COMPLETED", 75, result = finished, sparks = kept)
+            ledger.addRun(run)
+            ledger.addRun(run.copy(run = 2))
+            assertNull(ledger.recordCareerEndActualScore(3, actual))
+            val updated = ledger.recordCareerEndActualScore(1, actual)!!
+            assertEquals(run.copy(actualScore = 12_345, actualRank = "S"), updated)
+            val runs = ledger.openJson(now = 4_000L).getJSONArray("runs")
+            val first = runs.getJSONObject(0)
+            assertEquals(12_345, first.getInt("actualScore"))
+            assertEquals("S", first.getString("actualRank"))
+            assertEquals(finished.estScore, first.getInt("estScore"))
+            assertEquals(finished.rank, first.getString("rank"))
+            assertFalse(runs.getJSONObject(1).has("actualScore"))
+            val unreadable = ledger.recordCareerEndActualScore(2, CareerEndActualScore(10, null, null))!!
+            assertEquals(run.copy(run = 2), unreadable)
+            assertFalse(runRecordJson(unreadable).has("actualRank"))
+        }
+
+        @Test
         fun `kept sparks reach the run's record and its open snapshot, and only that run`() {
             val l = SessionLedger("s", 1_000L, "1.6.0", 1)
             l.addRun(RunRecord(1, 1_100L, 2_000L, "TASK_RESULT_COMPLETE", "Special_Week", "URA_Finale", "COMPLETED", 75, result = finished))
