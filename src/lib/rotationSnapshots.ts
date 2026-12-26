@@ -10,6 +10,7 @@ import {
 } from "./presetNames"
 import { applyCustomPresetToSettings, type CustomPreset } from "./customPresets"
 import { presetObjectiveOf } from "./adaptiveSkillPolicy"
+import { presetCourseOf } from "./courseConditions"
 import { formatSettingsForLog } from "./formatSettingsForLog"
 import { presetMoodFloorOf } from "./moodFloorPolicy"
 import { keepPersonalSettings } from "./personalSettings"
@@ -377,6 +378,7 @@ export function buildRotationSnapshotRows(base: Settings, rotation: RotationEntr
             // Home apply: the spread merges over the base settings, so an objective-less preset
             // would otherwise inherit whatever objective the base happened to carry.
             merged.skills.skillSpendObjective = presetObjectiveOf(preset.settings)
+            Object.assign(merged.skills, presetCourseOf(preset.settings))
             merged.skills.plans = normalizeSkillPlanDefaults(merged.skills.plans, base.skills.plans) ?? merged.skills.plans
         }
 

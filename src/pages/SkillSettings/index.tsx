@@ -15,6 +15,15 @@ import { skillPlanSettingsPages } from "../SkillPlanSettings/config"
 import InfoContainer from "../../components/InfoContainer"
 import { usePerformanceLogging } from "../../hooks/usePerformanceLogging"
 import { adaptiveThresholdLabel, isPlannedOnlyObjective, objectiveLabel, recoveryProtectionArms, type AccountTier } from "../../lib/adaptiveSkillPolicy"
+import {
+    COURSE_DISTANCE_STANDARD_OPTIONS,
+    COURSE_GROUND_CONDITION_OPTIONS,
+    COURSE_ROTATION_OPTIONS,
+    COURSE_SEASON_OPTIONS,
+    COURSE_TRACK_OPTIONS,
+    COURSE_WEATHER_OPTIONS,
+    presetCourseOf,
+} from "../../lib/courseConditions"
 
 /**
  * The Skill Settings page.
@@ -33,7 +42,33 @@ const SkillSettings = () => {
 
     // Merge current skills settings with defaults to handle missing properties.
     const skillSettings = { ...defaultSettings.skills, ...settings.skills }
-    const { preferredRunningStyle, preferredTrackDistance, preferredTrackSurface } = skillSettings
+    const {
+        preferredRunningStyle,
+        preferredTrackDistance,
+        preferredTrackSurface,
+        preferredCourseRotation,
+        preferredGroundCondition,
+        preferredSeason,
+        preferredWeather,
+        preferredDistanceStandard,
+        preferredTrackId,
+    } = skillSettings
+    const hasActiveCourseFilter =
+        preferredCourseRotation !== "any" ||
+        preferredGroundCondition !== "any" ||
+        preferredSeason !== "any" ||
+        preferredWeather !== "any" ||
+        preferredDistanceStandard !== "any" ||
+        preferredTrackId > 0
+    const resetCourseConditions = () => {
+        setSettings({
+            ...bsc.settings,
+            skills: {
+                ...bsc.settings.skills,
+                ...presetCourseOf(null),
+            },
+        })
+    }
 
     /**
      * Update a skill setting.
@@ -388,6 +423,105 @@ const SkillSettings = () => {
                                     Choose Turf or Dirt to force one surface explicitly.
                                 </Text>
                             </InfoContainer>
+                        </View>
+                        <View style={styles.section}>
+                            <CustomTitle
+                                title="Target Course Conditions"
+                                description="Optional course axes for Champions Meeting or League of Heroes builds. Leave any axis on Any for no restriction; setting an axis filters out skills whose conditions contradict it while keeping explicitly planned skills untouched."
+                            />
+                            {hasActiveCourseFilter && (
+                                <TouchableOpacity
+                                    onPress={resetCourseConditions}
+                                    style={{
+                                        alignSelf: "flex-start",
+                                        marginTop: 8,
+                                        marginBottom: 4,
+                                        paddingHorizontal: 10,
+                                        paddingVertical: 6,
+                                        borderRadius: 6,
+                                        borderWidth: 1,
+                                        borderColor: colors.border,
+                                        backgroundColor: colors.muted,
+                                    }}
+                                >
+                                    <Text style={{ fontSize: 12, fontWeight: "600", color: colors.foreground }}>Reset Course Conditions</Text>
+                                </TouchableOpacity>
+                            )}
+                            <View style={styles.inputContainer}>
+                                <CustomSelect
+                                    searchId="preferred-course-rotation"
+                                    options={[...COURSE_ROTATION_OPTIONS]}
+                                    value={preferredCourseRotation}
+                                    defaultValue={defaultSettings.skills.preferredCourseRotation}
+                                    onValueChange={(value) => updateSkillsSetting("preferredCourseRotation", value)}
+                                    label="Turn Direction"
+                                    description="Filters right-handed vs. left-handed skills (e.g. Right-Handed ○ vs. Left-Handed ○)."
+                                    placeholder="Any"
+                                />
+                            </View>
+                            <View style={styles.inputContainer}>
+                                <CustomSelect
+                                    searchId="preferred-season"
+                                    options={[...COURSE_SEASON_OPTIONS]}
+                                    value={preferredSeason}
+                                    defaultValue={defaultSettings.skills.preferredSeason}
+                                    onValueChange={(value) => updateSkillsSetting("preferredSeason", value)}
+                                    label="Season"
+                                    description="Filters season-specific green skills (Spring, Summer, Fall, or Winter Runner)."
+                                    placeholder="Any"
+                                />
+                            </View>
+                            <View style={styles.inputContainer}>
+                                <CustomSelect
+                                    searchId="preferred-ground-condition"
+                                    options={[...COURSE_GROUND_CONDITION_OPTIONS]}
+                                    value={preferredGroundCondition}
+                                    defaultValue={defaultSettings.skills.preferredGroundCondition}
+                                    onValueChange={(value) => updateSkillsSetting("preferredGroundCondition", value)}
+                                    label="Track Condition"
+                                    description="Filters track-condition skills (Firm Conditions vs. Wet Conditions)."
+                                    placeholder="Any"
+                                />
+                            </View>
+                            <View style={styles.inputContainer}>
+                                <CustomSelect
+                                    searchId="preferred-weather"
+                                    options={[...COURSE_WEATHER_OPTIONS]}
+                                    value={preferredWeather}
+                                    defaultValue={defaultSettings.skills.preferredWeather}
+                                    onValueChange={(value) => updateSkillsSetting("preferredWeather", value)}
+                                    label="Weather"
+                                    description="Filters weather-specific green skills (Sunny, Cloudy, Rainy, or Snowy Days)."
+                                    placeholder="Any"
+                                />
+                            </View>
+                            <View style={styles.inputContainer}>
+                                <CustomSelect
+                                    searchId="preferred-distance-standard"
+                                    options={[...COURSE_DISTANCE_STANDARD_OPTIONS]}
+                                    value={preferredDistanceStandard}
+                                    defaultValue={defaultSettings.skills.preferredDistanceStandard}
+                                    onValueChange={(value) => updateSkillsSetting("preferredDistanceStandard", value)}
+                                    label="Distance Type"
+                                    description="Filters Standard Distance (multiples of 400m) vs. Non-Standard Distance skills."
+                                    placeholder="Any"
+                                />
+                            </View>
+                            <View style={styles.inputContainer}>
+                                <CustomSelect
+                                    searchId="preferred-track-id"
+                                    options={[...COURSE_TRACK_OPTIONS]}
+                                    value={String(preferredTrackId || 0)}
+                                    defaultValue={String(defaultSettings.skills.preferredTrackId)}
+                                    onValueChange={(value) => {
+                                        const parsed = Number(value)
+                                        updateSkillsSetting("preferredTrackId", Number.isInteger(parsed) && parsed > 0 ? parsed : 0)
+                                    }}
+                                    label="Racecourse"
+                                    description="Filters racecourse-specific skills (e.g. Kyoto Racecourse ○, Nakayama Racecourse ○)."
+                                    placeholder="Any"
+                                />
+                            </View>
                         </View>
                         <View style={styles.inputContainer}>
                             <CustomCheckbox

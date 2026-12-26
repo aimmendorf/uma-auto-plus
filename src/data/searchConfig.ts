@@ -631,6 +631,42 @@ const searchConfig: SearchOption[] = [
         page: "SkillSettings",
     },
     {
+        id: "preferred-course-rotation",
+        title: "Turn Direction (Course Filter)",
+        description: "Filters right-handed vs. left-handed skills based on the target racecourse direction.",
+        page: "SkillSettings",
+    },
+    {
+        id: "preferred-season",
+        title: "Season (Course Filter)",
+        description: "Filters season-specific skills (Spring, Summer, Fall, or Winter) for target events.",
+        page: "SkillSettings",
+    },
+    {
+        id: "preferred-ground-condition",
+        title: "Track Condition (Course Filter)",
+        description: "Filters Firm vs. Good/Soft/Heavy track-condition skills for target events.",
+        page: "SkillSettings",
+    },
+    {
+        id: "preferred-weather",
+        title: "Weather (Course Filter)",
+        description: "Filters Sunny, Cloudy, Rainy, or Snowy weather skills for target events.",
+        page: "SkillSettings",
+    },
+    {
+        id: "preferred-distance-standard",
+        title: "Distance Type (Course Filter)",
+        description: "Filters Standard (400m multiples) vs. Non-Standard distance skills.",
+        page: "SkillSettings",
+    },
+    {
+        id: "preferred-track-id",
+        title: "Racecourse (Course Filter)",
+        description: "Filters racecourse-specific skills (Kyoto, Nakayama, Tokyo, Hanshin, etc.).",
+        page: "SkillSettings",
+    },
+    {
         id: "skip-double-circle-upgrades",
         title: "Skip ◎ Skill Upgrades",
         description: "Buy only the ○ version of a skill and skip its ◎ upgrade, spreading the same skill points across more distinct skills.",

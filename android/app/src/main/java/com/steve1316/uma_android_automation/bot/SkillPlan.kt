@@ -47,6 +47,18 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
     /** When true, the rank objective's career-end tail may buy any skill for rating, not only skills the trainee's running style and track surface can activate. */
     private val careerEndBuyAnySkill = SettingsHelper.getBooleanSetting("skills", "careerEndBuyAnySkill", false)
 
+    private val course = CourseConditionFilter.fromSettings(
+        rotation = SettingsHelper.getStringSetting("skills", "preferredCourseRotation", "any"),
+        groundCondition = SettingsHelper.getStringSetting("skills", "preferredGroundCondition", "any"),
+        season = SettingsHelper.getStringSetting("skills", "preferredSeason", "any"),
+        weather = SettingsHelper.getStringSetting("skills", "preferredWeather", "any"),
+        distanceStandard = SettingsHelper.getStringSetting("skills", "preferredDistanceStandard", "any"),
+        trackId = SettingsHelper.getIntSetting("skills", "preferredTrackId", 0),
+    )
+
+    // Only a knapsack pass can relax eligibility. Both exhaustion checks must use that same pass's policy.
+    private var sessionCourseTail = CareerEndTailFilter.PROFILE
+
     /** The preferred track distance override for training. */
     private val trainingSettingTrackDistanceString = SettingsHelper.getStringSetting("training", "preferredDistanceOverride")
 
@@ -285,6 +297,37 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
                 CareerEndTailFilter.PROFILE -> matchesPreference(skillDistance, skillStyle, skillInferredStyles, skillSurface, prefDistance, prefStyle, prefSurface)
             }
 
+        internal fun matchesPreference(
+            skill: SkillData,
+            distance: TrackDistance?,
+            style: RunningStyle?,
+            surface: TrackSurface?,
+            course: CourseConditionFilter,
+        ): Boolean {
+            if (!course.allows(skill, surface, distance)) return false
+            // With a course, raw branches already checked distance and surface. The legacy summaries
+            // take only the first value, which would reject a valid second branch (e.g. Medium OR Long).
+            val legacy = course === CourseConditionFilter.ANY
+            return matchesPreference(
+                skill.trackDistance, skill.runningStyle, skill.inferredRunningStyles, skill.trackSurface,
+                if (legacy) distance else null, style, if (legacy) surface else null,
+            )
+        }
+
+        internal fun knapsackTailAllows(
+            filter: CareerEndTailFilter,
+            skill: SkillData,
+            distance: TrackDistance?,
+            style: RunningStyle?,
+            surface: TrackSurface?,
+            course: CourseConditionFilter,
+        ): Boolean =
+            when (filter) {
+                CareerEndTailFilter.ANY_SKILL -> true
+                CareerEndTailFilter.RUNNING_STYLE -> matchesPreference(skill, null, style, surface, course)
+                CareerEndTailFilter.PROFILE -> matchesPreference(skill, distance, style, surface, course)
+            }
+
         /**
          * Stricter than the knapsack set: negatives and inherited uniques are excluded (their toggles own them), plus
          * the double-circle skip and Style axes.
@@ -308,21 +351,11 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
             prefDistance: TrackDistance?,
             prefStyle: RunningStyle?,
             prefSurface: TrackSurface?,
+            course: CourseConditionFilter = CourseConditionFilter.ANY,
         ): Boolean {
             if (recoveryClassOf(skillData.iconId) == RecoveryClass.NONE) return false
             if (skillData.bIsInheritedUnique || skillData.bIsNegative) return false
-            if (!matchesPreference(
-                    skillData.trackDistance,
-                    skillData.runningStyle,
-                    skillData.inferredRunningStyles,
-                    skillData.trackSurface,
-                    prefDistance,
-                    prefStyle,
-                    prefSurface,
-                )
-            ) {
-                return false
-            }
+            if (!matchesPreference(skillData, prefDistance, prefStyle, prefSurface, course)) return false
             val committed = skillData.trackDistance != null || skillData.runningStyle != null || skillData.trackSurface != null
             return committed || skillData.id in GENERAL_RECOVERY_IDS
         }
@@ -954,10 +987,13 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
         var remainingSkillPoints = availableSkillPoints
 
         val entries: Map<String, SkillListEntry> = skillList.getInheritedUniqueSkills()
+        val axes = if (course === CourseConditionFilter.ANY) null else resolvePreferredAxes()
         for ((name, entry) in entries) {
             if (name in skillsToBuy || name in result) {
                 continue
             }
+            // The blanket inherited-unique option is automatic; explicitly named skills remain user-controlled.
+            if (axes != null && name !in skillPlanSettings.skillNames && !course.allows(entry.skillData, axes.trackSurface, axes.trackDistance)) continue
 
             if (entry.bIsAvailable && name !in skillList.deadTapSkills && entry.screenPrice <= remainingSkillPoints) {
                 result[name] = entry.screenPrice
@@ -1150,7 +1186,7 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
                         entry.screenPrice > 0 &&
                         // Same dead-tap exclusion as every other candidate source.
                         entry.name !in skillList.deadTapSkills &&
-                        isRecoveryInjectionCandidate(entry.skillData, axes.trackDistance, axes.runningStyle, axes.trackSurface)
+                        isRecoveryInjectionCandidate(entry.skillData, axes.trackDistance, axes.runningStyle, axes.trackSurface, course)
                 }
                 .map { RecoveryCandidate(it.name, recoveryClassOf(it.skillData.iconId), it.screenPrice, it.skillData.id) }
         val choice: RecoveryCandidate? = pickRecoveryCandidate(candidates)
@@ -1297,15 +1333,7 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
             skillList.getAvailableSkills().filterValues { entry ->
                 entry.name !in skillList.deadTapSkills &&
                     entry.screenPrice <= remainingSkillPoints &&
-                    matchesPreference(
-                        entry.trackDistance,
-                        entry.runningStyle,
-                        entry.inferredRunningStyles,
-                        entry.trackSurface,
-                        preferredTrackDistance,
-                        preferredRunningStyle,
-                        preferredTrackSurface,
-                    )
+                    matchesPreference(entry.skillData, preferredTrackDistance, preferredRunningStyle, preferredTrackSurface, course)
             }
 
         // Iterate until no more affordable skills are found, as purchasing can unlock new options.
@@ -1408,16 +1436,7 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
                 // Strictly respect the Style preference (no_preference resolves to null and never restricts);
                 // otherwise OPTIMIZE_RANK bought purely by ratio and off-preference skills leaked in via the
                 // leftover tail.
-                if (!matchesPreference(
-                        entry.trackDistance,
-                        entry.runningStyle,
-                        entry.inferredRunningStyles,
-                        entry.trackSurface,
-                        preferredTrackDistance,
-                        preferredRunningStyle,
-                        preferredTrackSurface,
-                    )
-                ) {
+                if (!matchesPreference(entry.skillData, preferredTrackDistance, preferredRunningStyle, preferredTrackSurface, course)) {
                     continue
                 }
 
@@ -1467,11 +1486,14 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
         availableSkillPoints: Int,
     ): Map<String, Int> {
         val result: MutableMap<String, Int> = mutableMapOf()
-        if (availableSkillPoints <= 0) return result.toMap()
 
         // Same Style-preference gate as Optimize Skills/Rank (upstream's gate omitted the knapsack).
+        // Record the active tail before the zero-budget early return so post-dead-tap exhaustion checks
+        // and finalization evidence still honor careerEndBuyAnySkill=true when common purchases hit 0 SP.
         val (preferredRunningStyle, preferredTrackDistance, preferredTrackSurface) = resolvePreferredAxes()
         val tailFilter = careerEndTailFilter(campaign.skillSpendObjective, sessionEffectiveTrigger, careerEndBuyAnySkill, preferredRunningStyle != null)
+        if (course !== CourseConditionFilter.ANY) sessionCourseTail = tailFilter
+        if (availableSkillPoints <= 0) return result.toMap()
         when (tailFilter) {
             CareerEndTailFilter.RUNNING_STYLE ->
                 MessageLog.i(
@@ -1495,13 +1517,11 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
                     (!skipDoubleCircleUpgrades || !isDoubleCircleUpgrade(entry.name)) &&
                     knapsackTailAllows(
                         tailFilter,
-                        entry.trackDistance,
-                        entry.runningStyle,
-                        entry.inferredRunningStyles,
-                        entry.trackSurface,
+                        entry.skillData,
                         preferredTrackDistance,
                         preferredRunningStyle,
                         preferredTrackSurface,
+                        course,
                     )
             }
         if (available.isEmpty()) {
@@ -1591,16 +1611,7 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
                         isInheritedUnique = entry.skillData.bIsInheritedUnique,
                         isDoubleCircle = isDoubleCircleUpgrade(entry.name),
                         skipDoubleCircleUpgrades = skipDoubleCircleUpgrades,
-                        matchesAxes =
-                            matchesPreference(
-                                entry.trackDistance,
-                                entry.runningStyle,
-                                entry.inferredRunningStyles,
-                                entry.trackSurface,
-                                preferredTrackDistance,
-                                preferredRunningStyle,
-                                preferredTrackSurface,
-                            ),
+                        matchesAxes = matchesPreference(entry.skillData, preferredTrackDistance, preferredRunningStyle, preferredTrackSurface, course),
                     )
             }
         if (available.isEmpty()) {
@@ -1884,6 +1895,7 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
         sessionStrategyTailAllowed = null
         sessionCareerEndFallback = null
         sessionEffectiveTrigger = null
+        sessionCourseTail = CareerEndTailFilter.PROFILE
         sessionHeldGoldCost = null
         sessionPlanningScanComplete = null
         sessionWaivedUnnamedRow = null
@@ -2423,16 +2435,7 @@ class SkillPlan(private val game: Game, private val campaign: Campaign) {
                 isNegative = entry.skillData.bIsNegative,
                 isInheritedUnique = entry.skillData.bIsInheritedUnique,
                 isDoubleCircle = isDoubleCircleUpgrade(name),
-                matchesAxes =
-                    matchesPreference(
-                        entry.trackDistance,
-                        entry.runningStyle,
-                        entry.inferredRunningStyles,
-                        entry.trackSurface,
-                        axes.trackDistance,
-                        axes.runningStyle,
-                        axes.trackSurface,
-                    ),
+                matchesAxes = knapsackTailAllows(sessionCourseTail, entry.skillData, axes.trackDistance, axes.runningStyle, axes.trackSurface, course),
                 deadTapExhausted = name in skillList.deadTapSkills,
             )
         }

@@ -7,6 +7,7 @@ import scenariosData from "../data/scenarios.json"
 import skillsData from "../data/skills.json"
 import racesData from "../data/races.json"
 import { DEFAULT_ACCOUNT_TIER, DEFAULT_SKILL_SPEND_MODE, DEFAULT_SKILL_SPEND_OBJECTIVE, presetObjectiveOf, SKILL_SPEND_OBJECTIVES } from "./adaptiveSkillPolicy"
+import { COURSE_KEYS, presetCourseOf } from "./courseConditions"
 import { SECRET_KEY_PATTERN } from "./bugReport"
 import { DEFAULT_MOOD_FLOOR, MOOD_FLOORS, presetMoodFloorOf } from "./moodFloorPolicy"
 import { keepPersonalSettings, PERSONAL_SETTINGS } from "./personalSettings"
@@ -221,6 +222,7 @@ const CUSTOM_PRESET_BASELINE: Pick<Settings, CustomPresetCategory> = {
         preferredRunningStyle: "inherit",
         preferredTrackDistance: "inherit",
         preferredTrackSurface: "no_preference",
+        ...presetCourseOf(null),
         skipDoubleCircleUpgrades: false,
         careerEndBuyAnySkill: false,
         plans: {
@@ -379,7 +381,7 @@ const ALLOWED_KEYS_BY_CATEGORY: Readonly<Record<CustomPresetCategory, ReadonlySe
         "timeDecayFactor",
         "improvementThreshold",
     ]),
-    skills: new Set(["skillSpendObjective", "preferredRunningStyle", "preferredTrackDistance", "preferredTrackSurface", "skipDoubleCircleUpgrades", "plans"]),
+    skills: new Set([...COURSE_KEYS, "skillSpendObjective", "preferredRunningStyle", "preferredTrackDistance", "preferredTrackSurface", "skipDoubleCircleUpgrades", "plans"]),
     trainingEvent: new Set(["enablePrioritizeEnergyOptions", "specialEventOverrides", "characterEventOverrides", "supportEventOverrides", "scenarioEventOverrides"]),
     scenarioOverrides: new Set(Object.keys(CUSTOM_PRESET_BASELINE.scenarioOverrides)),
 }
@@ -446,7 +448,7 @@ const PRESET_RESET_KEYS_BY_CATEGORY: Readonly<Record<CustomPresetCategory, Reado
         "timeDecayFactor",
         "improvementThreshold",
     ]),
-    skills: new Set(["skillSpendObjective", "preferredRunningStyle", "preferredTrackDistance", "preferredTrackSurface", "plans"]),
+    skills: new Set([...COURSE_KEYS, "skillSpendObjective", "preferredRunningStyle", "preferredTrackDistance", "preferredTrackSurface", "plans"]),
     trainingEvent: new Set(["enablePrioritizeEnergyOptions", "specialEventOverrides", "characterEventOverrides"]),
     scenarioOverrides: new Set([
         "trackblazerConsecutiveRacesLimit",
@@ -1960,6 +1962,16 @@ export function validateCustomPreset(input: unknown, options: ValidatePresetOpti
                             continue
                         }
                         if (!validateFieldTypeAgainstDefault(cat, key, val, fieldPath, errors)) continue
+                        const courseKey = COURSE_KEYS.find((field) => field === key)
+                        if (courseKey && presetCourseOf({ skills: rawCatVal })[courseKey] !== val) {
+                            errors.push({
+                                severity: "error",
+                                code: "INVALID_ENUM_VALUE",
+                                path: fieldPath,
+                                message: `Invalid ${key}: ${val}.`,
+                            })
+                            continue
+                        }
                         if (key === "skillSpendObjective") {
                             if (!SKILL_SPEND_OBJECTIVES.includes(val as any)) {
                                 errors.push({
