@@ -67,6 +67,7 @@ import com.steve1316.uma_android_automation.components.ButtonTryAgain
 import com.steve1316.uma_android_automation.components.ButtonUnityCupRace
 import com.steve1316.uma_android_automation.components.ButtonUnityCupRaceFinal
 import com.steve1316.uma_android_automation.components.ButtonViewResults
+import com.steve1316.uma_android_automation.components.isGestureAborted
 import com.steve1316.uma_android_automation.components.DialogInterface
 import com.steve1316.uma_android_automation.components.DialogUtils
 import com.steve1316.uma_android_automation.components.IconDialogScrollListBottomRight
@@ -1289,6 +1290,35 @@ internal fun planCareerEndSkillScreenAction(
         else -> CareerEndSkillScreenAction.CANCEL_AND_EXIT
     }
 
+internal enum class CareerEndRetryConfirmOutcome {
+    COMMITTED,
+    FELL_BACK_TO_CANCEL,
+    RETRY_NEXT_TICK,
+}
+
+internal fun resolveCareerEndRetryConfirm(
+    confirmed: Boolean,
+    committedOnServer: Boolean,
+    emptySelectionConfirmed: Boolean,
+    isStopped: Boolean,
+    onCommitStaged: () -> Unit,
+    onClearUnverified: () -> Unit,
+    onFallbackCancelAndExit: () -> Unit,
+): CareerEndRetryConfirmOutcome =
+    when {
+        confirmed || committedOnServer -> {
+            onCommitStaged()
+            onClearUnverified()
+            CareerEndRetryConfirmOutcome.COMMITTED
+        }
+        !isStopped && emptySelectionConfirmed -> {
+            onClearUnverified()
+            onFallbackCancelAndExit()
+            CareerEndRetryConfirmOutcome.FELL_BACK_TO_CANCEL
+        }
+        else -> CareerEndRetryConfirmOutcome.RETRY_NEXT_TICK
+    }
+
 /** Notification and log wording for Stop at Date: reports the actual stop turn, noting when it fired after passing the target turn or on an unreadable finale/pre-debut turn. */
 internal fun stopAtDateNotificationMessage(
     stopAtDate: String,
@@ -1711,6 +1741,7 @@ abstract class Campaign(game: Game) : Task(game) {
             runCatching { StartModule.setQueueStateValue(game.myContext, CAREER_PROGRESS_SETTING, "") }
             runCatching { Racing.resetStallRestartBudget(game.myContext) }
             runCatching { Racing.resetActiveRaceAttempt(game.myContext) }
+            runCatching { Racing.resetCareerRetryBudget(game.myContext) }
         }
     }
 
@@ -1718,6 +1749,9 @@ abstract class Campaign(game: Game) : Task(game) {
     internal fun resetActiveRaceAttemptForFreshCareer() {
         racing.clearActiveRaceAttempt()
     }
+
+    /** Takes up the career's race retry budget when [Game.start] attaches to the career. */
+    internal fun attachCareerRetryBudget() = racing.attachCareerRetryBudget()
 
     /** Hook for scenario subclasses to clear scenario-scoped race markers whenever an active race attempt finishes. */
     internal open fun onActiveRaceAttemptCleared() {}
@@ -2948,6 +2982,7 @@ abstract class Campaign(game: Game) : Task(game) {
      */
     open fun shouldRetryRace(dialog: DialogInterface, args: Map<String, Any>, lostGoalRace: Boolean): Boolean {
         if (racing.bAlarmClockPolicySkippedThisRace) return false
+        if (racing.openedTryAgainItself && racing.ordinaryRetryRefusal() != null) return false
         val raceLimit = Racing.raceRetryLimit(lostGoalRace, racing.retriesThisRace, racing.raceRetries, racing.maxRetriesPerRace)
         if (Racing.retryAllowed(lostGoalRace, racing.retriesThisRace, racing.raceRetries, racing.maxRetriesPerRace)) {
             val policy = SettingsHelper.getStringSetting("racing", "alarmClockPolicy", "Never")
@@ -3072,16 +3107,20 @@ abstract class Campaign(game: Game) : Task(game) {
     private fun handleStandardTryAgainDialog(dialog: DialogInterface, args: Map<String, Any>): DialogHandlerResult {
         // All branches need a slight delay to allow the dialog to close since the runRaceWithRetries() loop handles dialogs at the start of each iteration.
         // Can cause problem where we handle one branch then immediately handle dialogs again and handle a second branch for the same dialog instance.
+        // A dialog the bot opened from the results screen is an ordinary retry: closing it fails no goal.
+        val ownDialog = racing.openedTryAgainItself
+        val runningGoalRace = racing.bRunningGoalRace && !ownDialog
+        val ordinaryRefusal = if (ownDialog) racing.ordinaryRetryRefusal() else null
         if (racing.disableRaceRetries) {
             val freeRetryShown = racing.enableFreeRaceRetry && IconOneFreePerDayTooltip.check(game.imageUtils)
             when (
                 decideDisabledRetriesTryAgainAction(
                     enableFreeRaceRetry = racing.enableFreeRaceRetry,
                     freeRetryShown = freeRetryShown,
-                    runningGoalRace = racing.bRunningGoalRace,
+                    runningGoalRace = runningGoalRace,
                     enableCompleteCareerOnFailure = racing.enableCompleteCareerOnFailure,
                     alarmClockPolicySkipped = racing.bAlarmClockPolicySkippedThisRace,
-                    raceRetriesRemaining = racing.raceRetries,
+                    raceRetriesRemaining = if (ordinaryRefusal != null) 0 else racing.raceRetries,
                 )
             ) {
                 DisabledRetriesTryAgainAction.USE_FREE_RETRY -> {
@@ -3106,11 +3145,12 @@ abstract class Campaign(game: Game) : Task(game) {
                 }
                 DisabledRetriesTryAgainAction.COMPLETE_CAREER_ON_FAILURE -> {
                     MessageLog.i(TAG, "[RACE] Failed a mandatory race and no retries remaining. Completing career...")
-                    if (Racing.declinedRetryFailsGoal(racing.bRunningGoalRace, date.bIsFinaleSeason || racing.bRunningFinaleRace)) {
+                    if (Racing.declinedRetryFailsGoal(runningGoalRace, date.bIsFinaleSeason || racing.bRunningFinaleRace)) {
                         markCareerForceEnded("MANDATORY_RACE_LOST")
                     }
                     // Manually set retries to -1 to break the race retry loop.
                     racing.raceRetries = -1
+                    racing.retryBudget.save()
                     dialog.close(game.imageUtils)
                     game.wait(0.5)
                     return DialogHandlerResult.Handled(dialog)
@@ -3128,15 +3168,19 @@ abstract class Campaign(game: Game) : Task(game) {
             }
         }
 
-        // The game offers Try Again on a goal race only when the goal failed.
-        val lostGoalRace = racing.bRunningGoalRace
+        // The game offers Try Again by itself on a goal race only when the goal failed.
+        val lostGoalRace = runningGoalRace
         if (shouldRetryRace(dialog, args, lostGoalRace)) {
             // Retry was initiated by the hook.
         } else {
             val policy = SettingsHelper.getStringSetting("racing", "alarmClockPolicy", "Never")
             val raceLimit = Racing.raceRetryLimit(lostGoalRace, racing.retriesThisRace, racing.raceRetries, racing.maxRetriesPerRace)
-            MessageLog.i(TAG, Racing.raceRetryDeclinedText(racing.bAlarmClockPolicySkippedThisRace, racing.retriesThisRace, raceLimit, racing.raceRetries, policy))
-            if (Racing.declinedRetryFailsGoal(racing.bRunningGoalRace, date.bIsFinaleSeason || racing.bRunningFinaleRace)) markCareerForceEnded("MANDATORY_RACE_LOST")
+            MessageLog.i(
+                TAG,
+                ordinaryRefusal?.let { "[RACE] Not retrying the failed race: $it. Closing the Try Again dialog." }
+                    ?: Racing.raceRetryDeclinedText(racing.bAlarmClockPolicySkippedThisRace, racing.retriesThisRace, raceLimit, racing.raceRetries, policy),
+            )
+            if (Racing.declinedRetryFailsGoal(runningGoalRace, date.bIsFinaleSeason || racing.bRunningFinaleRace)) markCareerForceEnded("MANDATORY_RACE_LOST")
             dialog.close(game.imageUtils)
         }
 
@@ -3193,8 +3237,9 @@ abstract class Campaign(game: Game) : Task(game) {
             return false
         }
 
-        // Allow subclasses to make item-aware mood recovery decisions.
-        if (trainee.mood <= Mood.NORMAL) {
+        // Allow subclasses to make item-aware mood recovery decisions. Only below the floor: recovery targets the floor, so at the floor it would do
+        // nothing and leave the turn unspent.
+        if (trainee.mood <= Mood.NORMAL && trainee.mood < moodFloor) {
             val itemDecision = shouldRecoverMoodFromItems(sourceBitmap)
             if (itemDecision != null) {
                 return itemDecision
@@ -3821,7 +3866,7 @@ abstract class Campaign(game: Game) : Task(game) {
 
     /** Lets [DialogHandler]'s purchase_alarm_clock branch set Racing's protected skipped flag; reset in Racing's post-race cleanup. */
     fun markAlarmClockPolicySkipped() {
-        racing.bAlarmClockPolicySkippedThisRace = true
+        racing.markAlarmClockDeclined()
         if (racing.hasActiveRaceContext) {
             racing.persistActiveRaceAttemptProgress()
         }
@@ -3855,9 +3900,9 @@ abstract class Campaign(game: Game) : Task(game) {
 
     /**
      * Counts the Main screen date reads of one turn. A frozen game is reopened once its frames read frozen and the probe shows the bot's taps
-     * arriving; a live game that never moves the turn stops at [SAME_TURN_STOP_READS].
+     * arriving; a live game that never moves the turn gets one Rest at [SAME_TURN_REST_READS] and stops at [SAME_TURN_STOP_READS].
      *
-     * @return True when the game was reopened, so this pass ends.
+     * @return True when the game was reopened or the Rest was tried, so this pass ends without another action.
      */
     private fun watchSameTurn(sourceBitmap: Bitmap): Boolean {
         val reads = sameTurn.dateRead(date.day, game.frozenFrameGridOf(sourceBitmap), ProgressTracker.taps(), System.currentTimeMillis())
@@ -3877,11 +3922,27 @@ abstract class Campaign(game: Game) : Task(game) {
                 game.notificationMessage = reason
                 throw CampaignBreakpointException(reason)
             }
-            BackStreakStep.CONTINUE -> return false
+            BackStreakStep.CONTINUE -> return restOnRepeatedTurn(reads)
         }
     }
 
     private fun sameTurnProbe(): OwnInputProbeResult? = if (sameTurn.probeNow(System.currentTimeMillis()) { game.otherAppInFront() }) game.ownInputReachesScreen() else null
+
+    private fun restOnRepeatedTurn(reads: Int): Boolean {
+        val restDue =
+            sameTurn.restNow(System.currentTimeMillis()) {
+                checkMainScreen() && !IconRaceDayRibbon.check(game.imageUtils) && !LabelScheduledRace.check(game.imageUtils)
+            }
+        if (!restDue) return false
+        // Cleared before and after: with earlier recoveries this Rest could reach their limit, and its own count could make a later one reach it.
+        // Either would end the run before SAME_TURN_STOP_READS.
+        clearUnmovedEnergyRecoveries()
+        // Through executeAction, so the scenario's end-of-turn counters follow.
+        executeAction(MainScreenAction.REST, false)
+        clearUnmovedEnergyRecoveries()
+        MessageLog.w(TAG, "[ENERGY] Turn ${date.day} was read $reads times without moving on, so the bot tried one Rest instead of its own choice.")
+        return true
+    }
 
     /**
      * Handles the Inheritance event if detected on the screen.
@@ -4012,7 +4073,7 @@ abstract class Campaign(game: Game) : Task(game) {
     }
 
     /** Reads the date into a scratch object so the turn-start date-change check still sees the change. */
-    private fun turnMovedSince(
+    protected fun turnMovedSince(
         day: Int,
         energyBefore: Int?,
         moodBefore: Mood?,
@@ -5039,6 +5100,7 @@ abstract class Campaign(game: Game) : Task(game) {
 
         Racing.exactObservedTurnForStallBudget(date.dayObserved, date.lastUpdateDayExact, date.day)?.let { exactTurn ->
             runCatching { Racing.clearStallRestartBudgetIfTurnAdvanced(game.myContext, exactTurn) }
+            racing.retryBudget.onTurn(exactTurn)
         }
         runCatching { racing.clearActiveRaceAttempt() }
 
@@ -5888,6 +5950,7 @@ abstract class Campaign(game: Game) : Task(game) {
                 runCatching { StartModule.setQueueStateValue(game.myContext, LAUNCH_DECK_OBSERVATION_SETTING, "") }
                 runCatching { Racing.resetStallRestartBudget(game.myContext) }
                 runCatching { Racing.resetActiveRaceAttempt(game.myContext) }
+                runCatching { Racing.resetCareerRetryBudget(game.myContext) }
                 runCatching { com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.clearPersistedLessonVisitState(game.myContext) }
             }
             return "[CAREER_END] Already recorded for this career ($resolvedName, $scenarioToken); not recording it again. Re-read: fans=${trainee.fans} " +
@@ -5945,6 +6008,7 @@ abstract class Campaign(game: Game) : Task(game) {
             runCatching { StartModule.setQueueStateValue(game.myContext, CAREER_PROGRESS_SETTING, "") }
             runCatching { Racing.resetStallRestartBudget(game.myContext) }
             runCatching { Racing.resetActiveRaceAttempt(game.myContext) }
+            runCatching { Racing.resetCareerRetryBudget(game.myContext) }
             runCatching { com.steve1316.uma_android_automation.bot.campaigns.GrandConcert.clearPersistedLessonVisitState(game.myContext) }
         }
 
@@ -6009,10 +6073,97 @@ abstract class Campaign(game: Game) : Task(game) {
     // //////////////////////////////////////////////////////////////////////////////////////////////////
 
     /**
+     * Picks an earlier attempt left on the Learn screen are unknown to this run's plan, which could drop them with Reset or buy them with its own
+     * Confirm. Leaving the Learn screen drops them, so a visit this run opened from the End screen starts empty.
+     */
+    private fun stopOnKeptSkillPicks() {
+        if (!StartModule.skillPicksPending(game.myContext)) return
+        if (careerEndEntryAttempts == 0 && !careerEndScreenChecker.provesNothingSelected()) {
+            // A Stop during the looks is the player's own stop, not this one.
+            if (isGestureAborted()) throw InterruptedException("Stopped while checking the Learn screen for skill picks.")
+            val reason =
+                "Stopped on the career-end Learn screen: skills picked in an earlier attempt may still be selected, and they were never confirmed. " +
+                    "The picks and the career are kept."
+            MessageLog.e(TAG, "[SKILLS] $reason")
+            StartModule.queueStopKey = "CAREER_END_PICKS_KEPT"
+            StartModule.queueStopReason = reason
+            StartModule.queueStopRequested = true
+            throw InterruptedException(reason)
+        }
+        StartModule.setSkillPicksPending(game.myContext, false)
+    }
+
+    /**
      * Executes the main processing loop for the campaign task.
      *
      * @return The result of the task execution, or null if the loop should continue.
      */
+    internal fun handleCareerEndSkillListTick() {
+        when (planCareerEndSkillScreenAction(bCareerEndSkillsHandled, bCareerEndSkillsCommitUnverified)) {
+            CareerEndSkillScreenAction.RUN_PLAN -> {
+                stopOnKeptSkillPicks()
+                // Started directly on the career-end Learn screen: buy per the plan; the End screen branch above does the final bookkeeping on a later tick.
+                MessageLog.i(TAG, "[INFO] Bot is on the career-end skill purchase screen. Running the careerComplete skill plan...")
+                bCareerEndSkillsHandled = true
+                if (!handleSkillListScreen(trigger = SkillCheckTrigger.CAREER_COMPLETE)) {
+                    MessageLog.w(TAG, "[WARN] process:: careerComplete skill plan failed on the career-end skill purchase screen.")
+                }
+                bCareerEndSkillsCommitUnverified = skillPlan.lastSpendOutcome == SkillSpendOutcome.COMMIT_UNVERIFIED
+                if (!bCareerEndSkillsCommitUnverified) runCatching { StartModule.setSkillPicksPending(game.myContext, false) }
+            }
+            CareerEndSkillScreenAction.RETRY_CONFIRM -> {
+                careerEndExitAttempts++
+                if (careerEndExitAttempts >= maxCareerEndExitAttempts) {
+                    runCatching { game.imageUtils.saveBitmap(filename = "career_end_exit_stuck", fullRes = true) }
+                    throw InterruptedException(
+                        "Bot could not confirm the pending career-end skill purchases after $maxCareerEndExitAttempts attempts. Stopping. " +
+                            "A screenshot was saved to the temp folder as career_end_exit_stuck.",
+                    )
+                }
+                MessageLog.w(
+                    TAG,
+                    "[WARN] process:: Career-end skill purchases were not confirmed yet (attempt $careerEndExitAttempts/$maxCareerEndExitAttempts). Retrying Confirm instead of discarding selections...",
+                )
+                val confirmed = careerEndScreenChecker.confirmAndExit()
+                resolveCareerEndRetryConfirm(
+                    confirmed = confirmed,
+                    committedOnServer = careerEndScreenChecker.lastConfirmCommittedOnServer,
+                    emptySelectionConfirmed = careerEndScreenChecker.lastConfirmEmptySelection,
+                    isStopped = isGestureAborted(),
+                    onCommitStaged = { skillPlan.commitStagedPurchasesOnRetry(true) },
+                    onClearUnverified = {
+                        bCareerEndSkillsCommitUnverified = false
+                        runCatching { StartModule.setSkillPicksPending(game.myContext, false) }
+                    },
+                    onFallbackCancelAndExit = {
+                        MessageLog.w(
+                            TAG,
+                            "[WARN] process:: Confirm retry proved no selection remains on the Skill List. Falling back to Reset and Back...",
+                        )
+                        careerEndScreenChecker.cancelAndExit()
+                    },
+                )
+            }
+            CareerEndSkillScreenAction.CANCEL_AND_EXIT -> {
+                // The plan already ran without uncommitted selections, but the bot is STILL on the Learn screen.
+                // cancelAndExit resets any stray selection, presses Back and drains the "unused skill points - exit anyway?" dialog.
+                careerEndExitAttempts++
+                if (careerEndExitAttempts >= maxCareerEndExitAttempts) {
+                    runCatching { game.imageUtils.saveBitmap(filename = "career_end_exit_stuck", fullRes = true) }
+                    throw InterruptedException(
+                        "Bot could not exit the career-end skill screen after $maxCareerEndExitAttempts attempts. Stopping. " +
+                            "A screenshot was saved to the temp folder as career_end_exit_stuck.",
+                    )
+                }
+                MessageLog.w(
+                    TAG,
+                    "[WARN] process:: Still on the career-end skill screen after the plan ran (exit attempt $careerEndExitAttempts/$maxCareerEndExitAttempts). Resetting and backing out...",
+                )
+                careerEndScreenChecker.cancelAndExit()
+            }
+        }
+    }
+
     override fun process(): TaskResult? {
         try {
             // The emulator can wipe the Accessibility grant mid-run (gestures die while screen reads keep working). Self-heal BEFORE the dialog and
@@ -6352,53 +6503,7 @@ abstract class Campaign(game: Game) : Task(game) {
                 )
             } else if (checkCareerEndSkillListScreen()) {
                 resetRaceScreenAbortGuards()
-                when (planCareerEndSkillScreenAction(bCareerEndSkillsHandled, bCareerEndSkillsCommitUnverified)) {
-                    CareerEndSkillScreenAction.RUN_PLAN -> {
-                        // Started directly on the career-end Learn screen: buy per the plan; the End screen branch above does the final bookkeeping on a later tick.
-                        MessageLog.i(TAG, "[INFO] Bot is on the career-end skill purchase screen. Running the careerComplete skill plan...")
-                        bCareerEndSkillsHandled = true
-                        if (!handleSkillListScreen(trigger = SkillCheckTrigger.CAREER_COMPLETE)) {
-                            MessageLog.w(TAG, "[WARN] process:: careerComplete skill plan failed on the career-end skill purchase screen.")
-                        }
-                        bCareerEndSkillsCommitUnverified = skillPlan.lastSpendOutcome == SkillSpendOutcome.COMMIT_UNVERIFIED
-                    }
-                    CareerEndSkillScreenAction.RETRY_CONFIRM -> {
-                        careerEndExitAttempts++
-                        if (careerEndExitAttempts >= maxCareerEndExitAttempts) {
-                            game.imageUtils.saveBitmap(filename = "career_end_exit_stuck", fullRes = true)
-                            throw InterruptedException(
-                                "Bot could not confirm the pending career-end skill purchases after $maxCareerEndExitAttempts attempts. Stopping. " +
-                                    "A screenshot was saved to the temp folder as career_end_exit_stuck.",
-                            )
-                        }
-                        MessageLog.w(
-                            TAG,
-                            "[WARN] process:: Career-end skill purchases were not confirmed yet (attempt $careerEndExitAttempts/$maxCareerEndExitAttempts). Retrying Confirm instead of discarding selections...",
-                        )
-                        val confirmed = careerEndScreenChecker.confirmAndExit()
-                        if (confirmed || careerEndScreenChecker.lastConfirmCommittedOnServer) {
-                            skillPlan.commitStagedPurchasesOnRetry(true)
-                            bCareerEndSkillsCommitUnverified = false
-                        }
-                    }
-                    CareerEndSkillScreenAction.CANCEL_AND_EXIT -> {
-                        // The plan already ran without uncommitted selections, but the bot is STILL on the Learn screen.
-                        // cancelAndExit resets any stray selection, presses Back and drains the "unused skill points - exit anyway?" dialog.
-                        careerEndExitAttempts++
-                        if (careerEndExitAttempts >= maxCareerEndExitAttempts) {
-                            game.imageUtils.saveBitmap(filename = "career_end_exit_stuck", fullRes = true)
-                            throw InterruptedException(
-                                "Bot could not exit the career-end skill screen after $maxCareerEndExitAttempts attempts. Stopping. " +
-                                    "A screenshot was saved to the temp folder as career_end_exit_stuck.",
-                            )
-                        }
-                        MessageLog.w(
-                            TAG,
-                            "[WARN] process:: Still on the career-end skill screen after the plan ran (exit attempt $careerEndExitAttempts/$maxCareerEndExitAttempts). Resetting and backing out...",
-                        )
-                        careerEndScreenChecker.cancelAndExit()
-                    }
-                }
+                handleCareerEndSkillListTick()
             } else if (checkCampaignSpecificConditions()) {
                 MessageLog.i(TAG, "[INFO] Campaign-specific checks complete.")
             } else if (handleInheritanceEvent()) {
@@ -6642,6 +6747,7 @@ abstract class Campaign(game: Game) : Task(game) {
                     }
                 MessageLog.w(TAG, "[RECOVERY] The game stopped responding on a screen the bot knows (its own taps still reach the screen): $tried ${reopenOutcomeWords(reopen)}.")
                 sameTurn.reset()
+                backStreak.reset()
                 consecutiveUnknownScreenCount = 0
                 lobbyReentryAttempts = 0
                 consecutiveDialogTicks = 0

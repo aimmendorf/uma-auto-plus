@@ -1724,6 +1724,48 @@ describe("customPresets", () => {
         expect(appliedG1.racing.alarmClockPolicy).toBe("G1Only")
     })
 
+    it("treats racing.disableRaceRetries as a personal setting (ignored on import, omitted on save/export, preserved on apply)", () => {
+        const importPlan = parseAndValidateCustomPresetImport(
+            JSON.stringify({
+                kind: CUSTOM_PRESET_SINGLE_KIND,
+                schemaVersion: 1,
+                preset: {
+                    name: "Retries Stripped",
+                    traineeName: "Oguri Cap",
+                    scenario: "Grandmasters",
+                    overrides: {
+                        racing: {
+                            disableRaceRetries: true,
+                            enableFarmingFans: true,
+                        },
+                    },
+                },
+            }),
+            []
+        )
+        expect(importPlan.ok).toBe(true)
+        expect(importPlan.entries[0].errors).toEqual([])
+        expect(importPlan.entries[0].warnings.some((w) => w.code === "IGNORED_PERSONAL_SETTING" && w.path === "overrides.racing.disableRaceRetries")).toBe(true)
+        expect(importPlan.entries[0].sanitized!.overrides.racing?.disableRaceRetries).toBeUndefined()
+        expect(importPlan.entries[0].sanitized!.overrides.racing?.enableFarmingFans).toBe(true)
+
+        const live = makeTestSettings()
+        live.general.scenario = "Grandmasters"
+        live.racing.disableRaceRetries = true
+        const built = buildCustomPresetFromSettings(live, {
+            name: "Player Retries Build",
+            traineeName: "Oguri Cap",
+            scenario: "Grandmasters",
+        })
+        expect(built.validation.ok).toBe(true)
+        expect(built.preset!.overrides.racing?.disableRaceRetries).toBeUndefined()
+
+        const baseKeep = makeTestSettings()
+        baseKeep.racing.disableRaceRetries = true
+        const applied = applyCustomPresetToSettings(baseKeep, built.preset!)
+        expect(applied.racing.disableRaceRetries).toBe(true)
+    })
+
     it("leaves built-in-omitted player settings untouched unless the custom preset explicitly sets them", () => {
         const base = makeTestSettings()
         // Built-in-omitted player settings customized by the player

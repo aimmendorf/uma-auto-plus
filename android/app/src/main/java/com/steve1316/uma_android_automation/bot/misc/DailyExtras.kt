@@ -109,10 +109,8 @@ object ClubRequestItems {
 /** Lower-case letters and digits only, so OCR that drops punctuation or spaces still compares equal. */
 internal fun normalizeItemName(name: String): String = name.lowercase().replace(Regex("[^a-z0-9]"), "")
 
-private val QUEEN_ELIZABETH_II = normalizeItemName("Queen Elizabeth II Cup Winner's Sash")
-
-/** ML Kit sometimes reads the Queen Elizabeth II Cup sash with its second "I" dropped. */
-private val QUEEN_ELIZABETH_DROPPED_ROMAN = normalizeItemName("Queen Elizabeth I Cup Winner's Sash")
+/** ML Kit sometimes drops or confuses the Roman numeral II in Queen Elizabeth II Cup ("I", "Il", "IIl", "I1"). */
+private val QUEEN_ELIZABETH_ROMAN_RE = Regex("^queenelizabeth[il1]{1,3}cup")
 
 private val ITEM_ENDINGS = listOf("winnerssash", "racingshoes")
 
@@ -129,7 +127,7 @@ private fun endingMisread(read: String, wanted: String): Boolean {
  * One misread letter in the shared "Winner's Sash" or "Racing Shoes" ending also matches.
  */
 internal fun matchItemName(ocr: String, target: String): Boolean {
-    val read = normalizeItemName(ocr).let { if (it == QUEEN_ELIZABETH_DROPPED_ROMAN) QUEEN_ELIZABETH_II else it }
+    val read = normalizeItemName(ocr).replaceFirst(QUEEN_ELIZABETH_ROMAN_RE, "queenelizabethiicup")
     val wanted = normalizeItemName(target)
     if (endingMisread(read, wanted)) return true
     if (read.isEmpty() || !wanted.endsWith(read) || wanted.length - read.length > 2) return false

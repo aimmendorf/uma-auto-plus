@@ -304,7 +304,7 @@ class TextScaleFallbackTest {
         val startModule = File(root(), "android/app/src/main/java/com/steve1316/uma_android_automation/StartModule.kt").readText().replace("\r\n", "\n")
         val session = startModule.substring(startModule.indexOf("fun onStartEvent(event: StartEvent) {"))
         assertTrue(session.indexOf("TextScaleFallback.resetGate()") in 0 until session.indexOf("dispatchDiagnostic("), "reset before the session's first navigation")
-        val coldStartBranch = session.substringAfter("if (coldStartNavigator != null && coldStartNavigator.isOnHomeScreen()) {")
+        val coldStartBranch = session.substringAfter("&& coldStartNavigator != null && coldStartNavigator.isOnHomeScreen()) {")
         val coldMeasureIdx = coldStartBranch.indexOf("coldStartNavigator.measureTextScale()")
         val coldNavIdx = coldStartBranch.indexOf("navigateWithDeadline(")
         assertTrue(

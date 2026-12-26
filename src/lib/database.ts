@@ -127,6 +127,9 @@ export interface DatabaseCustomPreset {
     updated_at: string
 }
 
+/** Rows the queue put aside before it wrote a rotation trainee's preset over them: the player's own values. */
+const OWN_SETTINGS_PREFIX = "own_"
+
 /**
  * Database utility class for managing settings persistence with `SQLite`.
  * Stores settings as key-value pairs organized by category for efficient querying.
@@ -601,6 +604,11 @@ export class DatabaseManager {
                          VALUES (?, ?, ?, CURRENT_TIMESTAMP)`,
                         rows: settings.map((setting) => [setting.category, setting.key, this.serializeValue(setting.value)]),
                     },
+                    // The live row is the player's own again, so an older value put aside must not win at the next load.
+                    {
+                        sql: `DELETE FROM ${this.TABLE_SETTINGS} WHERE category = ? AND key = ?`,
+                        rows: settings.filter((setting) => !/^rot[0-9]/.test(setting.category)).map((setting) => [OWN_SETTINGS_PREFIX + setting.category, setting.key]),
+                    },
                 ])
 
                 logWithTimestamp(`[DB] Successfully saved ${settings.length} settings in batch.`)
@@ -664,12 +672,15 @@ export class DatabaseManager {
             // carries the matching serialization gate).
             const results = await this.db!.query<DatabaseSettings>(`SELECT * FROM ${this.TABLE_SETTINGS} WHERE category NOT GLOB 'rot[0-9]*' AND category != 'queueState' ORDER BY category, key`)
 
+            // During and after a rotation the live rows are a trainee's; the player's own values win.
+            const isOwn = (row: DatabaseSettings) => row.category.startsWith(OWN_SETTINGS_PREFIX)
             const settings: Record<string, Record<string, any>> = {}
-            for (const result of results) {
-                if (!settings[result.category]) {
-                    settings[result.category] = {}
+            for (const result of [...results.filter((row) => !isOwn(row)), ...results.filter(isOwn)]) {
+                const category = isOwn(result) ? result.category.slice(OWN_SETTINGS_PREFIX.length) : result.category
+                if (!settings[category]) {
+                    settings[category] = {}
                 }
-                settings[result.category][result.key] = this.deserializeValue(result.key, result.value)
+                settings[category][result.key] = this.deserializeValue(result.key, result.value)
             }
 
             endTiming({ status: "success", totalSettings: results.length, categoriesCount: Object.keys(settings).length })

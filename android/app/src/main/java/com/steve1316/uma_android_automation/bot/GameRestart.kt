@@ -25,6 +25,7 @@ internal fun reopenClosesGame(attempt: Int, sdk: Int): Boolean = attempt >= 2 &&
  * Seconds after Home at which the game's background process is asked to end. It qualifies only once Android
  * caches it: 5 s after Home from the game's Home screen, about 33 s mid-career (MuMu, Android 12). Another
  * package's process is invisible there, so the calls repeat; each is a no-op until it qualifies.
+ * Extra waiting for the launcher to show ([HOME_WINDOW_RECHECKS]) moves these times and the launch back by as much.
  */
 internal val GAME_KILL_SECONDS_AFTER_HOME = listOf(5.0, 15.0, 25.0, 35.0, 45.0, 55.0)
 
@@ -69,6 +70,10 @@ internal const val GAME_TITLE_POLL_SECONDS = 2.0
 internal const val GAME_HOME_SETTLE_SECONDS = 2.0
 
 internal const val GAME_HOME_STILL_SECONDS = 1.0
+
+/** A hung game can still be named as the window in front after Home left it: once 4.7 s after Home (MuMu), 4 s after Android had moved the focus away. */
+internal const val HOME_WINDOW_RECHECKS = 8
+internal const val HOME_WINDOW_RECHECK_SECONDS = 1.0
 
 /** AOSP's id for the Close app button of the "isn't responding" dialog (Android 7+); its Wait button is aerr_wait. */
 internal const val ANR_CLOSE_ID = "android:id/aerr_close"
@@ -127,11 +132,21 @@ internal fun restartFrozenGame(
     sleep(GAME_HOME_SETTLE_SECONDS)
     var elapsed = GAME_HOME_SETTLE_SECONDS
     val left =
-        homeLeftGameByWindow(frontPackage()) ?: run {
-            val after = captureGrid()
-            sleep(GAME_HOME_STILL_SECONDS)
-            elapsed += GAME_HOME_STILL_SECONDS
-            homeLanded(before, after, captureGrid())
+        when (homeLeftGameByWindow(frontPackage())) {
+            true -> true
+            // Not added to [elapsed]: the kill times then keep their distance from the launcher showing and from each other.
+            // Once the window named the game, only a window of another app counts, not the pixels.
+            false ->
+                (1..HOME_WINDOW_RECHECKS).any {
+                    sleep(HOME_WINDOW_RECHECK_SECONDS)
+                    homeLeftGameByWindow(frontPackage()) == true
+                }
+            null -> {
+                val after = captureGrid()
+                sleep(GAME_HOME_STILL_SECONDS)
+                elapsed += GAME_HOME_STILL_SECONDS
+                homeLanded(before, after, captureGrid())
+            }
         }
     if (!left) return FrozenGameRestart.SCREEN_UNCHANGED_AFTER_HOME
 

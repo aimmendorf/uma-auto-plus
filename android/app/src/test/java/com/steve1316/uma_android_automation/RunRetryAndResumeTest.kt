@@ -275,7 +275,8 @@ class RunRetryAndResumeTest {
 
         @Test
         fun `only a finished career is counted`() {
-            assertEquals(1, Regex("completedRuns\\+\\+").findAll(loop).count())
+            assertEquals(2, Regex("completedRuns\\+\\+").findAll(loop).count())
+            assertTrue(loop.substringAfter("if (lastRunFinishedOnResume) {").substringBefore("break").contains("completedRuns++"), "a credited last run, once its career is back at Home")
             assertTrue(loop.contains("TaskResultCode.TASK_RESULT_COMPLETE -> {\n                            completedRuns++"))
         }
 

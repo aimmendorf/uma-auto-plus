@@ -83,13 +83,11 @@ class DecisionTraceItemWiringTest {
     @Test
     fun `every training backout that recovers records the recovery it ran`() {
         val bare = Regex("""(?m)^\s+(campaign\.)?recover(Mood|Energy)\(\)\s*$""")
-        assertEquals(emptyList<String>(), bare.findAll(trackblazer).map { it.value.trim() }.toList())
+        assertEquals(listOf("recoverMood()", "recoverEnergy()"), bare.findAll(trackblazer).map { it.value.trim() }.toList(), "only as the results of the shared recovery")
         assertEquals(emptyList<String>(), bare.findAll(training).map { it.value.trim() }.toList())
-        // Mood and energy recoveries both decide whether the turn advanced, so each is kept and recorded on the next line.
-        val mood = Regex("""advanced = recoverMood\(\)\n\s+if \(advanced\) decisionTracer\?\.recordRecoveryExecuted\("RECOVER_MOOD"""")
-        assertEquals(2, mood.findAll(trackblazer).count())
+        // Trackblazer records the recovery that used the turn; Training keeps each result and records it on the next line.
+        assertEquals(1, Regex("""\) \?: return false\n\s+decisionTracer\?\.recordRecoveryExecuted\(recovery, """).findAll(trackblazer).count())
         val energy = Regex("""advanced = (campaign\.)?recoverEnergy\(\)\n\s+if \(advanced\) (campaign\.)?decisionTracer\?\.recordRecoveryExecuted\("RECOVER_ENERGY"""")
-        assertEquals(2, energy.findAll(trackblazer).count())
         assertEquals(2, energy.findAll(training).count())
     }
 

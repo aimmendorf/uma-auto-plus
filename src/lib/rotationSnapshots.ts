@@ -168,10 +168,13 @@ export function reconcileRotationEntriesForCustomPresets(
             const derivedInGame = deriveInGameName(entry.presetKey, customPresets)
             const prevDerivedInGame = prev !== undefined ? deriveInGameName(entry.presetKey, previousPresets) : undefined
             const targetChanged = prev !== undefined && squashName(prevDerivedInGame ?? "") !== squashName(derivedInGame)
-            const strippedInGame = entry.inGameName.trim().replace(/^\[[^\]]+\]\s*/, "")
-            const baseChanged = !entry.inGameName.trim() || squashName(baseCharacter(strippedInGame)) !== squashName(baseCharacter(customTrainee))
+            const trimmedInGame = entry.inGameName.trim()
+            const strippedInGame = trimmedInGame.replace(/^\[[^\]]+\]\s*/, "")
+            const baseChanged = !trimmedInGame || squashName(baseCharacter(strippedInGame)) !== squashName(baseCharacter(customTrainee))
+            const expectedOutfit = parsePresetName(customTrainee).outfit ?? ""
+            const outfitMismatch = expectedOutfit !== "" && squashName(trimmedInGame) !== squashName(derivedInGame)
 
-            if (targetChanged || baseChanged) {
+            if (targetChanged || baseChanged || outfitMismatch) {
                 const derivedExcludes = deriveExcludeOutfits(entry.presetKey, customPresets)
                 if (nextInGameName !== derivedInGame) {
                     nextInGameName = derivedInGame
@@ -214,7 +217,7 @@ export interface MissingRotationPreset {
     index: number
     presetKey: string
     scenario: string
-    reason?: "deleted_custom_preset" | "scenario_mismatch" | "missing_trainee_name"
+    reason?: "deleted_custom_preset" | "scenario_mismatch" | "missing_trainee_name" | "trainee_mismatch"
     displayName?: string
 }
 
@@ -287,8 +290,11 @@ export function buildRotationSnapshotRows(base: Settings, rotation: RotationEntr
                 return
             }
 
-            const effectiveEntry = reconcileRotationEntriesForCustomPresets([entry], customPresets).rotation[0]
-            if (!effectiveEntry.inGameName.trim()) {
+            // Validate the saved rotation entry itself rather than silently patching a copy:
+            // Kotlin reads `runQueue.traineeRotation` to pick who gets launched, so patching only
+            // `rot{i}_*` would launch the stale trainee with the updated preset's build.
+            const trimmedInGame = entry.inGameName.trim()
+            if (!trimmedInGame) {
                 missing.push({
                     index: i,
                     presetKey: entry.presetKey,
@@ -298,7 +304,26 @@ export function buildRotationSnapshotRows(base: Settings, rotation: RotationEntr
                 })
                 return
             }
-            const merged = applyCustomPresetToSettings(base, custom, { rotationEntry: effectiveEntry })
+
+            const customTrainee = custom.traineeName.trim()
+            if (customTrainee !== "") {
+                const strippedInGame = trimmedInGame.replace(/^\[[^\]]+\]\s*/, "")
+                const baseMismatch = squashName(baseCharacter(strippedInGame)) !== squashName(baseCharacter(customTrainee))
+                const expectedOutfit = parsePresetName(customTrainee).outfit ?? ""
+                const outfitMismatch = expectedOutfit !== "" && squashName(trimmedInGame) !== squashName(deriveInGameName(entry.presetKey, [custom]))
+                if (baseMismatch || outfitMismatch) {
+                    missing.push({
+                        index: i,
+                        presetKey: entry.presetKey,
+                        scenario: entry.scenario,
+                        reason: "trainee_mismatch",
+                        displayName: custom.name,
+                    })
+                    return
+                }
+            }
+
+            const merged = applyCustomPresetToSettings(base, custom, { rotationEntry: entry })
             if (merged.misc) {
                 try {
                     merged.misc.formattedSettingsString = formatSettingsForLog(merged)

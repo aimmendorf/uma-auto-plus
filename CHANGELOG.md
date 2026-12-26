@@ -10,6 +10,28 @@ New releases start with a one-line summary, then list what you need to do, what 
 
 ## [Unreleased]
 
+## [1.10.4] - 2026-12-25
+
+Fewer interruptions, one retry for lost graded races, correct gold prices.
+
+### Changed
+
+- **Race retries:** a lost G1, G2 or G3 race that is not a career goal is retried once, with the daily free retry or an Alarm Clock you hold. The bot keeps the career's last retry (the last two in Trackblazer) for goals and the finale. Only careers that 1.10.4 starts, or joins before the debut, get this. When you hold no clock, this retry can cost 10 Carats, but only if your Alarm Clock Carat Policy covers the race: G1 only and G1 + Finale cover a lost G1, Always covers all three. The default, Never, spends nothing.
+- **Keeping your clocks:** turn on Disable Race Retries (Racing Settings). If you turn it on during a career, held clocks are safe from the next career on. Presets and rotation no longer change it, but a preset may have turned it off before, so make sure it is on. With a preset, only the daily free retry is then used, and a goal race that still fails ends the career. To stop instead, turn off Complete Career on Failure after applying the preset (rotation turns it on again).
+- **New stop, career end:** the bot stops if skills picked in an earlier attempt may still be selected on the Learn screen. Press Confirm to buy them or Reset to drop them, go back to the career's result screen, then press Start.
+- **New stop, rotation:** if the bot reaches Final Confirmation without picking the trainee, go back to Trainee Select or Home and press Start.
+
+### Fixed
+
+- **Your own settings:** a Trainee Rotation no longer replaces them. After a rotation ends, or the app closes in the middle of one, your settings are as you left them. Settings a rotation replaced before this update have to be set again once.
+- **Stuck turns:** a repeating turn gets one Rest before the bot gives up (not on a race day). Trackblazer recovers energy when mood recovery does not use the turn.
+- **Skills:** gold prices now include the lower tiers you do not own. Before, thirteen golds were planned far too cheap (thanks to aimmendorf). A skill tap is repeated only after a check that it missed.
+- **Skills before the finale:** with the Pre-Finals Plan on, the bot now also buys skills when turn 72 is a goal race, on the first finale turn. Before, it skipped that purchase and points could stay unspent. This also applies when you start the bot during the finale. To skip this purchase, turn the Pre-Finals Plan off.
+- **Screens:** hung games, unreadable decks or career modes, slow skill evolutions and loading screens interrupt less.
+- **Run queue:** if the app closes after the queue's last career has finished, the next Start no longer plays that career again, and a career with unreadable fans is not counted twice.
+- **Planned races:** with Treat Planned Races as Mandatory on, the bot now scrolls through the race list for the planned race instead of checking only the first few rows. If it does not find the race, or cannot confirm that the race is selected, the log says so and the turn goes on. When two races of a turn share a course, like the Japanese Derby and the Japanese Oaks, it checks the fans so the planned one is entered. Akamatsu Sho and Begonia Sho also give the same fans, so it cannot tell those two apart.
+- **Alarm Clock Carat Policy:** a change made while a trainee rotation queue runs now holds.
+
 ## [1.10.3] - 2026-12-21
 
 A hotfix for the Agnes Tachyon event, whose "Research Gauge UP!" popup stopped Daily Races on 1.10.2, with presets for Daiichi Ruby and Symboli Kris S, skill plans that give priority to skills ready to evolve, and steadier Daily Races, Team Trials, Grand Concert and Grandmasters.
@@ -914,7 +936,8 @@ A reliability and content release. The bot survives long queues on MuMu, handles
 [1.3.2]: https://github.com/lhceist41/uma-auto-plus/releases/tag/v1.3.2
 [1.3.1]: https://github.com/lhceist41/uma-auto-plus/releases/tag/v1.3.1
 [1.3.0]: https://github.com/lhceist41/uma-auto-plus/releases/tag/v1.3.0
-[Unreleased]: https://github.com/lhceist41/uma-auto-plus/compare/v1.10.3...main
+[Unreleased]: https://github.com/lhceist41/uma-auto-plus/compare/v1.10.4...main
+[1.10.4]: https://github.com/lhceist41/uma-auto-plus/compare/v1.10.3...v1.10.4
 [1.10.3]: https://github.com/lhceist41/uma-auto-plus/compare/v1.10.2...v1.10.3
 [1.10.2]: https://github.com/lhceist41/uma-auto-plus/compare/v1.10.1...v1.10.2
 [1.10.1]: https://github.com/lhceist41/uma-auto-plus/compare/v1.10.0...v1.10.1
