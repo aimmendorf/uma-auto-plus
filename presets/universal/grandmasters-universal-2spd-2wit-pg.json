@@ -8,17 +8,11 @@
     "name": "Grandmasters - Universal (2 Spd / 2 Wit / 1 Guts / P&G)",
     "traineeName": "",
     "scenario": "Grandmasters",
-    "notes": "Universal (Any Trainee) Grandmasters template calibrated from top 2 Speed (Kitasan/Maruzensky/Fukukitaru) + 2 Wit (Ramonu/Fine Motion) + Haru Urara Guts + Progenitors and Guides runs.",
+    "notes": "Universal (Any Trainee) Grandmasters starting point based on 2 Speed (Kitasan/Maruzensky/Fukukitaru) + 2 Wit (Ramonu/Fine Motion) + Haru Urara Guts + Progenitors and Guides runs.",
     "overrides": {
       "general": {
         "scenario": "Grandmasters",
-        "enablePopupCheck": false,
-        "enableDatingSchedule": false,
-        "datingSchedulePreset": "custom",
-        "recreationTurns": [],
-        "purePassionTurn": -1,
-        "recreationTotalOutings": 5,
-        "enableRecreationCatchUp": true
+        "enablePopupCheck": false
       },
       "training": {
         "trainingBlacklist": [],
@@ -30,7 +24,6 @@
           "Stamina"
         ],
         "maximumFailureChance": 15,
-        "manualStatCap": 1500,
         "disableTrainingOnMaxedStat": true,
         "focusOnSparkStatTarget": [],
         "enableRainbowTrainingBonus": true,
@@ -42,8 +35,7 @@
         "riskyTrainingMaxFailureChance": 22,
         "trainWitDuringFinale": true,
         "enablePrioritizeSkillHints": true,
-        "enableTrainingLevelWeighting": true,
-        "moodFloor": "Great"
+        "enableTrainingLevelWeighting": true
       },
       "trainingStatTarget": {
         "trainingSprintStatTarget_speedStatTarget": 1500,
@@ -185,41 +177,7 @@
             "requiresConfirmation": false
           }
         },
-        "characterEventOverrides": {},
-        "supportEventOverrides": {
-          "Progenitors and Guides|Running with Mother Nature": 1,
-          "Progenitors and Guides|Mother Nature's Teachings": 1,
-          "Progenitors and Guides|A Goddess's Love, Vast as the Sea": 0,
-          "Progenitors and Guides|A Goddess's Love, Deep Yet Stern": 1,
-          "Progenitors and Guides|Watch Closely, Rookie": 1,
-          "Progenitors and Guides|Chin Up, Rookie": 1,
-          "Progenitors and Guides|The Two I Trust": 2,
-          "Progenitors and Guides|From Goddesses to Students": 1,
-          "Mejiro Ramonu|A Single Glance": 1,
-          "Mejiro Ramonu|To Best Serve": 0,
-          "Mejiro Ramonu|(❯)\nEyes of Tanzanite": 0,
-          "Kitasan Black|Ah, Friendship": 1,
-          "Kitasan Black|Ah, Home Sweet Home": 1,
-          "Kitasan Black|(❯❯)\nPaying It Forward": 0,
-          "Maruzensky|For an Adorable Younger Student": 1,
-          "Maruzensky|Drive Destination": 0,
-          "Matikanefukukitaru|(❯)\nMystery Fortune Ritual!": 0,
-          "Matikanefukukitaru|(❯❯)\nFortune Favors the Friends!": 0,
-          "Matikanefukukitaru|Maximum Spirituality": 0,
-          "Matikanefukukitaru|When Piety and Kindness Intersect": 1,
-          "Matikanefukukitaru|(❯❯)\nGuidance and Friends": 0,
-          "Fine Motion|Wonderful New Shoes": 0,
-          "Fine Motion|Reminiscent Clover": 0,
-          "Fine Motion|(❯)\nLovely Training Weather ♪": 2,
-          "Nakayama Festa|Sundown Showdown": 0,
-          "Nakayama Festa|Sundown Solo Supper": 0,
-          "Nakayama Festa|(❯)\nNight of Ill Portent": 0,
-          "Nakayama Festa|(❯❯)\nEat 'Em and Weep": 0,
-          "Haru Urara|Urara's ☆ Study Review": 0,
-          "Haru Urara|Urara's ☆ Long Shot Dash!": 1,
-          "Haru Urara|(❯❯)\nThe Theme's Decided!": 0
-        },
-        "scenarioEventOverrides": {}
+        "characterEventOverrides": {}
       }
     },
     "createdAt": "2026-12-22T00:00:00.000Z",
