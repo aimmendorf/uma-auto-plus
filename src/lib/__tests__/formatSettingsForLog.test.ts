@@ -28,6 +28,23 @@ describe("formatSettingsForLog", () => {
         expect(text).toContain("🧬 Evolve Skills On Completion: ❌")
     })
 
+    it("prints Target Course Conditions only when at least one course condition is active", () => {
+        const custom: Settings = JSON.parse(JSON.stringify(defaultSettings))
+        expect(formatSettingsForLog(custom)).not.toContain("Target Course Conditions:")
+
+        custom.skills.preferredCourseRotation = "right"
+        custom.skills.preferredSeason = "spring"
+        custom.skills.preferredGroundCondition = "firm"
+        custom.skills.preferredWeather = "sunny"
+        custom.skills.preferredDistanceStandard = "standard"
+        custom.skills.preferredTrackId = 10008
+
+        const text = formatSettingsForLog(custom)
+        expect(text).toContain(
+            "🛣️ Track Surface Override: no_preference\n🏟️ Target Course Conditions: Turn Direction: Right-Handed, Season: Spring, Track Condition: Firm, Weather: Sunny, Standard Distance: Standard (400m multiples), Racecourse: Kyoto Racecourse"
+        )
+    })
+
     it("preserves per-plan buyReadyToEvolve when building rotation snapshots from presets that omit it", () => {
         const base: Settings = JSON.parse(JSON.stringify(defaultSettings))
         base.skills.plans.preFinals.buyReadyToEvolve = false

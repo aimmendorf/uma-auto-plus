@@ -22,6 +22,7 @@ import {
     COURSE_SEASON_OPTIONS,
     COURSE_TRACK_OPTIONS,
     COURSE_WEATHER_OPTIONS,
+    VALID_COURSE_TRACK_IDS,
     presetCourseOf,
 } from "../../lib/courseConditions"
 
@@ -427,7 +428,7 @@ const SkillSettings = () => {
                         <View style={styles.section}>
                             <CustomTitle
                                 title="Target Course Conditions"
-                                description="Optional course axes for Champions Meeting or League of Heroes builds. Leave any axis on Any for no restriction; setting an axis filters out skills whose conditions contradict it while keeping explicitly planned skills untouched."
+                                description="Optional course conditions for Champions Meeting or League of Heroes builds. Leave any condition on Any for no restriction; setting a condition filters out skills whose requirements contradict it while keeping explicitly planned skills untouched. The filter applies across the whole career, so skills that would only help in career races are skipped too."
                             />
                             {hasActiveCourseFilter && (
                                 <TouchableOpacity
@@ -502,7 +503,7 @@ const SkillSettings = () => {
                                     value={preferredDistanceStandard}
                                     defaultValue={defaultSettings.skills.preferredDistanceStandard}
                                     onValueChange={(value) => updateSkillsSetting("preferredDistanceStandard", value)}
-                                    label="Distance Type"
+                                    label="Standard Distance"
                                     description="Filters Standard Distance (multiples of 400m) vs. Non-Standard Distance skills."
                                     placeholder="Any"
                                 />
@@ -511,11 +512,11 @@ const SkillSettings = () => {
                                 <CustomSelect
                                     searchId="preferred-track-id"
                                     options={[...COURSE_TRACK_OPTIONS]}
-                                    value={String(preferredTrackId || 0)}
+                                    value={String(VALID_COURSE_TRACK_IDS.has(preferredTrackId) ? preferredTrackId : 0)}
                                     defaultValue={String(defaultSettings.skills.preferredTrackId)}
                                     onValueChange={(value) => {
                                         const parsed = Number(value)
-                                        updateSkillsSetting("preferredTrackId", Number.isInteger(parsed) && parsed > 0 ? parsed : 0)
+                                        updateSkillsSetting("preferredTrackId", Number.isInteger(parsed) && VALID_COURSE_TRACK_IDS.has(parsed) ? parsed : 0)
                                     }}
                                     label="Racecourse"
                                     description="Filters racecourse-specific skills (e.g. Kyoto Racecourse ○, Nakayama Racecourse ○)."

@@ -1,4 +1,5 @@
 import { Settings } from "../context/BotStateContext"
+import { formatCourseConditionFiltersForLog } from "./courseConditions"
 
 /** The settings block the log prints at each run start (Game.start reads it from `misc.formattedSettingsString`). */
 export function formatSettingsForLog(settings: Settings): string {
@@ -13,6 +14,7 @@ export function formatSettingsForLog(settings: Settings): string {
         settings.racing.racingPlan && settings.racing.racingPlan !== "[]" && typeof settings.racing.racingPlan === "string"
             ? `${JSON.parse(settings.racing.racingPlan).length} Race(s) Selected`
             : "None Selected"
+    const courseConditionsSummary = formatCourseConditionFiltersForLog(settings.skills)
 
     return `🏁 Campaign Selected: ${settings.general.scenario !== "" ? `${settings.general.scenario}` : "Please select one in the Select Campaign option"}
 👤 Profile Selected: ${settings.misc.currentProfileName ? `${settings.misc.currentProfileName}` : "Default Profile"}
@@ -103,7 +105,7 @@ ${longTargetsString}
 🔍 Skill Point Check: ${settings.skills.enableSkillPointCheck ? `Stop on ${settings.skills.skillPointCheck} Skill Points or more` : "❌"}
 🏃 Running Style Override: ${settings.skills.preferredRunningStyle}
 🛣️ Track Distance Override: ${settings.skills.preferredTrackDistance}
-🛣️ Track Surface Override: ${settings.skills.preferredTrackSurface}
+🛣️ Track Surface Override: ${settings.skills.preferredTrackSurface}${courseConditionsSummary ? `\n🏟️ Target Course Conditions: ${courseConditionsSummary}` : ""}
 📅 Pre-Finals Skill Plan: ${settings.skills.plans.preFinals.enabled ? "✅" : "❌"}${
         settings.skills.plans.preFinals.enabled
             ? `\n\t💲 Buy All Inherited Unique Skills: ${settings.skills.plans.preFinals.enableBuyInheritedUniqueSkills ? "✅" : "❌"}\n\t💲 Buy All Negative Skills: ${

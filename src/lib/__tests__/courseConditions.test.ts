@@ -14,11 +14,16 @@ import {
     COURSE_SEASON_OPTIONS,
     COURSE_TRACK_OPTIONS,
     COURSE_WEATHER_OPTIONS,
+    formatCourseConditionFiltersForLog,
     presetCourseOf,
 } from "../courseConditions"
 import { applyCustomPresetToSettings, createCustomPresetBaseline, validateCustomPreset } from "../customPresets"
-import { buildRotationSnapshotRows } from "../rotationSnapshots"
+import { buildRotationSnapshotRows, deriveExcludeOutfits, deriveInGameName } from "../rotationSnapshots"
 import * as adaptiveSkillPolicy from "../adaptiveSkillPolicy"
+import { presetMoodFloorOf } from "../moodFloorPolicy"
+import { keepPersonalSettings } from "../personalSettings"
+import { normalizeSkillPlanDefaults } from "../settingsUtils"
+import { bumpSettingsRevision } from "../launchConfig"
 
 jest.mock("react-native", () => ({}))
 jest.mock("react-native-css-interop", () => {
@@ -184,6 +189,18 @@ describe("courseConditions", () => {
                 },
             })
         ).toEqual(presetCourseOf(null))
+
+        // Unknown positive racecourse IDs must normalize to 0 instead of passing through to CustomSelect or SkillPlan.
+        expect(presetCourseOf({ skills: { preferredTrackId: 99999 } })).toEqual(presetCourseOf(null))
+
+        expect(formatCourseConditionFiltersForLog(presetCourseOf(null))).toBeNull()
+        expect(formatCourseConditionFiltersForLog({ preferredTrackId: 99999 })).toBeNull()
+        expect(
+            formatCourseConditionFiltersForLog({
+                preferredCourseRotation: "left",
+                preferredTrackId: 10006,
+            })
+        ).toBe("Turn Direction: Left-Handed, Racecourse: Tokyo Racecourse")
     })
 
     it("covers every track_id referenced in skills.json in COURSE_TRACK_OPTIONS", () => {
@@ -239,6 +256,19 @@ describe("courseConditions", () => {
         })
         expect(bad.ok).toBe(false)
         expect(bad.errors.some((e) => e.code === "INVALID_ENUM_VALUE")).toBe(true)
+
+        const badTrack = validateCustomPreset({
+            name: "Unknown Track",
+            traineeName: "Narita Brian",
+            scenario: "Grandmasters",
+            overrides: {
+                skills: {
+                    preferredTrackId: 99999,
+                },
+            },
+        })
+        expect(badTrack.ok).toBe(false)
+        expect(badTrack.errors.some((e) => e.code === "INVALID_ENUM_VALUE" && e.path === "overrides.skills.preferredTrackId")).toBe(true)
 
         const base = makeTestSettings()
         const applied = applyCustomPresetToSettings(base, valid.sanitized!)
@@ -376,6 +406,78 @@ describe("courseConditions", () => {
             expect(latest.skills.preferredTrackId).toBe(0)
         } finally {
             spy.mockRestore()
+        }
+    })
+
+    it("Home handlePresetChange clears active target course conditions when applying a built-in preset", async () => {
+        const homeSource = fs.readFileSync(path.join(SRC_ROOT, "pages/Home/index.tsx"), "utf8").replace(/\r\n/g, "\n")
+        const start = homeSource.indexOf("    const handlePresetChange = ")
+        const end = homeSource.indexOf("\n", homeSource.indexOf("\n    }", start) + 1)
+        expect(start).toBeGreaterThanOrEqual(0)
+        expect(end).toBeGreaterThan(start)
+
+        const code = transformSync(`${homeSource.slice(start, end)}\nreturn handlePresetChange`, {
+            configFile: false,
+            babelrc: false,
+            parserOpts: { allowReturnOutsideFunction: true },
+            presets: ["@babel/preset-typescript"],
+            filename: "handlePresetChange.ts",
+        })!.code!
+
+        const initial = makeTestSettings()
+        initial.skills.preferredCourseRotation = "right"
+        initial.skills.preferredGroundCondition = "firm"
+        initial.skills.preferredSeason = "spring"
+        initial.skills.preferredWeather = "sunny"
+        initial.skills.preferredDistanceStandard = "standard"
+        initial.skills.preferredTrackId = 10008
+
+        const bsc = {
+            settings: initial,
+            setSettings: (next: Settings) => {
+                bsc.settings = next
+            },
+        }
+        let flushed: Settings | null = null
+        const bindings: Record<string, unknown> = {
+            bsc,
+            characterPresets,
+            setSelectedPreset: jest.fn(),
+            presetCourseOf,
+            presetObjectiveOf: adaptiveSkillPolicy.presetObjectiveOf,
+            presetMoodFloorOf,
+            keepPersonalSettings,
+            normalizeSkillPlanDefaults,
+            deriveInGameName,
+            deriveExcludeOutfits,
+            bumpSettingsRevision,
+            startGate: { cancel: jest.fn() },
+            setPresetSaveState: jest.fn(),
+            logWithTimestamp: jest.fn(),
+            logErrorWithTimestamp: jest.fn(),
+            showSnackbar: jest.fn(),
+            flushAndVerifyLaunchConfig: async (merged: Settings) => {
+                flushed = merged
+                return { ok: true, persisted: { trainee: merged.general.appliedPresetTrainee, revision: merged.general.settingsRevision, hash: "ok" } }
+            },
+        }
+
+        const handlePresetChange = new Function(...Object.keys(bindings), code)(...Object.values(bindings)) as (
+            presetName: string | undefined,
+            scenarioOverride?: string
+        ) => Promise<void>
+
+        const builtIn = characterPresets[0]
+        await handlePresetChange(builtIn.name, builtIn.scenario)
+
+        expect(flushed).not.toBeNull()
+        for (const target of [bsc.settings.skills, flushed!.skills]) {
+            expect(target.preferredCourseRotation).toBe("any")
+            expect(target.preferredGroundCondition).toBe("any")
+            expect(target.preferredSeason).toBe("any")
+            expect(target.preferredWeather).toBe("any")
+            expect(target.preferredDistanceStandard).toBe("any")
+            expect(target.preferredTrackId).toBe(0)
         }
     })
 })

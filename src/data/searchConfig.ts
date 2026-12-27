@@ -656,7 +656,7 @@ const searchConfig: SearchOption[] = [
     },
     {
         id: "preferred-distance-standard",
-        title: "Distance Type (Course Filter)",
+        title: "Standard Distance (Course Filter)",
         description: "Filters Standard (400m multiples) vs. Non-Standard distance skills.",
         page: "SkillSettings",
     },

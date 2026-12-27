@@ -58,19 +58,51 @@ export const COURSE_TRACK_OPTIONS: readonly CourseSelectOption[] = [
     { value: "10105", label: "Morioka Racecourse" },
 ]
 
-/** Always read the incoming preset, not merged settings: omitted axes must clear the previous course. */
+/** Valid non-zero racecourse IDs offered by `COURSE_TRACK_OPTIONS`. */
+export const VALID_COURSE_TRACK_IDS: ReadonlySet<number> = new Set(
+    COURSE_TRACK_OPTIONS.map((o) => Number(o.value)).filter((id) => Number.isInteger(id) && id > 0)
+)
+
+const labelFor = (options: readonly CourseSelectOption[], value: string): string | undefined => options.find((o) => o.value === value)?.label
+
+/** Always read the incoming preset, not merged settings: omitted conditions must clear the previous course. */
 export function presetCourseOf(settings: unknown) {
     const skills = (settings as { skills?: Record<string, unknown> } | null)?.skills
-    const axis = (value: unknown, choices: string[]) => (typeof value === "string" && choices.includes(value) ? value : "any")
+    const pick = (value: unknown, choices: string[]) => (typeof value === "string" && choices.includes(value) ? value : "any")
     const track = skills?.preferredTrackId
     return {
-        preferredCourseRotation: axis(skills?.preferredCourseRotation, ["right", "left"]),
-        preferredGroundCondition: axis(skills?.preferredGroundCondition, ["firm", "good", "soft", "heavy"]),
-        preferredSeason: axis(skills?.preferredSeason, ["spring", "summer", "fall", "winter"]),
-        preferredWeather: axis(skills?.preferredWeather, ["sunny", "cloudy", "rainy", "snowy"]),
-        preferredDistanceStandard: axis(skills?.preferredDistanceStandard, ["standard", "non_standard"]),
-        preferredTrackId: typeof track === "number" && Number.isInteger(track) && track > 0 && track <= 2_147_483_647 ? track : 0,
+        preferredCourseRotation: pick(skills?.preferredCourseRotation, ["right", "left"]),
+        preferredGroundCondition: pick(skills?.preferredGroundCondition, ["firm", "good", "soft", "heavy"]),
+        preferredSeason: pick(skills?.preferredSeason, ["spring", "summer", "fall", "winter"]),
+        preferredWeather: pick(skills?.preferredWeather, ["sunny", "cloudy", "rainy", "snowy"]),
+        preferredDistanceStandard: pick(skills?.preferredDistanceStandard, ["standard", "non_standard"]),
+        preferredTrackId: typeof track === "number" && Number.isInteger(track) && VALID_COURSE_TRACK_IDS.has(track) ? track : 0,
     }
 }
 
 export const COURSE_KEYS = Object.keys(presetCourseOf(null)) as (keyof ReturnType<typeof presetCourseOf>)[]
+
+/** Formats active target course conditions for the startup settings log, or null when all conditions are Any. */
+export function formatCourseConditionFiltersForLog(skills: unknown): string | null {
+    const course = presetCourseOf({ skills })
+    const parts: string[] = []
+    if (course.preferredCourseRotation !== "any") {
+        parts.push(`Turn Direction: ${labelFor(COURSE_ROTATION_OPTIONS, course.preferredCourseRotation) ?? course.preferredCourseRotation}`)
+    }
+    if (course.preferredSeason !== "any") {
+        parts.push(`Season: ${labelFor(COURSE_SEASON_OPTIONS, course.preferredSeason) ?? course.preferredSeason}`)
+    }
+    if (course.preferredGroundCondition !== "any") {
+        parts.push(`Track Condition: ${labelFor(COURSE_GROUND_CONDITION_OPTIONS, course.preferredGroundCondition) ?? course.preferredGroundCondition}`)
+    }
+    if (course.preferredWeather !== "any") {
+        parts.push(`Weather: ${labelFor(COURSE_WEATHER_OPTIONS, course.preferredWeather) ?? course.preferredWeather}`)
+    }
+    if (course.preferredDistanceStandard !== "any") {
+        parts.push(`Standard Distance: ${labelFor(COURSE_DISTANCE_STANDARD_OPTIONS, course.preferredDistanceStandard) ?? course.preferredDistanceStandard}`)
+    }
+    if (course.preferredTrackId > 0) {
+        parts.push(`Racecourse: ${labelFor(COURSE_TRACK_OPTIONS, String(course.preferredTrackId)) ?? course.preferredTrackId}`)
+    }
+    return parts.length > 0 ? parts.join(", ") : null
+}

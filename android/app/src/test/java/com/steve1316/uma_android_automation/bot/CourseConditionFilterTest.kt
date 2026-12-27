@@ -7,6 +7,7 @@ import com.steve1316.uma_android_automation.types.RunningStyle
 import com.steve1316.uma_android_automation.types.SkillData
 import com.steve1316.uma_android_automation.types.TrackDistance
 import com.steve1316.uma_android_automation.types.TrackSurface
+import java.io.File
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -225,5 +226,86 @@ class CourseConditionFilterTest {
             assertFalse(isRecoveryInjectionCandidate(offSeasonRecovery, TrackDistance.LONG, RunningStyle.PACE_CHASER, TrackSurface.TURF, kyotoSpringFirmRightStandard))
             assertTrue(isRecoveryInjectionCandidate(offSeasonRecovery, TrackDistance.LONG, RunningStyle.PACE_CHASER, TrackSurface.TURF, CourseConditionFilter.ANY))
         }
+    }
+
+    @Nested
+    @DisplayName("SkillPlan wiring")
+    inner class SkillPlanWiringTests {
+        private val planSrc: String by lazy {
+            source("android/app/src/main/java/com/steve1316/uma_android_automation/bot/SkillPlan.kt")
+        }
+
+        private fun methodBody(signature: String): String {
+            val start = planSrc.indexOf(signature)
+            assertTrue(start >= 0, "Missing $signature in SkillPlan.kt")
+            val end = planSrc.indexOf("\n    }\n", start)
+            assertTrue(end > start, "Missing closing brace for $signature in SkillPlan.kt")
+            return planSrc.substring(start, end)
+        }
+
+        @Test
+        fun `SkillPlan loads all six course settings into its live course filter`() {
+            val fieldStart = planSrc.indexOf("private val course = CourseConditionFilter.fromSettings(")
+            assertTrue(fieldStart >= 0, "SkillPlan must construct course from CourseConditionFilter.fromSettings")
+            val fieldEnd = planSrc.indexOf("\n    )", fieldStart)
+            assertTrue(fieldEnd > fieldStart)
+            val init = planSrc.substring(fieldStart, fieldEnd)
+            assertTrue(init.contains("""SettingsHelper.getStringSetting("skills", "preferredCourseRotation", "any")"""))
+            assertTrue(init.contains("""SettingsHelper.getStringSetting("skills", "preferredGroundCondition", "any")"""))
+            assertTrue(init.contains("""SettingsHelper.getStringSetting("skills", "preferredSeason", "any")"""))
+            assertTrue(init.contains("""SettingsHelper.getStringSetting("skills", "preferredWeather", "any")"""))
+            assertTrue(init.contains("""SettingsHelper.getStringSetting("skills", "preferredDistanceStandard", "any")"""))
+            assertTrue(init.contains("""SettingsHelper.getIntSetting("skills", "preferredTrackId", 0)"""))
+        }
+
+        @Test
+        fun `every live SkillPlan purchase and exhaustion path forwards the live course field`() {
+            val inherited = methodBody("private fun getInheritedUniqueSkills(")
+            assertTrue(inherited.contains("val axes = if (course === CourseConditionFilter.ANY) null else resolvePreferredAxes()"))
+            assertTrue(inherited.contains("!course.allows(entry.skillData, axes.trackSurface, axes.trackDistance)"))
+            assertTrue(inherited.contains("name !in skillPlanSettings.skillNames"))
+
+            val recovery = methodBody("private fun getRecoveryInjectionSkills(")
+            assertTrue(recovery.contains("isRecoveryInjectionCandidate(entry.skillData, axes.trackDistance, axes.runningStyle, axes.trackSurface, course)"))
+            assertFalse(recovery.contains("CourseConditionFilter.ANY"))
+
+            val optimizeSkills = methodBody("private fun getSkillsToBuyOptimizeSkillsStrategy(")
+            assertTrue(optimizeSkills.contains("matchesPreference(entry.skillData, preferredTrackDistance, preferredRunningStyle, preferredTrackSurface, course)"))
+            assertFalse(optimizeSkills.contains("CourseConditionFilter.ANY"))
+
+            val optimizeRank = methodBody("private fun getSkillsToBuyOptimizeRankStrategy(")
+            assertTrue(optimizeRank.contains("matchesPreference(entry.skillData, preferredTrackDistance, preferredRunningStyle, preferredTrackSurface, course)"))
+            assertFalse(optimizeRank.contains("CourseConditionFilter.ANY"))
+
+            val knapsack = methodBody("private fun getSkillsToBuyOptimizeKnapsackStrategy(")
+            val tailRecord = knapsack.indexOf("if (course !== CourseConditionFilter.ANY) sessionCourseTail = tailFilter")
+            val zeroBudgetReturn = knapsack.indexOf("if (availableSkillPoints <= 0) return result.toMap()")
+            assertTrue(tailRecord in 0 until zeroBudgetReturn, "sessionCourseTail must be recorded before zero-budget early return")
+            assertTrue(
+                knapsack.contains("knapsackTailAllows(") &&
+                    knapsack.substringAfter("knapsackTailAllows(").substringBefore(")").trimEnd().endsWith("course,"),
+                "knapsack strategy must pass live course field into knapsackTailAllows",
+            )
+
+            val fallback = methodBody("private fun getSkillsToBuyCareerEndFallback(")
+            assertTrue(fallback.contains("matchesPreference(entry.skillData, preferredTrackDistance, preferredRunningStyle, preferredTrackSurface, course)"))
+            assertFalse(fallback.contains("CourseConditionFilter.ANY"))
+
+            val remaining = methodBody("private fun buildRemainingCandidates(")
+            assertTrue(remaining.contains("knapsackTailAllows(sessionCourseTail, entry.skillData, axes.trackDistance, axes.runningStyle, axes.trackSurface, course)"))
+            assertFalse(remaining.contains("CourseConditionFilter.ANY"))
+
+            val startBody = methodBody("fun start(skillPlanName: String")
+            assertTrue(startBody.contains("sessionCourseTail = CareerEndTailFilter.PROFILE"))
+        }
+    }
+
+    private fun source(relative: String): String {
+        var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
+        repeat(8) {
+            if (File(dir, relative).isFile) return File(dir, relative).readText().replace("\r\n", "\n")
+            dir = dir?.parentFile
+        }
+        throw AssertionError("$relative not found from the test working directory")
     }
 }
