@@ -3,11 +3,17 @@ package com.steve1316.uma_android_automation.bot
 import com.steve1316.uma_android_automation.bot.SkillPlan.Companion.isRecoveryInjectionCandidate
 import com.steve1316.uma_android_automation.bot.SkillPlan.Companion.knapsackTailAllows
 import com.steve1316.uma_android_automation.bot.SkillPlan.Companion.matchesPreference
+import com.steve1316.uma_android_automation.bot.campaigns.UraFinale
 import com.steve1316.uma_android_automation.types.RunningStyle
 import com.steve1316.uma_android_automation.types.SkillData
+import com.steve1316.uma_android_automation.types.SkillList
+import com.steve1316.uma_android_automation.types.SkillListEntry
 import com.steve1316.uma_android_automation.types.TrackDistance
 import com.steve1316.uma_android_automation.types.TrackSurface
+import com.steve1316.uma_android_automation.types.Trainee
 import java.io.File
+import org.json.JSONObject
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -226,6 +232,79 @@ class CourseConditionFilterTest {
             assertFalse(isRecoveryInjectionCandidate(offSeasonRecovery, TrackDistance.LONG, RunningStyle.PACE_CHASER, TrackSurface.TURF, kyotoSpringFirmRightStandard))
             assertTrue(isRecoveryInjectionCandidate(offSeasonRecovery, TrackDistance.LONG, RunningStyle.PACE_CHASER, TrackSurface.TURF, CourseConditionFilter.ANY))
         }
+    }
+
+    @Nested
+    inner class SkillPlanPurchaseTests {
+        private val unsafe = Class.forName("sun.misc.Unsafe").getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+        private val skills = JSONObject(source("src/data/skills.json"))
+
+        private fun <T> allocate(type: Class<T>): T = type.cast(unsafe.javaClass.getMethod("allocateInstance", Class::class.java).invoke(unsafe, type))
+
+        private fun put(target: Any, field: String, value: Any, owner: Class<*> = target.javaClass) =
+            owner.getDeclaredField(field).apply { isAccessible = true }.set(target, value)
+
+        private fun scan(name: String, id: Int): SkillListEntry {
+            val row = skills.getJSONObject(name)
+            assertEquals(id, row.getInt("id"))
+            val data =
+                SkillData(
+                    id = row.getInt("id"),
+                    name = row.getString("name_en"),
+                    description = row.getString("desc_en"),
+                    iconId = row.getInt("icon_id"),
+                    cost = row.getInt("cost"),
+                    evalPt = row.getInt("eval_pt"),
+                    condition = row.getString("condition"),
+                    precondition = row.getString("precondition"),
+                    bIsInheritedUnique = row.getBoolean("inherited"),
+                    communityTier = row.getInt("community_tier"),
+                    upgrade = row.getInt("upgrade"),
+                    downgrade = row.getInt("downgrade"),
+                )
+            return SkillListEntry(data, bIsVirtual = false).apply {
+                setObtainedByScan(false)
+                updateScreenPrice(90)
+            }
+        }
+
+        // Purchases mutate entries, so give each strategy and rotation a fresh two-row shop.
+        private fun purchases(method: String, strategy: SkillPlan.SpendingStrategy, course: CourseConditionFilter): Set<*> {
+            val campaign = allocate(UraFinale::class.java)
+            put(campaign, "trainee", Trainee(), Campaign::class.java)
+            put(campaign, "skillSpendObjective", SkillSpendObjective.RANK, Campaign::class.java)
+            val database = allocate(SkillDatabase::class.java)
+            put(database, "skillUpgradeChains", emptyMap<String, List<String>>())
+            val game = allocate(Game::class.java)
+            put(game, "skillDatabase", database)
+            val list = allocate(SkillList::class.java)
+            put(list, "campaign", campaign)
+            put(list, "entries", listOf(scan("Left-Handed ○", 200022), scan("Right-Handed ○", 200012)).associateBy { it.name })
+            for (field in listOf("deadTapSkills", "ownedThisSession", "upgradeRowsLogged")) put(list, field, mutableSetOf<String>())
+            val plan = allocate(SkillPlan::class.java)
+            put(plan, "game", game)
+            put(plan, "campaign", campaign)
+            put(plan, "course", course)
+            for (axis in listOf("RunningStyle", "TrackDistance", "TrackSurface")) put(plan, "skillSetting${axis}String", "no_preference")
+            val settings = SkillPlan.SkillPlanSettings(true, strategy, false, false, emptyList())
+            val pick = SkillPlan::class.java.getDeclaredMethod(method, SkillPlan.SkillPlanSettings::class.java, SkillList::class.java, List::class.java, Int::class.java)
+            return (pick.apply { isAccessible = true }.invoke(plan, settings, list, emptyList<String>(), 500) as Map<*, *>).keys
+        }
+
+        private fun checkRotations(method: String, strategy: SkillPlan.SpendingStrategy) {
+            assertEquals(setOf("Right-Handed ○"), purchases(method, strategy, CourseConditionFilter.fromSettings(rotation = "right")))
+            assertEquals(setOf("Left-Handed ○"), purchases(method, strategy, CourseConditionFilter.fromSettings(rotation = "left")))
+            assertEquals(setOf("Right-Handed ○", "Left-Handed ○"), purchases(method, strategy, CourseConditionFilter.ANY))
+        }
+
+        @Test
+        fun `optimize skills buys only matching rotations`() = checkRotations("getSkillsToBuyOptimizeSkillsStrategy", SkillPlan.SpendingStrategy.OPTIMIZE_SKILLS)
+
+        @Test
+        fun `optimize rank buys only matching rotations`() = checkRotations("getSkillsToBuyOptimizeRankStrategy", SkillPlan.SpendingStrategy.OPTIMIZE_RANK)
+
+        @Test
+        fun `optimize knapsack buys only matching rotations`() = checkRotations("getSkillsToBuyOptimizeKnapsackStrategy", SkillPlan.SpendingStrategy.OPTIMIZE_KNAPSACK)
     }
 
     @Nested
