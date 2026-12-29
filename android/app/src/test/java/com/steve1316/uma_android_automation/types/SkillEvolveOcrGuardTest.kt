@@ -1,6 +1,8 @@
 package com.steve1316.uma_android_automation.types
 
 import com.steve1316.automation_library.utils.TextUtils
+import com.steve1316.uma_android_automation.bot.Game
+import com.steve1316.uma_android_automation.bot.SkillDatabase
 import com.steve1316.uma_android_automation.bot.resolveSkillNameInTable
 import com.steve1316.uma_android_automation.utils.FixturePng
 import com.steve1316.uma_android_automation.utils.argMaxAboveFloor
@@ -55,41 +57,8 @@ class SkillEvolveOcrGuardTest {
         }
 
     @Nested
-    @DisplayName("stripEvolveRibbonNoise()")
-    inner class RibbonStripping {
-        @Test
-        fun `strips Ready to evolve and Evolvable lines or prefixes across diverse evolved skills`() {
-            val cases =
-                listOf(
-                    "Ready to evolve!\nRefraction Arc" to "Refraction Arc",
-                    "Ready to evolve! Hot Pursuit" to "Hot Pursuit",
-                    "Ready to evolve!\nBeast Mode" to "Beast Mode",
-                    "to evolve!\nRace Planner" to "Race Planner",
-                    "evolve! Professor of Curvature" to "Professor of Curvature",
-                    "Evolvable\nSwinging Maestro" to "Swinging Maestro",
-                    "Evolvable Unstoppable" to "Unstoppable",
-                    "Ready to ev0lve!\nIn Body and Mind" to "In Body and Mind",
-                    "Reedy to evolve!\nFirm Course Menace" to "Firm Course Menace",
-                    "Ready to\nevolve!\nRefraction Arc" to "Refraction Arc",
-                    "Hot Pursuit\nevolve!" to "Hot Pursuit",
-                    "volve!\nRefraction Arc" to "Refraction Arc",
-                )
-            for ((raw, expected) in cases) {
-                val stripped = stripEvolveRibbonNoise(raw)
-                assertEquals(expected, stripped, "raw=$raw")
-                assertEquals(expected, fuzzyMatch(stripped, allSkillNames), "resolved raw=$raw")
-            }
-        }
-
-        @Test
-        fun `never alters any legitimate skill name in shipped skills table including Ready skills`() {
-            assertTrue("Ready, Go!" in allSkillNames)
-            assertTrue("Ready for a Red-Hot Tech!" in allSkillNames)
-            for (name in allSkillNames) {
-                assertEquals(name, stripEvolveRibbonNoise(name), "altered real skill: $name")
-            }
-        }
-
+    @DisplayName("Gold-only title matching")
+    inner class GoldMatching {
         @Test
         fun `gold-only subset matching rescues left-clipped titles and blocks white-skill hijacks`() {
             // Unstripped ribbon text hijacks the full-table fuzzy matcher across unrelated evolved skills.
@@ -145,18 +114,45 @@ class SkillEvolveOcrGuardTest {
             )
 
         @Test
+        fun `exact Acceleration at 260 SP skips anchored re-OCR without a ribbon`() {
+            assertFalse(shouldReocrSkillRowTitle("Acceleration", "Acceleration", false, SkillEvolveState.NONE, false, 260, 160))
+        }
+
+        @Test
+        fun `exact Acceleration at 260 SP beats price-feasible Concentration during resolution`() {
+            // Skip Android setup but run the real title resolver and database matcher.
+            val unsafe = Class.forName("sun.misc.Unsafe").getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+            fun <T> allocate(type: Class<T>): T = type.cast(unsafe.javaClass.getMethod("allocateInstance", Class::class.java).invoke(unsafe, type))
+            fun Any.setField(name: String, value: Any) = javaClass.getDeclaredField(name).apply { isAccessible = true }.set(this, value)
+            val database = allocate(SkillDatabase::class.java)
+            val game = allocate(Game::class.java)
+            val list = allocate(SkillList::class.java)
+            val concentration = goldRefractionArc.copy(id = 200431, name = "Concentration", iconId = 20062, cost = 140, downgrade = null)
+            val skills = listOf(whiteAcceleration, concentration).associateBy { it.name }
+            database.setField("skillData", skills)
+            game.setField("skillDatabase", database)
+            list.setField("game", game)
+            list.setField("entries", skills.mapValues { SkillListEntry(it.value, bIsVirtual = false, prev = null) })
+            assertEquals("Concentration", database.checkSkillNameInSubset("Acceleration", setOf("Concentration")))
+            val resolve = SkillList::class.java.getDeclaredMethod(
+                "resolveTitleWithConstraints", String::class.java, SkillEvolveState::class.java, Boolean::class.javaPrimitiveType, Int::class.javaObjectType,
+            ).apply { isAccessible = true }
+            assertEquals("Acceleration", resolve.invoke(list, "Acceleration", SkillEvolveState.NONE, false, 260))
+        }
+
+        @Test
         fun `standalone white skill rejects bundled gold prices while gold skill accepts bundled prerequisite cost`() {
             val whiteMax = maxPlausibleScreenPriceForRow(whiteAcceleration, downgradeCosts = emptyList())
             val goldMax = maxPlausibleScreenPriceForRow(goldRefractionArc, downgradeCosts = listOf(210))
             assertEquals(160, whiteMax)
             assertEquals(360, goldMax)
 
-            // 276, 286, and 360 SP on a row cached as "Acceleration" all force anchored re-OCR.
+            // An implausible price still forces re-OCR for a fuzzy title.
             for (price in listOf(276, 286, 360)) {
                 assertTrue(
                     shouldReocrSkillRowTitle(
                         cachedCanonical = "Acceleration",
-                        cachedRawTitle = "Acceleration",
+                        cachedRawTitle = "Acceleratlon",
                         cachedIsGold = false,
                         evolveState = SkillEvolveState.NONE,
                         bIsObtained = false,
@@ -339,7 +335,7 @@ class SkillEvolveOcrGuardTest {
     fun `SkillList wires evolve-ribbon pre-read, anchored re-OCR, price guard, and Pass 2 gold protection`() {
         val src = repoFile("android/app/src/main/java/com/steve1316/uma_android_automation/types/SkillList.kt").readText().replace("\r\n", "\n")
         assertTrue(src.contains("val bbox = skillTitleCropBox(srcBitmap.width, srcBitmap.height)"))
-        assertTrue(src.contains("stripEvolveRibbonNoise(extractText(croppedTitle))"))
+        assertTrue(src.contains("ScrollListEntryDetectionConfig(maxScrollStepRows = 2.65)"))
         assertTrue(src.contains("preReadEvolveState ?: if (readEvolveRibbon) readEvolveState(entry) else SkillEvolveState.NONE"))
         assertTrue(src.contains("val ribbon = if (targetHasGoldSkill) readEvolveState(entry) else SkillEvolveState.NONE"))
         assertTrue(src.contains("checkSkillNameInSubset("))

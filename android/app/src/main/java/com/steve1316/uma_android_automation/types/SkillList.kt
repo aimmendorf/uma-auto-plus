@@ -30,6 +30,7 @@ import com.steve1316.uma_android_automation.utils.MAX_PROCESS_TIME_DEFAULT_MS
 import com.steve1316.uma_android_automation.utils.ScanTermination
 import com.steve1316.uma_android_automation.utils.ScrollList
 import com.steve1316.uma_android_automation.utils.ScrollListEntry
+import com.steve1316.uma_android_automation.utils.ScrollListEntryDetectionConfig
 import com.steve1316.uma_android_automation.utils.SparkPixelSampler
 import com.steve1316.uma_android_automation.utils.blue
 import com.steve1316.uma_android_automation.utils.detailsCellText
@@ -945,37 +946,6 @@ internal fun skillTitleCropBox(bitmapWidth: Int, bitmapHeight: Int): BoundingBox
         h = (bitmapHeight * 0.270).toInt(),
     )
 
-private val EVOLVE_RIBBON_ONLY_LINE =
-    Regex("(?i)^(?:r[ea]{1,2}dy\\s+to\\s+|to\\s+)?(?:ev[o0][l1i]v\\w*|v[o0][l1i]ve)[!1|]*$")
-private val EVOLVE_RIBBON_PARTIAL_PREFIX_LINE = Regex("(?i)^r[ea]{1,2}dy\\s+to$")
-private val EVOLVE_RIBBON_INLINE_PREFIX =
-    Regex("(?i)^(?:r[ea]{1,2}dy\\s+to\\s+|to\\s+)?(?:ev[o0][l1i]v(?:e[!1|]*|ab[l1i]e)|v[o0][l1i]ve[!1|]*)\\s+")
-private val EVOLVE_RIBBON_INLINE_SUFFIX =
-    Regex("(?i)\\s+(?:r[ea]{1,2}dy\\s+to\\s+|to\\s+)?(?:ev[o0][l1i]v(?:e[!1|]*|ab[l1i]e)|v[o0][l1i]ve[!1|]*)$")
-
-/**
- * Strips `"Ready to evolve!"` / `"Evolvable"` ribbon text artifacts that leak into title OCR
- * (multi-line or same-line prefix/suffix) without touching any legitimate skill name.
- */
-internal fun stripEvolveRibbonNoise(raw: String): String {
-    val keptLines =
-        raw.split('\n', '\r')
-            .map { it.trim() }
-            .filter { line ->
-                line.isNotEmpty() &&
-                    !EVOLVE_RIBBON_ONLY_LINE.matches(line) &&
-                    !EVOLVE_RIBBON_PARTIAL_PREFIX_LINE.matches(line)
-            }
-    var cleaned = keptLines.joinToString(" ").trim()
-    while (true) {
-        val next = cleaned.replaceFirst(EVOLVE_RIBBON_INLINE_PREFIX, "").trim()
-        if (next == cleaned) break
-        cleaned = next
-    }
-    cleaned = cleaned.replaceFirst(EVOLVE_RIBBON_INLINE_SUFFIX, "").trim()
-    return cleaned.ifEmpty { raw.trim() }
-}
-
 /**
  * Upper bound on the screen SP price a row resolved to [skillData] can legitimately display
  * AFTER [resolveInPlaceUpgradeRow] has already promoted in-place `○ -> ◎` and `× -> ○` rows.
@@ -1005,8 +975,7 @@ internal fun maxPlausibleScreenPriceForRow(
  * 2. An evolve ribbon (`READY` or `EVOLVABLE`) is present on the row and the raw read did not
  *    exact-match a gold skill (ribbon contour expansion shifts `entry.bitmap` upward and can
  *    corrupt any evolved skill title into an unrelated white skill).
- * 3. The row is unobtained and its parsed screen price exceeds [maxPlausiblePrice] for the
- *    cached skill (mathematically impossible for standalone white skills).
+ * 3. An unobtained row exceeds [maxPlausiblePrice], unless the title is exact with no ribbon.
  */
 internal fun shouldReocrSkillRowTitle(
     cachedCanonical: String?,
@@ -1018,6 +987,7 @@ internal fun shouldReocrSkillRowTitle(
     maxPlausiblePrice: Int?,
 ): Boolean {
     if (cachedCanonical == null) return true
+    if (evolveState == SkillEvolveState.NONE && cachedRawTitle == cachedCanonical) return false
     if (evolveState != SkillEvolveState.NONE && (!cachedIsGold || cachedRawTitle != cachedCanonical)) return true
     if (!bIsObtained && parsedPrice != null && maxPlausiblePrice != null && parsedPrice > maxPlausiblePrice) return true
     return false
@@ -1620,7 +1590,7 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
             game.imageUtils.saveBitmap(croppedTitle, filename = "bboxTitle_$debugString")
         }
 
-        var skillName: String = stripEvolveRibbonNoise(extractText(croppedTitle))
+        var skillName: String = extractText(croppedTitle)
         if (skillName == "") {
             Log.e(TAG, "[ERROR] getSkillListEntryTitle:: Failed to extract skill name string via OCR.")
             return null
@@ -1974,6 +1944,9 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
                 game.skillDatabase.checkSkillNameInSubset(rawTitle, priceFeasibleGolds, fuzzySearch = true)?.let { return it }
             }
             if (directGold != null) return directGold
+        } else {
+            // A misread price must not replace an exact title with a fuzzy match.
+            game.skillDatabase.checkSkillName(rawTitle, fuzzySearch = false)?.let { return it }
         }
         if (!bIsObtained && parsedPrice != null && parsedPrice > 0) {
             val priceFeasible =
@@ -2361,7 +2334,7 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
         // Wait briefly for the list frame to finish animating in before giving up on bounds detection.
         val list: ScrollList? =
             awaitSkillListReady(
-                create = { ScrollList.create(game) },
+                create = { ScrollList.create(game, entryDetectionConfig = ScrollListEntryDetectionConfig(maxScrollStepRows = 2.65)) },
                 waitBetween = {
                     MessageLog.w(TAG, "[SKILLS] parseSkillListEntries:: ScrollList bounds not ready yet; waiting before retry.")
                     game.wait(SKILL_LIST_LOAD_RETRY_DELAY_S, skipWaitingForLoading = true)

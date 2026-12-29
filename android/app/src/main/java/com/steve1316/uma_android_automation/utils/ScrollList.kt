@@ -207,6 +207,7 @@ data class ScrollListEntryDetectionConfig(
     // Ignoring X overflow helps for things like the race list, where the selected
     // race has angle brackets around it that overflow with the scroll bar.
     val bIgnoreOverflowXAxis: Boolean = false,
+    val maxScrollStepRows: Double? = null,
 )
 
 /**
@@ -243,6 +244,7 @@ class ScrollList private constructor(private val game: Game, private val bboxLis
     /** The configuration used for image detection. */
     private val entryDetectionConfig =
         ScrollListEntryDetectionConfig(
+            maxScrollStepRows = entryDetectionConfig.maxScrollStepRows,
             bUseGeneric = entryDetectionConfig.bUseGeneric,
             minArea = entryDetectionConfig.minArea ?: (defaultMinEntryHeight * (bboxList.w.toDouble() * 0.7).toInt()),
             maxArea = entryDetectionConfig.maxArea ?: (defaultMaxEntryHeight * bboxList.w),
@@ -498,8 +500,8 @@ class ScrollList private constructor(private val game: Game, private val bboxLis
         }
 
         /**
-         * Computes the Y end coordinate for a scroll swipe from [startY] while capping single-step
-         * travel when [entryHeight] is known so Frame 1 (where 3 full cards fit and [startY] sits
+         * Computes the Y end coordinate for a scroll swipe from [startY]. Only lists that specify
+         * [maxStepRows] cap travel so Frame 1 (where 3 full cards fit and [startY] sits
          * near the viewport bottom) cannot overshoot an entire row above [bboxList.y] and silently
          * skip the first off-screen card (e.g. a top-pinned "Ready to evolve!" skill).
          *
@@ -513,19 +515,16 @@ class ScrollList private constructor(private val game: Game, private val bboxLis
             bboxList: BoundingBox,
             entryHeight: Int,
             bScrollBottomToTop: Boolean = false,
+            maxStepRows: Double? = null,
         ): Int {
-            if (!bScrollBottomToTop) {
-                val rawEndY = (bboxList.y - entryHeight).coerceAtLeast(0)
-                if (entryHeight <= 0) return rawEndY
-                val maxTravel = minOf((entryHeight * 2.65).toInt(), (bboxList.h - (entryHeight * 0.65).toInt()).coerceAtLeast(entryHeight))
-                val cappedEndY = (startY.toInt() - maxTravel).coerceAtLeast(0)
-                return maxOf(rawEndY, cappedEndY)
+            val rawEndY = if (bScrollBottomToTop) {
+                (bboxList.y + bboxList.h + (entryHeight * 1.5)).toInt().coerceAtLeast(0)
+            } else {
+                (bboxList.y - entryHeight).coerceAtLeast(0)
             }
-            val rawEndY = (bboxList.y + bboxList.h + (entryHeight * 1.5)).toInt().coerceAtLeast(0)
-            if (entryHeight <= 0) return rawEndY
-            val maxTravel = minOf((entryHeight * 2.65).toInt(), (bboxList.h - (entryHeight * 0.65).toInt()).coerceAtLeast(entryHeight))
-            val cappedEndY = (startY.toInt() + maxTravel).coerceAtLeast(0)
-            return minOf(rawEndY, cappedEndY)
+            if (entryHeight <= 0 || maxStepRows == null || maxStepRows <= 0.0) return rawEndY
+            val maxTravel = minOf((entryHeight * maxStepRows).toInt(), (bboxList.h - (entryHeight * 0.65).toInt()).coerceAtLeast(entryHeight))
+            return if (bScrollBottomToTop) minOf(rawEndY, (startY.toInt() + maxTravel).coerceAtLeast(0)) else maxOf(rawEndY, startY.toInt() - maxTravel)
         }
 
         /** True when [bbox] is wide and tall enough to represent a real scroll-list container on a [screenWidth]x[screenHeight] frame. */
@@ -537,8 +536,17 @@ class ScrollList private constructor(private val game: Game, private val bboxLis
             return bbox.w >= minWidth && bbox.h >= minHeight
         }
 
+        /** Never replay delivered rows. Only a list that ran could have scrolled since [source]. */
+        internal fun <T : Any> finishWithFallback(
+            processed: Boolean,
+            deliveredAny: Boolean,
+            source: T,
+            capture: (() -> T)?,
+            fallback: (T) -> Boolean,
+        ): Boolean = if (deliveredAny) processed else fallback(capture?.invoke() ?: source)
+
         /**
-         * Processes a list, automatically falling back to non-scrollable detection if the standard scroll region isn't found.
+         * Processes a list, falling back to non-scrollable detection only if no rows were delivered.
          *
          * @param game Reference to the bot's [Game] instance.
          * @param maxTimeMs Maximum processing time before timeout.
@@ -568,10 +576,11 @@ class ScrollList private constructor(private val game: Game, private val bboxLis
 
             // Step 1: Attempt to create a standard ScrollList.
             val list = create(game, sourceBitmap, listTopLeftComponent, listBottomRightComponent, entryDetectionConfig)
+            var deliveredAny = false
+            var processed = false
             if (list != null) {
                 MessageLog.d(TAG, "[DEBUG] processWithFallback:: Standard ScrollList detected. Processing...")
-                var deliveredAny = false
-                val processed =
+                processed =
                     list.process(
                         maxTimeMs = maxTimeMs,
                         bScrollBottomToTop = bScrollBottomToTop,
@@ -583,20 +592,26 @@ class ScrollList private constructor(private val game: Game, private val bboxLis
                             onEntry.onEntryDetected(sl, entry)
                         },
                     )
-                if (processed && deliveredAny) {
-                    return true
-                }
-                // A false-positive interior corner match (e.g. IconDialogScrollListBottomRight matching
-                // inside the Choose Recreation Partner dialog above Row 4) truncates bboxList and yields
-                // 0 entries. Fall through to full-frame component detection instead of failing closed.
-                MessageLog.w(
-                    TAG,
-                    "[WARN] processWithFallback:: Standard ScrollList yielded 0 entries (processed=$processed, termination=${list.lastTermination}); falling back to full-frame ${fallbackComponent.template.basename} detection.",
-                )
             }
 
-            // Step 2: Fallback to component-based detection.
-            MessageLog.d(TAG, "[DEBUG] processWithFallback:: ScrollList region not found. Falling back to ${fallbackComponent.template.basename} detection.")
+            val capture: (() -> Bitmap)? = if (list != null) ({ game.imageUtils.getSourceBitmap() }) else null
+            return finishWithFallback(processed, deliveredAny, sourceBitmap, capture) { frame ->
+                if (list != null) {
+                    MessageLog.w(TAG, "[WARN] processWithFallback:: No entries (processed=$processed, termination=${list.lastTermination}); using full-frame detection.")
+                } else {
+                    MessageLog.d(TAG, "[DEBUG] processWithFallback:: ScrollList region not found. Falling back to ${fallbackComponent.template.basename} detection.")
+                }
+                processStaticEntries(game, frame, fallbackComponent, keyExtractor, onEntry)
+            }
+        }
+
+        private fun processStaticEntries(
+            game: Game,
+            sourceBitmap: Bitmap,
+            fallbackComponent: ComponentInterface,
+            keyExtractor: ((ScrollListEntry) -> String?)?,
+            onEntry: OnEntryDetectedCallback,
+        ): Boolean {
             val entries = detectEntriesByComponent(game, sourceBitmap, fallbackComponent)
             if (entries.isEmpty()) {
                 MessageLog.w(TAG, "[WARN] processWithFallback:: Failed to detect any entries using fallback component.")
@@ -1050,7 +1065,7 @@ class ScrollList private constructor(private val game: Game, private val bboxLis
         val x0: Int = ((startLoc?.x ?: (bboxList.x + (bboxList.w / 2)))).toInt()
         val y0: Int = ((startLoc?.y ?: (bboxList.y + (bboxList.h / 2)))).toInt()
         // Cap single-step swipe travel so 3-row top frames never jump an unread card past the top edge.
-        val y1: Int = computeScrollEndY(y0.toDouble(), bboxList, entryHeight, bScrollBottomToTop = false)
+        val y1: Int = computeScrollEndY(y0.toDouble(), bboxList, entryHeight, bScrollBottomToTop = false, maxStepRows = entryDetectionConfig.maxScrollStepRows)
         OwnUiForeground.waitForGame()
         game.gestureUtils.swipeCanonical(x0.toFloat(), y0.toFloat(), x0.toFloat(), y1.toFloat(), duration = durationMs)
         stopScrolling()
@@ -1072,7 +1087,7 @@ class ScrollList private constructor(private val game: Game, private val bboxLis
         val durationMs: Long = durationMs.coerceAtLeast(250L)
         val x0: Int = ((startLoc?.x ?: (bboxList.x + (bboxList.w / 2)))).toInt()
         val y0: Int = ((startLoc?.y ?: (bboxList.y + (bboxList.h / 2)))).toInt()
-        val y1: Int = computeScrollEndY(y0.toDouble(), bboxList, entryHeight, bScrollBottomToTop = true)
+        val y1: Int = computeScrollEndY(y0.toDouble(), bboxList, entryHeight, bScrollBottomToTop = true, maxStepRows = entryDetectionConfig.maxScrollStepRows)
         OwnUiForeground.waitForGame()
         game.gestureUtils.swipeCanonical(x0.toFloat(), y0.toFloat(), x0.toFloat(), y1.toFloat(), duration = durationMs)
         stopScrolling()

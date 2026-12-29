@@ -13,6 +13,28 @@ import org.opencv.core.Point
 /** Scrollbar geometry is the Trackblazer shop's on 1080x1920: a 690 px track and a 168 px thumb, 1 px below the track top when just opened. */
 @DisplayName("ScrollList top proof and frame overlap")
 class ScrollListTopAndOverlapTest {
+    @Test
+    fun `early stop or timeout after delivery never replays rows through fallback`() {
+        val result = ScrollList.finishWithFallback(processed = false, deliveredAny = true, source = "before", capture = { error("unexpected capture") }) {
+            error("unexpected fallback")
+        }
+        assertFalse(result)
+    }
+
+    @Test
+    fun `zero delivered rows use a fresh frame after list processing`() {
+        val frames = mutableListOf<String>()
+        for (processed in listOf(false, true)) {
+            assertTrue(ScrollList.finishWithFallback(processed, false, "before", { "after" }) { frames.add(it) })
+        }
+        assertEquals(listOf("after", "after"), frames)
+    }
+
+    @Test
+    fun `missing list reuses the original frame`() {
+        assertTrue(ScrollList.finishWithFallback(false, false, "before", null) { it == "before" })
+    }
+
     private val track = BoundingBox(x = 8, y = 8, w = 10, h = 690)
 
     @Nested
@@ -247,21 +269,24 @@ class ScrollListTopAndOverlapTest {
             // Uncapped rawEndY=451 produced an 838px swipe that jumped Row 3 ("Refraction Arc") past y=701;
             // the 2.65x cap (662px swipe -> ~555px actual scroll after ~100px drag slop) lands Card 3 centered at y~1012.
             val skillListBbox = BoundingBox(x = 11, y = 701, w = 1036, h = 841)
-            val frame1EndY = ScrollList.computeScrollEndY(1289.0, skillListBbox, entryHeight = 250, bScrollBottomToTop = false)
+            assertEquals(null, ScrollListEntryDetectionConfig().maxScrollStepRows)
+            assertEquals(451, ScrollList.computeScrollEndY(1289.0, skillListBbox, entryHeight = 250))
+            assertEquals(1917, ScrollList.computeScrollEndY(800.0, skillListBbox, entryHeight = 250, bScrollBottomToTop = true))
+            val frame1EndY = ScrollList.computeScrollEndY(1289.0, skillListBbox, entryHeight = 250, maxStepRows = 2.65)
             assertEquals(627, frame1EndY)
             assertEquals(662, 1289 - frame1EndY)
 
             // Interior 2-row frames stay at exact 2.00 cards/swipe (~621-662px) instead of crawling at 1.57 cards/swipe.
-            val frame2Low = ScrollList.computeScrollEndY(1072.0, skillListBbox, entryHeight = 250, bScrollBottomToTop = false)
+            val frame2Low = ScrollList.computeScrollEndY(1072.0, skillListBbox, entryHeight = 250, maxStepRows = 2.65)
             assertEquals(451, frame2Low)
-            val frame2High = ScrollList.computeScrollEndY(1120.0, skillListBbox, entryHeight = 250, bScrollBottomToTop = false)
+            val frame2High = ScrollList.computeScrollEndY(1120.0, skillListBbox, entryHeight = 250, maxStepRows = 2.65)
             assertEquals(458, frame2High)
 
             // Unknown entryHeight preserves legacy behavior.
             assertEquals(701, ScrollList.computeScrollEndY(1120.0, skillListBbox, entryHeight = 0, bScrollBottomToTop = false))
 
             // Bottom-to-top scroll caps travel symmetrically.
-            val upEndY = ScrollList.computeScrollEndY(800.0, skillListBbox, entryHeight = 250, bScrollBottomToTop = true)
+            val upEndY = ScrollList.computeScrollEndY(800.0, skillListBbox, entryHeight = 250, bScrollBottomToTop = true, maxStepRows = 2.65)
             assertEquals(1462, upEndY)
         }
 

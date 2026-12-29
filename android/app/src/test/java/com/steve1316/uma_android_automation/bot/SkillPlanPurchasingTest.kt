@@ -2732,7 +2732,7 @@ class SkillPlanPurchasingTest {
 
             val skillListSrc = source("types/SkillList.kt")
             val parseFn = skillListSrc.substringAfter("internal fun parseSkillListEntries(").substringBefore("val skillTitleMap")
-            assertTrue(parseFn.contains("awaitSkillListReady(") && parseFn.contains("ScrollList.create(game)"))
+            assertTrue(parseFn.contains("awaitSkillListReady(") && parseFn.contains("ScrollList.create(game, entryDetectionConfig = ScrollListEntryDetectionConfig(maxScrollStepRows = 2.65))"))
             val cancelFn = skillListSrc.substringAfter("fun cancelAndExit(): Boolean {").substringBefore("fun checkStats()")
             assertTrue(cancelFn.contains("cancelAndExitSkillList(") && cancelFn.contains("isSkillListScreenVisible()"))
 
