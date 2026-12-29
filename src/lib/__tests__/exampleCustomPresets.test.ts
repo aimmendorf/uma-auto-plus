@@ -57,6 +57,7 @@ describe("bundled example custom preset JSON files", () => {
         base.training.manualStatCap = 1200
         base.training.moodFloor = "Great"
         base.racing.alarmClockPolicy = "G1Only"
+        base.racing.ignoreLowEnergyRacingBlock = true
         base.trainingEvent.supportEventOverrides = { "Kitasan Black|Ah, Friendship": 0 }
 
         const applied = applyCustomPresetToSettings(base, preset)
@@ -69,6 +70,7 @@ describe("bundled example custom preset JSON files", () => {
         expect(applied.training.preferredDistanceOverride).toBe("Auto")
         expect(applied.training.statPrioritization).toEqual(["Speed", "Wit", "Guts", "Power", "Stamina"])
         expect(applied.racing.alarmClockPolicy).toBe("G1Only")
+        expect(applied.racing.ignoreLowEnergyRacingBlock).toBe(true)
         expect(applied.trainingEvent.supportEventOverrides).toEqual({ "Kitasan Black|Ah, Friendship": 0 })
     })
 })

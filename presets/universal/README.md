@@ -12,7 +12,7 @@ Example custom preset JSON files (`traineeName: ""`, schema v1) that can be appl
 
 1. Copy [`grandmasters-universal-2spd-2wit-pg.json`](./grandmasters-universal-2spd-2wit-pg.json) to your device.
 2. Open the app, go to **Home**, tap the trainee preset row, and tap **Import**.
-3. Pick the JSON file to save it as a custom preset, then select it from the picker.
+3. Pick the JSON file and tap **Confirm Import**, then open the new preset under **Custom** and tap **Apply**.
 
 ## Notes
 
@@ -23,4 +23,4 @@ Example custom preset JSON files (`traineeName: ""`, schema v1) that can be appl
   - Medium: `1500 / 750 / 1150 / 1050 / 1200`
   - Long: `1500 / 1000 / 1050 / 950 / 1150`
 - **Adaptive skills:** Leaves skill plans blank with `optimize_skills`, `preferredRunningStyle: "inherit"`, `preferredTrackDistance: "inherit"`, `skipDoubleCircleUpgrades: true`, and `buyReadyToEvolve: true` so the purchaser adapts to whatever trainee and support hints appear.
-- **Player settings left untouched:** Includes energy-first special event overrides, while leaving your dating schedule, manual stat cap, mood floor (standard `Good`), support card event picks, Alarm Clocks, and device settings alone.
+- **Player settings:** Applying this preset sets the mood floor to `Good`, like the built-in presets, and includes energy-first special event overrides. It leaves your dating schedule, manual stat cap, support card event picks, Trackblazer `ignoreLowEnergyRacingBlock`, Alarm Clocks, and device settings alone.

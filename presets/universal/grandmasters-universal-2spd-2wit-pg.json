@@ -62,7 +62,6 @@
       "racing": {
         "enableFarmingFans": false,
         "ignoreConsecutiveRaceWarning": false,
-        "ignoreLowEnergyRacingBlock": false,
         "daysToRunExtraRaces": 5,
         "enableFreeRaceRetry": true,
         "enableCompleteCareerOnFailure": true,
