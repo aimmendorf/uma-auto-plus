@@ -36,3 +36,13 @@ friend code.
 career-end Learn list, before and after one skill was selected with its plus button. They are ground truth for
 `isSkillListSelectionEmpty`: the game darkens Confirm while nothing is selected and leaves Reset white. MuMu screencaps
 (1080x1920) from December 2026, device colours, pixels unchanged. The band shows the two buttons only.
+
+## Ready-to-evolve skill row
+
+`evolve_ready_rising_dragon.png` is the full-width 1080x296 band at y 1126 of the Grandmasters Learn screen on
+Turn 62. It was captured with `adb exec-out screencap -p` from MuMu (1080x1920 portrait) on 2026-12-28 and cropped
+losslessly in device colours, pixels unchanged.
+
+Within the crop, the "Ready to evolve!" ribbon (x 53..284, y 8..42) overlaps the gold Rising Dragon card
+(x 47..1027, y 25..273), putting "evolve!" inside the title OCR box. The band shows only this row (360 SP,
+Evo (i) badge and plus button) and white gutters, with no trainer, rank, ID or account data.
