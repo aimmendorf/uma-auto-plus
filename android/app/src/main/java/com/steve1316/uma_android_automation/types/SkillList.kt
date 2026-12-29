@@ -831,6 +831,37 @@ private val SKILL_LIST_GLYPHS: Map<ComponentInterface, ComponentInterface> =
 /** A row cropped from a frame captured before a verified buy still shows its (+), and the game never un-selects a skill mid-session. */
 internal fun ownedAfterScan(scanObtained: Boolean, name: String, ownedThisSession: Set<String>): Boolean = scanObtained || name in ownedThisSession
 
+private val EVOLVE_RIBBON_ONLY_LINE =
+    Regex("(?i)^(?:r[ea]{1,2}dy\\s+to\\s+|to\\s+)?(?:ev[o0][l1i]v\\w*|v[o0][l1i]ve)[!1|]*$")
+private val EVOLVE_RIBBON_PARTIAL_PREFIX_LINE = Regex("(?i)^r[ea]{1,2}dy\\s+to$")
+private val EVOLVE_RIBBON_INLINE_PREFIX =
+    Regex("(?i)^(?:r[ea]{1,2}dy\\s+to\\s+|to\\s+)?(?:ev[o0][l1i]v(?:e[!1|]*|ab[l1i]e)|v[o0][l1i]ve[!1|]*)\\s+")
+private val EVOLVE_RIBBON_INLINE_SUFFIX =
+    Regex("(?i)\\s+(?:r[ea]{1,2}dy\\s+to\\s+|to\\s+)?(?:ev[o0][l1i]v(?:e[!1|]*|ab[l1i]e)|v[o0][l1i]ve[!1|]*)$")
+
+/**
+ * Strips `"Ready to evolve!"` / `"Evolvable"` ribbon text artifacts that leak into title OCR
+ * (multi-line or same-line prefix/suffix) without touching any legitimate skill name.
+ */
+internal fun stripEvolveRibbonNoise(raw: String): String {
+    val keptLines =
+        raw.split('\n', '\r')
+            .map { it.trim() }
+            .filter { line ->
+                line.isNotEmpty() &&
+                    !EVOLVE_RIBBON_ONLY_LINE.matches(line) &&
+                    !EVOLVE_RIBBON_PARTIAL_PREFIX_LINE.matches(line)
+            }
+    var cleaned = keptLines.joinToString(" ").trim()
+    while (true) {
+        val next = cleaned.replaceFirst(EVOLVE_RIBBON_INLINE_PREFIX, "").trim()
+        if (next == cleaned) break
+        cleaned = next
+    }
+    cleaned = cleaned.replaceFirst(EVOLVE_RIBBON_INLINE_SUFFIX, "").trim()
+    return cleaned.ifEmpty { raw.trim() }
+}
+
 /**
  * Once an in-place ○ is owned its row offers the ◎ upgrade, but the title still reads as ○ and the tap charges the ◎ price. The row
  * is the ◎ when the ○ is already owned or the read price is above any ○ price yet within the ◎ cost.
@@ -1480,7 +1511,7 @@ class SkillList(private val game: Game, private val campaign: Campaign) {
             game.imageUtils.saveBitmap(croppedTitle, filename = "bboxTitle_$debugString")
         }
 
-        var skillName: String = extractText(croppedTitle)
+        var skillName: String = stripEvolveRibbonNoise(extractText(croppedTitle))
         if (skillName == "") {
             Log.e(TAG, "[ERROR] getSkillListEntryTitle:: Failed to extract skill name string via OCR.")
             return null
